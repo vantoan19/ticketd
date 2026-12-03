@@ -639,8 +639,9 @@ core ends the runs in one transaction and returns the Chats of the steps that ha
 agent working, so a step that started meanwhile is stopped too, and the runner then
 asks the Chat host to close those agents (`ChatHost::end_run_agents`), which
 records the turn as stopped by ticketd (`StopReason::RunEnded`). The desktop
-commands make one call into the runner each. The desktop creates the runner when it
-starts. Creating it ends the runs a previous process left Running. If a run has
+commands make one call into the runner each. The desktop starts the Chat host and
+waits for accepted Chat observations to replay before creating the runner. Creating
+the runner ends the runs a previous process left Running. If a run has
 already ended when a person presses Stop, the command returns the finished run. An Automation deleted on another desktop and brought here by Workspace
 sync is treated the same at the runner's next pass: its Queued runs never start
 and its Running runs end as after a local Delete. Run again on a finished run queues a new run for the same Workspace
@@ -657,10 +658,11 @@ the run over clear that and mark the entry read; opening the run or reading the
 entry does not. Dismiss leaves the run as it ended.
 
 The person takes a run over in the Chat of one of its agent steps.
-`ChatHost::send` and `ChatHost::stop` are the person's actions, so both ask the
-core first: a message makes the Chat an ordinary one in the Chat list, and a run
-that was Running or needed attention ends as Taken over, with the step it was on
-ended there and nothing after it run. Stop takes over only a Running run, since
+`ChatHost::send` and `ChatHost::stop` fence the live run while the takeover is
+saved. A message makes the Chat an ordinary one in the Chat list, and a run that
+was Running or needed attention ends as Taken over, with the step it was on ended
+there and nothing after it run. Stop can interrupt a Chat's live Automation
+Harness while the Workspace is still busy. Stop takes over only a Running run, since
 nothing is going in the Chat of one that ended. `ChatHost::stop` always means the
 person's Stop and infers nothing from the database; when ticketd itself closes an
 agent because its run ended, the runner uses `ChatHost::end_run_agents`, so such a
@@ -733,10 +735,11 @@ file change it declined or failed to write, with a reason naming the file. A Cha
 run resumes its Codex thread with the person's own approval policy and sandbox
 from their Codex configuration (`on-request` and `read-only` when it sets none). Codex
 has no turn limit to set, so the agent editor hides the Turns field for Codex. `ChatHost::run_unattended` sends the first
-message, stops a turn still going at the agent's time limit, reports how the turn
-ended (finished, turn limit, time limit, tool denied, crashed, or another failure)
-and closes the harness process. It waits on a signal kept for that Chat, so another
-Chat's steps do not wake it. An unattended harness that asks for approval
+message, measures the execution limit through the observed Turn ending, and stops
+a still-running Harness at the deadline. The run waits for the exact ending and
+its preceding observations to commit before any next step can use the result.
+The host closes the Harness and reports how the Turn ended. It waits on a signal
+kept for that Chat, so another Chat's steps do not wake it. An unattended harness that asks for approval
 anyway is stopped and counted as denied.
 
 A Change ticket step is the core's own work, done inside `advance_automation_run`: it

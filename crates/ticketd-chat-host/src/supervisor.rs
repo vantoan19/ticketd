@@ -53,7 +53,7 @@ fn now_millis() -> i64 {
 }
 use crate::outcome::{settle, tool_state};
 use crate::subscription::{self, ChatUpdate, Publisher};
-use crate::unattended::{UnattendedChat, set_aside_first_message};
+use crate::unattended::{ObservedEnd, UnattendedChat, set_aside_first_message};
 use crate::{
     ApprovalDecision, AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence,
     DispatchOutcome, EventKind, HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind,
@@ -397,6 +397,9 @@ pub(crate) fn lost_sub_agents_text(titles: &[String], can_resume: bool) -> Strin
 /// Numbers supervisors in the order they start; see `Board::report`.
 static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 
+// Replacement supervisors must reject events and commands left by earlier runtimes.
+static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 pub(crate) struct Supervisor {
     chat_id: String,
     /// This supervisor's number on the board.
@@ -421,7 +424,6 @@ pub(crate) struct Supervisor {
     finished: mpsc::UnboundedReceiver<Done>,
     open_done: mpsc::UnboundedSender<FinishedOpen>,
     finished_open: mpsc::UnboundedReceiver<FinishedOpen>,
-    generations: u64,
     runtime: Option<Runtime>,
     opening: Option<Opening>,
     dispatching: Option<Dispatch>,
@@ -619,7 +621,6 @@ impl Supervisor {
             finished,
             open_done,
             finished_open,
-            generations: 0,
             runtime: None,
             opening: None,
             dispatching: None,
@@ -691,6 +692,11 @@ impl Supervisor {
                             && self.runtime.is_none()
                             && self.opening.is_none();
                         let unconfirmed = self.stop_runtime(why).await;
+                        if let Some(unattended) = &self.unattended {
+                            let _ = unattended.shutdown_save.set(
+                                self.storage_failed.clone().map_or(Ok(self.accepted), Err),
+                            );
+                        }
                         if self.saving() {
                             let _ = timeout(CLOSE_TIMEOUT, self.wait_for_save()).await;
                         }
@@ -905,6 +911,30 @@ impl Supervisor {
                 Err(detail)
             }
         }
+    }
+
+    fn observe_ending(&self, turn_id: &str, ending: &TurnEnding, at: Instant) {
+        if let Some(unattended) = &self.unattended
+            && unattended.turn_id.get().is_some_and(|id| id == turn_id)
+        {
+            let _ = unattended.ending.set(ObservedEnd {
+                turn_id: turn_id.to_owned(),
+                at,
+                ending: ending.clone(),
+                position: std::sync::OnceLock::new(),
+            });
+        }
+    }
+
+    fn stage_ending(&mut self, batch: ChatObservationBatch, turn_id: &str) -> Result<(), String> {
+        self.stage(batch)?;
+        if let Some(unattended) = &self.unattended
+            && let Some(observed) = unattended.ending.get()
+            && observed.turn_id == turn_id
+        {
+            let _ = observed.position.set(self.accepted);
+        }
+        Ok(())
     }
 
     fn saving(&self) -> bool {
@@ -2755,8 +2785,7 @@ impl Supervisor {
         // Read for every session. A resumed native session is given it only when it
         // differs from what the Chat's sessions were last given (see `on_opened`).
         let source = self.context.clone();
-        self.generations += 1;
-        let generation = RuntimeGeneration(self.generations);
+        let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         // A Chat the person took over from a run is ordinary from here on, whether it
         // resumes the agent's session or, because the run never got one, opens a fresh
         // one: neither keeps the agent's settings. Unreadable is taken as taken over:
@@ -2940,6 +2969,10 @@ impl Supervisor {
                 generation,
                 expected_turn: active.native.clone(),
             };
+            if why == StopReason::TakenOver {
+                self.stop = Some(StopState::Requested);
+                self.publish();
+            }
             let interrupting = handle.clone();
             let outcome = self
                 .drive(timeout(CLOSE_TIMEOUT, async move {
@@ -2947,6 +2980,10 @@ impl Supervisor {
                 }))
                 .await;
             if outcome == Ok(InterruptOutcome::Acknowledged) {
+                if why == StopReason::TakenOver && self.active.is_some() {
+                    self.stop = Some(StopState::Acknowledged);
+                    self.publish();
+                }
                 // Give the harness a moment to report the interrupted turn.
                 let deadline = Instant::now() + CLOSE_TIMEOUT;
                 while self.active.is_some() && self.runtime.is_some() {
@@ -3009,6 +3046,9 @@ impl Supervisor {
     /// Nothing more will be observed from the runtime: settle what it left open.
     fn runtime_gone(&mut self, ending: TurnEnding, pause_queue: bool) {
         let active = self.active.take();
+        if let Some(turn) = &active {
+            self.observe_ending(&turn.turn_id, &ending, Instant::now());
+        }
         self.pending_runtime_loss
             .get_or_insert_with(|| PendingRuntimeLoss {
                 ending,
@@ -3049,7 +3089,12 @@ impl Supervisor {
             detail: loss.ending.detail().unwrap_or_default(),
             ending: loss.ending.key(),
         });
-        if let Err(error) = self.stage(batch) {
+        let saved = if let Some(turn) = &loss.turn {
+            self.stage_ending(batch, turn.turn_id())
+        } else {
+            self.stage(batch)
+        };
+        if let Err(error) = saved {
             self.pending_runtime_loss = Some(loss);
             return Err(HostError::StorageFailed(error));
         }
@@ -4086,6 +4131,11 @@ impl Supervisor {
             })
         });
         runtime.turns.insert(native.0.clone());
+        if origin.is_none()
+            && let Some(unattended) = &self.unattended
+        {
+            let _ = unattended.turn_id.set(turn_id.clone());
+        }
         self.turn_start = Some(self.persistence.receipt_reader.capture(turn_id.clone()));
         observations.push(ChatObservation::TurnStarted {
             turn_id: turn_id.clone(),
@@ -4554,6 +4604,7 @@ impl Supervisor {
                 outcome,
                 submissions,
             } => {
+                let observed_at = Instant::now();
                 let evidence = match self.turn_evidence.take() {
                     Some((evidenced, evidence)) if evidenced == turn => evidence,
                     _ => TurnEvidence::default(),
@@ -4589,7 +4640,9 @@ impl Supervisor {
                 // harness ends it as completed (Codex can, once interrupted).
                 let stopped = self.stop.is_some() && is_active;
                 let ending = match outcome {
-                    TurnOutcome::Completed if stopped => TurnEnding::StoppedByPerson,
+                    TurnOutcome::Completed if stopped => self
+                        .shut_down_for
+                        .map_or(TurnEnding::StoppedByPerson, TurnEnding::StoppedByTicketd),
                     TurnOutcome::Completed => TurnEnding::Completed,
                     TurnOutcome::Interrupted => self
                         .shut_down_for
@@ -4606,6 +4659,7 @@ impl Supervisor {
                     && self.shut_down_for != Some(StopReason::TakenOver)
                     && !by_itself;
                 if is_active {
+                    self.observe_ending(&turn_id, &ending, observed_at);
                     let receipt = self
                         .turn_start
                         .as_ref()
@@ -4623,7 +4677,7 @@ impl Supervisor {
                     batch.turn_start = self.turn_start.take();
                     batch.turn_end = Some(receipt);
                     batch.pause_queue = pause_queue;
-                    let _ = self.stage(batch);
+                    let _ = self.stage_ending(batch, &turn_id);
                 } else {
                     observations.push(ending.observation(turn_id.clone()));
                     self.record(observations);

@@ -6,9 +6,9 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{AutomationRunStatus, ChatObservation, ChatTurn, Workspace};
+use ticketd_core::{AutomationRunStatus, ChatObservation, Workspace};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use crate::host::{Activity, ChatHost, ChatLive, ChatProblem, HostError};
 use crate::supervisor::Command;
@@ -20,6 +20,18 @@ pub(crate) struct UnattendedChat {
     pub(crate) first_message: OnceLock<String>,
     pub(crate) prompt_fence: Arc<Mutex<()>>,
     pub(crate) turned_off: watch::Sender<bool>,
+    pub(crate) turn_id: OnceLock<String>,
+    pub(crate) ending: OnceLock<ObservedEnd>,
+    pub(crate) shutdown_save: OnceLock<Result<u64, String>>,
+}
+
+/// The first terminal observation of this registration's Turn, fenced by its
+/// supervisor and runtime generation. The journal confirms its exact batch.
+pub(crate) struct ObservedEnd {
+    pub(crate) turn_id: String,
+    pub(crate) at: Instant,
+    pub(crate) ending: TurnEnding,
+    pub(crate) position: OnceLock<u64>,
 }
 
 impl UnattendedChat {
@@ -29,6 +41,9 @@ impl UnattendedChat {
             first_message: OnceLock::new(),
             prompt_fence,
             turned_off: watch::channel(false).0,
+            turn_id: OnceLock::new(),
+            ending: OnceLock::new(),
+            shutdown_save: OnceLock::new(),
         })
     }
 }
@@ -83,6 +98,7 @@ impl ChatHost {
         unattended: Unattended,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
+        let generation = self.workspace_generation();
         let prompt_fence = self.prompt_fence(&unattended.run_id);
         let unattended = UnattendedChat::new(unattended, prompt_fence);
         if !self.register_unattended(chat_id, unattended.clone())? {
@@ -92,20 +108,37 @@ impl ChatHost {
             .first_turn(chat_id, &unattended, text, time_limit)
             .await;
         self.stop_listening(chat_id);
+        self.wait_for_takeover(chat_id).await;
         let why = match ended {
             Ok(TurnEnd::TimeLimitReached) => StopReason::TimeLimit,
             _ => StopReason::RunEnded,
         };
-        if self.end_unattended(chat_id, why).await.is_none() {
+        if self
+            .end_owned_unattended(chat_id, &unattended, why)
+            .await
+            .is_none()
+        {
             return Ok(TurnEnd::TakenOver);
         }
+        if matches!(ended, Ok(ref end) if !matches!(end, TurnEnd::TakenOver | TurnEnd::Stopped(_)))
+            && let Some(save) = unattended.shutdown_save.get()
+        {
+            self.wait_for_unattended_save(
+                *save
+                    .as_ref()
+                    .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
+            )
+            .await?;
+            self.check_route_workspace(generation)?;
+        }
+        self.wait_for_takeover(chat_id).await;
         ended
     }
 
     async fn first_turn(
         &self,
         chat_id: &str,
-        unattended: &UnattendedChat,
+        unattended: &Arc<UnattendedChat>,
         text: &str,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
@@ -140,19 +173,38 @@ impl ChatHost {
         };
         agent.send(first).await.map_err(|_| not_sent())?;
         sent.await.map_err(|_| not_sent())??;
+        let deadline = Instant::now() + time_limit;
+        let confirmations = self.save_confirmations();
         let waiting = async {
             loop {
                 if *turned_off.borrow() {
                     return Ok(TurnEnd::Stopped(Some(StopReason::TurnedOff)));
                 }
-                if !self.is_unattended(chat_id) {
+                if !self.owns_unattended(chat_id, unattended) {
                     return Ok(TurnEnd::TakenOver);
                 }
                 if agent.is_closed() {
                     let reason = self.serving().err();
                     return Ok(TurnEnd::Stopped(reason.as_ref().and_then(StopReason::of)));
                 }
-                if let Some(end) = self.turn_end(chat_id)? {
+                let observed = unattended.ending.get();
+                if let Some(observed) = observed {
+                    if observed.at > deadline {
+                        return Ok(TurnEnd::TimeLimitReached);
+                    }
+                    if observed
+                        .position
+                        .get()
+                        .is_some_and(|position| confirmations.borrow().committed >= *position)
+                    {
+                        return Ok(recorded_end(observed.ending.clone()));
+                    }
+                }
+                if let Some(live) = self.live().get(chat_id)
+                    && (observed.is_none()
+                        || matches!(live.problem, Some(ChatProblem::StorageFailed { .. })))
+                    && let Some(end) = live_end(live)?
+                {
                     return Ok(end);
                 }
                 tokio::select! {
@@ -162,25 +214,33 @@ impl ChatHost {
                 }
             }
         };
-        match timeout(time_limit, waiting).await {
+        let mut waiting = std::pin::pin!(waiting);
+        match timeout_at(deadline, waiting.as_mut()).await {
             Ok(ended) => ended,
+            Err(_)
+                if unattended
+                    .ending
+                    .get()
+                    .is_some_and(|end| end.at <= deadline) =>
+            {
+                waiting.await
+            }
             Err(_) => Ok(TurnEnd::TimeLimitReached),
         }
     }
 
-    /// How the Chat's turn ended, or `None` while it is still going or has not begun.
-    fn turn_end(&self, chat_id: &str) -> Result<Option<TurnEnd>, HostError> {
-        if let Some(end) = self
-            .live()
-            .get(chat_id)
-            .map(live_end)
-            .transpose()?
-            .flatten()
+    pub(crate) async fn wait_for_unattended_save(&self, position: u64) -> Result<(), HostError> {
+        let mut confirmations = self.save_confirmations();
+        let report = confirmations
+            .wait_for(|report| report.committed >= position || report.failure.is_some())
+            .await
+            .map_err(|_| HostError::Quitting)?;
+        if report.committed < position
+            && let Some(detail) = &report.failure
         {
-            return Ok(Some(end));
+            return Err(HostError::StorageFailed(detail.clone()));
         }
-        let turn = self.workspace()?.chat_latest_turn(chat_id)?;
-        Ok(turn.as_ref().and_then(recorded_end))
+        Ok(())
     }
 
     /// Stops the Chat's supervisor and its harness process with bounded cleanup.
@@ -260,8 +320,8 @@ fn live_end(live: &ChatLive) -> Result<Option<TurnEnd>, HostError> {
 }
 
 /// What a recorded turn says about how it ended, if it has.
-fn recorded_end(turn: &ChatTurn) -> Option<TurnEnd> {
-    Some(match TurnEnding::of(turn)? {
+fn recorded_end(ending: TurnEnding) -> TurnEnd {
+    match ending {
         TurnEnding::Completed => TurnEnd::Finished,
         TurnEnding::Failed { kind, message, .. } => {
             let detail = message.unwrap_or_default();
@@ -295,5 +355,5 @@ fn recorded_end(turn: &ChatTurn) -> Option<TurnEnd> {
         TurnEnding::ContactLost(detail) => TurnEnd::Crashed {
             detail: detail.unwrap_or_default(),
         },
-    })
+    }
 }

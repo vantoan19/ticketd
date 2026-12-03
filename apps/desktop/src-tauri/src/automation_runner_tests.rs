@@ -3,7 +3,6 @@
 //! Workspace and a notifier that shows nothing.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
-use ticketd_chat_host::HostError;
 use ticketd_core::{
     AutomationAgentSettings, AutomationDefinition, AutomationRun, AutomationRunStatus, Step,
     StepAction, Trigger, Workspace,
@@ -96,6 +95,41 @@ async fn the_runner_ends_the_runs_a_gone_process_left_going_at_startup() {
         runs[0].reason.as_deref(),
         Some("ticketd closed while this run was going.")
     );
+}
+
+#[tokio::test]
+async fn run_reconciliation_waits_for_chat_startup_to_succeed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let f = Fixture::new();
+    let open = Arc::clone(&f.runner.open_workspace);
+    let available = Arc::new(AtomicBool::new(false));
+    let chats = Chats::new(
+        Arc::new({
+            let available = available.clone();
+            let open = open.clone();
+            move || {
+                if available.load(Ordering::SeqCst) {
+                    open()
+                } else {
+                    Err(Error::AutomationRun(
+                        "Chat startup could not replay history".into(),
+                    ))
+                }
+            }
+        }),
+        Vec::new(),
+        Vec::new(),
+        None,
+    );
+    let runner = AutomationRunner::new(chats, open, Arc::new(|_| Ok(())));
+
+    assert!(runner.get().is_err());
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+
+    available.store(true, Ordering::SeqCst);
+    runner.get().unwrap();
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::NeedsAttention);
 }
 
 /// The same runner serves every later command: asking for it again does not end the
