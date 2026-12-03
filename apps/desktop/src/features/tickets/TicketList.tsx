@@ -156,6 +156,7 @@ export function TicketList({
   scopeKey = "",
   cascade: cascadeRequested = false,
   onCascaded,
+  visible = true,
   reveal = null,
   onRevealed,
 }: {
@@ -171,6 +172,8 @@ export function TicketList({
   cascade?: boolean;
   /** Called once the list has mounted with `cascade`, which is one-shot. */
   onCascaded?: () => void;
+  /** False while another pane covers or hides the list (e.g. narrow detail). */
+  visible?: boolean;
   /** A ticket to scroll into view once its row is listed, as a jump asks. */
   reveal?: string | null;
   onRevealed?: () => void;
@@ -349,12 +352,13 @@ export function TicketList({
   // A jump brings its row into view. This runs after the scope's remembered
   // scroll is applied, so the row is not scrolled away again.
   useEffect(() => {
+    if (!visible || !reveal) return;
     const ticket = sticky.tickets.find((item) => item.reference === reveal);
     const row = ticket && rows.current.get(ticket.id);
     if (!row) return;
     row.scrollIntoView?.({ block: "nearest" });
     onRevealed?.();
-  }, [reveal, sticky.tickets, onRevealed]);
+  }, [visible, reveal, sticky.tickets, onRevealed]);
   // The motion tokens, once for every row of this render.
   const tokens = rowTokens();
   return (

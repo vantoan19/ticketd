@@ -918,9 +918,10 @@ function AppContent() {
     settingsEvidenceOrigin.current = null;
     setProjectSource(null);
     setSelected(null);
+    setDocumentTarget({ id: null, key: ++documentTargetKey.current });
     clearOpened();
     bulk.reset();
-    nav.places.clear?.();
+    nav.reset();
     await workspaceReplaced();
     // After the reads are dropped, so the launch does not animate the old
     // Workspace's rows; the new ones arrive as their list loads. The list's own

@@ -335,3 +335,41 @@ test("PlaceStore.clear drops every destination's remembered place", () => {
   ).toBeUndefined();
   expect(result.current.places.recall("inbox", "inbox")).toBeUndefined();
 });
+
+test("reset clears history, graphs and places from a replaced Workspace", () => {
+  const { result } = setup();
+  act(() => {
+    result.current.places.remember("documents", "documents", {
+      open: "old-doc",
+      title: "Old",
+      scroll: 0,
+    });
+    result.current.openRecord("tickets", { key: READY, record: "T-OLD" });
+    result.current.openGraph("T-OLD");
+    result.current.goTo("settings");
+  });
+  act(() => result.current.reset());
+  expect(view(result)).toBe("settings");
+  expect(
+    result.current.places.recall("documents", "documents"),
+  ).toBeUndefined();
+  expect(result.current.graph.local).toBeNull();
+  expect(result.current.graph.workspaceOpen).toBe(false);
+  expect(result.current.wayBack).toMatchObject({
+    to: "tickets",
+    name: "All tickets",
+    key: ALL_TICKETS,
+  });
+
+  act(() => result.current.back());
+  expect(result.current.place).toEqual({
+    view: "tickets",
+    graphOrigin: null,
+    key: ALL_TICKETS,
+    record: null,
+  });
+  // No earlier steps from the old Workspace remain.
+  act(() => result.current.back());
+  expect(result.current.place.record).toBeNull();
+  expect(result.current.place.key).toBe(ALL_TICKETS);
+});

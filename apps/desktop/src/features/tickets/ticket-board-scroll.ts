@@ -5,6 +5,22 @@ const bodyOf = (board: HTMLElement, status: string) =>
     `[data-board-status="${status}"] .board-column-body`,
   );
 
+/** True while a column has no usable cards yet (initial/failed load or incomplete saved extent). */
+export function isBoardColumnUnavailable(
+  column: {
+    tickets: readonly unknown[];
+    total: number | null;
+    loading: boolean;
+    error: string;
+  },
+  savedLimit?: number,
+): boolean {
+  if (!column.loading && !column.error) return false;
+  if (column.total === null) return true;
+  if (savedLimit && column.tickets.length < savedLimit) return true;
+  return false;
+}
+
 /** How far the Board is scrolled: across, and each column's own. */
 export function readBoardScroll(
   board: HTMLElement,

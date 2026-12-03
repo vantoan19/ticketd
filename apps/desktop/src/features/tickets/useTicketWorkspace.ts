@@ -1172,6 +1172,7 @@ export function useTicketWorkspace(
       availability: next === "ready" ? "Ready" : "",
     };
     aside.current = null;
+    setPendingNext(null);
     // Trash lists only trashed tickets; an open ticket from another scope would
     // sit beside it as "outside the current results", so entering or leaving
     // Trash starts without a selection.

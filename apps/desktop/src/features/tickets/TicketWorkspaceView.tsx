@@ -38,7 +38,10 @@ import {
 import { usePaneWidths } from "@/features/tickets/use-pane-widths";
 import "@/features/tickets/ticket-pane-motion.css";
 import { ReadingPlaceContext } from "@/features/tickets/reading-place";
-import { applyBoardScroll } from "@/features/tickets/ticket-board-scroll";
+import {
+  applyBoardScroll,
+  isBoardColumnUnavailable,
+} from "@/features/tickets/ticket-board-scroll";
 import { usePlanView } from "@/features/plans/usePlanView";
 import { TicketDetailPane } from "@/features/tickets/TicketDetailPane";
 import { useFiltersMenu } from "@/features/tickets/filters-menu";
@@ -165,33 +168,16 @@ export function TicketWorkspaceView({
     workspace.layout === "board" &&
     !inboxMode &&
     workspace.board.columns.some((column) => column.loading);
+  const savedBoardLimits = boardScroll()?.limits;
   const boardUnavailableKey =
     workspace.layout === "board" && !inboxMode
       ? workspace.board.columns
-          .filter((column) => column.loading || Boolean(column.error))
+          .filter((column) =>
+            isBoardColumnUnavailable(column, savedBoardLimits?.[column.status]),
+          )
           .map((column) => column.status)
           .join(",")
       : "";
-  useLayoutEffect(() => {
-    if (hidden) return;
-    const top = settleScroll(loading || boardLoading);
-    const rows = listRef.current?.querySelector(".ticket-scroll");
-    if (rows && top !== null) rows.scrollTop = top;
-    const board = listRef.current?.querySelector<HTMLElement>(".ticket-board");
-    const across = boardScroll();
-    const unavailable = boardUnavailableKey
-      ? new Set(boardUnavailableKey.split(","))
-      : undefined;
-    if (board && across && top !== null)
-      applyBoardScroll(board, across, unavailable);
-  }, [
-    hidden,
-    loading,
-    boardLoading,
-    boardUnavailableKey,
-    settleScroll,
-    boardScroll,
-  ]);
   const planState = usePlanView(planScope);
   const scopedPlan = workspace.plans.find((item) => item.id === planScope);
   const filtersMenu = useFiltersMenu();
@@ -578,6 +564,36 @@ export function TicketWorkspaceView({
   // aside instead of stacking above it.
   const besideList = mode === "split" && !narrow && !board;
   const narrowTicket = Boolean(displayedSelection) && narrow && narrowDetail;
+  const ticketPaneVisible =
+    !hidden &&
+    !inboxMode &&
+    !overviewPlan &&
+    !dependenciesOpen &&
+    !expanded &&
+    !narrowTicket;
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const top = settleScroll(loading || boardLoading);
+    if (!ticketPaneVisible || top === null) return;
+    const rows = listRef.current?.querySelector(".ticket-scroll");
+    if (rows) rows.scrollTop = top;
+    const boardEl =
+      listRef.current?.querySelector<HTMLElement>(".ticket-board");
+    const across = boardScroll();
+    const unavailable = boardUnavailableKey
+      ? new Set(boardUnavailableKey.split(","))
+      : undefined;
+    if (boardEl && across) applyBoardScroll(boardEl, across, unavailable);
+  }, [
+    hidden,
+    ticketPaneVisible,
+    workspace.layout,
+    loading,
+    boardLoading,
+    boardUnavailableKey,
+    settleScroll,
+    boardScroll,
+  ]);
   const planHeaderState = usePlanHeaderState(scopedPlan?.id);
   const planHeader = scopedPlan && !inboxMode && (
     <PlanHeader

@@ -225,3 +225,75 @@ test("a jump that temporarily clears filters keeps the original page count in Pl
     expect(result.current.pages).toBe(3);
   });
 });
+
+test("switching scope clears a pending Next-page selection so it cannot open a ticket in the new scope", async () => {
+  const readyTickets = Array.from({ length: 50 }, (_, index) => ({
+    ...ticket,
+    id: `r-${index + 1}`,
+    reference: `T-RD${index + 1}`,
+    title: `Ready ${index + 1}`,
+  }));
+  const allTickets = Array.from({ length: 60 }, (_, index) => ({
+    ...ticket,
+    id: `a-${index + 1}`,
+    reference: `T-AL${index + 1}`,
+    title: `All ${index + 1}`,
+  }));
+  const pageTwo = deferred<Ticket[]>();
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const filter = (
+          args as {
+            filter?: {
+              availability?: string | null;
+              offset?: number;
+              limit?: number;
+            };
+          }
+        )?.filter;
+        const pool =
+          filter?.availability === "Ready" ? readyTickets : allTickets;
+        if (filter?.availability === "Ready" && (filter.offset ?? 0) >= 50) {
+          const items = await pageTwo.promise;
+          return command === "find_tickets"
+            ? items
+            : items.map((item) => ({ ticket: item, latest_update: null }));
+        }
+        const slice = pool.slice(
+          filter?.offset ?? 0,
+          (filter?.offset ?? 0) + (filter?.limit ?? 50),
+        );
+        return command === "find_tickets"
+          ? slice
+          : slice.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const base = bridgeDefault(command, args) as Record<string, number>;
+        return { ...base, total: 60, todo: 60 };
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const places = store();
+  const { result } = workspace(places);
+  await settle();
+  act(() => result.current.scope("ready"));
+  await vi.waitFor(() => expect(result.current.tickets).toHaveLength(50));
+  act(() => result.current.setSelected("T-RD50"));
+  // Pressing Next on the 50th row starts loading page 2 with pendingNext = 50.
+  act(() => result.current.openAdjacent(1));
+
+  // Switch to All tickets (which has 50+ tickets loaded or seeded with 2 pages) before page 2 arrives.
+  places.remember("tickets", ALL_TICKETS, {
+    ...place(null),
+    pages: 2,
+  });
+  act(() => result.current.scope("all"));
+  await vi.waitFor(() => expect(result.current.tickets).toHaveLength(60));
+  expect(result.current.selected).toBeNull();
+  pageTwo.resolve([]);
+});

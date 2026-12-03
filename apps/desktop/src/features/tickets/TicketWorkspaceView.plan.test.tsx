@@ -1474,3 +1474,211 @@ test("narrow Plan view switch after returning from a ticket stays on the chosen 
   await screen.findByRole("region", { name: "Plan Flow" });
   expect(workspace().classList.contains("narrow-detail")).toBe(false);
 });
+
+test("narrow List jump defers scrolling until the list becomes visible again", async () => {
+  const many = Array.from({ length: 10 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `List row ${index + 1}`,
+    status: "Todo",
+    plan_id: null,
+  }));
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket")
+        return (
+          many.find((item) => item.reference === args?.reference) ?? ticket
+        );
+      if (command === "find_tickets" || command === "find_tickets_with_updates")
+        return command === "find_tickets"
+          ? many
+          : many.map((item) => ({ ticket: item, latest_update: null }));
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "list");
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await screen.findByText("List row 9");
+  act(() => resize(480));
+  const scrollSpy = vi.mocked(Element.prototype.scrollIntoView);
+  scrollSpy.mockClear();
+
+  act(() => void handle.workspace!.jump("T-KQ9", false));
+  await waitFor(() => expect(handle.workspace!.selected).toBe("T-KQ9"));
+  expect(handle.workspace!.reveal).toBe("T-KQ9");
+  expect(scrollSpy).not.toHaveBeenCalled();
+
+  act(() => handle.workspace!.setSelected(null));
+  await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
+  expect(scrollSpy).toHaveBeenCalled();
+});
+
+test("Board keeps user scroll made during Retry of a populated column", async () => {
+  const many = Array.from({ length: 10 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Todo ${index + 1}`,
+    status: "Todo",
+    plan_id: null,
+  }));
+  let holdRefresh = false;
+  let releaseRefresh: (() => void) | null = null;
+  let refreshStarted = false;
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as { filter: { status?: string | null } };
+        if (holdRefresh && filter.status === "Todo") {
+          refreshStarted = true;
+          await new Promise<void>((resolve) => {
+            releaseRefresh = resolve;
+          });
+        }
+        const matching = !filter.status || filter.status === "Todo" ? many : [];
+        return command === "find_tickets"
+          ? matching
+          : matching.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter?: { status?: string | null } };
+        const count =
+          !filter?.status || filter.status === "Todo" ? many.length : 0;
+        return { ...counts, total: count, todo: count };
+      }
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "board");
+  try {
+    const places = store();
+    render(
+      <TestReads>
+        <Harness places={places} />
+      </TestReads>,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ1"]'),
+      ).not.toBeNull(),
+    );
+    const todoBody = document.querySelector<HTMLElement>(
+      '[data-board-status="Todo"] .board-column-body',
+    )!;
+    todoBody.scrollTop = 640;
+    fireEvent.scroll(todoBody);
+    expect(places.recall("tickets", "all:all:")?.board?.columns.Todo).toBe(640);
+
+    // Start refresh while Todo remains populated; user scrolls to 800 mid-refresh.
+    holdRefresh = true;
+    act(() => void handle.workspace!.refresh());
+    await waitFor(() => expect(refreshStarted).toBe(true));
+    todoBody.scrollTop = 800;
+    fireEvent.scroll(todoBody);
+    expect(places.recall("tickets", "all:all:")?.board?.columns.Todo).toBe(800);
+
+    act(() => releaseRefresh?.());
+    await waitFor(() =>
+      expect(
+        handle.workspace?.board.columns.find((c) => c.status === "Todo")
+          ?.loading,
+      ).toBe(false),
+    );
+    expect(todoBody.scrollTop).toBe(800);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("returning to a Plan on Flow restores its Board scroll when switching to Board", async () => {
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "plan_flow")
+        return {
+          omitted: false,
+          members: [ticket],
+          work: {
+            lanes: [["T-KQ1"], [], []],
+            edges: [],
+            undrawn: 0,
+            tickets: { "T-KQ1": { waits_on: [], blocks: [], cycle: false } },
+          },
+        };
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as { filter: { status?: string | null } };
+        const matching =
+          !filter.status || filter.status === "Todo" ? [ticket] : [];
+        return command === "find_tickets"
+          ? matching
+          : matching.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter?: { status?: string | null } };
+        const count = !filter?.status || filter.status === "Todo" ? 1 : 0;
+        return { ...counts, total: count, todo: count };
+      }
+      return base(command, args);
+    },
+  );
+  const places = store();
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  fireEvent.click(await screen.findByRole("radio", { name: "Board" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-board-reference="T-KQ1"]'),
+    ).not.toBeNull(),
+  );
+  const todoBody = document.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  )!;
+  todoBody.scrollTop = 640;
+  fireEvent.scroll(todoBody);
+
+  // Switch to Flow, leave the Plan, then return to the Plan (which opens on Flow).
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  await screen.findByRole("region", { name: "Plan Flow" });
+  act(() => handle.workspace!.scope("all"));
+  await waitFor(() => expect(handle.workspace?.navigation.plan).toBe(""));
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await screen.findByRole("region", { name: "Plan Flow" });
+  // Wait for Board columns behind Flow to settle, and reset hidden scrollTop to 0 (simulating browser).
+  await waitFor(() =>
+    expect(
+      handle.workspace?.board.columns.some((column) => column.loading),
+    ).toBe(false),
+  );
+  const hiddenTodoBody = document.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  )!;
+  hiddenTodoBody.scrollTop = 0;
+
+  // Switching from Flow to Board must restore 640 even though no new read runs.
+  fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector<HTMLElement>(
+        '[data-board-status="Todo"] .board-column-body',
+      )?.scrollTop,
+    ).toBe(640),
+  );
+});

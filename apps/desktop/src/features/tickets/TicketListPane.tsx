@@ -637,6 +637,7 @@ function TicketListBody({
                       ])}
                       cascade={cascade}
                       onCascaded={cascaded}
+                      visible={visible && !hidden}
                       reveal={workspace.reveal}
                       onRevealed={workspace.clearReveal}
                       tickets={visibleTickets}

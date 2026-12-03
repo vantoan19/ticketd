@@ -203,6 +203,7 @@ type Action =
   | { type: "show"; id: string | null; options?: GraphOptions }
   | { type: "close"; which: "workspace" | "local" }
   | { type: "clear" }
+  | { type: "reset" }
   | { type: "walk"; record: string | null }
   | { type: "back" }
   | { type: "forward" };
@@ -498,6 +499,35 @@ function reduce(state: State, action: Action): State {
       delete here.origin;
       return { ...state, steps: replaceAt(state.steps, state.index, here) };
     }
+    case "reset": {
+      const here = currentOf(state);
+      const base: Step = {
+        view: "tickets",
+        graphOrigin: null,
+        key: ALL_TICKETS,
+        record: null,
+      };
+      const steps: Step[] =
+        here.view === "tickets"
+          ? [base]
+          : [
+              base,
+              { view: here.view, graphOrigin: null, key: null, record: null },
+            ];
+      return {
+        steps,
+        index: steps.length - 1,
+        used: { tickets: { key: ALL_TICKETS, record: null } },
+        shown: null,
+        graph: {
+          local: null,
+          localDependencies: false,
+          workspaceOpen: false,
+          workspaceMounted: state.graph.workspaceMounted,
+          workspacePlan: null,
+        },
+      };
+    }
     case "walk": {
       const here = currentOf(state);
       if (here.record === action.record) return state;
@@ -583,6 +613,8 @@ export interface Navigation {
   keepGraph: (change: () => void) => void;
   /** End the Documents return trip, as following a link out of it does. */
   clearWayBack: () => void;
+  /** Drop every remembered place, graph and history step from a replaced Workspace. */
+  reset: () => void;
   /** Close the foremost open layer, or else step back in the history. */
   back: () => void;
   forward: () => void;
@@ -641,12 +673,16 @@ export function useNavigation(options: NavigationOptions = {}): Navigation {
         }
       },
       clearWayBack: () => apply({ type: "clear" }),
+      reset: () => {
+        places.clear?.();
+        apply({ type: "reset" });
+      },
       back: () => {
         if (!closeBackLayer()) step({ type: "back" });
       },
       forward: () => step({ type: "forward" }),
     };
-  }, []);
+  }, [places]);
   const here = currentOf(state);
   return {
     place: {

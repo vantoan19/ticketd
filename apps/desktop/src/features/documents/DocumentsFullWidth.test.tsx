@@ -650,10 +650,13 @@ it("renaming the open Document updates the name its place keeps for Settings' wa
 
 it("a history recall for a deleted Document closes silently and calls onDropped", async () => {
   vi.mocked(documents.recent).mockResolvedValue([]);
-  vi.mocked(documents.open).mockRejectedValueOnce({
-    code: "not_found",
-    message: "Document not found",
-  });
+  let rejectOpen!: (reason: unknown) => void;
+  vi.mocked(documents.open).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectOpen = reject;
+      }),
+  );
   const stored = new Map<string, unknown>();
   const places = {
     recall: (destination: string, key: string) =>
@@ -664,11 +667,6 @@ it("a history recall for a deleted Document closes silently and calls onDropped"
       void stored.delete(`${destination}/${key}`),
   } as NonNullable<ComponentProps<typeof Documents>["places"]>;
   const onDropped = vi.fn();
-  places.remember("documents", DOCUMENTS_PLACE_KEY, {
-    open: "gone",
-    title: "Gone",
-    scroll: 0,
-  });
   render(
     <TickingChanges>
       <Documents
@@ -684,6 +682,14 @@ it("a history recall for a deleted Document closes silently and calls onDropped"
       />
     </TickingChanges>,
   );
+  await waitFor(() => expect(documents.open).toHaveBeenCalledWith("gone"));
+  // Seed the Place after mount's layout effect has run so only the not_found rejection can clear it.
+  places.remember("documents", DOCUMENTS_PLACE_KEY, {
+    open: "gone",
+    title: "Gone",
+    scroll: 0,
+  });
+  rejectOpen({ code: "not_found", message: "Document not found" });
   await waitFor(() => expect(onDropped).toHaveBeenCalledTimes(1));
   expect(stored.has(`documents/${DOCUMENTS_PLACE_KEY}`)).toBe(false);
   expect(screen.queryByText(/open the Document/i)).toBeNull();

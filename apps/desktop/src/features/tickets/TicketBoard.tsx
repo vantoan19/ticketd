@@ -1,4 +1,7 @@
-import { readBoardScroll } from "./ticket-board-scroll";
+import {
+  isBoardColumnUnavailable,
+  readBoardScroll,
+} from "./ticket-board-scroll";
 import {
   createContext,
   memo,
@@ -321,7 +324,8 @@ export function TicketBoard({
       const column = workspace.board.columns.find(
         (item) => item.status === status,
       );
-      if (!column || column.loading || column.error) continue;
+      if (!column || isBoardColumnUnavailable(column, saved.limits?.[status]))
+        continue;
       const top = saved.columns[status];
       const body = board.querySelector<HTMLElement>(
         `[data-board-status="${status}"] .board-column-body`,
@@ -452,17 +456,19 @@ export function TicketBoard({
         // The columns scroll inside the board; a scroll does not bubble, but
         // its capture does, so one place remembers all of them.
         onScrollCapture={(event) => {
+          const saved = workspace.boardScroll();
           const unavailable = new Set(
             workspace.board.columns
-              .filter((column) => column.loading || Boolean(column.error))
+              .filter((column) =>
+                isBoardColumnUnavailable(
+                  column,
+                  saved?.limits?.[column.status],
+                ),
+              )
               .map((column) => column.status),
           );
           workspace.rememberBoard(
-            readBoardScroll(
-              event.currentTarget,
-              workspace.boardScroll()?.columns,
-              unavailable,
-            ),
+            readBoardScroll(event.currentTarget, saved?.columns, unavailable),
           );
         }}
         onKeyDown={(event) => {
