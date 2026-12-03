@@ -645,30 +645,32 @@ function Conversation({
     origin: Element | null;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
-  useLayoutEffect(() => {
-    if (
-      !answered ||
-      answered === handledAnswer.current ||
-      pending.some((item) => item.id === answered.id)
-    )
-      return;
+  const answeredRequestGone =
+    answered !== null && !pending.some((item) => item.id === answered.id);
+  const claimAnswerFocus = useCallback(() => {
+    if (!answered || answered === handledAnswer.current) return false;
     handledAnswer.current = answered;
-    // The reply and the transcript can arrive in either order. Move focus
-    // once the answered request leaves unless the person moved elsewhere.
     const active = document.activeElement;
-    const request = answered.origin?.closest("[data-request]");
-    if (
-      active !== answered.origin &&
-      active !== document.body &&
-      !request?.contains(active)
-    )
-      return;
-    if (!onRequestsAnswered) {
-      messageBox.current?.focus();
-    } else if (pending.length) {
-      dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
-    } else onRequestsAnswered();
-  }, [answered, pending, onRequestsAnswered]);
+    return (
+      active === answered.origin ||
+      active === document.body ||
+      Boolean(answered.origin?.closest("[data-request]")?.contains(active))
+    );
+  }, [answered]);
+  useLayoutEffect(() => {
+    // The reply and the host update can arrive in either order. When the old
+    // request leaves pending, hand off to triage or let the next card take
+    // focus on mount, after the old card's exit.
+    if (!answeredRequestGone || (onRequestsAnswered && pending.length)) return;
+    if (!claimAnswerFocus()) return;
+    if (onRequestsAnswered) onRequestsAnswered();
+    else messageBox.current?.focus();
+  }, [
+    answeredRequestGone,
+    claimAnswerFocus,
+    onRequestsAnswered,
+    pending.length,
+  ]);
   // Opened from a notification: the request waiting then takes focus, once.
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
@@ -1168,7 +1170,11 @@ function Conversation({
                     requestTarget && pending[0]?.id === requestTarget.id
                       ? requestTarget.n
                       : notifiedRequest !== undefined &&
-                        pending[0]?.id === notifiedRequest
+                          pending[0]?.id === notifiedRequest
+                        ? true
+                        : onRequestsAnswered && answeredRequestGone
+                          ? claimAnswerFocus
+                          : false
                   }
                   requests={pending}
                   {...(plan && { plan: <PlanPill item={plan} /> })}

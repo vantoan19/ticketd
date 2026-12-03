@@ -30,6 +30,7 @@ import {
 import { afterEach, expect, test, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import { MotionProvider } from "@/components/ui/motion";
 // The views App loads on first visit, loaded up front so a visit renders at once.
 import "@/features/documents/ContextGraph";
 import "@/features/documents/WorkspaceGraph";
@@ -42,6 +43,9 @@ import {
   unknownCommands,
 } from "@/test/bridge-defaults";
 import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
+import { freezeMotionClock } from "@/test/motion-clock";
+import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
+import { applyTokens } from "@/test/motion-tokens";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -9566,18 +9570,20 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   expect(due).toBe("2020-01-01T00:00:00Z");
 });
 
-test.each([
+test.for([
   ["1", "title"],
   ["2", "title"],
   ["3", "title"],
   ["1", "choice"],
   ["1", "retry"],
   ["1", "multiple"],
+  ["1", "move during exit"],
   ["1", "typing"],
 ] as const)(
   "Inbox approval %s from %s keeps keyboard triage through the next review",
-  async (choice, mode) => {
+  async ([choice, mode], { onTestFinished }) => {
     const user = userEvent.setup();
+    const multiple = mode === "multiple" || mode === "move during exit";
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
@@ -9634,11 +9640,12 @@ test.each([
         return bridgeDefault(command, args);
       },
     );
-    render(
+    const app = (
       <ChatClientContext value={chats}>
         <App />
-      </ChatClientContext>,
+      </ChatClientContext>
     );
+    render(multiple ? <MotionProvider>{app}</MotionProvider> : app);
     act(() =>
       chats.push("triage-chat", {
         kind: "request",
@@ -9672,6 +9679,7 @@ test.each([
       }),
     ).toBeTruthy();
     const queue = document.querySelector(".inbox");
+    if (multiple) onTestFinished(applyTokens({ "--dur-exit": `${EXIT_MS}ms` }));
     approval.focus();
     await user.keyboard("{Enter}");
     const heading = await screen.findByRole("heading", { name: "Triage Chat" });
@@ -9697,7 +9705,7 @@ test.each([
         "true",
       );
     }
-    if (mode === "multiple")
+    if (multiple)
       act(() =>
         chats.push("triage-chat", {
           kind: "request",
@@ -9722,6 +9730,11 @@ test.each([
         await waiting;
         await answerChat(...args);
       });
+    }
+    const exit = multiple ? freezeMotionClock() : null;
+    if (exit) {
+      onTestFinished(exit.restore);
+      await exit.restInput();
     }
     if (mode === "choice")
       await user.click(screen.getByRole("button", { name: "Allow once" }));
@@ -9784,10 +9797,27 @@ test.each([
       expect(document.querySelector(".inbox")).toBe(queue);
       return;
     }
-    if (mode === "multiple") {
+    if (exit) {
+      await exit.advance(10);
+      expect(requestTitle.isConnected).toBe(true);
+      expect(
+        requestTitle.closest("[data-request]")?.hasAttribute("inert"),
+      ).toBe(true);
+      expect(
+        screen.queryByRole("heading", { name: "wants another command" }),
+      ).toBeNull();
+      const composer = screen.getByRole("textbox", { name: /Codex/ });
+      if (mode === "move during exit") act(() => composer.focus());
+      await exit.advance(SETTLED_MS);
+      exit.restore();
       const nextRequest = await screen.findByRole("heading", {
         name: "wants another command",
       });
+      if (mode === "move during exit") {
+        expect(document.activeElement).toBe(composer);
+        expect(answer).toHaveBeenCalledTimes(1);
+        return;
+      }
       await vi.waitFor(() => expect(document.activeElement).toBe(nextRequest));
       expect(screen.getByRole("heading", { name: "Triage Chat" })).toBeTruthy();
       await user.keyboard("1");

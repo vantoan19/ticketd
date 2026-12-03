@@ -56,6 +56,8 @@ import {
 
 type Queued = ChatState["queue"][number];
 
+type RequestFocus = boolean | number | (() => boolean);
+
 type IndexedOption = {
   option: PendingRequest["options"][number];
   index: number;
@@ -118,8 +120,8 @@ function Request({
   asker?: RequestAsker;
   position: number;
   count: number;
-  /** Take focus on the title when shown: the Chat was opened from its notification. */
-  focusTitle?: boolean | number;
+  /** Take focus on the title when shown. */
+  focusTitle?: RequestFocus;
   onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -135,7 +137,12 @@ function Request({
   const subjectId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (focusTitle) title.current?.focus();
+    const heading = title.current;
+    if (
+      heading &&
+      (typeof focusTitle === "function" ? focusTitle() : focusTitle)
+    )
+      heading.focus();
   }, [focusTitle]);
   const sending = answerDraft?.pending ?? null;
   const text = answerDraft?.text ?? "";
@@ -161,8 +168,8 @@ function Request({
           questionDrafts.settle(request.id, answer, false);
           return;
         }
-        // The main Chat closes the draft once the host removes the request
-        // from pending. Keep the choices locked even if the reply comes first.
+        // The main Chat closes the draft when the request leaves pending,
+        // including when live state projects it as expired before a receipt.
         if (onAnswered) {
           onAnswered(request.id, origin);
           return;
@@ -630,8 +637,8 @@ export function ActivityDock({
   focusRequest = false,
 }: {
   chat: ChatState;
-  /** Focuses the request title. A new navigation number focuses it again. */
-  focusRequest?: boolean | number;
+  /** Focuses the request title. A callback checks whether to focus once mounted. */
+  focusRequest?: RequestFocus;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
