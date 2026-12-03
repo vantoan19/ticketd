@@ -522,8 +522,9 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
             (node) => !findElements.has(node),
           );
         return (
-          change.type === "attributes" &&
-          ["class", "hidden", "open", "style"].includes(change.attributeName)
+          change.type === "characterData" ||
+          (change.type === "attributes" &&
+            ["class", "hidden", "open", "style"].includes(change.attributeName))
         );
       })
     )
