@@ -45,7 +45,7 @@ const ticket = {
   plan: null,
 } satisfies AttachmentHome;
 
-const document = {
+const releaseDocument = {
   kind: "document",
   id: "document",
   title: "Release measurements",
@@ -124,7 +124,7 @@ function serveFile(
 
 test.each([
   { home: ticket, label: ticket.reference },
-  { home: document, label: document.title },
+  { home: releaseDocument, label: releaseDocument.title },
 ])(
   "the wide file pane starts with the $label contact sheet control",
   async ({ home, label }) => {
@@ -158,6 +158,39 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("Open viewer preserves the selected Files row and its scroll position", async () => {
+  setPreference("openFiles", "split");
+  serveFile(ticket);
+  const user = userEvent.setup();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const files = screen.getByRole("region", { name: "Files" });
+  const row = await within(files).findByRole("button", {
+    name: file.display_name,
+  });
+  await user.click(row);
+  const scroll = files.querySelector(".attachment-list-scroll")!;
+  scroll.scrollTop = 160;
+  const pane = screen.getByRole("region", { name: "File preview" });
+  expect(
+    within(pane).getByRole("button", { name: "View full width" }),
+  ).toBeTruthy();
+  const opener = within(pane).getByRole("button", { name: "Open viewer" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const viewer = await screen.findByRole("dialog", { name: file.display_name });
+  await within(viewer).findByRole("img", { name: file.display_name });
+  expect(document.activeElement).toBe(
+    within(viewer).getByRole("group", { name: /preview screenshot/i }),
+  );
+
+  await user.keyboard("{Escape}");
+
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(scroll.scrollTop).toBe(160);
+});
 
 test("the file pane keeps its accessible name while Rename is open", async () => {
   serveFile(ticket);

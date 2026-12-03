@@ -11,6 +11,12 @@
   height: 13px;
 }
 
+.ui-dialog[data-attachment-viewer][data-size="viewer"][data-expanded] {
+  --dialog-top: 12px;
+  width: calc(100vw - 24px);
+  height: calc(100dvh - 24px);
+}
+
 /* A 48px header above the stage and optional Details, in Files and the viewer. */
 .attachment-preview {
   display: flex;
@@ -74,6 +80,22 @@
   align-items: center;
   gap: 2px;
 }
+.attachment-workspace[data-narrow] [data-open-viewer] {
+  width: var(--header-control-height);
+  padding-inline: 0;
+}
+.attachment-workspace[data-narrow] [data-open-viewer] > span {
+  display: none;
+}
+@container (width < 420px) {
+  [data-open-viewer] {
+    width: var(--header-control-height);
+    padding-inline: 0;
+  }
+  [data-open-viewer] > span {
+    display: none;
+  }
+}
 /* Keep the file name and home above the full toolbar on narrow previews. */
 .attachment-preview
   > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions) {
@@ -94,6 +116,37 @@
   flex-wrap: wrap;
   max-width: 100%;
   justify-content: flex-end;
+}
+/* The compact viewer needs a full title row before the pane itself collapses. */
+@media (max-width: 520px) {
+  [data-attachment-viewer]
+    .attachment-preview
+    > .ui-pane-header:has(.attachment-preview-actions) {
+    flex-wrap: wrap;
+    align-content: center;
+    height: auto;
+    min-height: 76px;
+    padding-block: 8px;
+  }
+  [data-attachment-viewer]
+    .attachment-preview
+    > .ui-pane-header
+    > .ui-pane-header-actions {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  [data-attachment-viewer] .attachment-preview-actions {
+    flex: 1;
+    flex-wrap: wrap;
+    max-width: 100%;
+    justify-content: flex-end;
+  }
+  [data-attachment-viewer] .attachment-preview-browse {
+    margin-inline-end: auto;
+  }
+  [data-attachment-viewer] .attachment-preview-browse::after {
+    display: none;
+  }
 }
 /* "2 of 6", Previous and Next, set apart from Open by a hairline. */
 .attachment-preview-browse {

@@ -21,6 +21,8 @@ import {
   Ellipsis,
   Link,
   Maximize2,
+  Minimize2,
+  PanelsTopLeft,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -268,11 +270,15 @@ export function PreviewHeader({
   onOpenPlan,
   initialHome,
   paneWidth,
+  onOpenViewer,
+  viewerSize,
 }: {
   preview: Preview;
   /** The place in a set, in the viewer or at full width. */
   position?: Position | undefined;
   paneWidth?: PaneWidth | undefined;
+  onOpenViewer?: ((opener: HTMLButtonElement) => void) | undefined;
+  viewerSize?: { expanded: boolean; toggle: () => void };
   initialHome?: AttachmentHome | null | undefined;
   onOpenPlan?: ((id: string) => void) | undefined;
   /** Whether the Details panel is open, and the switch. */
@@ -351,6 +357,18 @@ export function PreviewHeader({
     onCommandsChange?.(callbacks);
     return () => onCommandsChange?.(null);
   }, [callbacks, onCommandsChange]);
+  const restoreSize = !compact && viewerSize?.expanded;
+  const sizeLabel = restoreSize ? "Restore size" : "Full-window";
+  const sizeButton = viewerSize && (
+    <IconButton
+      label={sizeLabel}
+      size="icon-compact"
+      disabled={compact}
+      onClick={viewerSize.toggle}
+    >
+      {restoreSize ? <Minimize2 /> : <Maximize2 />}
+    </IconButton>
+  );
   const openLabel = external ? "Open in Drive" : "Open file";
   const openButton = file && (
     <Button
@@ -514,6 +532,21 @@ export function PreviewHeader({
                 <PanelRight />
               </IconButton>
             )}
+            {file && onOpenViewer && (
+              <Tooltip content="Open viewer">
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  data-open-viewer=""
+                  aria-label="Open viewer"
+                  aria-haspopup="dialog"
+                  onClick={(event) => onOpenViewer(event.currentTarget)}
+                >
+                  <PanelsTopLeft aria-hidden="true" data-icon="inline-start" />
+                  <span>Open viewer</span>
+                </Button>
+              </Tooltip>
+            )}
             {file && (
               <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
                 <DropdownMenuTrigger asChild>
@@ -585,6 +618,17 @@ export function PreviewHeader({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {sizeButton &&
+              (compact ? (
+                <BlockedControl
+                  label={sizeLabel}
+                  reason="The viewer already fills this window."
+                >
+                  {sizeButton}
+                </BlockedControl>
+              ) : (
+                sizeButton
+              ))}
             {!pane &&
               close(
                 <IconButton label="Close" size="icon-compact" onClick={onClose}>

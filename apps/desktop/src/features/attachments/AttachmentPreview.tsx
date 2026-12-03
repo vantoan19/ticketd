@@ -171,8 +171,8 @@ function captureOpener(): HTMLElement | null {
 }
 
 /** Reads where the reviewer is, so closing the viewer can put them back. */
-function captureOrigin(): Origin {
-  const focus = captureOpener();
+function captureOrigin(opener?: HTMLElement): Origin {
+  const focus = opener ?? captureOpener();
   const scroll: [Element, number][] = [];
   for (let node: Element | null = focus; node; node = node.parentElement)
     scroll.push([node, node.scrollTop]);
@@ -208,6 +208,7 @@ export function AttachmentPreview({
   menuItems,
   notice,
   fallbackFocus,
+  opener,
   browse: openingBrowse,
   source,
   showDetailsOnOpen,
@@ -227,6 +228,8 @@ export function AttachmentPreview({
   menuItems?: ReactNode;
   /** The last failure of one of those actions, shown above the stage. */
   notice?: ReactNode;
+  /** The invoking control when the caller can identify it directly. */
+  opener?: HTMLElement;
   /** Where focus goes on close when what opened the viewer is gone. */
   fallbackFocus?: () => HTMLElement | null;
 }) {
@@ -257,6 +260,7 @@ export function AttachmentPreview({
   const { file } = preview;
   const presence = useDialogPresence(onClose);
   const [picking, setPicking] = useState(false);
+  const [fullWindow, setFullWindow] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
     null,
@@ -273,7 +277,7 @@ export function AttachmentPreview({
   } | null>(null);
   // What the reviewer was looking at when the viewer opened, to put back on close.
   // It stays the opener while files are stepped through.
-  const [origin] = useState(captureOrigin);
+  const [origin] = useState(() => captureOrigin(opener));
   const ids = browse?.files.map((entry) => entry.id) ?? [];
   const at = "id" in target ? (browse?.index ?? ids.indexOf(target.id)) : -1;
   const walking = browse !== undefined && ids.length > 1 && at >= 0;
@@ -411,6 +415,8 @@ export function AttachmentPreview({
       <DialogContent
         variant="flush"
         size="viewer"
+        data-attachment-viewer=""
+        expanded={fullWindow}
         showCloseButton={false}
         inert={!presence.dialog.open || undefined}
         // The opener, unless it is gone (the file was detached meanwhile).
@@ -516,6 +522,10 @@ export function AttachmentPreview({
                 onRenamingChange={setRenaming}
                 details={details}
                 compact={compact}
+                viewerSize={{
+                  expanded: fullWindow,
+                  toggle: () => setFullWindow((expanded) => !expanded),
+                }}
                 position={position}
                 onCommandsChange={setCommands}
               />
@@ -646,6 +656,7 @@ export function AttachmentPreviewPane({
   onOpenHome,
   onOpenPlan,
   initialHome,
+  onOpenViewer,
   paneWidth,
   browse,
   notice,
@@ -659,6 +670,7 @@ export function AttachmentPreviewPane({
   onOpenHome?: (home: AttachmentHome) => void;
   onOpenPlan?: ((id: string) => void) | undefined;
   initialHome?: AttachmentHome | null | undefined;
+  onOpenViewer?: (file: Attachment, opener: HTMLButtonElement) => void;
   paneWidth?: PaneWidth | undefined;
   browse?: Browse | undefined;
   notice?: ReactNode;
@@ -758,6 +770,11 @@ export function AttachmentPreviewPane({
         onOpenHome={onOpenHome}
         onOpenPlan={onOpenPlan}
         initialHome={initialHome}
+        onOpenViewer={
+          onOpenViewer && !preview.gone
+            ? (opener) => onOpenViewer(preview.file ?? initial, opener)
+            : undefined
+        }
         paneWidth={paneWidth}
         position={position}
         preview={preview}

@@ -666,6 +666,63 @@ test("an HTML report opens an interactive sandbox and revokes it on close", asyn
   });
 });
 
+test("Full-window and compact sizing keep the same live preview", async () => {
+  serveReport();
+  const user = userEvent.setup();
+  const viewport = new EventTarget();
+  let compact = false;
+  const wideMatch = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    if (query !== "(max-width: 879px)") return wideMatch(query);
+    const media = wideMatch(query);
+    Object.defineProperty(media, "matches", { get: () => compact });
+    media.addEventListener = viewport.addEventListener.bind(viewport);
+    media.removeEventListener = viewport.removeEventListener.bind(viewport);
+    return media;
+  });
+  const resize = (narrow: boolean) => {
+    compact = narrow;
+    act(() => viewport.dispatchEvent(new Event("change")));
+  };
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  const viewer = screen.getByRole("dialog");
+  const stage = screen.getByRole("group", { name: /E2E report,/ });
+  stage.scrollTop = 160;
+  await user.click(screen.getByRole("button", { name: "Full-window" }));
+  expect(viewer.hasAttribute("data-expanded")).toBe(true);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Restore size" }),
+  );
+
+  resize(true);
+  expect(screen.getByRole("button", { name: "Full-window" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(
+    screen.getByText("The viewer already fills this window."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Export file" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.getByRole("menuitem", { name: "Export file" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+
+  resize(false);
+  expect(viewer.hasAttribute("data-expanded")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Restore size" }));
+  expect(viewer.hasAttribute("data-expanded")).toBe(false);
+  expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+  expect(stage.scrollTop).toBe(160);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "open_html_preview"),
+  ).toHaveLength(1);
+});
+
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {
   serveReport();
   render(

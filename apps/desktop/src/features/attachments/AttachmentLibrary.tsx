@@ -161,6 +161,11 @@ function Library({
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
   const [walkFile, setWalkFile] = useState<Attachment | null>(null);
+  const [viewer, setViewer] = useState<{
+    file: Attachment;
+    files: Attachment[];
+    opener: HTMLButtonElement;
+  } | null>(null);
   function selectFile(
     file: Attachment,
     rename = false,
@@ -1203,6 +1208,7 @@ function Library({
         ref={listPane}
         className="attachment-list-pane"
         aria-label="Files"
+        tabIndex={-1}
         hidden={!listShown}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
@@ -1298,6 +1304,18 @@ function Library({
               initialHome={
                 setMember && "home" in setMember ? setMember.home : undefined
               }
+              onOpenViewer={(file, opener) =>
+                setViewer({
+                  file,
+                  files:
+                    setMember && previewSet
+                      ? previewSet.map(({ attachment }) =>
+                          attachment.id === file.id ? file : attachment,
+                        )
+                      : [file],
+                  opener,
+                })
+              }
               onOpenHome={(home) => openHome(home, selected)}
               onOpenPlan={onOpenPlan}
               notice={
@@ -1345,6 +1363,24 @@ function Library({
             )
           )}
         </section>
+      )}
+      {viewer && (
+        <AttachmentPreview
+          target={{ id: viewer.file.id, initial: viewer.file }}
+          opener={viewer.opener}
+          fallbackFocus={() =>
+            listShown
+              ? (list.current?.querySelector<HTMLElement>(
+                  "[data-slot='attachment-row'][aria-current='true']",
+                ) ?? listPane.current)
+              : null
+          }
+          browse={{
+            files: viewer.files,
+            onSelect: (file) => setViewer({ ...viewer, file }),
+          }}
+          onClose={() => setViewer(null)}
+        />
       )}
       {sheet && walkFile && !walkFileExcluded && (
         <AttachmentPreview
