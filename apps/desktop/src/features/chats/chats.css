@@ -1197,8 +1197,7 @@
 .chat-request-reason {
   margin-top: 4px;
 }
-/* Quiet Footer Flow for approval requests: full-bleed 1px hairline over a
-   transparent strip, isolating Deny bottom-left and Allow actions bottom-right. */
+/* Put Deny left and the primary Allow right while the DOM keeps shortcut order. */
 .chat-request-footer {
   display: flex;
   flex: none;
@@ -1208,10 +1207,11 @@
   gap: 8px 12px;
   padding: 11px 20px;
 }
-/* Requests with descriptions stay in rows, with room for the full warning. */
-.chat-request-footer > .chat-request-options {
-  width: 100%;
-  margin: 0;
+.chat-request-footer > .ui-footer-leading {
+  order: -1;
+}
+.chat-request-footer .ui-footer-trailing > [data-approval-primary] {
+  order: 1;
 }
 .chat-option-deny {
   flex: none;

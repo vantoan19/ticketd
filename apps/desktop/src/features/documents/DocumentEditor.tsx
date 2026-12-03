@@ -1565,7 +1565,8 @@ function RecoveredDocumentEditor({
                   id="ticket-from-document"
                   ref={ticketTitleInput}
                   autoFocus
-                  disabled={locked || ticketCreationPending}
+                  disabled={locked}
+                  readOnly={ticketCreationPending}
                   value={ticketTitle}
                   onChange={(event) => setTicketTitle(event.target.value)}
                 />

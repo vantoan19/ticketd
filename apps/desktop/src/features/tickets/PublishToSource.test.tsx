@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { PublicationAttempt, Ticket } from "@/lib/api/client";
 import { SourceActivityContext } from "./source-activity";
 import { PublicationNotice, PublishDialog } from "./PublishToSource";
+import { ReviewBody } from "./ResolvePublication";
 import { publicationReason } from "./use-publication-preview";
 import type { PublicationPreview } from "@/lib/api/sources";
 import { TicketHeader } from "./TicketHeader";
@@ -911,6 +912,27 @@ test("evidence the source cannot give keeps the review open and unresolved", asy
   expect(alert.textContent).toContain("stays unresolved");
   expect(refresh).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("a non-inline review without a failure callback shows the rejected resolution locally", async () => {
+  reviewAnswers(review(), {
+    reject: {
+      code: "publication_unverified",
+      message: "The attempt stays unresolved; nothing was changed",
+    },
+  });
+  const close = vi.fn();
+  const refresh = vi.fn(async () => {});
+  render(<ReviewBody attempt={attempt()} close={close} refresh={refresh} />);
+  const confirm = await screen.findByRole("button", {
+    name: "Confirm nothing was created",
+  });
+  await act(async () => fireEvent.click(confirm));
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("stays unresolved");
+  expect(within(alert).getByRole("button", { name: "Details" })).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 test("possible matches can be confirmed, and not-created is withheld while they exist", async () => {

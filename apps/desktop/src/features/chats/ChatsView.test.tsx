@@ -1731,6 +1731,13 @@ test("Antigravity approval warnings stay with their choices when an answer needs
     name: /^Antigravity wants to run/,
     description: reason,
   });
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  const scroller = command.closest(".chat-approval-content");
+  expect(scroller).not.toBeNull();
+  expect(scroller?.contains(within(request).getByText(allowWarning))).toBe(
+    true,
+  );
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
   const answer = vi
     .spyOn(client, "answer")
     .mockRejectedValueOnce(new Error("Disconnected"));
@@ -1773,7 +1780,7 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
-test("an approval uses Quiet Footer Flow with Deny isolated bottom-left, Allow actions bottom-right, 1-3 shortcuts, safe ArrowUp focus, and spinner-in-key-slot retry", async () => {
+test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
       { ...approval, reason: "Allow installing the PagerDuty client?" },
@@ -1792,16 +1799,20 @@ test("an approval uses Quiet Footer Flow with Deny isolated bottom-left, Allow a
   });
   const once = within(footer!).getByRole("button", { name: "Allow once" });
 
-  // Deny is isolated in the leading slot; [Allow for this session] [Allow once] sit trailing.
-  expect(within(footer!).getAllByRole("button")).toEqual([deny, session, once]);
   expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
   expect(session.getAttribute("data-variant")).toBe("outline");
   expect(once.getAttribute("data-variant")).toBe("default");
 
-  // Shortcuts 1-3 stay bound to original option indices even though Deny renders first.
   expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
   expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
   expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+
+  const user = userEvent.setup();
+  once.focus();
+  for (const choice of [session, deny]) {
+    await user.tab();
+    expect(document.activeElement).toBe(choice);
+  }
 
   // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
   // and ArrowDown steps through 1 -> 2 -> 3 -> composer.

@@ -870,7 +870,8 @@ it("shows readable linked context and opens a Document referenced in its passage
   expect(document.activeElement).toBe(titleInput);
 });
 
-it("keeps a ticket draft in place while creation is pending and retries the same request", async () => {
+it("keeps the ticket title focused while creation is pending and retries the same request", async () => {
+  const user = userEvent.setup();
   const initial = {
     id: "d1",
     title: "Report",
@@ -904,12 +905,15 @@ it("keeps a ticket draft in place while creation is pending and retries the same
   const clear = within(popover).getByRole("button", { name: "Clear" });
   const submit = within(popover).getByRole("button", { name: "Create ticket" });
   fireEvent.change(title, { target: { value: "Follow up" } });
-  fireEvent.click(submit);
+  expect(document.activeElement).toBe(title);
+  await user.keyboard("{Enter}");
   expect(clear).toHaveProperty("disabled", true);
-  expect(title).toHaveProperty("disabled", true);
+  expect(title).toHaveProperty("disabled", false);
+  expect(title).toHaveProperty("readOnly", true);
+  expect(document.activeElement).toBe(title);
   expect(submit.getAttribute("aria-busy")).toBe("true");
   fireEvent.click(clear);
-  fireEvent.keyDown(submit, { key: "Escape" });
+  await user.keyboard("{Escape}");
   expect(screen.getByRole("dialog", { name: "Create ticket from this" })).toBe(
     popover,
   );
@@ -919,7 +923,9 @@ it("keeps a ticket draft in place while creation is pending and retries the same
   await act(async () => rejectCreation(new Error("bridge disconnected")));
   expect(within(popover).getByRole("alert")).toBeTruthy();
   expect(clear).toHaveProperty("disabled", false);
-  fireEvent.click(submit);
+  expect(title).toHaveProperty("readOnly", false);
+  expect(document.activeElement).toBe(title);
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(openTicket).toHaveBeenCalledWith("T-KQ1"));
   const calls = vi.mocked(documents.createTicket).mock.calls;
   expect(calls).toHaveLength(2);

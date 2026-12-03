@@ -205,16 +205,24 @@ function Request({
   const indexedOptions: IndexedOption[] = request.options.map(
     (option, index) => ({ option, index }),
   );
+  const leading = {
+    slot: "leading",
+    options: indexedOptions.filter(({ option }) => isDenyOption(option)),
+  };
+  const trailing = {
+    slot: "trailing",
+    options: indexedOptions.filter(({ option }) => !isDenyOption(option)),
+  };
+  const footerGroups =
+    leading.options[0]?.index === 0 ? [leading, trailing] : [trailing, leading];
   const useChoiceRows =
     question ||
     indexedOptions.length > 3 ||
-    indexedOptions.some(({ option }) => option.warning || option.description);
-  const denyChoices = indexedOptions.filter(({ option }) =>
-    isDenyOption(option),
-  );
-  const [primaryAllow, ...secondaryAllows] = indexedOptions.filter(
-    ({ option }) => !isDenyOption(option),
-  );
+    indexedOptions.some(({ option }) => option.warning || option.description) ||
+    // Interleaved choices use rows so the reading order follows the request.
+    footerGroups
+      .flatMap(({ options }) => options)
+      .some(({ index }, position) => index !== position);
   const renderApprovalChoice = (
     { option, index }: IndexedOption,
     role: "deny" | "secondary" | "primary",
@@ -231,6 +239,7 @@ function Request({
       }
       size="compact"
       data-choice={index}
+      data-approval-primary={role === "primary" ? "" : undefined}
       busy={sending !== null}
       aria-keyshortcuts={String(index + 1)}
       onClick={() => pick(option.id)}
@@ -479,30 +488,27 @@ function Request({
                 </div>
               )}
               {commandDisclosure}
+              {useChoiceRows && choiceRows}
             </div>
           </div>
-          {indexedOptions.length > 0 && (
+          {indexedOptions.length > 0 && !useChoiceRows && (
             <div className="chat-request-footer" data-slot="approval-footer">
-              {useChoiceRows ? (
-                choiceRows
-              ) : (
-                <>
-                  {denyChoices.length > 0 && (
-                    <div className="ui-footer-leading">
-                      {denyChoices.map((item) =>
-                        renderApprovalChoice(item, "deny"),
+              {footerGroups.map(
+                ({ slot, options }) =>
+                  options.length > 0 && (
+                    <div key={slot} className={`ui-footer-${slot}`}>
+                      {options.map((item, index) =>
+                        renderApprovalChoice(
+                          item,
+                          slot === "leading"
+                            ? "deny"
+                            : index === 0
+                              ? "primary"
+                              : "secondary",
+                        ),
                       )}
                     </div>
-                  )}
-                  {primaryAllow && (
-                    <div className="ui-footer-trailing">
-                      {secondaryAllows.map((item) =>
-                        renderApprovalChoice(item, "secondary"),
-                      )}
-                      {renderApprovalChoice(primaryAllow, "primary")}
-                    </div>
-                  )}
-                </>
+                  ),
               )}
             </div>
           )}

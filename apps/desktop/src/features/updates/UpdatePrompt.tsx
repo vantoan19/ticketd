@@ -16,7 +16,8 @@ export function UpdatePrompt({
   /** Suppressed on Settings > About, which already displays the update inline. */
   suppressed?: boolean | undefined;
 }) {
-  const prompt = useUpdateNotice();
+  const notice = useUpdateNotice();
+  const prompt = suppressed ? undefined : notice;
   const statusLine = useStatusLine();
   const [linkRunning, setLinkRunning] = useState(false);
   const [primaryRunning, setPrimaryRunning] = useState(false);
@@ -42,38 +43,46 @@ export function UpdatePrompt({
   }
 
   return (
-    <Presence>
-      {!suppressed && prompt && (
-        <FloatingPromptCard
-          key="app-update"
-          tone={prompt.tone}
-          title={prompt.title}
-          reference={prompt.reference}
-          description={prompt.description}
-          {...(prompt.details !== undefined && { details: prompt.details })}
-          {...(prompt.linkAction && {
-            linkAction: {
-              label: prompt.linkAction.label,
-              disabled: linkRunning,
-              onClick: () => {
-                if (!linkRunning && prompt.linkAction)
-                  void act("link", prompt.linkAction);
+    <>
+      {/* Mount the live region before any background update can arrive. */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {prompt && prompt.tone !== "attention"
+          ? `${prompt.title} ${prompt.reference}. ${prompt.description}`
+          : ""}
+      </div>
+      <Presence>
+        {prompt && (
+          <FloatingPromptCard
+            key="app-update"
+            tone={prompt.tone}
+            title={prompt.title}
+            reference={prompt.reference}
+            description={prompt.description}
+            {...(prompt.details !== undefined && { details: prompt.details })}
+            {...(prompt.linkAction && {
+              linkAction: {
+                label: prompt.linkAction.label,
+                disabled: linkRunning,
+                onClick: () => {
+                  if (!linkRunning && prompt.linkAction)
+                    void act("link", prompt.linkAction);
+                },
               },
-            },
-          })}
-          primaryAction={{
-            label: prompt.primaryAction.label,
-            ...(prompt.primaryAction.icon !== undefined && {
-              icon: prompt.primaryAction.icon,
-            }),
-            busy: primaryRunning,
-            onClick: () => {
-              if (!primaryRunning) void act("primary", prompt.primaryAction);
-            },
-          }}
-          onDismiss={prompt.onDismiss}
-        />
-      )}
-    </Presence>
+            })}
+            primaryAction={{
+              label: prompt.primaryAction.label,
+              ...(prompt.primaryAction.icon !== undefined && {
+                icon: prompt.primaryAction.icon,
+              }),
+              busy: primaryRunning,
+              onClick: () => {
+                if (!primaryRunning) void act("primary", prompt.primaryAction);
+              },
+            }}
+            onDismiss={prompt.onDismiss}
+          />
+        )}
+      </Presence>
+    </>
   );
 }

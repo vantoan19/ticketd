@@ -127,10 +127,6 @@
 .inbox-snooze-time {
   margin-left: auto;
   padding-left: 12px;
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
 }
 
 .inbox-triage-document {

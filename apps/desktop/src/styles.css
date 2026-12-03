@@ -867,10 +867,12 @@
   width: 12px;
   height: 12px;
 }
-.ui-button-primary .ui-button-key-hint,
+.ui-button-primary .ui-button-key-hint {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
 .ui-button-destructive .ui-button-key-hint,
 .ui-button-ghost-destructive .ui-button-key-hint {
-  color: color-mix(in srgb, currentColor 75%, transparent);
+  color: inherit;
 }
 .ui-button:is(:disabled, [aria-disabled="true"]) .ui-button-key-hint {
   color: inherit;

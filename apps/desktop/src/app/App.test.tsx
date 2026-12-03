@@ -3737,6 +3737,16 @@ test("command palette opens with navigation and returns focus on Escape", async 
   );
   expect(document.activeElement).toBe(input);
   expect(screen.getByRole("option", { name: /Inbox/ })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("option", { name: "New ticket" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut C");
+  expect(
+    screen
+      .getByRole("option", { name: "Settings" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut G then S");
   await vi.waitFor(() =>
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy(),
   );

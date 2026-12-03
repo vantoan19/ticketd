@@ -245,14 +245,10 @@ export function AgentForm({
     if (saving === 0 && !unsaved && !dirty && arrived !== stored)
       take(settingsOf(agent));
   }
-  /**
-   * Changed elsewhere while a change here is not stored: asked about until the
-   * person chooses or a save works. It follows from what is stored and
-   * received, so a change that came during a save that then failed is asked
-   * about too, and a save that works ends it.
-   */
+  // An unresolved incoming version stays visible in the sheet even if the
+  // draft returns to its original values. A save could still overwrite it.
   const elsewhere =
-    (unsaved || dirty) && saving === 0 && !own.includes(arrived);
+    saving === 0 && (isSheet || unsaved) && !own.includes(arrived);
   const statusOf = useHarnessStatus();
   const catalogState = useHarnessCatalogState();
   const catalog = catalogState.entries;

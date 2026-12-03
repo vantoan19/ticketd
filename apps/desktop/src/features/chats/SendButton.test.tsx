@@ -90,3 +90,30 @@ test("SendButton renders no split menu trigger for plain Send or Queue modes", (
     screen.queryByRole("button", { name: "More ways to send" }),
   ).toBeNull();
 });
+
+test.each(["ctrlKey", "metaKey"] as const)(
+  "the Queue chord with %s queues when Steer now has focus",
+  async (modifier) => {
+    const onSteer = vi.fn();
+    const onQueue = vi.fn();
+    render(
+      <SendButton
+        controls={{ send: "steer", enabled: true, queues: true }}
+        busy={false}
+        onSteer={onSteer}
+        onQueue={onQueue}
+      />,
+    );
+    const caret = screen.getByRole("button", { name: "More ways to send" });
+    fireEvent.keyDown(caret, { key: "Enter" });
+    await act(async () => {});
+    const steer = screen.getByRole("menuitem", { name: "Steer now" });
+    expect(document.activeElement).toBe(steer);
+
+    fireEvent.keyDown(steer, { key: "Enter", [modifier]: true });
+
+    expect(onQueue).toHaveBeenCalledTimes(1);
+    expect(onSteer).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  },
+);

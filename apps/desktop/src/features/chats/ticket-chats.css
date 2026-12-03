@@ -1,3 +1,5 @@
+@import "../../components/ui/surface-roles/chats-ticket-chats.css";
+
 /* #364: Chats on tickets, the composer's mentions and quotes, Add to chat and
    the records receipt row. Layout only; colors, type and radii are tokens. */
 
@@ -313,21 +315,12 @@ blockquote.chat-quote {
   z-index: 40;
   padding: 6px 12px;
   transform: translateX(-50%);
-  border-radius: var(--radius-panel);
-  background: var(--popover);
-  box-shadow: var(--shadow-menu);
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
   pointer-events: none;
 }
 .add-to-chat-bar {
   position: fixed;
   z-index: 40;
   padding: 4px;
-  border-radius: var(--radius-panel);
-  background: var(--popover);
-  box-shadow: var(--shadow-menu);
 }
 /* The open menu takes the bar's place; the button stays as its anchor. */
 .add-to-chat-bar[data-open] {

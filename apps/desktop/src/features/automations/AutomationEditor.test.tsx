@@ -951,6 +951,54 @@ test("editing an existing agent in the right-edge Sheet puts Delete bottom-left 
   expect(saveButton).toBeTruthy();
 });
 
+test("reverting an agent sheet edit keeps an incoming change unresolved until the person chooses", async () => {
+  agents = [{ ...TRIAGE, instructions: "Original instructions" }];
+  automations = [automation({ steps: [runAgent("s1", "agent-1", null)] })];
+  const page = (version: number) => (
+    <WorkspaceChangeProvider value={version}>
+      <ChatClientContext value={chat}>
+        <AutomationsView />
+      </ChatClientContext>
+    </WorkspaceChangeProvider>
+  );
+  const { rerender } = render(page(0));
+  const rows = await screen.findByRole("list", { name: "Automations" });
+  fireEvent.click((await within(rows).findAllByRole("button"))[0]!);
+  const steps = await screen.findByRole("application", { name: "Steps" });
+  fireEvent.click(
+    within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Edit agent" }));
+  const drawer = await screen.findByRole("dialog", { name: "Agent" });
+  const name = within(drawer).getByRole("textbox", { name: "Name" });
+  fireEvent.change(name, { target: { value: "Temporary name" } });
+
+  agents = [{ ...TRIAGE, instructions: "Updated elsewhere" }];
+  rerender(page(1));
+  const useThatVersion = await within(drawer).findByRole("button", {
+    name: "Use that version",
+  });
+  fireEvent.change(name, { target: { value: "Triage" } });
+  const save = within(drawer).getByRole("button", { name: "Save" });
+  expect(within(drawer).getByText("Changed somewhere else")).toBeTruthy();
+  expect(save).toHaveProperty("disabled", true);
+  expect(sent("automation_agent_update")).toHaveLength(0);
+
+  fireEvent.click(useThatVersion);
+  expect(
+    within(drawer).getByRole("textbox", { name: /^Instructions/ }),
+  ).toHaveProperty("value", "Updated elsewhere");
+  fireEvent.change(name, { target: { value: "Triage v2" } });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(agents[0]).toMatchObject({
+      name: "Triage v2",
+      instructions: "Updated elsewhere",
+    }),
+  );
+});
+
 test("a failed agent sheet save keeps the draft and offers retry within the sheet", async () => {
   const steps = await openFirst([
     automation({ steps: [runAgent("s1", "agent-1", null)] }),

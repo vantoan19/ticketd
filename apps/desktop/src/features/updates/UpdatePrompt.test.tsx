@@ -56,7 +56,7 @@ function renderPrompt(
     return null;
   }
 
-  return render(
+  const prompt = (snapshot: UpdateSnapshot) => (
     <UpdatesContext
       value={{
         snapshot,
@@ -69,9 +69,38 @@ function renderPrompt(
         <StatusBridge />
         <UpdatePrompt suppressed={options?.suppressed} />
       </StatusLineRegion>
-    </UpdatesContext>,
+    </UpdatesContext>
   );
+  const view = render(prompt(snapshot));
+  return {
+    ...view,
+    setSnapshot: (next: UpdateSnapshot) => view.rerender(prompt(next)),
+  };
 }
+
+it("announces a background update through an already mounted polite region", () => {
+  const options = {
+    automatic: true,
+    dismissed: false,
+    install_on_quit: true,
+  };
+  const { container, setSnapshot } = renderPrompt({
+    ...options,
+    revision: 1,
+    status: "idle",
+  });
+  const live = container.querySelector('[aria-live="polite"]');
+  expect(live?.textContent).toBe("");
+
+  setSnapshot({
+    ...options,
+    revision: 2,
+    status: "ready",
+    update: sampleUpdate,
+  });
+  expect(live?.textContent).toMatch(/^Update ready v0\.3\.0\./);
+  expect(screen.getByRole("region", { name: "Update ready" })).toBeTruthy();
+});
 
 it("renders ready updates in FloatingPromptCard with What's new, Restart, and Dismiss", () => {
   const openRestart = vi.fn();

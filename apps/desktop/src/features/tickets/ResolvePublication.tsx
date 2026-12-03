@@ -199,6 +199,12 @@ export function ReviewBody({
   const known = review.attempt.issue;
   const attach = review.actions.find((a) => a.kind === "attach");
   const notCreated = review.actions.find((a) => a.kind === "not_created");
+  const resolutionError = error && (
+    <p className="publication-error" role="alert">
+      {error.title}. {error.sentence}
+      <FailureDetails variant="popover" details={error.details} />
+    </p>
+  );
   if (inline)
     return (
       <>
@@ -359,12 +365,7 @@ export function ReviewBody({
             </Button>
           </div>
         )}
-        {error && (
-          <p className="publication-error" role="alert">
-            {error.title}. {error.sentence}
-            <FailureDetails variant="popover" details={error.details} />
-          </p>
-        )}
+        {resolutionError}
       </>
     );
   return (
@@ -534,6 +535,7 @@ export function ReviewBody({
           <p className="publication-detail">{notCreated.detail}</p>
         </section>
       )}
+      {resolutionError}
       <p className="publication-detail">{review.note}</p>
     </>
   );

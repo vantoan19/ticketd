@@ -782,7 +782,17 @@ function RemoveDuplicate({
       onConfirm={() => {
         void onRemove().then((result) => {
           if (result === null) setOpen(false);
-          else if (result) setFailure(result);
+          else {
+            setFailure(
+              result ?? {
+                code: "failed",
+                title: "Couldn't remove the duplicate link",
+                sentence: "Give the previous removal a moment, then try again.",
+                action: "retry",
+                details: "",
+              },
+            );
+          }
         });
       }}
     />

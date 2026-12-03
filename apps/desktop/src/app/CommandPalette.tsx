@@ -679,6 +679,7 @@ export function CommandPalette({
                         <CommandItem
                           key={action.scope}
                           value={action.scope}
+                          shortcutId={action.shortcut}
                           disabled={actions.blocked}
                           onSelect={() => drill(action.scope)}
                         >
@@ -707,6 +708,7 @@ export function CommandPalette({
                     matches("Write an update") && (
                       <CommandItem
                         value="ticket-update"
+                        shortcutId="ticket-update"
                         onSelect={() =>
                           run(() => requestAnimationFrame(writeUpdate))
                         }
@@ -749,6 +751,7 @@ export function CommandPalette({
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
+                      shortcutId="ticket-copy-reference"
                       onSelect={() => {
                         void navigator.clipboard.writeText(
                           actions.ticket!.reference,
@@ -813,6 +816,7 @@ export function CommandPalette({
                   {matches("Search this Documents list") && (
                     <CommandItem
                       value="documents-search"
+                      shortcutId="documents-search"
                       onSelect={() =>
                         run(() =>
                           requestAnimationFrame(documentCommands.search),
@@ -834,6 +838,7 @@ export function CommandPalette({
                   {matches("Pin or unpin the focused Document") && (
                     <CommandItem
                       value="documents-pin"
+                      shortcutId="documents-pin"
                       disabled={!documentCommands.pin}
                       onSelect={() =>
                         run(() =>
@@ -861,6 +866,7 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        shortcutId={command.id}
                         disabled={!!command.disabledReason}
                         onSelect={() =>
                           run(() => requestAnimationFrame(command.run))
@@ -921,6 +927,7 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        shortcutId={command.id}
                         disabled={!command.run}
                         onSelect={() =>
                           run(() =>
@@ -960,6 +967,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
+                        shortcutId={item.id}
                         onSelect={() =>
                           run(() => workspaceGraphCommand(item.command))
                         }
@@ -982,6 +990,7 @@ export function CommandPalette({
                   <CommandGroup heading="Plan">
                     <CommandItem
                       value="plan-full-graph"
+                      shortcutId="flow-full-graph"
                       onSelect={() =>
                         run(() =>
                           openGraph(currentPlan, {
@@ -1023,6 +1032,7 @@ export function CommandPalette({
                         <CommandItem
                           key={target.id}
                           value={target.id}
+                          shortcutId={target.key}
                           aria-label={
                             target.id === "automations" && automationCount
                               ? `Automations, ${automationCount} ${automationCount === 1 ? "run needs" : "runs need"} you`
@@ -1086,6 +1096,7 @@ export function CommandPalette({
                       <CommandItem
                         key={target.id}
                         value={target.id}
+                        shortcutId={target.id}
                         disabled={!navigateSettings}
                         onSelect={() =>
                           run(() => navigateSettings?.(target.section))
@@ -1161,6 +1172,11 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={`create-${item.id}`}
+                        shortcutId={
+                          !createDisabledReason && "key" in item
+                            ? item.key
+                            : undefined
+                        }
                         disabled={!!createDisabledReason}
                         onSelect={() => run(() => create(item.id))}
                       >

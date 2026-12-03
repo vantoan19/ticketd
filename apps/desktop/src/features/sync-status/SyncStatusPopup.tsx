@@ -615,7 +615,14 @@ function CardActionFooter({
       leading={
         links.length > 0 &&
         links.map((link) => {
-          const { label, onClick, closeOnSelect = true, disabled } = link;
+          const {
+            label,
+            onClick,
+            closeOnSelect = true,
+            disabled,
+            busy,
+            icon,
+          } = link;
           const props = {
             disabled,
             "data-sidebar-dismiss": closeOnSelect || undefined,
@@ -624,7 +631,7 @@ function CardActionFooter({
               onClick();
             },
           };
-          if (links.length === 1) {
+          if (links.length === 1 && !icon) {
             return (
               <Button
                 key={label}
@@ -645,9 +652,10 @@ function CardActionFooter({
               label={label}
               size="icon-compact"
               tooltipSide="top"
+              busy={busy ?? false}
               {...props}
             >
-              <Icon aria-hidden="true" />
+              {icon ?? <Icon aria-hidden="true" />}
             </IconButton>
           );
         })
@@ -684,19 +692,22 @@ function StatusLinks({
   if (links.length === 0) return null;
   return (
     <PopoverFooter variant={variant}>
-      {links.map(({ label, onClick, closeOnSelect = true, ...props }) => (
-        <PopoverFooterRow
-          key={label}
-          {...props}
-          data-sidebar-dismiss={closeOnSelect || undefined}
-          onClick={() => {
-            if (closeOnSelect) close();
-            onClick();
-          }}
-        >
-          {label}
-        </PopoverFooterRow>
-      ))}
+      {links.map(
+        ({ label, onClick, closeOnSelect = true, external, disabled }) => (
+          <PopoverFooterRow
+            key={label}
+            {...(external !== undefined && { external })}
+            {...(disabled !== undefined && { disabled })}
+            data-sidebar-dismiss={closeOnSelect || undefined}
+            onClick={() => {
+              if (closeOnSelect) close();
+              onClick();
+            }}
+          >
+            {label}
+          </PopoverFooterRow>
+        ),
+      )}
     </PopoverFooter>
   );
 }

@@ -9,6 +9,8 @@ export type SyncStatusTone = Extract<
 export type SyncStatusLink = {
   label: string;
   onClick: () => void;
+  icon?: ReactNode;
+  busy?: boolean;
   external?: boolean;
   closeOnSelect?: boolean;
   disabled?: boolean;

@@ -1,6 +1,7 @@
 "use client";
 
 import { searchMatch } from "@/lib/search-match";
+import { shortcut, spokenKeys, type ShortcutId } from "@/lib/shortcuts";
 
 import * as React from "react";
 import { Command as CommandPrimitive, useCommandState } from "cmdk";
@@ -191,15 +192,24 @@ function CommandSeparator({
 function CommandItem({
   className,
   size = "default",
+  shortcutId,
   children,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Item> & {
   size?: "default" | "tall" | "icon";
+  /** Describes a displayed shortcut without changing the option's name. */
+  shortcutId?: ShortcutId | undefined;
 }) {
+  const binding = shortcutId ? shortcut(shortcutId) : undefined;
   return (
     <CommandPrimitive.Item
       data-slot="command-item"
       data-size={size}
+      aria-description={
+        binding
+          ? `Shortcut ${spokenKeys(binding.keys, undefined, binding.sequences)}`
+          : undefined
+      }
       className={cn(
         "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:text-(--disabled-foreground) data-[selected=true]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,

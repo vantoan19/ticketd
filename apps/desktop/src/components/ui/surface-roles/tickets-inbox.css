@@ -78,8 +78,10 @@
 }
 .inbox-snooze-time {
   color: var(--muted-foreground);
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .inbox-agent-name {

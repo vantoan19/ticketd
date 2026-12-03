@@ -1,4 +1,5 @@
 import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -32,6 +33,7 @@ export function SendButton({
   onQueue: () => void;
 }) {
   const { send, enabled, queues, effect } = controls;
+  const queueItem = useRef<HTMLDivElement>(null);
   const Icon = ICON[send];
   const chord = shortcutLabel("chat-queue");
   const description = [
@@ -73,7 +75,21 @@ export function SendButton({
               <ChevronDown aria-hidden />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            onKeyDownCapture={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.shiftKey ||
+                event.nativeEvent.isComposing ||
+                !(event.metaKey || event.ctrlKey)
+              )
+                return;
+              // Radix otherwise treats modified Enter as selecting the focused item.
+              event.preventDefault();
+              queueItem.current?.click();
+            }}
+          >
             <DropdownMenuItem
               disabled={busy || !enabled}
               onSelect={onSteer}
@@ -89,6 +105,7 @@ export function SendButton({
               </DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem
+              ref={queueItem}
               disabled={busy || !queues}
               onSelect={onQueue}
               aria-keyshortcuts={ariaKeyShortcuts("chat-queue")}
