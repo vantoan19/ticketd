@@ -22,6 +22,17 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     }
   }
 
+  for (const method of ["pushState", "replaceState"]) {
+    history[method] = new Proxy(history[method], {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        // The native method must succeed before the viewer sees a new path.
+        reportLocation();
+        return result;
+      },
+    });
+  }
+
   let animation = 0;
   let observedRoot;
   let observedBody;

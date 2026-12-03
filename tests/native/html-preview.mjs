@@ -140,6 +140,7 @@ function seedFiles(localUrl) {
     "wrapper/index.html": `<!doctype html><meta charset="utf-8"><title>Native bundle</title>
 <link rel="stylesheet" href="assets/report.css">
 <p id="bundle">Loading</p><script type="module" src="assets/report.mjs"></script>`,
+    "wrapper/history.html": "<!doctype html><p>History destination</p>",
     "wrapper/assets/report.mjs": `document.querySelector("#bundle").textContent = "ZIP module loaded";`,
     "wrapper/assets/report.css": `#bundle { color: rgb(23, 54, 87); }`,
   };
@@ -384,7 +385,11 @@ try {
         }),
       { timeout: 10000, timeoutMsg: "ZIP module and stylesheet did not load" },
     );
+    await browser.execute(() => history.replaceState({}, "", "history.html"));
   });
+  await (
+    await browser.$('button[aria-label="Page: history.html"]')
+  ).waitForDisplayed({ timeout: 10000 });
   await capture(browser, "bundle");
   await openFile(browser, "native-image.png");
   await browser.waitUntil(
