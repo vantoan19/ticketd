@@ -49,6 +49,7 @@ pub use ticket_work::{
 };
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
+pub(crate) mod journal;
 mod observation_batch;
 pub(crate) mod sub_agents;
 pub use observation_batch::{ChatObservationBatch, ChatRuntimeLoss};

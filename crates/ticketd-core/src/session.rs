@@ -24,6 +24,7 @@ use std::{
 
 use fs2::FileExt;
 use rusqlite::Connection;
+use serde::Serialize;
 
 use crate::{Error, OPEN_WORKSPACES_WAIT, Workspace, backup, document_links};
 
@@ -147,9 +148,67 @@ fn schema(connection: &Connection) -> Result<(i64, i64), Error> {
         .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct FileIdentity {
+    created: Option<SystemTime>,
+    physical: PhysicalFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+enum PhysicalFile {
+    #[cfg(unix)]
+    Unix { device: u64, inode: u64 },
+    #[cfg(windows)]
+    Windows { volume: u64, id: u128 },
+}
+
+pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> {
+    let metadata = match path.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(unix)]
+    let physical = {
+        use std::os::unix::fs::MetadataExt;
+        PhysicalFile::Unix {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    };
+    #[cfg(windows)]
+    let physical = match file_id::get_file_id(path)? {
+        file_id::FileId::HighRes {
+            volume_serial_number,
+            file_id,
+        } => PhysicalFile::Windows {
+            volume: volume_serial_number,
+            id: file_id,
+        },
+        file_id::FileId::LowRes {
+            volume_serial_number,
+            file_index,
+        } => PhysicalFile::Windows {
+            volume: u64::from(volume_serial_number),
+            id: u128::from(file_index),
+        },
+        file_id::FileId::Inode { .. } => {
+            return Err(std::io::Error::other(
+                "Windows did not return the Workspace file identity",
+            )
+            .into());
+        }
+    };
+    Ok(Some(FileIdentity {
+        created: metadata.created().ok(),
+        physical,
+    }))
+}
+
 struct Warm {
     workspace: Workspace,
     schema: (i64, i64),
+    file: FileIdentity,
 }
 
 #[derive(Default)]
@@ -301,18 +360,32 @@ impl WorkspaceSession {
 
     fn unchanged(&self, warm: &Warm) -> bool {
         // A file moved away under a kept connection would otherwise go on being used.
-        self.path.exists()
+        file_identity(&self.path).is_ok_and(|file| file.as_ref() == Some(&warm.file))
             && schema(&warm.workspace.connection).is_ok_and(|schema| schema == warm.schema)
     }
 
     fn open(&self) -> Result<Warm, Error> {
         let workspace = Workspace::open_existing(&self.path)?;
+        let file = file_identity(&self.path)?.ok_or_else(|| Error::WorkspaceUnavailable {
+            path: self.path.clone(),
+            source: Box::new(
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "the Workspace moved while opening it",
+                )
+                .into(),
+            ),
+        })?;
         let connection = &workspace.connection;
         // Durability stays as in rollback mode: every commit is synced.
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         let schema = schema(connection)?;
-        Ok(Warm { workspace, schema })
+        Ok(Warm {
+            workspace,
+            schema,
+            file,
+        })
     }
 
     fn give_back(&self, warm: Option<Warm>) {

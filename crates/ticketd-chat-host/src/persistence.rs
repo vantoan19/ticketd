@@ -4,29 +4,175 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ticketd_core::{ChatObservationBatch, ChatReceiptReader, FailureKind};
+use ticketd_core::{
+    ChatJournal, ChatObservationBatch, ChatReceiptReader, Error, FailureKind, JournaledChatBatch,
+    Workspace,
+};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 use tracing::Instrument;
 
-use crate::WorkspaceOpener;
 use crate::host::HostLifecycle;
+use crate::{TurnEnding, WorkspaceOpener};
 
 const MAX_PENDING_BATCHES: usize = 4096;
-const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
 const WORKSPACE_RETRY: Duration = Duration::from_millis(125);
 
 #[derive(Clone)]
-pub(crate) struct PendingObservation {
-    pub position: u64,
-    pub generation: u64,
-    pub batch: Arc<ChatObservationBatch>,
+pub(crate) enum PendingObservation {
+    Memory {
+        position: u64,
+        generation: u64,
+        batch: Arc<ChatObservationBatch>,
+    },
+    Durable(Arc<JournaledChatBatch>),
+}
+
+impl PendingObservation {
+    fn position(&self) -> u64 {
+        match self {
+            Self::Memory { position, .. } => *position,
+            Self::Durable(entry) => entry.position(),
+        }
+    }
+
+    fn batch(&self) -> &ChatObservationBatch {
+        match self {
+            Self::Memory { batch, .. } => batch,
+            Self::Durable(entry) => entry.batch(),
+        }
+    }
+
+    fn apply(&self, workspace: &mut Workspace, lifecycle: &HostLifecycle) -> Result<(), Error> {
+        match self {
+            Self::Memory {
+                generation, batch, ..
+            } => {
+                if lifecycle.workspace_generation() == *generation {
+                    workspace.apply_chat_observation_batch(batch)?;
+                }
+            }
+            Self::Durable(entry) => {
+                workspace.apply_journaled_chat_batch(entry)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, String>;
     fn first(&self) -> Result<Option<PendingObservation>, String>;
-    fn committed(&mut self, position: u64) -> Result<(), String>;
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String>;
+
+    fn check_writable(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn workspace_still_at_path(&self) -> Result<bool, Error> {
+        Ok(true)
+    }
+
+    fn matches_workspace(&self, _workspace: &Workspace) -> Result<bool, Error> {
+        Ok(true)
+    }
+
+    fn rebind(&mut self, _workspace: &Workspace) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
+
+pub(crate) struct DurableStore {
+    journal: ChatJournal,
+    before_cleanup: Option<BeforeCleanup>,
+}
+
+impl DurableStore {
+    pub(crate) fn open(
+        workspace: &Workspace,
+        max_bytes: usize,
+        before_cleanup: Option<BeforeCleanup>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            journal: ChatJournal::open(workspace, max_bytes)?,
+            before_cleanup,
+        })
+    }
+}
+
+impl PendingStore for DurableStore {
+    fn accept(&mut self, _generation: u64, batch: ChatObservationBatch) -> Result<u64, String> {
+        self.journal
+            .accept(batch)
+            .map_err(|error| error.to_string())
+    }
+
+    fn first(&self) -> Result<Option<PendingObservation>, String> {
+        self.journal
+            .first()
+            .map(|pending| pending.map(|entry| PendingObservation::Durable(Arc::new(entry))))
+            .map_err(|error| error.to_string())
+    }
+
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String> {
+        if let Some(before_cleanup) = &self.before_cleanup {
+            before_cleanup(entry.batch());
+        }
+        self.journal
+            .confirm(entry.position())
+            .map_err(|error| error.to_string())
+    }
+
+    fn check_writable(&mut self) -> Result<(), String> {
+        self.journal
+            .check_writable()
+            .map_err(|error| error.to_string())
+    }
+
+    fn workspace_still_at_path(&self) -> Result<bool, Error> {
+        self.journal.workspace_still_at_path()
+    }
+
+    fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
+        workspace.matches_chat_journal(&self.journal)
+    }
+
+    fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
+        self.journal.rebind(workspace)
+    }
+}
+
+pub(crate) fn replay_before_reconciliation(
+    workspace: &mut Workspace,
+    store: &mut dyn PendingStore,
+    lifecycle: &HostLifecycle,
+) -> Result<(), Error> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while let Some(entry) = store.first().map_err(Error::ChatJournal)? {
+        loop {
+            match entry.apply(workspace, lifecycle) {
+                Err(error)
+                    if error.kind() == FailureKind::WorkspaceLocked
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(WORKSPACE_RETRY);
+                }
+                result => break result?,
+            }
+        }
+        store.committed(&entry).map_err(Error::ChatJournal)?;
+    }
+    store.check_writable().map_err(Error::ChatJournal)?;
+    let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
+    workspace.mark_chat_contact_lost(
+        None,
+        &restarted.detail().unwrap_or_default(),
+        &restarted.key(),
+    )?;
+    Ok(())
 }
 
 pub(crate) struct MemoryStore {
@@ -64,7 +210,7 @@ impl PendingStore for MemoryStore {
         self.latest += 1;
         self.bytes += bytes;
         self.pending.push_back((
-            PendingObservation {
+            PendingObservation::Memory {
                 position: self.latest,
                 generation,
                 batch: Arc::new(batch),
@@ -78,10 +224,10 @@ impl PendingStore for MemoryStore {
         Ok(self.pending.front().map(|(entry, _)| entry.clone()))
     }
 
-    fn committed(&mut self, position: u64) -> Result<(), String> {
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String> {
         let Some((_, bytes)) = self
             .pending
-            .pop_front_if(|(entry, _)| entry.position == position)
+            .pop_front_if(|(first, _)| first.position() == entry.position())
         else {
             return Err("Chat history was confirmed out of order.".into());
         };
@@ -94,11 +240,14 @@ impl PendingStore for MemoryStore {
 pub(crate) struct Confirmation {
     pub committed: u64,
     pub failure: Option<String>,
+    pub admission_failure: Option<String>,
 }
 
 struct State {
     store: Box<dyn PendingStore>,
     draining: bool,
+    epoch: u64,
+    recovering: bool,
 }
 
 pub(crate) struct Persistence {
@@ -120,6 +269,8 @@ impl Persistence {
             state: Mutex::new(State {
                 store,
                 draining: false,
+                epoch: 0,
+                recovering: false,
             }),
             confirmation: watch::channel(Confirmation::default()).0,
             open,
@@ -145,7 +296,16 @@ impl Persistence {
         if let Some(error) = &self.confirmation.borrow().failure {
             return Err(error.clone());
         }
-        let position = state.store.accept(generation, batch)?;
+        if generation != self.lifecycle.workspace_generation() {
+            return Err("The Workspace changed while this Chat was running.".into());
+        }
+        if let Some(error) = &self.confirmation.borrow().admission_failure {
+            return Err(error.clone());
+        }
+        let position = state.store.accept(generation, batch).inspect_err(|error| {
+            self.confirmation
+                .send_modify(|report| report.admission_failure = Some(error.clone()));
+        })?;
         self.start(&mut state);
         Ok(position)
     }
@@ -157,11 +317,22 @@ impl Persistence {
         self.start(&mut state);
     }
 
+    pub(crate) fn retry_admission(&self) -> Result<(), String> {
+        let mut state = self.state();
+        if self.confirmation.borrow().admission_failure.is_some() {
+            state.store.check_writable()?;
+            self.confirmation
+                .send_modify(|report| report.admission_failure = None);
+        }
+        Ok(())
+    }
+
     fn start(self: &Arc<Self>, state: &mut State) {
         if !state.draining {
             state.draining = true;
             let persistence = Arc::clone(self);
-            tokio::spawn(async move { persistence.drain().await });
+            let epoch = state.epoch;
+            tokio::spawn(async move { persistence.drain(epoch).await });
         }
     }
 
@@ -171,10 +342,13 @@ impl Persistence {
             .send_modify(|report| report.failure = Some(error));
     }
 
-    async fn drain(&self) {
+    async fn drain(&self, epoch: u64) {
         loop {
             let entry = {
                 let mut state = self.state();
+                if state.epoch != epoch {
+                    return;
+                }
                 match state.store.first() {
                     Ok(Some(entry)) => entry,
                     Ok(None) => {
@@ -188,32 +362,68 @@ impl Persistence {
                 }
             };
             let span = tracing::debug_span!(parent: None, "apply_chat_observations",
-                chat_id = %entry.batch.chat_id, position = entry.position);
-            if !self.apply(entry, span).await {
+                chat_id = %entry.batch().chat_id, position = entry.position());
+            if !self.apply(entry, span, epoch).await {
                 return;
             }
         }
     }
 
-    async fn apply(&self, entry: PendingObservation, span: tracing::Span) -> bool {
+    pub(crate) fn needs_rebind(&self) -> Result<bool, Error> {
+        let state = self.state();
+        Ok(state.recovering || !state.store.workspace_still_at_path()?)
+    }
+
+    pub(crate) fn workspace_opener(self: &Arc<Self>, generation: u64) -> WorkspaceOpener {
+        let persistence = self.clone();
+        Arc::new(move || {
+            let workspace = (persistence.open)()?;
+            persistence.verify_workspace(&workspace, generation)?;
+            Ok(workspace)
+        })
+    }
+
+    fn verify_workspace(&self, workspace: &Workspace, generation: u64) -> Result<(), Error> {
+        if self.lifecycle.workspace_generation() == generation
+            && self.state().store.matches_workspace(workspace)?
+        {
+            Ok(())
+        } else {
+            Err(Error::ChatJournal(
+                "The Workspace changed while this Chat was running.".into(),
+            ))
+        }
+    }
+
+    pub(crate) fn resume_on_workspace(&self, workspace: &mut Workspace) -> Result<(), Error> {
+        let mut state = self.state();
+        if !state.store.matches_workspace(workspace)? {
+            state.epoch += 1;
+            state.draining = false;
+            state.recovering = true;
+            state.store.rebind(workspace)?;
+        }
+        if state.recovering {
+            replay_before_reconciliation(workspace, state.store.as_mut(), &self.lifecycle)?;
+            state.recovering = false;
+            self.confirmation.send_replace(Confirmation::default());
+        }
+        Ok(())
+    }
+
+    async fn apply(&self, entry: PendingObservation, span: tracing::Span, epoch: u64) -> bool {
         let mut waiting = None;
         loop {
-            if self.lifecycle.workspace_generation() != entry.generation {
-                // A restore invalidates pending memory observations for the replaced Workspace.
-                break;
+            if self.state().epoch != epoch {
+                return false;
             }
             let open = self.open.clone();
-            let batch = entry.batch.clone();
+            let pending = entry.clone();
             let lifecycle = self.lifecycle.clone();
-            let generation = entry.generation;
             let attempt = tokio::task::spawn_blocking(move || {
                 let mut workspace = open().map_err(|error| ("checkout", error))?;
-                if lifecycle.workspace_generation() != generation {
-                    return Ok(());
-                }
-                workspace
-                    .apply_chat_observation_batch(&batch)
-                    .map(|_| ())
+                pending
+                    .apply(&mut workspace, &lifecycle)
                     .map_err(|error| ("apply", error))
             })
             .instrument(span.clone())
@@ -241,11 +451,17 @@ impl Persistence {
                             "chat save failed"
                         );
                     });
-                    self.fail(&mut self.state(), error.to_string());
+                    let mut state = self.state();
+                    if state.epoch == epoch {
+                        self.fail(&mut state, error.to_string());
+                    }
                     return false;
                 }
                 Err(error) => {
-                    self.fail(&mut self.state(), error.to_string());
+                    let mut state = self.state();
+                    if state.epoch == epoch {
+                        self.fail(&mut state, error.to_string());
+                    }
                     return false;
                 }
             }
@@ -259,13 +475,16 @@ impl Persistence {
             });
         }
         let mut state = self.state();
-        if let Err(error) = state.store.committed(entry.position) {
+        if state.epoch != epoch {
+            return false;
+        }
+        if let Err(error) = state.store.committed(&entry) {
             self.fail(&mut state, error);
             return false;
         }
-        self.confirmation.send_replace(Confirmation {
-            committed: entry.position,
-            failure: None,
+        self.confirmation.send_modify(|report| {
+            report.committed = entry.position();
+            report.failure = None;
         });
         true
     }
