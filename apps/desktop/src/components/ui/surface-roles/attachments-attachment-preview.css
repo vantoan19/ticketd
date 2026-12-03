@@ -25,6 +25,31 @@
 .attachment-preview-text {
   white-space: pre-wrap;
 }
+.attachment-report-find-controls {
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.html-page-name {
+  text-align: start;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.html-page-filename {
+  font-family: var(--font-mono);
+}
+.html-page-folder,
+.html-page-count,
+.html-page-start {
+  color: var(--muted-foreground);
+}
+.html-page-count,
+.html-page-start {
+  font-size: var(--text-caption);
+}
+.html-page-picker-footer {
+  border-top: 1px solid var(--border);
+}
 .attachment-preview-stage:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
