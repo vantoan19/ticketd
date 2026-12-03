@@ -368,10 +368,23 @@ impl Workspace {
             return false;
         };
         let mut head = Vec::new();
-        file.take((PDF_MARKER_WINDOW + PDF_HEADER_BYTES) as u64)
+        if file
+            .take((PDF_MARKER_WINDOW + PDF_HEADER_BYTES) as u64)
             .read_to_end(&mut head)
-            .is_ok()
-            && has_pdf_marker(&head)
+            .is_err()
+        {
+            return false;
+        }
+        if is_html_name(&attachment.original_filename) {
+            // A valid report can quote a PDF version. Require the actual header
+            // at the start when overriding the named HTML preview.
+            let start = head
+                .strip_prefix(b"\xef\xbb\xbf")
+                .unwrap_or(&head)
+                .trim_ascii_start();
+            return start.get(..PDF_HEADER_BYTES).is_some_and(has_pdf_marker);
+        }
+        has_pdf_marker(&head)
     }
 
     /// Read a checked HTML or ZIP entry for the live preview. The relative path is

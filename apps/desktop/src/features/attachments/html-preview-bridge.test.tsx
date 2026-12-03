@@ -31,6 +31,9 @@ function Viewer({ callbacks }: { callbacks: HtmlPreviewBridgeCallbacks }) {
       <button type="button" onClick={() => bridge.clearFind()}>
         Clear Find
       </button>
+      <button type="button" onClick={bridge.checkLocation}>
+        Check location
+      </button>
       <iframe aria-label="Report" ref={frame} src={session.url} />
     </>
   );
@@ -101,10 +104,20 @@ test("the current preview reports only supported keys and bounded document metad
   const onEscape = vi.fn();
   const onMetrics = vi.fn();
   const onLocation = vi.fn();
+  const onLocationConfirmed = vi.fn();
+  const onNavigate = vi.fn();
   const onPageFailure = vi.fn();
   const view = render(
     <Viewer
-      callbacks={{ onOpenFind, onEscape, onMetrics, onLocation, onPageFailure }}
+      callbacks={{
+        onOpenFind,
+        onEscape,
+        onMetrics,
+        onLocation,
+        onLocationConfirmed,
+        onNavigate,
+        onPageFailure,
+      }}
     />,
   );
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -118,7 +131,7 @@ test("the current preview reports only supported keys and bounded document metad
 
     frame.focus();
     send({ type: "open-find", command: "unsafe" });
-    send({ type: "navigate", path: "index.html" });
+    send({ type: "navigate", path: "../outside.html" });
     send({ type: "escape", command: "unsafe" });
     send({
       type: "metrics",
@@ -145,6 +158,7 @@ test("the current preview reports only supported keys and bounded document metad
     expect(onEscape).not.toHaveBeenCalled();
     expect(onMetrics).not.toHaveBeenCalled();
     expect(onLocation).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
     expect(onPageFailure).not.toHaveBeenCalled();
 
     send({ type: "open-find" });
@@ -157,6 +171,7 @@ test("the current preview reports only supported keys and bounded document metad
       clientWidth: 1085,
     });
     send({ type: "location", path: "boards/Team space.html" });
+    send({ type: "navigate", path: "boards/Team space.html" });
     send({ type: "page-failed", path: "index.html", status: "unavailable" });
     expect(onOpenFind).toHaveBeenCalledOnce();
     expect(onEscape).toHaveBeenCalledOnce();
@@ -170,6 +185,22 @@ test("the current preview reports only supported keys and bounded document metad
       "boards/Team space.html",
     );
     expect(onPageFailure).toHaveBeenCalledExactlyOnceWith("index.html");
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+      "boards/Team space.html",
+    );
+
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.click(screen.getByRole("button", { name: "Check location" }));
+    expect(post).toHaveBeenLastCalledWith(
+      { type: "check-location", nonce: session.nonce, requestId: 1 },
+      session.origin,
+    );
+    send({ type: "location-confirmed", path: "index.html", requestId: 2 });
+    send({ type: "location-confirmed", path: "../outside.html", requestId: 1 });
+    expect(onLocationConfirmed).not.toHaveBeenCalled();
+    send({ type: "location-confirmed", path: "index.html", requestId: 1 });
+    expect(onLocationConfirmed).toHaveBeenCalledExactlyOnceWith("index.html");
+    post.mockRestore();
   } finally {
     view.unmount();
     focus.mockRestore();

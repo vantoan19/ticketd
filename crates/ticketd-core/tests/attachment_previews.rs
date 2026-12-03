@@ -233,6 +233,27 @@ fn checked_pdf_and_raster_bytes_take_precedence_over_web_preview_suffixes() {
 }
 
 #[test]
+fn an_html_report_that_quotes_a_pdf_version_keeps_its_html_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let html = b"<!doctype html><main>PDF files start with %PDF-1.7</main>";
+    let file = workspace
+        .import_attachment_bytes("Report", "report.html", html, |_, _| true)
+        .unwrap();
+    let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
+    assert!(preview.html);
+    assert!(!preview.pdf);
+    assert_eq!(
+        workspace
+            .attachment_html_entry(&identity, &file.id, "index.html")
+            .unwrap()
+            .bytes,
+        html,
+    );
+}
+
+#[test]
 fn missing_and_incomplete_bytes_keep_metadata_and_retry_observes_restoration() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
