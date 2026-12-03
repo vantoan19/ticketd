@@ -1084,10 +1084,12 @@ for the stored archive, 100 MiB total uncompressed and 2,000 entries. It
 normalizes Windows path separators and rejects traversal, absolute paths,
 control characters, symlinks and duplicate normalized paths. It skips macOS
 metadata, strips a single common wrapper directory and excludes `.dc.html`
-source templates from its HTML page list. The default is a root `index.html` or
-`index.htm` when present, then the first path in sorted order. Reads bound
-decompression by the declared entry length and check the resulting length
-and HTML encoding. Entries stay inside the archive.
+source templates from its HTML page list. It bounds encoded entry paths to
+4 KiB to leave room for the capability and headers in an HTTP request. The
+default is a root `index.html` or `index.htm` when present, then the first path
+in sorted order. Reads bound decompression by the declared entry length and
+check the resulting length and HTML encoding. Entries stay inside the archive.
+The HTTP listener supports single byte ranges for bundled audio and video.
 
 `open_html_preview` checks the Attachment and starts an HTTP listener on a new
 ephemeral `127.0.0.1` port. The port gives each preview a distinct browser origin
@@ -1117,7 +1119,9 @@ Cross-origin HTTPS frames follow their own resource policy.
 The desktop CSP permits loopback frames and data fonts while retaining its script
 and IPC connection directives. The existing navigation guard still refuses
 `attachment-media`. WebView2's main-frame navigation hook rejects preview
-origins, and WebKitGTK rejects them at the main-frame resource response decision.
+origins. A [Wry backport](../vendor/README.md) restricts WebView2's Tauri initialization
+and IPC helper to the main frame before report scripts execute. WebKitGTK rejects
+preview origins at the main-frame resource response decision.
 The Linux native Chat clipboard fallback also requires a grant from the trusted
 desktop page. macOS uses the server's early Fetch Metadata check because the
 shared Wry callback can also see legitimate frame requests. An authorized
@@ -1137,9 +1141,11 @@ identifies a session and is visible to the untrusted page. For an external link,
 the bridge checks for a trusted click, and the viewer checks frame focus and
 browser activation before calling `open_html_preview_link`. The command requires
 a live token, rate-limits launches and passes a validated HTTPS or mailto URL
-to the system opener. The viewer uses validated layout measurements for Fit and
-a page location report to confirm an entry loaded. For a ZIP page that fails
-to load, the viewer keeps the picker available and can retry the selected page.
+to the system opener. Find walks visible text in the report and its accessible
+same-origin frames. The viewer uses validated layout measurements for Fit and
+checks the loaded frame for a fresh page acknowledgement. For a ZIP page that fails
+to load, the viewer keeps the picker available. Retry and Reload open a fresh
+preview session on the selected page.
 
 Cards use `Workspace::attachment_card_preview` and the static
 `Workspace::attachment_html` read with an 8 MiB HTML limit. Sanitized markup

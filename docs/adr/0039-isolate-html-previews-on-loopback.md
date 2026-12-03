@@ -27,6 +27,8 @@ Attachment bytes.
 
 The iframe sandbox limits what authored pages can do. Main-frame protection
 also depends on WebView behavior. WebView2 and WebKitGTK expose frame-specific
-hooks at different stages. On macOS, a WKWebView probe showed that returning 204
-for a top-level document fetch preserves the desktop page. The backend keeps
-the same capability checks on all three engines.
+hooks at different stages. WebView2 registers initialization scripts in every frame.
+The [local Wry backport](../../vendor/README.md) checks the frame at document start
+so Tauri initializes only in the main frame. On macOS, a WKWebView probe showed
+that returning 204 for a top-level document fetch preserves the desktop page.
+The backend keeps the same capability checks on all three engines.
