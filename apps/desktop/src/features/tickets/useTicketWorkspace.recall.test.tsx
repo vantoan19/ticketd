@@ -126,3 +126,102 @@ test("an earlier recall's answer cannot close the ticket a later recall opened",
   await act(async () => first.resolve({ ...ticket, trashed: true }));
   expect(result.current.selected).toBe("T-KQ1");
 });
+
+test("a delayed recall not_found cannot close a ticket explicitly reopened after another selection", async () => {
+  const places = store();
+  const first = deferred<Ticket>();
+  let reads = 0;
+  answer(async () => (++reads === 1 ? first.promise : ticket));
+  const { result } = workspace(places);
+  await settle();
+  act(() => result.current.restore(ALL_TICKETS, "T-KQ1"));
+  act(() => result.current.setSelected("T-KQ2"));
+  act(() => result.current.setSelected("T-KQ1"));
+  await act(async () =>
+    first.reject({ code: "not_found", message: "no such ticket" }),
+  );
+  await settle();
+  expect(result.current.selected).toBe("T-KQ1");
+});
+
+test("scrolling a ticket in Inbox (active=false) does not overwrite Tickets reading position", async () => {
+  const places = store();
+  places.remember("tickets", ALL_TICKETS, {
+    ...place("T-KQ1"),
+    reading: 240,
+  });
+  const { result, rerender } = renderHook(
+    ({ active }: { active: boolean }) =>
+      useTicketWorkspace(vi.fn(), vi.fn(), { places, active }),
+    { initialProps: { active: true }, wrapper: wrap() },
+  );
+  await settle();
+  act(() => result.current.setSelected("T-KQ1"));
+  act(() => result.current.reading.remember("T-KQ1", 240));
+  expect(places.recall("tickets", ALL_TICKETS)?.reading).toBe(240);
+
+  rerender({ active: false });
+  act(() => result.current.reading.remember("T-KQ1", 999));
+  expect(places.recall("tickets", ALL_TICKETS)?.reading).toBe(240);
+});
+
+test("a jump that temporarily clears filters keeps the original page count in Place and restores it on close", async () => {
+  const places = store();
+  const tagged: Ticket = { ...ticket, id: "1", reference: "T-KQ1", tags: [] };
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket") return tagged;
+      if (command === "find_tickets_with_updates") {
+        const request = args as
+          { filter?: { tags?: string[] }; projection?: string } | undefined;
+        if (request?.projection === "metadata") {
+          return {
+            items: request.filter?.tags?.length
+              ? []
+              : [
+                  {
+                    id: tagged.id,
+                    reference: tagged.reference,
+                    title: tagged.title,
+                    status: tagged.status,
+                    trashed: tagged.trashed,
+                    tags: tagged.tags,
+                    project_id: tagged.project_id,
+                    plan_id: tagged.plan_id,
+                    availability: tagged.availability,
+                  },
+                ],
+            omitted: false,
+          };
+        }
+        return [{ ticket: tagged, latest_update: null }];
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const { result } = workspace(places);
+  await settle();
+  act(() => {
+    result.current.setTags("board");
+  });
+  act(() => {
+    result.current.showMore();
+    result.current.showMore();
+  });
+  await vi.waitFor(() => {
+    expect(result.current.pages).toBe(3);
+    expect(places.recall("tickets", ALL_TICKETS)?.pages).toBe(3);
+  });
+
+  act(() => void result.current.jump("T-KQ1", false));
+  await vi.waitFor(() => expect(result.current.tags).toBe(""));
+  // Place keeps the original filters and original page count while the jump is active.
+  expect(places.recall("tickets", ALL_TICKETS)?.filters.tags).toBe("board");
+  expect(places.recall("tickets", ALL_TICKETS)?.pages).toBe(3);
+
+  act(() => result.current.setSelected(null));
+  await vi.waitFor(() => {
+    expect(result.current.tags).toBe("board");
+    expect(result.current.pages).toBe(3);
+  });
+});

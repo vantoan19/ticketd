@@ -88,6 +88,7 @@ function TicketListBody({
   filtersMenu: sharedFiltersMenu,
   planHeader,
   hidden,
+  visible = true,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -102,6 +103,8 @@ function TicketListBody({
   planHeader?: ReactNode;
   /** The Plan's Flow is shown in its place; the list stays mounted. */
   hidden?: boolean;
+  /** False when covered by another view, expanded detail, or stacked narrow detail. */
+  visible?: boolean;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -552,6 +555,7 @@ function TicketListBody({
               <TicketBoard
                 key="board"
                 workspace={workspace}
+                visible={visible && !hidden}
                 reveal={workspace.reveal}
                 onRevealed={workspace.clearReveal}
                 empty={

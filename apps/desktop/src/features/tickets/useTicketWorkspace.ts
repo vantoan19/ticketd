@@ -59,13 +59,23 @@ import {
 export const PAGE_SIZE = 50;
 
 function boardLimitsOf(
-  columns: readonly { status: string; tickets: readonly unknown[] }[],
+  columns: readonly {
+    status: string;
+    tickets: readonly unknown[];
+    error: string;
+    loading: boolean;
+  }[],
+  previous?: Readonly<Record<string, number>>,
 ): Record<string, number> | undefined {
   const limits: Record<string, number> = {};
   let any = false;
   for (const column of columns) {
-    if (column.tickets.length > PAGE_SIZE) {
-      limits[column.status] = column.tickets.length;
+    const extent =
+      column.error || column.loading
+        ? (previous?.[column.status] ?? column.tickets.length)
+        : column.tickets.length;
+    if (extent > PAGE_SIZE) {
+      limits[column.status] = extent;
       any = true;
     }
   }
@@ -334,6 +344,7 @@ export function useTicketWorkspace(
   const skipInboxRecall = useRef(false);
   // The ticket a jump asked the list to scroll to, until its row is in view.
   const [reveal, setReveal] = useState<string | null>(null);
+  const [revealNonce, setRevealNonce] = useState(0);
   // The same request, for the list read that decides whether to load more pages.
   const revealing = useRef<string | null>(null);
   const revealStatus = useRef<{ reference: string; status: string } | null>(
@@ -344,9 +355,13 @@ export function useTicketWorkspace(
   const [filterCheckDone, setFilterCheckDone] = useState(0);
   const selectedNow = useRef<string | null>(null);
   const filtersNow = useRef<Filters>(NO_FILTERS);
-  // The filters a jump set aside for its visit: the place keeps `kept` while the
-  // list shows `shown`, and `kept` returns when the ticket closes.
-  const aside = useRef<{ kept: Filters; shown: Filters } | null>(null);
+  // The filters and page count a jump set aside for its visit: the place keeps
+  // `kept` and `pages` while the list shows `shown`, and both return on close.
+  const aside = useRef<{
+    kept: Filters;
+    pages: number;
+    shown: Filters;
+  } | null>(null);
   const clearReveal = useCallback(() => {
     revealing.current = null;
     setReveal(null);
@@ -357,11 +372,12 @@ export function useTicketWorkspace(
   // Every selection ends the previous mention; following a backlink starts one.
   const setSelected = useCallback(
     (reference: string | null, target?: MentionTarget) => {
+      recall.current++;
       selectTicket(reference);
       selectedNow.current = reference;
       if (owedReading.current?.reference !== reference)
         owedReading.current = null;
-      if (revealing.current !== reference) {
+      if (reference !== null && revealing.current !== reference) {
         revealing.current = null;
         setReveal(null);
       }
@@ -417,12 +433,13 @@ export function useTicketWorkspace(
       JSON.stringify(shown) !== JSON.stringify(aside.current.shown)
     )
       aside.current = null;
+    const savedPages = aside.current ? aside.current.pages : pages;
     places?.remember("tickets", scopeKey, {
       filters: aside.current?.kept ?? shown,
       selected,
       expanded,
       scroll: scrolled.current,
-      ...(pages > 1 && { pages }),
+      ...(savedPages > 1 && { pages: savedPages }),
       planView,
       ...(planLayout && { layout: planLayout }),
       ...(parts.current.board && { board: parts.current.board }),
@@ -475,9 +492,9 @@ export function useTicketWorkspace(
     patchPlace({ overview: top });
   }
   // Ticket pages hold this object, so it reads the latest place from a ref.
-  const latest = useRef({ places, scopeKey });
+  const latest = useRef({ places, scopeKey, active });
   useLayoutEffect(() => {
-    latest.current = { places, scopeKey };
+    latest.current = { places, scopeKey, active };
   });
   const flowPlace = useCallback(() => parts.current.flow, []);
   const rememberFlow = useCallback((flow: FlowPlace) => {
@@ -500,9 +517,10 @@ export function useTicketWorkspace(
     () => ({
       /** Remember how far the open ticket is read down. */
       remember(reference, top) {
+        const { places, scopeKey, active } = latest.current;
+        if (!active) return;
         parts.current.reading = { reference, top };
         owedReading.current = null;
-        const { places, scopeKey } = latest.current;
         const place = places?.recall("tickets", scopeKey);
         if (place?.selected === reference)
           places?.remember("tickets", scopeKey, { ...place, reading: top });
@@ -583,7 +601,7 @@ export function useTicketWorkspace(
     const held = aside.current;
     if (selected !== null || !held) return;
     aside.current = null;
-    showFilters(held.kept);
+    showFilters(held.kept, held.pages);
   }, [selected, showFilters]);
   const markMentionReady = useCallback(
     (reference: string) =>
@@ -662,8 +680,8 @@ export function useTicketWorkspace(
     layout === "board" && !board.columns.some((column) => column.loading);
   useEffect(() => {
     if (!active || !boardSettled || settling.current) return;
-    const limits = boardLimitsOf(board.columns);
     const current = parts.current.board;
+    const limits = boardLimitsOf(board.columns, current?.limits);
     if (JSON.stringify(current?.limits) === JSON.stringify(limits)) return;
     const next: BoardScroll = {
       left: current?.left ?? 0,
@@ -718,7 +736,15 @@ export function useTicketWorkspace(
     return () => {
       current = false;
     };
-  }, [reveal, layout, trash, board.columns, filterCheckDone, clearReveal]);
+  }, [
+    reveal,
+    revealNonce,
+    layout,
+    trash,
+    board.columns,
+    filterCheckDone,
+    clearReveal,
+  ]);
   const takeExplanation = useCallback((request: number) => {
     const explain =
       explainAfter.current !== null && request > explainAfter.current;
@@ -1156,8 +1182,11 @@ export function useTicketWorkspace(
       next !== navigation.kind ||
       project !== navigation.project ||
       planId !== navigation.plan
-    )
+    ) {
+      revealing.current = null;
+      setReveal(null);
       setSelected(null);
+    }
     setNavigation({ kind: next, project, plan: planId });
     setPlanView(place?.planView ?? "overview");
     setPlanLayout(place?.layout ?? null);
@@ -1203,12 +1232,15 @@ export function useTicketWorkspace(
     skipInboxRecall.current = true;
     setSelected(reference);
     setExpanded(false);
-    if (revealStatus.current?.reference !== reference)
-      revealStatus.current = null;
+    revealStatus.current = null;
     revealing.current = reference;
     setReveal(reference);
-    const kept = places?.recall("tickets", key)?.filters;
-    if (!trashed && kept) void setAsideHiding(reference, kept, recall.current);
+    setRevealNonce((count) => count + 1);
+    const remembered = places?.recall("tickets", key);
+    const kept = remembered?.filters;
+    const keptPages = remembered?.pages ?? 1;
+    if (!trashed && kept)
+      void setAsideHiding(reference, kept, keptPages, recall.current);
     return key;
   }
   /**
@@ -1218,6 +1250,7 @@ export function useTicketWorkspace(
   async function setAsideHiding(
     reference: string,
     kept: Filters,
+    keptPages: number,
     visit: number,
   ) {
     const base: FindFilter = {
@@ -1279,7 +1312,7 @@ export function useTicketWorkspace(
       const shown = { ...kept };
       for (const name of hiding)
         (shown as Record<keyof Filters, unknown>)[name] = NO_FILTERS[name];
-      aside.current = { kept, shown };
+      aside.current = { kept, pages: keptPages, shown };
       showFilters(shown);
     } else if (
       (visit === recall.current && selectedNow.current === reference) ||

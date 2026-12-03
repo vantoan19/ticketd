@@ -151,7 +151,7 @@ export function Documents({
   currentTicket: string | null;
   onOpenTicket: (reference: string) => void;
   onOpenPlan: (id: string) => void;
-  target: { id: string | null; key: number } | null;
+  target: { id: string | null; key: number; recall?: boolean } | null;
   onDocumentClose?: () => void;
   /** Changes when the sidebar asks for the list while a reader is open. */
   listRequest?: number;
@@ -287,30 +287,43 @@ export function Documents({
   useEffect(() => {
     onOpenedNow.current = onOpened;
   });
-  const loadReader = useCallback((id: string) => {
-    const request = ++openGeneration.current;
-    setOpening({ id, failure: null });
-    setSelected(null);
-    return documents.open(id).then(
-      (doc) => {
-        setOpenedHere((seen) => new Set(seen).add(id));
-        if (request !== openGeneration.current) return false;
-        setSelected(doc);
-        setOpening(null);
-        setReaderError(null);
-        onOpenedNow.current?.(doc.id);
-        return true;
-      },
-      (reason: unknown) => {
-        if (request === openGeneration.current)
+  const loadReader = useCallback(
+    (id: string, options?: { silentNotFound?: boolean }) => {
+      const request = ++openGeneration.current;
+      setOpening({ id, failure: null });
+      setSelected(null);
+      return documents.open(id).then(
+        (doc) => {
+          setOpenedHere((seen) => new Set(seen).add(id));
+          if (request !== openGeneration.current) return false;
+          setSelected(doc);
+          setOpening(null);
+          setReaderError(null);
+          onOpenedNow.current?.(doc.id);
+          return true;
+        },
+        (reason: unknown) => {
+          if (request !== openGeneration.current) return false;
+          if (
+            options?.silentNotFound &&
+            toFailure(reason).code === "not_found"
+          ) {
+            setOpening(null);
+            setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
+            onDroppedNow.current?.();
+            return false;
+          }
           setOpening({
             id,
             failure: describeFailure(reason, "open the Document"),
           });
-        return false;
-      },
-    );
-  }, []);
+          return false;
+        },
+      );
+    },
+    [places],
+  );
   useEffect(() => {
     if (!active || (!selected && !opening)) return;
     const onKey = (event: KeyboardEvent) => {
@@ -648,7 +661,9 @@ export function Documents({
       places?.forget("documents", DOCUMENTS_PLACE_KEY);
       return;
     }
-    void loadReader(target.id);
+    void loadReader(target.id, {
+      ...(target.recall && { silentNotFound: true }),
+    });
     return () => {
       generation.current++;
     };

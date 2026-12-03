@@ -993,23 +993,54 @@ test("Files reloads remembered Recent browse pages on a fresh cache before apply
     scroll: 340,
     browsePages: 2,
   });
+  let page2Started = false;
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>((resolve) => {
+    releasePage2 = resolve;
+  });
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_browse_counts")
       return browseCounts(page1.length + page2.length);
     if (command === "browse_attachments") {
       const { offset = 0 } = (args as { offset?: number } | undefined) ?? {};
-      return offset === 0 ? page1 : page2;
+      if (offset === 0) return page1;
+      page2Started = true;
+      await page2Gate;
+      return page2;
     }
     return bridgeDefault(command);
   });
 
   render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  const scroller = document.querySelector(".attachment-list-scroll")!;
+  let top = 0;
+  const writes: number[] = [];
+  Object.defineProperty(scroller, "clientHeight", {
+    configurable: true,
+    get: () => 200,
+  });
+  Object.defineProperty(scroller, "scrollHeight", {
+    configurable: true,
+    get: () => (scroller.textContent?.includes("File-51.pdf") ? 900 : 400),
+  });
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => {
+      writes.push(value);
+      top = Math.min(value, scroller.scrollHeight - scroller.clientHeight);
+    },
+  });
+
+  await screen.findByRole("button", { name: "File-50.pdf" });
+  await waitFor(() => expect(page2Started).toBe(true));
+  expect(writes).toEqual([]);
+  expect(scroller.scrollTop).toBe(0);
+
+  releasePage2();
   await screen.findByRole("button", { name: "File-51.pdf" });
-  await waitFor(() =>
-    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
-      340,
-    ),
-  );
+  await waitFor(() => expect(scroller.scrollTop).toBe(340));
+  expect(writes).toEqual([340]);
 });
 
 test("leaving Files while a remembered Recent browse page is still loading keeps browsePages for the next return", async () => {
@@ -1064,4 +1095,64 @@ test("leaving Files while a remembered Recent browse page is still loading keeps
       340,
     ),
   );
+});
+
+test("Files restores focus to the tag group occurrence that opened the file after returning", async () => {
+  const { places } = memoryPlaces();
+  const tagged: AttachmentBrowseRow = {
+    ...file("dual-tag.pdf", addedOn(0)),
+    tags: ["alpha", "beta"],
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_browse_counts") return browseCounts(1);
+    if (command === "browse_attachments") return [tagged];
+    if (command === "attachment_preview")
+      return {
+        attachment: tagged.attachment,
+        status: "unsupported",
+        home: null,
+        message: null,
+        media_type: "application/pdf",
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "dual-tag.pdf" });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Group by tag" }),
+  );
+  const rows = await screen.findAllByRole("button", { name: "dual-tag.pdf" });
+  expect(rows).toHaveLength(2);
+  // Open from the second tag group ("beta").
+  fireEvent.click(rows[1]!);
+  await within(screen.getByRole("region", { name: "File preview" })).findByRole(
+    "heading",
+    { name: "dual-tag.pdf" },
+  );
+  expect(places.recall("attachments", "files")?.openOpeningRow).toBeTruthy();
+  first.unmount();
+
+  // Remount from saved Place and close preview: focus must return to the second occurrence.
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  const heading = await within(
+    await screen.findByRole("region", { name: "File preview" }),
+  ).findByRole("heading", { name: "dual-tag.pdf" });
+  fireEvent.keyDown(heading, { key: "Escape" });
+  await waitFor(() => {
+    const restoredRows = screen.getAllByRole("button", {
+      name: "dual-tag.pdf",
+    });
+    expect(restoredRows).toHaveLength(2);
+    expect(document.activeElement).toBe(restoredRows[1]);
+  });
 });

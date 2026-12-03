@@ -647,3 +647,44 @@ it("renaming the open Document updates the name its place keeps for Settings' wa
     { timeout: 3000 },
   );
 });
+
+it("a history recall for a deleted Document closes silently and calls onDropped", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([]);
+  vi.mocked(documents.open).mockRejectedValueOnce({
+    code: "not_found",
+    message: "Document not found",
+  });
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<ComponentProps<typeof Documents>["places"]>;
+  const onDropped = vi.fn();
+  places.remember("documents", DOCUMENTS_PLACE_KEY, {
+    open: "gone",
+    title: "Gone",
+    scroll: 0,
+  });
+  render(
+    <TickingChanges>
+      <Documents
+        active
+        capture={false}
+        onCaptureClose={vi.fn()}
+        currentTicket={null}
+        onOpenTicket={vi.fn()}
+        onOpenPlan={vi.fn()}
+        target={{ id: "gone", key: 1, recall: true }}
+        places={places}
+        onDropped={onDropped}
+      />
+    </TickingChanges>,
+  );
+  await waitFor(() => expect(onDropped).toHaveBeenCalledTimes(1));
+  expect(stored.has(`documents/${DOCUMENTS_PLACE_KEY}`)).toBe(false);
+  expect(screen.queryByText(/open the Document/i)).toBeNull();
+});

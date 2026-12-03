@@ -809,6 +809,9 @@ test("palette jump while All tickets uses Board pages the target column and scro
       document.querySelector('[data-board-reference="T-KQ75"]'),
     ).toBeNull();
 
+    const scrollSpy = vi.mocked(Element.prototype.scrollIntoView);
+    scrollSpy.mockClear();
+
     act(() => void handle.workspace!.jump("T-KQ75", false));
     await waitFor(() =>
       expect(
@@ -816,7 +819,8 @@ test("palette jump while All tickets uses Board pages the target column and scro
       ).not.toBeNull(),
     );
     await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    const card = document.querySelector('[data-board-reference="T-KQ75"]');
+    expect(scrollSpy.mock.contexts).toContain(card);
   } finally {
     setPreference("ticketLayout", "list");
   }
@@ -832,6 +836,9 @@ test("Board scope restores its loaded column extent before applying saved scroll
     plan_id: null,
   }));
   const base = bridge.invoke.getMockImplementation()!;
+  let holdSecondPage = false;
+  let secondPageRequested = false;
+  let releaseSecondPage: (() => void) | null = null;
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
       if (
@@ -850,6 +857,16 @@ test("Board scope restores its loaded column extent before applying saved scroll
         const matching = filter.status
           ? pool.filter((item) => item.status === filter.status)
           : pool;
+        if (
+          holdSecondPage &&
+          filter.status === "Todo" &&
+          (filter.offset ?? 0) === 50
+        ) {
+          secondPageRequested = true;
+          await new Promise<void>((resolve) => {
+            releaseSecondPage = resolve;
+          });
+        }
         const slice = matching.slice(
           filter.offset ?? 0,
           (filter.offset ?? 0) + (filter.limit ?? 50),
@@ -910,7 +927,8 @@ test("Board scope restores its loaded column extent before applying saved scroll
       limits: { Todo: 100 },
     });
 
-    // Switch to another Board scope (Ready), let it load, then return to All tickets.
+    // Switch to another Board scope (Ready), let it load, then return to All tickets
+    // while holding page two pending so we verify 640 is only written after 100 cards arrive.
     act(() => handle.workspace!.scope("ready"));
     await waitFor(() =>
       expect(
@@ -918,18 +936,443 @@ test("Board scope restores its loaded column extent before applying saved scroll
           ?.tickets.length,
       ).toBe(0),
     );
+    const writes: number[] = [];
+    let currentTop = 0;
+    Object.defineProperty(todoBody, "scrollTop", {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        writes.push(value);
+        currentTop = value;
+      },
+    });
+    holdSecondPage = true;
     act(() => handle.workspace!.scope("all"));
+    await waitFor(() => expect(secondPageRequested).toBe(true));
+    expect(writes).not.toContain(640);
+    expect(
+      handle.workspace?.board.columns.find((c) => c.status === "Todo")?.tickets
+        .length,
+    ).toBeLessThan(100);
+
+    act(() => releaseSecondPage?.());
     await waitFor(() => {
       expect(
         handle.workspace?.board.columns.find((c) => c.status === "Todo")
           ?.tickets.length,
       ).toBe(100);
+      expect(todoBody.scrollTop).toBe(640);
+    });
+    expect(writes).toContain(640);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("narrow Board jump defers scrolling until the board becomes visible again", async () => {
+  const many = Array.from({ length: 80 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Narrow card ${index + 1}`,
+    status: "Todo",
+    plan_id: null,
+  }));
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket")
+        return (
+          many.find((item) => item.reference === args?.reference) ?? ticket
+        );
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as {
+          filter: { status?: string | null; offset?: number; limit?: number };
+        };
+        const matching = filter.status
+          ? many.filter((item) => item.status === filter.status)
+          : many;
+        const slice = matching.slice(
+          filter.offset ?? 0,
+          (filter.offset ?? 0) + (filter.limit ?? 50),
+        );
+        return command === "find_tickets"
+          ? slice
+          : slice.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter?: { status?: string | null } };
+        const count =
+          !filter?.status || filter.status === "Todo" ? many.length : 0;
+        return { ...counts, total: count, todo: count };
+      }
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "board");
+  try {
+    render(
+      <TestReads>
+        <Harness places={store()} />
+      </TestReads>,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ1"]'),
+      ).not.toBeNull(),
+    );
+    act(() => resize(480));
+    const scrollSpy = vi.mocked(Element.prototype.scrollIntoView);
+    scrollSpy.mockClear();
+
+    act(() => void handle.workspace!.jump("T-KQ75", false));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ75"]'),
+      ).not.toBeNull(),
+    );
+    // While the stacked detail hides the board, reveal stays pending and does not scroll.
+    expect(handle.workspace!.reveal).toBe("T-KQ75");
+    const card = document.querySelector('[data-board-reference="T-KQ75"]');
+    expect(scrollSpy.mock.contexts).not.toContain(card);
+
+    // Closing the ticket reveals the board and scrolls the target card into view.
+    act(() => handle.workspace!.setSelected(null));
+    await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
+    expect(scrollSpy.mock.contexts).toContain(card);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("Board keeps a folded column's saved scroll offset across scrolls and restores it on unfold", async () => {
+  const canceled = {
+    ...ticket,
+    id: "c1",
+    reference: "T-KQ9",
+    title: "Canceled card",
+    status: "Canceled",
+    plan_id: null,
+  };
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as { filter: { status?: string | null } };
+        const pool = [ticket, canceled];
+        const matching = filter.status
+          ? pool.filter((item) => item.status === filter.status)
+          : pool;
+        return command === "find_tickets"
+          ? matching
+          : matching.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter?: { status?: string | null } };
+        const count =
+          !filter?.status ||
+          filter.status === "Todo" ||
+          filter.status === "Canceled"
+            ? 1
+            : 0;
+        return { ...counts, total: count, todo: 1 };
+      }
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "board");
+  try {
+    const places = store();
+    render(
+      <TestReads>
+        <Harness places={places} />
+      </TestReads>,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ1"]'),
+      ).not.toBeNull(),
+    );
+    // Unfold Canceled, scroll it to 310, then switch to List and back to Board
+    // so Board remounts with Canceled folded again.
+    fireEvent.click(screen.getByRole("button", { name: /^Show Canceled/i }));
+    const initialCanceledBody = await waitFor(() => {
+      const body = document.querySelector<HTMLElement>(
+        '[data-board-status="Canceled"] .board-column-body',
+      );
+      expect(body).not.toBeNull();
+      return body!;
+    });
+    initialCanceledBody.scrollTop = 310;
+    fireEvent.scroll(initialCanceledBody);
+    expect(places.recall("tickets", "all:all:")?.board?.columns).toEqual({
+      Canceled: 310,
+    });
+
+    act(() => setPreference("ticketLayout", "list"));
+    await waitFor(() =>
+      expect(document.querySelector(".ticket-board")).toBeNull(),
+    );
+    act(() => setPreference("ticketLayout", "board"));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ1"]'),
+      ).not.toBeNull(),
+    );
+    // Canceled is folded on remount; scrolling Todo must preserve Canceled's saved offset.
+    expect(
+      document.querySelector(
+        '[data-board-status="Canceled"] .board-column-body',
+      ),
+    ).toBeNull();
+    const todoBody = document.querySelector<HTMLElement>(
+      '[data-board-status="Todo"] .board-column-body',
+    )!;
+    todoBody.scrollTop = 120;
+    fireEvent.scroll(todoBody);
+    expect(places.recall("tickets", "all:all:")?.board?.columns).toEqual({
+      Todo: 120,
+      Canceled: 310,
+    });
+
+    // Unfolding Canceled restores its saved offset.
+    fireEvent.click(screen.getByRole("button", { name: /^Show Canceled/i }));
+    await waitFor(() =>
       expect(
         document.querySelector<HTMLElement>(
-          '[data-board-status="Todo"] .board-column-body',
+          '[data-board-status="Canceled"] .board-column-body',
         )?.scrollTop,
-      ).toBe(640);
+      ).toBe(310),
+    );
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("Board keeps saved column extent and delays scroll restore when a column read fails until Retry succeeds", async () => {
+  const many = Array.from({ length: 120 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Retry card ${index + 1}`,
+    status: "Todo",
+    plan_id: null,
+  }));
+  let failTodoPage2 = false;
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as {
+          filter: {
+            status?: string | null;
+            availability?: string | null;
+            offset?: number;
+            limit?: number;
+          };
+        };
+        if (
+          failTodoPage2 &&
+          filter.status === "Todo" &&
+          (filter.offset ?? 0) === 50
+        )
+          throw { code: "failed", message: "transient error" };
+        const pool = filter.availability === "Ready" ? [] : many;
+        const matching = filter.status
+          ? pool.filter((item) => item.status === filter.status)
+          : pool;
+        const slice = matching.slice(
+          filter.offset ?? 0,
+          (filter.offset ?? 0) + (filter.limit ?? 50),
+        );
+        return command === "find_tickets"
+          ? slice
+          : slice.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as {
+          filter?: { status?: string | null; availability?: string | null };
+        };
+        const poolCount = filter?.availability === "Ready" ? 0 : many.length;
+        const count =
+          !filter?.status || filter.status === "Todo" ? poolCount : 0;
+        return { ...counts, total: count, todo: count };
+      }
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "board");
+  try {
+    const places = store();
+    render(
+      <TestReads>
+        <Harness places={places} />
+      </TestReads>,
+    );
+    await waitFor(() =>
+      expect(
+        handle.workspace?.board.columns.find((c) => c.status === "Todo")
+          ?.tickets.length,
+      ).toBe(50),
+    );
+    await act(async () => {
+      await handle.workspace!.board.loadMore("Todo");
     });
+    const todoBody = document.querySelector<HTMLElement>(
+      '[data-board-status="Todo"] .board-column-body',
+    )!;
+    todoBody.scrollTop = 640;
+    fireEvent.scroll(todoBody);
+
+    act(() => handle.workspace!.scope("ready"));
+    await waitFor(() =>
+      expect(
+        handle.workspace?.board.columns.find((c) => c.status === "Todo")
+          ?.tickets.length,
+      ).toBe(0),
+    );
+    todoBody.scrollTop = 0;
+    failTodoPage2 = true;
+    act(() => handle.workspace!.scope("all"));
+    await screen.findByText(/Couldn't load Todo tickets/i);
+    // Saved limit stays 100 and scroll offset is not prematurely applied to the failed column.
+    expect(places.recall("tickets", "all:all:")?.board?.limits).toEqual({
+      Todo: 100,
+    });
+    expect(todoBody.scrollTop).toBe(0);
+
+    // Retry fetches all 100 cards and restores 640 once loaded.
+    failTodoPage2 = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(
+        handle.workspace?.board.columns.find((c) => c.status === "Todo")
+          ?.tickets.length,
+      ).toBe(100);
+      expect(todoBody.scrollTop).toBe(640);
+    });
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("Board jump re-checks status when jumping to the same ticket after it moved columns", async () => {
+  const todos = Array.from({ length: 80 }, (_, index) => ({
+    ...ticket,
+    id: `t-${index + 1}`,
+    reference: `T-KQ${index + 1}`,
+    title: `Todo ${index + 1}`,
+    status: "Todo",
+    plan_id: null,
+  }));
+  const inProgress = Array.from({ length: 80 }, (_, index) => ({
+    ...ticket,
+    id: `p-${index + 1}`,
+    reference: `T-IP${index + 1}`,
+    title: `Progress ${index + 1}`,
+    status: "In progress",
+    plan_id: null,
+  }));
+  let moved = false;
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      const target = {
+        ...todos[74]!,
+        status: moved ? "In progress" : "Todo",
+      };
+      if (command === "show_ticket")
+        return args?.reference === "T-KQ75" ? target : ticket;
+      if (
+        command === "find_tickets" ||
+        command === "find_tickets_with_updates"
+      ) {
+        const { filter } = args as {
+          filter: { status?: string | null; offset?: number; limit?: number };
+        };
+        const pool =
+          filter.status === "Todo"
+            ? moved
+              ? todos.filter((item) => item.reference !== "T-KQ75")
+              : todos
+            : filter.status === "In progress"
+              ? moved
+                ? [...inProgress, target]
+                : inProgress
+              : [];
+        const slice = pool.slice(
+          filter.offset ?? 0,
+          (filter.offset ?? 0) + (filter.limit ?? 50),
+        );
+        return command === "find_tickets"
+          ? slice
+          : slice.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter?: { status?: string | null } };
+        const count =
+          filter?.status === "Todo"
+            ? moved
+              ? 79
+              : 80
+            : filter?.status === "In progress"
+              ? moved
+                ? 81
+                : 80
+              : 160;
+        return { ...counts, total: count, todo: 80 };
+      }
+      return base(command, args);
+    },
+  );
+  setPreference("ticketLayout", "board");
+  try {
+    render(
+      <TestReads>
+        <Harness places={store()} />
+      </TestReads>,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-board-reference="T-KQ1"]'),
+      ).not.toBeNull(),
+    );
+    act(() => void handle.workspace!.jump("T-KQ75", false));
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '[data-board-status="Todo"] [data-board-reference="T-KQ75"]',
+        ),
+      ).not.toBeNull(),
+    );
+    await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
+
+    // Move T-KQ75 to an unloaded slot in In progress, refresh, and jump to T-KQ75 again.
+    moved = true;
+    await act(async () => {
+      await handle.workspace!.board.refresh();
+    });
+    expect(
+      document.querySelector('[data-board-reference="T-KQ75"]'),
+    ).toBeNull();
+    act(() => void handle.workspace!.jump("T-KQ75", false));
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '[data-board-status="In progress"] [data-board-reference="T-KQ75"]',
+        ),
+      ).not.toBeNull(),
+    );
+    await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
   } finally {
     setPreference("ticketLayout", "list");
   }

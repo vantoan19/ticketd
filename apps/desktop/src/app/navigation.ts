@@ -66,6 +66,10 @@ export interface WayBack extends Origin {
    * Document title), else the destination's sidebar name.
    */
   name: string;
+  /** Scope key of the step Back returns to, when present. */
+  key?: string;
+  /** Record open on the step Back returns to, when present. */
+  record?: string;
 }
 
 /**
@@ -102,6 +106,7 @@ export interface PlaceStore {
     place: Places[D],
   ) => void;
   forget: (destination: keyof Places, key: string) => void;
+  clear?: () => void;
 }
 
 function placeStore(): PlaceStore {
@@ -113,6 +118,7 @@ function placeStore(): PlaceStore {
     remember: (destination, key, place) =>
       void places.set(at(destination, key), place),
     forget: (destination, key) => void places.delete(at(destination, key)),
+    clear: () => void places.clear(),
   };
 }
 
@@ -135,17 +141,22 @@ export interface GraphOptions {
   workspacePlan?: string | null;
 }
 
+/** Graph context belonging to a history step so Back and Forward restore it. */
+interface StepGraph {
+  local: string | null;
+  localDependencies: boolean;
+  workspaceOpen: boolean;
+  workspacePlan: string | null;
+}
+
 /** One step of the window's history. */
 interface Step extends Place {
   /** How a record in Documents was reached, for its way back. */
   origin?: Origin;
   /** The place a jump or link replaced, by name: "Trash". */
   from?: string;
-  /** Scope and mode of the graph shown on this step, when `graphOrigin` is set. */
-  graphOptions?: {
-    workspacePlan: string | null;
-    localDependencies: boolean;
-  };
+  /** Graph state belonging to this step (both shown and hidden return paths). */
+  graph?: StepGraph;
 }
 
 /** Graphs stay mounted (hidden) once opened, so coming back restores them. */
@@ -235,6 +246,13 @@ const samePlace = (a: Place, b: Place) =>
   a.record === b.record &&
   a.graphOrigin === b.graphOrigin;
 
+const stepGraphOf = (graph: GraphState): StepGraph => ({
+  local: graph.local,
+  localDependencies: graph.localDependencies,
+  workspaceOpen: graph.workspaceOpen,
+  workspacePlan: graph.workspacePlan,
+});
+
 /** Show `id` over its view, opening the graph it names if it was not open. */
 function withGraph(
   graph: GraphState,
@@ -251,7 +269,7 @@ function withGraph(
     workspaceOpen: workspace || graph.workspaceOpen,
     workspaceMounted: graph.workspaceMounted || workspace,
     workspacePlan:
-      workspace && options?.workspacePlan !== undefined
+      options?.workspacePlan !== undefined
         ? options.workspacePlan
         : graph.workspacePlan,
   };
@@ -296,17 +314,13 @@ function arrive(
         ? last.record
         : null;
   const graphOrigin = mode === "leave" ? state.shown : null;
+  const nextGraph = graphAfter(state, mode);
   const step: Step = {
     view,
     graphOrigin,
     key,
     record,
-    ...(graphOrigin && {
-      graphOptions: {
-        workspacePlan: state.graph.workspacePlan,
-        localDependencies: state.graph.localDependencies,
-      },
-    }),
+    graph: stepGraphOf(nextGraph),
   };
   // Documents is the one destination that remembers where a record came from.
   if (view === "documents" && options.origin && here.view !== "documents")
@@ -314,10 +328,7 @@ function arrive(
   // Only a move to another place replaced something worth naming.
   if (options.from && (view !== here.view || key !== here.key))
     step.from = options.from;
-  return push(
-    { ...state, shown: graphOrigin, graph: graphAfter(state, mode) },
-    step,
-  );
+  return push({ ...state, shown: graphOrigin, graph: nextGraph }, step);
 }
 
 /**
@@ -355,6 +366,8 @@ function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
         DESTINATION_NAMES[to],
       label: null,
       preferReturnCrumb: false,
+      ...(before?.key != null && { key: before.key }),
+      ...(before?.record != null && { record: before.record }),
     };
   }
   const previous = state.steps[state.index - 1];
@@ -378,16 +391,23 @@ function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
 function moveTo(state: State, index: number): State {
   const step = state.steps[index];
   if (!step) return state;
+  const saved = step.graph;
+  const base: GraphState = {
+    local: saved?.local ?? null,
+    localDependencies: saved?.localDependencies ?? false,
+    workspaceOpen: saved?.workspaceOpen ?? false,
+    workspaceMounted:
+      state.graph.workspaceMounted ||
+      Boolean(saved?.workspaceOpen) ||
+      step.graphOrigin === WORKSPACE_GRAPH,
+    workspacePlan: saved?.workspacePlan ?? null,
+  };
   const graph = step.graphOrigin
-    ? withGraph(
-        state.graph,
-        step.graphOrigin,
-        step.graphOptions && {
-          workspacePlan: step.graphOptions.workspacePlan,
-          dependencies: step.graphOptions.localDependencies,
-        },
-      )
-    : state.graph;
+    ? withGraph(base, step.graphOrigin, {
+        workspacePlan: base.workspacePlan,
+        dependencies: base.localDependencies,
+      })
+    : base;
   // Back and Forward move the history cursor without overwriting what each
   // destination was last used with.
   return { ...state, index, shown: step.graphOrigin, graph };
@@ -411,10 +431,7 @@ function reduce(state: State, action: Action): State {
       const here: Step = {
         ...currentOf(state),
         graphOrigin: action.id,
-        graphOptions: {
-          workspacePlan: graph.workspacePlan,
-          localDependencies: graph.localDependencies,
-        },
+        graph: stepGraphOf(graph),
       };
       return {
         ...state,
@@ -443,10 +460,7 @@ function reduce(state: State, action: Action): State {
         ? replaceAt(state.steps, state.index, {
             ...currentOf(state),
             graphOrigin: action.id,
-            graphOptions: {
-              workspacePlan: graph.workspacePlan,
-              localDependencies: graph.localDependencies,
-            },
+            graph: stepGraphOf(graph),
           })
         : state.steps;
       return {
@@ -458,26 +472,26 @@ function reduce(state: State, action: Action): State {
     }
     case "close": {
       const here = currentOf(state);
-      const steps =
-        here.graphOrigin &&
+      const graph: GraphState =
+        action.which === "workspace"
+          ? { ...state.graph, workspaceOpen: false }
+          : { ...state.graph, local: null };
+      const clearOrigin =
+        here.graphOrigin !== null &&
         (action.which === "workspace"
           ? here.graphOrigin === WORKSPACE_GRAPH
-          : here.graphOrigin !== WORKSPACE_GRAPH)
-          ? replaceAt(state.steps, state.index, { ...here, graphOrigin: null })
-          : state.steps;
-      return action.which === "workspace"
-        ? {
-            ...state,
-            steps,
-            shown: null,
-            graph: { ...state.graph, workspaceOpen: false },
-          }
-        : {
-            ...state,
-            steps,
-            shown: null,
-            graph: { ...state.graph, local: null },
-          };
+          : here.graphOrigin !== WORKSPACE_GRAPH);
+      const steps = replaceAt(state.steps, state.index, {
+        ...here,
+        ...(clearOrigin && { graphOrigin: null }),
+        graph: stepGraphOf(graph),
+      });
+      return {
+        ...state,
+        steps,
+        shown: null,
+        graph,
+      };
     }
     case "clear": {
       const here = { ...currentOf(state) };
@@ -490,9 +504,10 @@ function reduce(state: State, action: Action): State {
       const walked: Step = {
         ...here,
         record: action.record,
-        // Closing a ticket beside a Chat returns to an ordinary Chats step
-        // (no Chat key) so it collapses onto the Chats step before it.
-        ...(here.view === "chats" && action.record === null && { key: null }),
+        // Closing a ticket beside a Chat returns to an ordinary Chats or Inbox
+        // step (no Chat key) so it collapses onto the step before it.
+        ...((here.view === "chats" || here.view === "inbox") &&
+          action.record === null && { key: null }),
       };
       const previous = state.steps[state.index - 1];
       // Closing what a step opened leaves the step before it, not a twin of it.

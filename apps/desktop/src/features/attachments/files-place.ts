@@ -41,6 +41,7 @@ export interface FilesPlace {
   searching: boolean;
   search: string;
   open: Attachment | null;
+  openOpeningRow?: string;
   openStackId?: string;
   openContactSet?: FilesOpenContactSet;
   sort: AttachmentBrowseSort;

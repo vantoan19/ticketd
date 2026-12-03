@@ -17495,8 +17495,21 @@ test("a palette jump clears only the filters that hide the ticket, for that visi
     expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull(),
   );
 
-  // And a visit left by the sidebar leaves the place unchanged too.
+  // And leaving through the sidebar while a jump is still active keeps both remembered filters.
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+  await vi.waitFor(() => {
+    expect(chips()).not.toContain("board");
+    expect(chips()).toContain("Todo");
+  });
   await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^All tickets/ }));
   await vi.waitFor(() => {
     expect(chips()).toContain("board");
@@ -18001,4 +18014,140 @@ test("palette jump and Back from Inbox open the target ticket instead of the rem
   fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
   expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("Settings names the ticket its history Back will return to, not a later live selection", async () => {
+  const user = userEvent.setup();
+  const ticketA = { ...bulkTicket(1), title: "Ticket Alpha" };
+  const ticketB = { ...bulkTicket(2), title: "Ticket Beta" };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets" || command === "find_tickets_with_updates") {
+      const items = [ticketA, ticketB];
+      return command === "find_tickets"
+        ? items
+        : items.map((ticket) => ({ ticket, latest_update: null }));
+    }
+    if (command === "show_ticket") {
+      const reference = (args as { reference?: string } | undefined)?.reference;
+      return reference === "T-KQ2" ? ticketB : ticketA;
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /Ticket Alpha/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("button", { name: "Back to T-KQ1" }),
+  ).toBeTruthy();
+
+  // Leave Settings to Automations via the palette, then palette-jump to Ticket B.
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Automations" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Automations/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Automations" }),
+  ).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Ticket Beta" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Ticket Beta/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+
+  // Press Back twice to return to Settings: the Back label must still name T-KQ1, not T-KQ2.
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("heading", { name: "Automations" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("button", { name: "Back to T-KQ1" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back to T-KQ2" })).toBeNull();
+});
+
+test("Back and Forward step through a ticket opened from an Inbox Chat", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const chats = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-history",
+          title: "Inbox history chat",
+          links: [link],
+        }),
+        items: [
+          {
+            kind: "request",
+            id: "request",
+            at: "2026-11-16T00:00:00Z",
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options: [{ id: "allow", label: "Allow once" }],
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Inbox history chat/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // Back closes the ticket beside the Inbox Chat.
+  fireEvent.keyDown(document.body, altBack);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  expect(
+    screen.getByRole("heading", { name: "Inbox history chat" }),
+  ).toBeTruthy();
+
+  // Forward restores the ticket beside the same Inbox Chat.
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.hasAttribute("data-chat-beside"),
+  ).toBe(true);
 });

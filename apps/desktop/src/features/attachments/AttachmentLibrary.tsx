@@ -182,6 +182,7 @@ function Library({
           kind: "file",
           file: start.open,
           anchor: start.open.id,
+          ...(start.openOpeningRow && { openingRow: start.openOpeningRow }),
           ...(start.openStackId && { stackId: start.openStackId }),
           ...(start.openContactSet && { contactSet: start.openContactSet }),
           renameRequest: 0,
@@ -346,6 +347,7 @@ function Library({
   const restoredBrowseKey = useRef(browseQueryKey);
   const wantedBrowsePages = useRef(start.browsePages ?? 1);
   const browsePagesNow = useRef(start.browsePages ?? 1);
+  const openOpeningRow = chosenFile?.openingRow;
   const openStackId = chosenFile?.stackId;
   const openContactSet = chosenFile?.contactSet;
   useEffect(() => {
@@ -354,6 +356,7 @@ function Library({
       searching,
       search,
       open: selected,
+      ...(openOpeningRow && { openOpeningRow }),
       ...(openStackId && { openStackId }),
       ...(openContactSet && { openContactSet }),
       sort,
@@ -373,6 +376,7 @@ function Library({
     searching,
     search,
     selected,
+    openOpeningRow,
     openStackId,
     openContactSet,
     sort,

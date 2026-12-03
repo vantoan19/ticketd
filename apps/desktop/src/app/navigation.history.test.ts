@@ -262,3 +262,76 @@ test("Settings return label falls back to Documents when the Documents Place hol
   expect(result.current.wayBack?.to).toBe("documents");
   expect(result.current.wayBack?.name).toBe("Documents");
 });
+
+test("Back to a local graph restores the Plan of its underlying Workspace graph", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-a" }),
+  );
+  act(() => result.current.showGraph("T-1", { dependencies: false }));
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-b" }),
+  );
+  expect(result.current.graph.workspacePlan).toBe("plan-b");
+
+  act(() => result.current.back());
+  expect(result.current.place.graphOrigin).toBe("T-1");
+  expect(result.current.graph.workspacePlan).toBe("plan-a");
+
+  act(() => {
+    result.current.closeGraph("local");
+    result.current.showGraph(WORKSPACE_GRAPH);
+  });
+  expect(result.current.place.graphOrigin).toBe(WORKSPACE_GRAPH);
+  expect(result.current.graph.workspacePlan).toBe("plan-a");
+});
+
+test("Forward onto a destination that closed the graph does not inherit a graph return path", () => {
+  const { result } = setup();
+  act(() => result.current.openGraph(WORKSPACE_GRAPH));
+  act(() => result.current.goTo("attachments"));
+  expect(result.current.graph.workspaceOpen).toBe(false);
+
+  act(() => result.current.back());
+  expect(result.current.place.graphOrigin).toBe(WORKSPACE_GRAPH);
+  expect(result.current.graph.workspaceOpen).toBe(true);
+
+  act(() => result.current.forward());
+  expect(view(result)).toBe("attachments");
+  expect(result.current.place.graphOrigin).toBeNull();
+  expect(result.current.graph.workspaceOpen).toBe(false);
+  expect(result.current.graph.local).toBeNull();
+
+  // Conversely, a record opened from the graph via keepGraph preserves its return path.
+  act(() => result.current.back());
+  act(() =>
+    result.current.keepGraph(() => {
+      result.current.showGraph(null);
+      result.current.openRecord("tickets", { record: "T-1" });
+    }),
+  );
+  expect(result.current.graph.workspaceOpen).toBe(true);
+  act(() => result.current.goTo("attachments"));
+  expect(result.current.graph.workspaceOpen).toBe(false);
+  act(() => result.current.back());
+  expect(result.current.place.record).toBe("T-1");
+  expect(result.current.graph.workspaceOpen).toBe(true);
+});
+
+test("PlaceStore.clear drops every destination's remembered place", () => {
+  const { result } = setup();
+  act(() => {
+    result.current.places.remember("documents", "documents", {
+      open: "doc-a",
+      title: "Doc A",
+      scroll: 10,
+    });
+    result.current.places.remember("inbox", "inbox", { selected: "entry:1" });
+    result.current.places.clear?.();
+  });
+  expect(
+    result.current.places.recall("documents", "documents"),
+  ).toBeUndefined();
+  expect(result.current.places.recall("inbox", "inbox")).toBeUndefined();
+});

@@ -55,7 +55,10 @@ import {
   type Place,
 } from "./navigation";
 import { useHistoryKeys } from "./use-history-keys";
-import { ticketScopeKey } from "@/features/tickets/tickets-place";
+import {
+  ticketScopeKey,
+  ticketScopeOf,
+} from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
 import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
@@ -257,6 +260,27 @@ function UpdateShell() {
       <AppContent />
     </UpdatesProvider>
   );
+}
+
+function ticketsWayBackName(
+  key: string | undefined,
+  record: string | undefined,
+  projects: { id: string; name: string }[],
+  plans: { id: string; name: string }[],
+  fallback: string,
+): string {
+  if (record) return record;
+  const scope = key ? ticketScopeOf(key) : null;
+  if (!scope) return fallback;
+  if (scope.kind === "trash") return "Trash";
+  if (scope.project === "unlinked") return "No project";
+  if (scope.project !== "all")
+    return projects.find((p) => p.id === scope.project)?.name ?? fallback;
+  if (scope.plan)
+    return plans.find((p) => p.id === scope.plan)?.name ?? fallback;
+  if (scope.kind === "ready") return "Ready";
+  if (scope.kind === "progress") return "In progress";
+  return fallback;
 }
 
 function AppContent() {
@@ -533,6 +557,7 @@ function AppContent() {
   const [documentTarget, setDocumentTarget] = useState<{
     id: string | null;
     key: number;
+    recall?: boolean;
   } | null>(null);
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
@@ -566,9 +591,15 @@ function AppContent() {
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
     active: view === "tickets",
-    // Opening beside the Inbox keeps the Inbox as the place.
+    // Opening beside the Inbox Chat is a history step tied to that Chat;
+    // triage list selection itself keeps Inbox as the place.
     onOpen: (record, key) => {
       if (view === "tickets") nav.openRecord("tickets", { key, record });
+      else if (view === "inbox" && inboxSelection?.kind === "chat")
+        nav.openRecord("inbox", {
+          key: inboxSelection.chat.id,
+          record,
+        });
     },
   });
   const {
@@ -619,6 +650,7 @@ function AppContent() {
           setDocumentTarget({
             id: place.record,
             key: ++documentTargetKey.current,
+            recall: true,
           });
       }
     };
@@ -627,6 +659,7 @@ function AppContent() {
   // the step rather than adding one.
   const { selected: openTicket } = workspace;
   const { walk, back, forward } = nav;
+  const closeInboxBeside = useCallback(() => walk(null), [walk]);
   useEffect(() => {
     if (view === "tickets") walk(openTicket);
   }, [view, openTicket, walk]);
@@ -887,6 +920,7 @@ function AppContent() {
     setSelected(null);
     clearOpened();
     bulk.reset();
+    nav.places.clear?.();
     await workspaceReplaced();
     // After the reads are dropped, so the launch does not animate the old
     // Workspace's rows; the new ones arrive as their list loads. The list's own
@@ -1342,11 +1376,16 @@ function AppContent() {
                               selected={settingsSection}
                               onSelect={setSettingsSection}
                               {...(nav.wayBack && {
-                                // Tickets: the open ticket, else the scope's own name.
+                                // Tickets: the step's open ticket, else its scope name.
                                 origin:
                                   nav.wayBack.to === "tickets"
-                                    ? (workspace.selected ??
-                                      workspace.scopeName)
+                                    ? ticketsWayBackName(
+                                        nav.wayBack.key,
+                                        nav.wayBack.record,
+                                        projects,
+                                        plans,
+                                        nav.wayBack.name,
+                                      )
                                     : nav.wayBack.name,
                               })}
                               onBack={() => {
@@ -1924,6 +1963,13 @@ function AppContent() {
                                               graphOrigin !== null
                                             }
                                             inboxTarget={inboxTarget}
+                                            {...(view === "inbox" && {
+                                              inboxBesideRecord:
+                                                nav.place.record,
+                                              inboxBesideChat: nav.place.key,
+                                              onCloseInboxBeside:
+                                                closeInboxBeside,
+                                            })}
                                             // The Inbox is a triage split: entries open
                                             // beside it, without leaving the view (S6).
                                             {...((view === "inbox" ||

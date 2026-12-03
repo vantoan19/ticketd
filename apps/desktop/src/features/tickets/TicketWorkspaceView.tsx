@@ -73,6 +73,9 @@ export function TicketWorkspaceView({
   inboxTarget,
   onCreate,
   inbox,
+  inboxBesideRecord,
+  inboxBesideChat,
+  onCloseInboxBeside,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -86,6 +89,12 @@ export function TicketWorkspaceView({
    * entries in the detail pane beside it, a triage split (S6).
    */
   inbox?: ReactNode;
+  /** Ticket open beside an Inbox Chat when the window history owns it. */
+  inboxBesideRecord?: string | null;
+  /** Chat id the Inbox beside-ticket belongs to, when present. */
+  inboxBesideChat?: string | null;
+  /** Called when the Inbox beside-ticket closes so history collapses the step. */
+  onCloseInboxBeside?: () => void;
   projectNotice?: ReactNode;
 }) {
   const { selected, setSelected, clearMention, expanded, setExpanded } =
@@ -156,6 +165,13 @@ export function TicketWorkspaceView({
     workspace.layout === "board" &&
     !inboxMode &&
     workspace.board.columns.some((column) => column.loading);
+  const boardUnavailableKey =
+    workspace.layout === "board" && !inboxMode
+      ? workspace.board.columns
+          .filter((column) => column.loading || Boolean(column.error))
+          .map((column) => column.status)
+          .join(",")
+      : "";
   useLayoutEffect(() => {
     if (hidden) return;
     const top = settleScroll(loading || boardLoading);
@@ -163,8 +179,19 @@ export function TicketWorkspaceView({
     if (rows && top !== null) rows.scrollTop = top;
     const board = listRef.current?.querySelector<HTMLElement>(".ticket-board");
     const across = boardScroll();
-    if (board && across && top !== null) applyBoardScroll(board, across);
-  }, [hidden, loading, boardLoading, settleScroll, boardScroll]);
+    const unavailable = boardUnavailableKey
+      ? new Set(boardUnavailableKey.split(","))
+      : undefined;
+    if (board && across && top !== null)
+      applyBoardScroll(board, across, unavailable);
+  }, [
+    hidden,
+    loading,
+    boardLoading,
+    boardUnavailableKey,
+    settleScroll,
+    boardScroll,
+  ]);
   const planState = usePlanView(planScope);
   const scopedPlan = workspace.plans.find((item) => item.id === planScope);
   const filtersMenu = useFiltersMenu();
@@ -273,6 +300,7 @@ export function TicketWorkspaceView({
   const [besideChat, setBesideChat] = useState<{
     before: string | null;
   } | null>(null);
+  const besideBefore = useRef<string | null>(null);
   const chatOpen = inboxMode && Boolean(triage?.chatId);
   if (besideChat && !chatOpen) setBesideChat(null);
   const chatBeside = besideChat !== null && selected !== null;
@@ -292,7 +320,48 @@ export function TicketWorkspaceView({
     setBesideChat(null);
     setSelected(besideChat.before);
     focusPane.current = "chat";
+    onCloseInboxBeside?.();
   };
+  // Keep Inbox Chat's beside-ticket in step with Back and Forward history.
+  const previousInboxBeside = useRef<string | null | undefined>(
+    inboxBesideRecord,
+  );
+  const hadInboxChat = useRef(chatOpen);
+  useEffect(() => {
+    const previousRecord = previousInboxBeside.current;
+    previousInboxBeside.current = inboxBesideRecord;
+    const wasChatOpen = hadInboxChat.current;
+    hadInboxChat.current = chatOpen;
+    if (inboxBesideRecord === undefined) return;
+    if (inboxBesideRecord === null) {
+      if (previousRecord && besideChat) {
+        setBesideChat(null);
+        setSelected(besideChat.before);
+        focusPane.current = "chat";
+      }
+      return;
+    }
+    if (chatOpen && (!inboxBesideChat || triage?.chatId === inboxBesideChat)) {
+      if (!besideChat)
+        setBesideChat({ before: besideBefore.current ?? selected });
+      if (selected !== inboxBesideRecord) {
+        setSelected(inboxBesideRecord);
+        focusPane.current = "detail";
+      }
+      return;
+    }
+    if (triage?.selection || wasChatOpen) onCloseInboxBeside?.();
+  }, [
+    inboxBesideRecord,
+    inboxBesideChat,
+    chatOpen,
+    triage?.chatId,
+    triage?.selection,
+    besideChat,
+    selected,
+    setSelected,
+    onCloseInboxBeside,
+  ]);
   const boardScrollLeft = useRef<number | null>(null);
   const overviewTrigger = useRef<{
     reference: string;
@@ -539,8 +608,9 @@ export function TicketWorkspaceView({
     inboxMode && triage?.chatId ? (
       <TicketNavigation.Provider
         value={(reference) => {
+          besideBefore.current = besideChat ? besideChat.before : selected;
           setBesideChat((open) => open ?? { before: selected });
-          setSelected(reference);
+          workspace.open(reference);
           focusPane.current = "detail";
         }}
       >
@@ -750,6 +820,12 @@ export function TicketWorkspaceView({
                     <TicketListPane
                       // Kept mounted under the Flow: Board scroll and drafts survive it.
                       hidden={Boolean(dependenciesOpen)}
+                      visible={
+                        !hidden &&
+                        !dependenciesOpen &&
+                        !expanded &&
+                        !narrowTicket
+                      }
                       workspace={workspace}
                       bulk={bulk}
                       listRef={listRef}
