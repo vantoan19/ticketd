@@ -34,8 +34,9 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
     assert_ne!(one.origin, two.origin);
     assert_eq!(one.token.len(), 64);
     assert_ne!(one.token, one.nonce);
-    let (headers, body) = fetch(&one, "GET", &path(&one.token), "").await;
+    let (headers, body) = fetch(&one, "GET", &path(&one.token), "Range: bytes=0-1\r\n").await;
     assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(!headers.contains("Content-Range:"));
     let report = std::str::from_utf8(&body).unwrap();
     assert!(report.starts_with("\u{feff}<!-- header -->\n<!DOCTYPE html><script>"));
     assert!(report.contains(&one.nonce));
@@ -147,7 +148,7 @@ async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capabilit
     let db = dir.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&db).unwrap();
     let identity = workspace.attachment_workspace_id().unwrap();
-    let contents: [(&str, &str, &[u8]); 8] = [
+    let contents: [(&str, &str, &[u8]); 10] = [
         ("01 page #1.html", "text/html; charset=utf-8", FIRST),
         ("02 page.htm", "text/html; charset=utf-8", SECOND),
         (
@@ -168,6 +169,8 @@ async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capabilit
         ("assets/data.xml", "application/xml", b"<data />"),
         ("assets/sample.woff2", "font/woff2", b"wOF2"),
         ("assets/pixel.png", "image/png", b"\x89PNG\r\n\x1a\n"),
+        ("assets/sample.wav", "audio/wav", b"0123456789"),
+        ("assets/sample.webm", "video/webm", b"0123456789"),
     ];
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (path, _, content) in contents {
@@ -217,6 +220,49 @@ async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capabilit
         assert_eq!(bytes, *expected);
         if matches!(*mime, "image/svg+xml" | "application/xml") {
             assert!(headers.contains("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox;\r\n"));
+        }
+    }
+
+    for (name, mime, expected) in &contents[8..] {
+        let asset = format!("{base}{name}");
+        for (range, content_range, expected) in [
+            ("bytes=2-5", "bytes 2-5/10", b"2345".as_slice()),
+            ("bytes=7-", "bytes 7-9/10", b"789"),
+            ("bytes=-3", "bytes 7-9/10", b"789"),
+        ] {
+            let (headers, bytes) =
+                fetch(&bundle, "GET", &asset, &format!("Range: {range}\r\n")).await;
+            assert!(headers.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+            assert!(headers.contains(&format!("Content-Type: {mime}\r\n")));
+            assert!(headers.contains("Accept-Ranges: bytes\r\n"));
+            assert!(headers.contains(&format!("Content-Range: {content_range}\r\n")));
+            assert!(headers.contains(&format!("Content-Length: {}\r\n", expected.len())));
+            assert_eq!(bytes, expected);
+        }
+
+        let (headers, body) = fetch(&bundle, "GET", &asset, "Range: bytes=10-\r\n").await;
+        assert!(headers.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"));
+        assert!(headers.contains("Content-Range: bytes */10\r\n"));
+        assert!(headers.contains("Content-Length: 0\r\n"));
+        assert!(body.is_empty());
+
+        let (headers, body) = fetch(&bundle, "HEAD", &asset, "Range: bytes=2-5\r\n").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains("Content-Length: 10\r\n"));
+        assert!(headers.contains("Accept-Ranges: bytes\r\n"));
+        assert!(!headers.contains("Content-Range:"));
+        assert!(body.is_empty());
+
+        for ignored in [
+            "Range: bytes=2-5,7-\r\n",
+            "Range: bytes=2-5\r\nRange: bytes=7-\r\n",
+            "Range: bytes=2-5\r\nIf-Range: \"different-representation\"\r\n",
+        ] {
+            let (headers, body) = fetch(&bundle, "GET", &asset, ignored).await;
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(headers.contains("Content-Length: 10\r\n"));
+            assert!(!headers.contains("Content-Range:"));
+            assert_eq!(body, *expected);
         }
     }
 

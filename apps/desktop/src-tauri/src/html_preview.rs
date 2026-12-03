@@ -20,7 +20,7 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
-use crate::{BridgeFailure, open_workspace};
+use crate::{BridgeFailure, attachment_media::byte_range, open_workspace};
 
 mod html_response;
 mod link;
@@ -305,7 +305,12 @@ impl Server {
                 _ = activity.changed() => {
                     deadline = Self::deadline(*activity.borrow_and_update());
                 }
-                _ = sleep_until(deadline) => break,
+                _ = sleep_until(deadline) => {
+                    // A request may renew the lease after the watch arm was polled.
+                    let Some(last) = *activity.borrow_and_update() else { break };
+                    deadline = Self::deadline(Some(last));
+                    if deadline <= Instant::now() { break; }
+                }
                 _ = requests.join_next(), if !requests.is_empty() => {}
                 next = listener.accept() => {
                     let Ok((stream, _)) = next else { break };
@@ -382,7 +387,7 @@ impl Server {
                 response(
                     &mut stream,
                     StatusCode::OK,
-                    ResponseBody::Entry(&entry, &self.page_response),
+                    ResponseBody::Entry(&entry, &self.page_response, request.range),
                     request.head,
                 )
                 .await
@@ -433,13 +438,14 @@ async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
     Ok(None)
 }
 
-struct Request {
+struct Request<'a> {
     head: bool,
     document: bool,
     path: String,
+    range: Option<&'a str>,
 }
 
-fn parse_request(head: &[u8], host: &str, token: &str) -> Result<Request, StatusCode> {
+fn parse_request<'a>(head: &'a [u8], host: &str, token: &str) -> Result<Request<'a>, StatusCode> {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut request = httparse::Request::new(&mut headers);
     if !request.parse(head).is_ok_and(|status| status.is_complete()) || request.version != Some(1) {
@@ -505,33 +511,73 @@ fn parse_request(head: &[u8], host: &str, token: &str) -> Result<Request, Status
         .headers
         .iter()
         .any(|h| h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && h.value == b"document");
+    let mut ranges = request
+        .headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("Range"));
+    // Only GET defines range handling. This server provides no validators for If-Range.
+    let range = match (ranges.next(), ranges.next()) {
+        (Some(range), None)
+            if !head
+                && !request
+                    .headers
+                    .iter()
+                    .any(|header| header.name.eq_ignore_ascii_case("If-Range")) =>
+        {
+            std::str::from_utf8(range.value).ok()
+        }
+        _ => None,
+    };
     Ok(Request {
         head,
         document,
         path,
+        range,
     })
 }
 
 enum ResponseBody<'a> {
     Empty,
-    Entry(&'a AttachmentHtmlEntry, &'a HtmlResponse),
+    Entry(&'a AttachmentHtmlEntry, &'a HtmlResponse, Option<&'a str>),
     PageUnavailable(&'a HtmlResponse),
 }
 
 async fn response(
     stream: &mut TcpStream,
-    status: StatusCode,
+    mut status: StatusCode,
     body: ResponseBody<'_>,
     head: bool,
 ) -> io::Result<()> {
-    let (media_type, csp, parts) = match body {
-        ResponseBody::Entry(entry, page) => {
+    let (media_type, csp, mut parts, range) = match body {
+        ResponseBody::Entry(entry, page, range) => {
             let (csp, parts) = page.prepare(entry.media_type, &entry.bytes);
-            (entry.media_type, csp, parts)
+            (entry.media_type, csp, parts, range)
         }
-        ResponseBody::PageUnavailable(page) => page.unavailable(),
-        ResponseBody::Empty => ("text/plain; charset=utf-8", None, [&[][..], &[], &[]]),
+        ResponseBody::PageUnavailable(page) => {
+            let (media_type, csp, parts) = page.unavailable();
+            (media_type, csp, parts, None)
+        }
+        ResponseBody::Empty => ("text/plain; charset=utf-8", None, [&[][..], &[], &[]], None),
     };
+    let supports_range = media_type.starts_with("audio/") || media_type.starts_with("video/");
+    let mut content_range = None;
+    if supports_range {
+        // Media responses carry only the original bytes, with no injected script.
+        let total = parts[0].len() as u64;
+        match byte_range(range, total) {
+            Ok(Some((start, end))) => {
+                status = StatusCode::PARTIAL_CONTENT;
+                parts[0] = &parts[0][start as usize..=end as usize];
+                content_range = Some(format!("bytes {start}-{end}/{total}"));
+            }
+            Ok(None) => {}
+            Err(()) => {
+                status = StatusCode::RANGE_NOT_SATISFIABLE;
+                parts[0] = &[];
+                content_range = Some(format!("bytes */{total}"));
+            }
+        }
+    }
     let content_length = parts.iter().map(|part| part.len()).sum::<usize>();
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
@@ -540,6 +586,12 @@ async fn response(
     );
     if status != StatusCode::NO_CONTENT {
         headers.push_str(&format!("Content-Length: {content_length}\r\n"));
+    }
+    if supports_range {
+        headers.push_str("Accept-Ranges: bytes\r\n");
+    }
+    if let Some(range) = content_range {
+        headers.push_str(&format!("Content-Range: {range}\r\n"));
     }
     if let Some(csp) = csp {
         headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
