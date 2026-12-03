@@ -60,107 +60,207 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       lastMetrics = metrics;
       send("metrics", metrics);
     }
-    paintFallback();
   }
 
   const allHighlights = "ticketd-preview-find";
   const currentHighlight = "ticketd-preview-find-current";
-  const highlightStyle = document.createElement("style");
-  highlightStyle.textContent =
+  const highlightCSS =
     "::highlight(ticketd-preview-find) { background: #ffdb71; color: #211b10; }" +
     "::highlight(ticketd-preview-find-current) { background: #ffa651; color: #211b10; }";
-
-  // The fallback paints inert markers over text ranges. Splitting text nodes
-  // could invalidate the references an interactive report keeps to its own DOM.
-  const fallback = document.createElement("div");
-  fallback.setAttribute("aria-hidden", "true");
-  fallback.style.cssText =
-    "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483647;";
-
+  const overlays = new WeakSet();
+  let clearPaint = [];
   let query = "";
   let matches = [];
   let activeMatch = -1;
 
   function visibleMatches(term) {
-    if (!document.body || !term) return [];
+    if (!term) return [];
     const pattern = new RegExp(
       term.replace(/[.*+?^$|()[\]{}\\]/g, "\\$&"),
       "giu",
     );
-    const tree = document.createTreeWalker(
-      document.body,
+    const ranges = [];
+    collectMatches(document, pattern, ranges);
+    return ranges;
+  }
+
+  function collectMatches(doc, pattern, ranges) {
+    const view = doc.defaultView;
+    if (!doc.body || !view) return;
+    const laidOut = (rect) => rect.width && rect.height;
+    const tree = doc.createTreeWalker(
+      doc.body,
       NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
       {
         acceptNode(node) {
           const parent = node.parentElement;
           if (
-            parent instanceof HTMLDetailsElement &&
-            !parent.open &&
+            parent?.matches("details:not([open])") &&
             node !== parent.querySelector(":scope > summary")
           )
             return NodeFilter.FILTER_REJECT;
           if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
           if (
-            node === fallback ||
+            overlays.has(node) ||
             node.matches("script, style, noscript, template, [hidden]")
           )
             return NodeFilter.FILTER_REJECT;
-          const style = getComputedStyle(node);
-          return style.display === "none" ||
+          const style = view.getComputedStyle(node);
+          if (
+            style.display === "none" ||
             style.contentVisibility === "hidden" ||
             style.opacity === "0"
-            ? NodeFilter.FILTER_REJECT
+          )
+            return NodeFilter.FILTER_REJECT;
+          return node.matches("iframe, frame")
+            ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_SKIP;
         },
       },
     );
 
-    const ranges = [];
     for (let node = tree.nextNode(); node; node = tree.nextNode()) {
-      if (getComputedStyle(node.parentElement).visibility !== "visible")
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        // contentDocument is null for cross-origin and sandbox-opaque frames.
+        if (
+          view.getComputedStyle(node).visibility !== "visible" ||
+          !laidOut(node.getBoundingClientRect())
+        )
+          continue;
+        const child = node.contentDocument;
+        if (child) collectMatches(child, pattern, ranges);
+        continue;
+      }
+      if (view.getComputedStyle(node.parentElement).visibility !== "visible")
         continue;
       for (const match of node.data.matchAll(pattern)) {
-        const range = document.createRange();
+        const range = doc.createRange();
         range.setStart(node, match.index);
         range.setEnd(node, match.index + match[0].length);
         // Collapsed subtrees can have visible styles without laying out any text.
-        if (
-          Array.from(range.getClientRects()).some(
-            (rect) => rect.width && rect.height,
-          )
-        )
+        if (Array.from(range.getClientRects()).some(laidOut))
           ranges.push(range);
       }
     }
-    return ranges;
   }
 
-  function paintFallback() {
-    if (!fallback.isConnected) return;
-    const markers = document.createDocumentFragment();
-    for (const [index, range] of matches.entries()) {
-      for (const rect of range.getClientRects()) {
-        if (
-          rect.bottom <= 0 ||
-          rect.right <= 0 ||
-          rect.top >= innerHeight ||
-          rect.left >= innerWidth
-        )
-          continue;
-        const mark = document.createElement("mark");
-        mark.style.cssText = [
-          "position:absolute",
-          "pointer-events:none",
-          "top:" + rect.top + "px",
-          "left:" + rect.left + "px",
-          "width:" + rect.width + "px",
-          "height:" + rect.height + "px",
-          "background:" + (index === activeMatch ? "#ffa65180" : "#ffdb715e"),
-        ].join(";");
-        markers.append(mark);
+  // The fallback paints inert markers over text ranges so references held by
+  // authored scripts keep pointing at the same text nodes.
+  function paintWithOverlay(doc, view, ranges, current) {
+    const overlay = doc.createElement("div");
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.style.cssText =
+      "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483647;";
+    overlays.add(overlay);
+    doc.body?.append(overlay);
+
+    function paint() {
+      const markers = doc.createDocumentFragment();
+      for (const range of ranges) {
+        for (const rect of range.getClientRects()) {
+          if (
+            rect.bottom <= 0 ||
+            rect.right <= 0 ||
+            rect.top >= view.innerHeight ||
+            rect.left >= view.innerWidth
+          )
+            continue;
+          const mark = doc.createElement("mark");
+          mark.style.cssText = [
+            "position:absolute",
+            "pointer-events:none",
+            "top:" + rect.top + "px",
+            "left:" + rect.left + "px",
+            "width:" + rect.width + "px",
+            "height:" + rect.height + "px",
+            "background:" + (range === current ? "#ffa65180" : "#ffdb715e"),
+          ].join(";");
+          markers.append(mark);
+        }
+      }
+      overlay.replaceChildren(markers);
+    }
+    let animation = 0;
+    function schedulePaint() {
+      if (!animation)
+        animation = view.requestAnimationFrame(() => {
+          animation = 0;
+          paint();
+        });
+    }
+    const mutations = new MutationObserver((changes) => {
+      if (changes.some(({ target }) => !overlay.contains(target)))
+        schedulePaint();
+    });
+    mutations.observe(doc, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    view.addEventListener("scroll", schedulePaint, true);
+    view.addEventListener("resize", schedulePaint);
+    paint();
+    return () => {
+      mutations.disconnect();
+      view.removeEventListener("scroll", schedulePaint, true);
+      view.removeEventListener("resize", schedulePaint);
+      if (animation) view.cancelAnimationFrame(animation);
+      overlay.remove();
+    };
+  }
+
+  function paintMatches(current) {
+    const documents = new Map();
+    for (const range of matches) {
+      const doc = range.startContainer.ownerDocument;
+      if (!documents.has(doc)) documents.set(doc, []);
+      documents.get(doc).push(range);
+    }
+    for (const [doc, ranges] of documents) {
+      const view = doc.defaultView;
+      if (!view) continue;
+      const registry = view.CSS?.highlights;
+      if (registry && typeof view.Highlight === "function") {
+        const style = doc.createElement("style");
+        style.textContent = highlightCSS;
+        doc.head?.append(style);
+        const all = new view.Highlight();
+        for (const range of ranges) all.add(range);
+        registry.set(allHighlights, all);
+        if (current.startContainer.ownerDocument === doc)
+          registry.set(currentHighlight, new view.Highlight(current));
+        clearPaint.push(() => {
+          registry.delete(allHighlights);
+          registry.delete(currentHighlight);
+          style.remove();
+        });
+      } else {
+        clearPaint.push(paintWithOverlay(doc, view, ranges, current));
       }
     }
-    fallback.replaceChildren(markers);
+  }
+
+  function matchRect(range, viewport) {
+    let rect = range.getBoundingClientRect();
+    let view = range.startContainer.ownerDocument?.defaultView;
+    while (view && view !== viewport) {
+      const frame = view.frameElement;
+      if (!frame) return;
+      const bounds = frame.getBoundingClientRect();
+      const scaleX = frame.offsetWidth ? bounds.width / frame.offsetWidth : 1;
+      const scaleY = frame.offsetHeight
+        ? bounds.height / frame.offsetHeight
+        : 1;
+      rect = {
+        left: bounds.left + (frame.clientLeft + rect.left) * scaleX,
+        right: bounds.left + (frame.clientLeft + rect.right) * scaleX,
+        top: bounds.top + (frame.clientTop + rect.top) * scaleY,
+        bottom: bounds.top + (frame.clientTop + rect.bottom) * scaleY,
+      };
+      view = frame.ownerDocument.defaultView;
+    }
+    if (view === viewport) return rect;
   }
 
   function revealMatch(range) {
@@ -169,44 +269,31 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       inline: "nearest",
       behavior: "instant",
     });
-    const rect = range.getBoundingClientRect();
     const offset = (start, end, limit) =>
       start < 0 ? start : Math.max(0, end - limit);
-    window.scrollBy({
-      left: offset(rect.left, rect.right, innerWidth),
-      top: offset(rect.top, rect.bottom, innerHeight),
-      behavior: "instant",
-    });
-  }
-
-  function paintMatches() {
-    const current = matches[activeMatch];
-    if (CSS.highlights && typeof Highlight === "function") {
-      const all = new Highlight();
-      for (const range of matches) all.add(range);
-      if (!highlightStyle.isConnected) document.head?.append(highlightStyle);
-      CSS.highlights.set(allHighlights, all);
-      CSS.highlights.set(currentHighlight, new Highlight(current));
-    } else if (!fallback.isConnected) {
-      document.body?.append(fallback);
+    let view = range.startContainer.ownerDocument?.defaultView;
+    while (view) {
+      const rect = matchRect(range, view);
+      if (!rect) break;
+      view.scrollBy({
+        left: offset(rect.left, rect.right, view.innerWidth),
+        top: offset(rect.top, rect.bottom, view.innerHeight),
+        behavior: "instant",
+      });
+      if (view === window) break;
+      view = view.frameElement?.ownerDocument.defaultView;
     }
-    revealMatch(current);
-    paintFallback();
-  }
-
-  function clearHighlights() {
-    CSS.highlights?.delete(allHighlights);
-    CSS.highlights?.delete(currentHighlight);
-    fallback.remove();
-    fallback.replaceChildren();
+    return matchRect(range, window);
   }
 
   function find(term, direction, requestId) {
-    clearHighlights();
+    for (const clear of clearPaint) clear();
+    clearPaint = [];
     const stepping = query === term && direction !== 0;
     query = term;
     matches = visibleMatches(term);
     const total = matches.length;
+    let rect;
     if (total === 0) {
       activeMatch = -1;
     } else {
@@ -216,9 +303,10 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
           ? total - 1
           : 0;
       if (activeMatch < 0) activeMatch = total - 1;
-      paintMatches();
+      const current = matches[activeMatch];
+      rect = revealMatch(current);
+      paintMatches(current);
     }
-    const rect = matches[activeMatch]?.getBoundingClientRect();
     send("find-result", {
       total,
       current: activeMatch + 1,
@@ -377,8 +465,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   window.addEventListener("resize", scheduleLayout);
   window.addEventListener("scroll", scheduleLayout, true);
   new MutationObserver((changes) => {
-    if (changes.some(({ target }) => !fallback.contains(target)))
-      scheduleLayout();
+    if (changes.some(({ target }) => !overlays.has(target))) scheduleLayout();
   }).observe(document, {
     attributes: true,
     characterData: true,

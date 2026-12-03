@@ -332,6 +332,26 @@ try {
     );
   });
   await capture(browser, "report");
+  const findButton =
+    'section[aria-label="File preview"] button[aria-label="Find in page"]';
+  await click(browser, findButton);
+  const find = await browser.$('input[aria-label="Find in page"]');
+  await find.waitForDisplayed({ timeout: 10000 });
+  await find.setValue("Nested preview");
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () =>
+          document.querySelector('[role="search"] [role="status"]')
+            ?.textContent === "1 of 1",
+      ),
+    {
+      timeout: 10000,
+      timeoutMsg:
+        "Find did not match the visible text in the nested blob frame",
+    },
+  );
+  await click(browser, 'button[aria-label="Close find"]');
   await inPreview(browser, "native-bundle.zip", async () => {
     await (await browser.$("#bundle")).waitForDisplayed({ timeout: 10000 });
     await browser.waitUntil(
