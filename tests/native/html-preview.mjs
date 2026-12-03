@@ -217,7 +217,7 @@ async function inPreview(browser, name, check) {
   ]);
   await browser.switchFrame(iframe);
   try {
-    await check();
+    await check(iframe);
   } finally {
     await browser.switchFrame(null);
   }
@@ -349,7 +349,7 @@ try {
   );
   const expectedAttachments = [...fixtureNames].sort();
   assert.deepEqual(await readTrustedAttachments(browser), expectedAttachments);
-  await inPreview(browser, "native-report.html", async () => {
+  await inPreview(browser, "native-report.html", async (iframe) => {
     await browser.waitUntil(() => browser.execute(() => innerWidth >= 4096), {
       timeout: 10000,
       timeoutMsg: "Fit did not make room for the expanded report",
@@ -362,6 +362,15 @@ try {
       timeoutMsg:
         "Fit did not shrink after the report collapsed its wide panel",
     });
+    await browser.switchFrame(null);
+    const scale = await browser.$(
+      'section[aria-label="File preview"] button[aria-label="Actual size (100%)"]',
+    );
+    await browser.waitUntil(async () => (await scale.getText()) === "100%", {
+      timeout: 10000,
+      timeoutMsg: "Fit did not settle at 100% after the panel collapsed",
+    });
+    await browser.switchFrame(iframe);
     await click(browser, "button=Run report");
     await browser.waitUntil(
       () =>
