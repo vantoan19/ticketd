@@ -234,16 +234,17 @@ pub use chats::{
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment, ChatAttachmentContent,
     ChatCatchUp, ChatChange, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision,
     ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInteraction,
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkedRecord,
-    ChatListFilter, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
-    ChatOwner, ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun,
-    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
-    ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
-    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit,
-    FolderChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
-    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
+    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatOwner, ChatPlannedWrite,
+    ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole, ChatSession, ChatSessionOrigin,
+    ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
+    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit, CliChatLinkResult,
+    CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
+    ReviewHandoffUnavailable, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt,
+    TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -321,6 +322,8 @@ pub enum Error {
     WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
+    #[error("{0}")]
+    InvalidChatLinkTarget(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
     #[error(

@@ -2,10 +2,11 @@ use ticketd_core::{
     CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatCatchUp, ChatDelivery, ChatDeliveryDecision, ChatInputChange,
     ChatInputStanding, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
-    ChatListFilter, ChatMessage, ChatObservation, ChatOwner, ChatQueueEdit, ChatRecord,
-    ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Status, TicketPatch,
-    TicketWorkAction, TicketWorkState, Workspace,
+    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatObservation,
+    ChatOwner, ChatQueueEdit, ChatRecord, ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnState,
+    CliChatLinkResult, CliChatLinksResult, Error, NewChat, Status, TicketPatch, TicketWorkAction,
+    TicketWorkState, Workspace,
 };
 
 /// A Workspace file as format `version` left it, holding one Chat (`chat-1`) with one
@@ -4863,4 +4864,293 @@ fn main_agent_cli_writes_auto_link_qualifying_plans_and_tickets_with_suppression
             .links
             .contains(&solo_link)
     );
+}
+
+#[test]
+fn cli_chat_link_unlink_and_links_cover_all_kinds_idempotency_suppression_and_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let mut cli = Workspace::open(&path).unwrap();
+    let chat = workspace.create_chat(None, new_chat()).unwrap();
+    cli.act_for_chat(&chat.id).unwrap();
+
+    let ticket = workspace.create_ticket("Linked ticket").unwrap();
+    let ticket_by_id = workspace.create_ticket("Linked by ID").unwrap();
+    let plan = workspace.create_plan("Linked plan").unwrap();
+    let document = workspace
+        .create_document(Some("Linked doc"), "Body")
+        .unwrap();
+    let proj_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let project = workspace
+        .create_project("Linked project", proj_dir.to_str().unwrap())
+        .unwrap();
+    let archived_dir = dir.path().join("archived");
+    std::fs::create_dir_all(&archived_dir).unwrap();
+    let archived_project = workspace
+        .create_project("Archived project", archived_dir.to_str().unwrap())
+        .unwrap();
+    workspace
+        .set_project_archived(&archived_project.id, true)
+        .unwrap();
+
+    // Missing Chat and blank/missing target validation.
+    assert!(matches!(
+        workspace.cli_chat_link(
+            "missing-chat",
+            None,
+            ChatLinkTarget::Ticket(ticket.reference.clone()),
+        ),
+        Err(Error::ChatNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_unlink(
+            "missing-chat",
+            None,
+            ChatLinkTarget::Ticket(ticket.reference.clone()),
+        ),
+        Err(Error::ChatNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_links("missing-chat", None),
+        Err(Error::ChatNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(&chat.id, None, ChatLinkTarget::Ticket("   ".into())),
+        Err(Error::InvalidChatLinkTarget(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_unlink(&chat.id, None, ChatLinkTarget::Plan("".into())),
+        Err(Error::InvalidChatLinkTarget(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(&chat.id, None, ChatLinkTarget::Ticket("T-XX99".into())),
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(&chat.id, None, ChatLinkTarget::Plan("missing-plan".into())),
+        Err(Error::PlanNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Document("missing-doc".into())
+        ),
+        Err(Error::DocumentNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Project("missing-proj".into())
+        ),
+        Err(Error::ProjectNotFound(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Project(archived_project.id.clone()),
+        ),
+        Err(Error::ProjectArchived(_))
+    ));
+
+    // Link all 4 kinds (including Ticket by ref and Ticket by ID).
+    let seq_before = workspace.chat_change_sequence().unwrap();
+    let res_ticket = workspace
+        .cli_chat_link(
+            &chat.id,
+            Some("call-1"),
+            ChatLinkTarget::Ticket(ticket.reference.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        res_ticket,
+        CliChatLinkResult {
+            scope: ChatLinkScope::Chat,
+            chat_id: chat.id.clone(),
+            sub_agent_id: None,
+            kind: ChatLinkKind::Ticket,
+            id: ticket.id.clone(),
+            reference: Some(ticket.reference.clone()),
+            changed: true,
+        }
+    );
+    let seq_after_ticket = workspace.chat_change_sequence().unwrap();
+    assert!(seq_after_ticket > seq_before);
+
+    // Idempotent re-link does not emit chat_changes and reports changed = false.
+    let res_ticket_repeat = workspace
+        .cli_chat_link(&chat.id, None, ChatLinkTarget::Ticket(ticket.id.clone()))
+        .unwrap();
+    assert!(!res_ticket_repeat.changed);
+    assert_eq!(res_ticket_repeat.id, ticket.id);
+    assert_eq!(
+        res_ticket_repeat.reference.as_deref(),
+        Some(ticket.reference.as_str())
+    );
+    assert_eq!(workspace.chat_change_sequence().unwrap(), seq_after_ticket);
+
+    let res_ticket_id = workspace
+        .cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Ticket(ticket_by_id.id.clone()),
+        )
+        .unwrap();
+    assert!(res_ticket_id.changed);
+    assert_eq!(
+        res_ticket_id.reference.as_deref(),
+        Some(ticket_by_id.reference.as_str())
+    );
+
+    let res_plan = workspace
+        .cli_chat_link(&chat.id, None, ChatLinkTarget::Plan(plan.id.clone()))
+        .unwrap();
+    assert_eq!(
+        res_plan,
+        CliChatLinkResult {
+            scope: ChatLinkScope::Chat,
+            chat_id: chat.id.clone(),
+            sub_agent_id: None,
+            kind: ChatLinkKind::Plan,
+            id: plan.id.clone(),
+            reference: None,
+            changed: true,
+        }
+    );
+    let res_doc = workspace
+        .cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Document(document.id.clone()),
+        )
+        .unwrap();
+    assert!(res_doc.changed);
+    assert_eq!(res_doc.kind, ChatLinkKind::Document);
+    assert_eq!(res_doc.reference, None);
+
+    let res_proj = workspace
+        .cli_chat_link(&chat.id, None, ChatLinkTarget::Project(project.id.clone()))
+        .unwrap();
+    assert!(res_proj.changed);
+    assert_eq!(res_proj.kind, ChatLinkKind::Project);
+
+    // cli_chat_links returns the same records as chat_linked_records.
+    let listed = workspace.cli_chat_links(&chat.id, None).unwrap();
+    assert_eq!(
+        listed,
+        CliChatLinksResult {
+            scope: ChatLinkScope::Chat,
+            chat_id: chat.id.clone(),
+            sub_agent_id: None,
+            links: workspace.chat_linked_records(&chat.id).unwrap(),
+        }
+    );
+    assert_eq!(listed.links.len(), 5);
+    assert_eq!(
+        listed.links[0],
+        ChatLinkedRecord {
+            kind: ChatLinkKind::Ticket,
+            id: ticket.id.clone(),
+            reference: Some(ticket.reference.clone()),
+            title: ticket.title.clone(),
+            trashed: false,
+        }
+    );
+
+    // Unlink removes link, emits chat_changes, and suppresses future auto-linking.
+    let seq_before_unlink = workspace.chat_change_sequence().unwrap();
+    let unlinked = workspace
+        .cli_chat_unlink(
+            &chat.id,
+            None,
+            ChatLinkTarget::Ticket(ticket.reference.clone()),
+        )
+        .unwrap();
+    assert!(unlinked.changed);
+    assert_eq!(unlinked.id, ticket.id);
+    assert_eq!(
+        unlinked.reference.as_deref(),
+        Some(ticket.reference.as_str())
+    );
+    assert!(workspace.chat_change_sequence().unwrap() > seq_before_unlink);
+
+    // Second unlink is a no-op for chat_links (changed = false, no chat_changes) and keeps suppression.
+    let seq_before_repeat_unlink = workspace.chat_change_sequence().unwrap();
+    let unlinked_repeat = workspace
+        .cli_chat_unlink(&chat.id, None, ChatLinkTarget::Ticket(ticket.id.clone()))
+        .unwrap();
+    assert!(!unlinked_repeat.changed);
+    assert_eq!(
+        workspace.chat_change_sequence().unwrap(),
+        seq_before_repeat_unlink
+    );
+
+    // Subsequent qualifying write to the unlinked ticket stays suppressed.
+    cli.change_ticket(
+        &ticket.reference,
+        TicketPatch {
+            status: Some(Status::InProgress),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        !workspace
+            .cli_chat_links(&chat.id, None)
+            .unwrap()
+            .links
+            .iter()
+            .any(|record| record.id == ticket.id)
+    );
+
+    // Explicit cli_chat_link clears the suppression and re-attaches the link.
+    let relinked = workspace
+        .cli_chat_link(
+            &chat.id,
+            None,
+            ChatLinkTarget::Ticket(ticket.reference.clone()),
+        )
+        .unwrap();
+    assert!(relinked.changed);
+    assert!(
+        workspace
+            .cli_chat_links(&chat.id, None)
+            .unwrap()
+            .links
+            .iter()
+            .any(|record| record.id == ticket.id)
+    );
+
+    // Unlinking a never-linked Plan records suppression so subsequent auto-write does not link it.
+    let suppressed_plan = workspace.create_plan("Suppressed via CLI").unwrap();
+    let pre_suppressed = workspace
+        .cli_chat_unlink(
+            &chat.id,
+            None,
+            ChatLinkTarget::Plan(suppressed_plan.id.clone()),
+        )
+        .unwrap();
+    assert!(!pre_suppressed.changed);
+    cli.set_plan_purpose(&suppressed_plan.id, "Purpose should stay suppressed")
+        .unwrap();
+    assert!(
+        !workspace
+            .cli_chat_links(&chat.id, None)
+            .unwrap()
+            .links
+            .iter()
+            .any(|record| record.id == suppressed_plan.id)
+    );
+
+    // Unlinking a Project that was archived after being linked still succeeds.
+    workspace.set_project_archived(&project.id, true).unwrap();
+    let unlinked_archived = workspace
+        .cli_chat_unlink(&chat.id, None, ChatLinkTarget::Project(project.id.clone()))
+        .unwrap();
+    assert!(unlinked_archived.changed);
+    assert_eq!(unlinked_archived.kind, ChatLinkKind::Project);
 }
