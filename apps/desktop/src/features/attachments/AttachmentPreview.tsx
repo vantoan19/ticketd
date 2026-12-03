@@ -31,6 +31,7 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
+import { openHtmlFindShortcut, type HtmlFindCommands } from "./HtmlStage";
 import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
@@ -268,6 +269,7 @@ export function AttachmentPreview({
   const compact = useCompact();
   const details = usePreviewDetails(showDetailsOnOpen);
   const stage = useRef<HTMLDivElement>(null);
+  const htmlFindCommands = useRef<HtmlFindCommands>(null);
   const homeCrumb = useRef<HTMLButtonElement>(null);
   const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
   const [savedPdfPosition, setSavedPdfPosition] = useState<{
@@ -436,6 +438,10 @@ export function AttachmentPreview({
             setRenaming(false);
             return;
           }
+          if (htmlFindCommands.current?.close()) {
+            event.preventDefault();
+            return;
+          }
           // In a field of the format (the PDF's page number), Esc leaves the field first.
           const field =
             event.target instanceof HTMLElement &&
@@ -457,7 +463,8 @@ export function AttachmentPreview({
           if (!presence.dialog.open) presence.dialog.onExitComplete();
         }}
         onKeyDown={(event) => {
-          if (sheet) return;
+          if (sheet || event.defaultPrevented) return;
+          if (openHtmlFindShortcut(event, htmlFindCommands.current)) return;
           if (
             event.target instanceof HTMLElement &&
             event.target.closest(
@@ -560,6 +567,7 @@ export function AttachmentPreview({
                   renaming={renaming}
                   onNavigate={close}
                   onHtmlEscape={close}
+                  htmlFindCommands={htmlFindCommands}
                   notice={fromOpeningReference ? notice : undefined}
                   stageRef={stage}
                   capturePdfPosition={capturePdfPosition}
@@ -696,6 +704,7 @@ export function AttachmentPreviewPane({
   const titleId = `attachment-preview-${initial.id}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const htmlFindCommands = useRef<HtmlFindCommands>(null);
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
     browse && at >= 0
@@ -730,6 +739,12 @@ export function AttachmentPreviewPane({
       data-overlay-details={!paneWidth || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (openHtmlFindShortcut(event, htmlFindCommands.current)) return;
+        if (event.key === "Escape" && htmlFindCommands.current?.close()) {
+          event.preventDefault();
+          return;
+        }
         if (
           event.target instanceof HTMLElement &&
           event.target.closest(
@@ -737,7 +752,6 @@ export function AttachmentPreviewPane({
           )
         )
           return;
-        if (event.defaultPrevented) return;
         if (position && matchesShortcut(event, "attachments-next")) {
           event.preventDefault();
           position.step(1);
@@ -810,6 +824,7 @@ export function AttachmentPreviewPane({
         stageRef={stage}
         notice={notice}
         onHtmlEscape={onClose}
+        htmlFindCommands={htmlFindCommands}
         strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}
         onReplace={undefined}
         onRestoreBackup={

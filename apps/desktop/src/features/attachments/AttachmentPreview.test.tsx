@@ -46,6 +46,7 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function render(view: ReactElement, options?: RenderOptions) {
@@ -811,6 +812,229 @@ test("an HTML preview offers a retry when the frame never responds", async () =>
   } finally {
     vi.useRealTimers();
   }
+});
+
+function reportMessage(frame: HTMLElement, data: Record<string, unknown>) {
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      data: { ...data, nonce: reportSession.nonce },
+      origin: reportSession.origin,
+      source: frame.contentWindow,
+    }),
+  );
+}
+
+test("HTML Find works from the viewer and the frame, and Escape clears it first", async () => {
+  serveReport();
+  const user = userEvent.setup();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  const viewer = screen.getByRole("dialog");
+  const find = within(viewer).getByRole("button", { name: "Find in page" });
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  const post = vi.spyOn(frame.contentWindow, "postMessage");
+  reportMessage(frame, { type: "location", path: "index.html" });
+
+  const details = within(viewer).getByRole("button", { name: "Details" });
+  details.focus();
+  await user.keyboard("{Control>}f{/Control}");
+  const query = within(viewer).getByRole("textbox", { name: "Find in page" });
+  expect(document.activeElement).toBe(query);
+  fireEvent.change(query, { target: { value: "release" } });
+  const result = (current: number, total: number) => {
+    const command = post.mock.lastCall?.[0] as { requestId: number };
+    reportMessage(frame, {
+      type: "find-result",
+      requestId: command.requestId,
+      current,
+      total,
+    });
+  };
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "find", query: "release", direction: 0 }),
+    reportSession.origin,
+  );
+  result(0, 0);
+  const status = within(within(viewer).getByRole("search")).getByRole("status");
+  expect(status.textContent).toBe("0 matches");
+  expect(
+    within(viewer).getByRole("button", { name: "Next match" }),
+  ).toHaveProperty("disabled", true);
+
+  fireEvent.change(query, { target: { value: "release notes" } });
+  result(1, 3);
+  expect(status.textContent).toBe("1 of 3");
+  await user.keyboard("{Enter}");
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "find",
+      query: "release notes",
+      direction: 1,
+    }),
+    reportSession.origin,
+  );
+  result(2, 3);
+  await user.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "find",
+      query: "release notes",
+      direction: -1,
+    }),
+    reportSession.origin,
+  );
+
+  await user.keyboard("{Escape}");
+  expect(
+    within(viewer).queryByRole("textbox", { name: "Find in page" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(details);
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "find-clear" }),
+    reportSession.origin,
+  );
+
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  frame.focus();
+  reportMessage(frame, { type: "open-find" });
+  expect(document.activeElement).toBe(
+    within(viewer).getByRole("textbox", { name: "Find in page" }),
+  );
+  await user.click(within(viewer).getByRole("button", { name: "Close find" }));
+  expect(document.activeElement).toBe(frame);
+  expect(find.getAttribute("aria-pressed")).toBe("false");
+  reportMessage(frame, { type: "escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("HTML zoom steps from Fit and Actual size without replacing the frame", async () => {
+  serveReport();
+  const user = userEvent.setup();
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  reportMessage(frame, { type: "metrics", width: 1680, height: 1100 });
+  const actual = screen.getByRole("button", { name: "Actual size (100%)" });
+  const fit = screen.getByRole("button", { name: "Fit" });
+  expect(actual.textContent).toBe("70%");
+  expect(fit.getAttribute("aria-pressed")).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(actual.textContent).toBe("75%");
+  expect(fit.getAttribute("aria-pressed")).toBe("false");
+  await user.click(actual);
+  expect(actual.textContent).toBe("100%");
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  expect(actual.textContent).toBe("90%");
+  await user.click(fit);
+  expect(actual.textContent).toBe("70%");
+  expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+});
+
+test("the ZIP picker follows links and selects encoded paths by keyboard", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView ??= () => {};
+  const specialPath = "snapshots/# archive %?/index.html";
+  const otherPath = "mocks/index.html";
+  const session = {
+    ...reportSession,
+    pages: ["index.html", otherPath, specialPath],
+  };
+  serveReport(() => session);
+  const user = userEvent.setup();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  reportMessage(frame, { type: "location", path: otherPath });
+  const trigger = screen.getByRole("button", { name: `Page: ${otherPath}` });
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+
+  await user.click(trigger);
+  const query = screen.getByRole("combobox", { name: "Search pages" });
+  expect(document.activeElement).toBe(query);
+  await user.type(query, "snapshots");
+  expect(screen.getByText("1 of 3 pages")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+
+  await user.click(trigger);
+  const again = screen.getByRole("combobox", { name: "Search pages" });
+  await user.type(again, "archive");
+  await user.keyboard("{Enter}");
+  const changed = await screen.findByLabelText("Report: E2E report");
+  expect(changed.getAttribute("src")).toBe(
+    reportSession.url.replace(
+      "index.html",
+      "snapshots/%23%20archive%20%25%3F/index.html",
+    ),
+  );
+  reportMessage(changed, { type: "location", path: specialPath });
+  await user.click(
+    screen.getByRole("button", { name: `Page: ${specialPath}` }),
+  );
+  await user.click(screen.getByRole("button", { name: "Go to start page" }));
+  expect(screen.getByLabelText("Report: E2E report").getAttribute("src")).toBe(
+    reportSession.url,
+  );
+});
+
+test("Reload restores a linked ZIP page and reruns Find at the current zoom", async () => {
+  const path = "localized/help.html";
+  serveReport(() => ({ ...reportSession, pages: ["index.html", path] }));
+  const user = userEvent.setup();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path });
+  await user.click(screen.getByRole("button", { name: "Zoom in" }));
+  const scale = screen.getByRole("button", {
+    name: "Actual size (100%)",
+  }).textContent;
+  await user.click(screen.getByRole("button", { name: "Find in page" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    target: { value: "Help" },
+  });
+  await user.click(screen.getByRole("button", { name: "Reload preview" }));
+  const reloaded = screen.getByLabelText("Report: E2E report");
+  expect(reloaded).not.toBe(frame);
+  expect(reloaded.getAttribute("src")).toBe(
+    reportSession.url.replace("index.html", path),
+  );
+  expect(
+    screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
+  ).toBe(scale);
+  expect(screen.getByRole("textbox", { name: "Find in page" })).toHaveProperty(
+    "value",
+    "Help",
+  );
+  if (!(reloaded instanceof HTMLIFrameElement) || !reloaded.contentWindow)
+    throw new Error("The reloaded frame is unavailable.");
+  const post = vi.spyOn(reloaded.contentWindow, "postMessage");
+  reportMessage(reloaded, { type: "location", path });
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "find", query: "Help", direction: 0 }),
+    reportSession.origin,
+  );
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {

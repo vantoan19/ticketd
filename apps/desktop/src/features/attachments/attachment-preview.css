@@ -300,8 +300,9 @@
   justify-content: stretch;
 }
 
-/* A stored HTML report fills the preview edge to edge. */
+/* The live report and its controls fill the stage. */
 .attachment-report {
+  container-type: inline-size;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -323,11 +324,150 @@
   width: 14px;
   height: 14px;
 }
-.attachment-report-frame {
+.attachment-report-viewport {
   flex: 1 1 0;
-  width: 100%;
   min-height: 0;
+  overflow: auto;
+}
+.attachment-report-page {
+  position: relative;
+  height: 100%;
+  margin-inline: auto;
+  overflow: clip;
+}
+.attachment-report-frame {
+  position: absolute;
+  width: 100%;
+  height: 100%;
   border: 0;
+  transform-origin: top left;
+}
+
+.attachment-report-find {
+  display: flex;
+  flex: none;
+  height: 48px;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 12px;
+}
+.attachment-report-find-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.attachment-report-find-controls > .view-bar-search {
+  min-width: 0;
+}
+.attachment-report-find-controls .view-bar-of {
+  flex: none;
+  min-width: 8ch;
+  text-align: center;
+}
+.attachment-report-dock {
+  display: flex;
+  flex: none;
+  height: 56px;
+  align-items: flex-end;
+  padding-block-end: 16px;
+  pointer-events: none;
+}
+.attachment-report-dock .view-bar-dock {
+  position: relative;
+  bottom: 0;
+}
+.attachment-report-dock .view-bar {
+  max-width: calc(100% - 16px);
+}
+@container (width <= 560px) {
+  .attachment-report-dock:has([data-html-page-trigger]) {
+    height: 96px;
+  }
+  .attachment-report-dock .view-bar:has([data-html-page-trigger]) {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: min(304px, 100% - 16px);
+    height: auto;
+    gap: 4px 12px;
+    padding-block: 4px;
+  }
+  .attachment-report-dock .view-bar > [data-html-page-trigger] {
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+}
+@container (width <= 480px) {
+  [data-html-find-trigger] {
+    width: var(--header-control-height);
+    padding-inline: 0;
+  }
+  [data-html-find-trigger] > span {
+    display: none;
+  }
+}
+.attachment-report-viewport[data-page-failed] {
+  display: grid;
+  place-items: center;
+}
+[data-html-page-trigger] {
+  display: flex;
+  justify-content: flex-start;
+  width: 304px;
+  max-width: 100%;
+  height: 32px;
+  gap: 8px;
+}
+[data-html-page-trigger] > svg:last-child {
+  margin-inline-start: auto;
+}
+.html-page-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  align-items: flex-start;
+  text-align: start;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.html-page-filename {
+  font-family: var(--font-mono);
+}
+.html-page-folder {
+  color: var(--muted-foreground);
+}
+[data-html-page-trigger] :is(.html-page-folder, .html-page-filename) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+[data-html-page-picker][data-variant="constrained-list"] {
+  width: min(424px, var(--radix-popover-content-available-width, 100vw));
+  padding: 0;
+}
+[data-html-page-picker] [data-slot="command-input"] {
+  flex: 1;
+  min-width: 0;
+}
+[data-html-page-picker] .html-page-name {
+  overflow-wrap: anywhere;
+}
+.html-page-count,
+.html-page-start {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.html-page-picker-footer {
+  flex: none;
+  padding: 2px 4px 4px;
+  border-top: 1px solid var(--border);
 }
 
 /* A stored PDF: one column of paper pages on the recessed stage. The column's

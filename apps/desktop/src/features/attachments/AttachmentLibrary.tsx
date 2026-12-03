@@ -1156,7 +1156,10 @@ function Library({
           listShown &&
           !(
             event.target instanceof HTMLElement &&
-            event.target.closest("[role='dialog'], [role='menu']")
+            (event.target.closest("[role='dialog'], [role='menu']") ||
+              event.target
+                .closest(".attachment-preview")
+                ?.querySelector(".attachment-report-find"))
           )
         ) {
           event.preventDefault();
