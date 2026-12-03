@@ -26,6 +26,7 @@
 {"server":{"method":"item/completed","params":{"threadId":"child-1","turnId":"child-direct","item":{"id":"reply-1","type":"agentMessage","text":"Checked."}}}}
 {"mark":"the child was steered"}
 {"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"main-1","status":"completed"}}}}
+{"mark":"the first main turn completed"}
 {"client":{"id":8,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-4","input":[{"type":"text","text":"Check the main queue","text_elements":[]}]}}}
 {"server":{"id":8,"result":{"turn":{"id":"main-queue","status":"inProgress"}}}}
 {"server":{"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"main-queue"}}}}
