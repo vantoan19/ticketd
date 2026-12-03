@@ -4,6 +4,10 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
 
   const send = (type, fields = {}) =>
     window.parent.postMessage({ type, nonce, ...fields }, parentOrigin);
+  const documentId = Array.from(
+    crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
 
   function pagePath(pathname) {
     if (!pathname.startsWith(scope)) return;
@@ -18,7 +22,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const path = pagePath(location.pathname);
     if (path && path !== lastPath) {
       lastPath = path;
-      send("location", { path });
+      send("location", { path, documentId });
     }
   }
 
@@ -385,6 +389,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       const path = pagePath(location.pathname);
       send("location-confirmed", {
         requestId: data.requestId,
+        documentId,
         ...(path && path.length <= 8192 && { path }),
       });
     } else if (data.type === "find-clear") {

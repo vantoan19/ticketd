@@ -182,9 +182,8 @@ function HtmlReport({
       )
     : "";
   const [location, setLocation] = useState<
-    | (RequestedPage & {
-        status: "ready" | "unavailable";
-      })
+    | (RequestedPage & { status: "ready"; documentId: string })
+    | (RequestedPage & { status: "unavailable" })
     | null
   >(null);
   const currentLocation =
@@ -207,11 +206,13 @@ function HtmlReport({
   useEffect(() => {
     if (!session || failed || (ready && !unconfirmedLoad)) return;
     const timer = window.setTimeout(
-      () =>
+      () => {
         setTimeoutPage({
           revision: request.revision,
           path: unconfirmedLoad?.path ?? activePath,
-        }),
+        });
+        setMatches(null);
+      },
       unconfirmedLoad ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
     return () => window.clearTimeout(timer);
@@ -349,9 +350,9 @@ function HtmlReport({
       }
     },
     onLocation: showPage,
-    onLocationConfirmed: (path) => {
+    onLocationConfirmed: (path, documentId) => {
       setFrameLoad(null);
-      showPage(path ?? activePath);
+      showPage(path ?? activePath, documentId);
     },
     onNavigate: (path) => {
       navigationHint.current = {
@@ -372,13 +373,22 @@ function HtmlReport({
     },
   });
 
-  function showPage(path: string) {
-    if (path !== activePath) {
+  function showPage(path: string, documentId: string) {
+    const changed =
+      path !== activePath ||
+      (currentLocation?.status === "ready" &&
+        currentLocation.documentId !== documentId);
+    if (changed) {
       resetPageWidth();
       setMatches(null);
     }
-    setLocation({ revision: request.revision, path, status: "ready" });
-    if (finding && query) bridge.find(query);
+    setLocation({
+      revision: request.revision,
+      path,
+      status: "ready",
+      documentId,
+    });
+    if (finding && query && (changed || !matches?.total)) bridge.find(query);
   }
 
   function confirmFrameLoad() {
@@ -391,7 +401,6 @@ function HtmlReport({
       performance.now() - hint.at < HTML_RESPONSE_TIMEOUT
         ? hint.path
         : activePath;
-    setMatches(null);
     setFrameLoad({ revision: request.revision, path });
     bridge.checkLocation();
   }

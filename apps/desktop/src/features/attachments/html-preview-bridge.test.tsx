@@ -46,13 +46,20 @@ function previewFrame() {
   const source = frame.contentWindow;
   return {
     frame,
-    send(data: object, overrides: MessageEventInit = {}) {
+    send(data: Record<string, unknown>, overrides: MessageEventInit = {}) {
       fireEvent(
         window,
         new MessageEvent("message", {
           origin: session.origin,
           source,
-          data: { ...data, nonce: session.nonce },
+          data: {
+            ...((data.type === "location" ||
+              data.type === "location-confirmed") && {
+              documentId: "e".repeat(32),
+            }),
+            ...data,
+            nonce: session.nonce,
+          },
           ...overrides,
         }),
       );
@@ -185,6 +192,7 @@ test("the current preview reports only supported keys and bounded document metad
     });
     expect(onLocation).toHaveBeenCalledExactlyOnceWith(
       "boards/Team space.html",
+      "e".repeat(32),
     );
     expect(onPageFailure).toHaveBeenCalledExactlyOnceWith("index.html");
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
@@ -205,14 +213,22 @@ test("the current preview reports only supported keys and bounded document metad
     };
     send(virtual, { source: window });
     send(virtual, { origin: "http://127.0.0.1:43099" });
-    send(virtual, { data: { ...virtual, nonce: "c".repeat(64) } });
+    send(virtual, {
+      data: { ...virtual, nonce: "c".repeat(64), documentId: "e".repeat(32) },
+    });
     expect(onLocationConfirmed).not.toHaveBeenCalled();
     send(virtual);
     send({ type: "location-confirmed", path: "index.html", requestId: 1 });
-    expect(onLocationConfirmed).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(onLocationConfirmed).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      "e".repeat(32),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Check location" }));
     send({ type: "location-confirmed", path: "index.html", requestId: 2 });
-    expect(onLocationConfirmed).toHaveBeenLastCalledWith("index.html");
+    expect(onLocationConfirmed).toHaveBeenLastCalledWith(
+      "index.html",
+      "e".repeat(32),
+    );
     post.mockRestore();
   } finally {
     view.unmount();
