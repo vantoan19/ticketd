@@ -63,6 +63,7 @@ export function ProjectGuideRow({
   return (
     <>
       <SettingsRow
+        className="project-instructions-guide"
         leading={
           !inline && (
             <SettingsRowTile>

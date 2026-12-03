@@ -64,6 +64,7 @@ export function ProjectTopicRow({
       {...((live || (readOnly && document)) && {
         onOpen,
         openLabel: `Open instructions for ${topic}`,
+        openText: "Open",
       })}
       trailing={
         readOnly && document ? (
@@ -74,7 +75,7 @@ export function ProjectTopicRow({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="xs"
                 disabled={blocked}
                 busy={busy}

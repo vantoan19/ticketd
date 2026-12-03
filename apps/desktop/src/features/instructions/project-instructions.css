@@ -1,0 +1,28 @@
+.project-instructions-editor {
+  container: project-instructions / inline-size;
+}
+.project-instructions-editor .settings-list-row-main,
+.project-instructions-editor .settings-list-footer-text {
+  overflow-wrap: anywhere;
+}
+
+@container project-instructions (max-width: 440px) {
+  .project-instructions-editor .settings-list-row {
+    gap: 6px 12px;
+  }
+  .project-instructions-editor
+    :is(.project-instructions-guide, .settings-list-row[data-openable]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .project-instructions-editor
+    .project-instructions-guide:has(> [data-slot="icon-tile"]) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .project-instructions-editor .settings-list-row-trailing {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}

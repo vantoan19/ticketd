@@ -691,7 +691,8 @@ A Project row's summary names its Workflow guide override and any topic
 instructions. Expanding the row shows Checkouts followed by Instructions, using
 the same editor as Settings › AI › Instructions. Archived Projects show the
 saved guide and topic Documents with their modes for inspection, with
-Reactivate in the row header.
+Reactivate in the row header. In narrow lists the header actions wrap to give
+the Project name room, and the expanded details use a smaller inset.
 
 Archived Projects leave the sidebar and rail menus. The scoped ticket list
 keeps its title and count, adds an Archived badge and Reactivate, and hides its
@@ -934,8 +935,10 @@ The list lives in `settings-sections.ts`, with each page's one-line job (the led
     also reselects it for the Workspace and affected Projects that chose it.
   - **Project topics:** the same six rows show a preview and whether each topic
     uses Workspace instructions, adds to them, replaces them, or is in Trash.
-    A compact mode menu sits next to each saved topic. Capture starts with an
-    empty Markdown editor for a new Project topic and shows the Project name,
+    A quiet mode menu shows the current choice beside each saved topic’s
+    labeled Open button. In narrow editors the guide and saved topic rows give
+    their text the width first and place the controls underneath. Capture starts
+    with an empty Markdown editor for a new Project topic and shows the Project name,
     an Add to Workspace / Replace Workspace segmented control and the topic's
     timing under the fixed title. It shares the Workspace topic's Open in
     Documents, Trash, Restore and Undo behavior.

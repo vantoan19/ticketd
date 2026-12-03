@@ -33,6 +33,7 @@ import { ProjectGuideRow } from "./ProjectGuideRow";
 import { ProjectTopicRow } from "./ProjectTopicRow";
 import { topicCopy } from "./topic-copy";
 import { useInstructionTrash } from "./use-instruction-trash";
+import "./project-instructions.css";
 
 type OpenInstruction = {
   document: Document;
@@ -246,7 +247,7 @@ export function ProjectInstructionsEditor({
   );
 
   return (
-    <div className="flex flex-col gap-4" ref={body}>
+    <div className="project-instructions-editor flex flex-col gap-4" ref={body}>
       {read.failure && (
         <FailureAlert
           size="compact"

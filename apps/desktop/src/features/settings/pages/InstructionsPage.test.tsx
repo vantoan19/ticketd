@@ -591,6 +591,9 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
             return projectTopic;
           }
           break;
+        case "show_document":
+          if (args && "id" in args && args.id === seed.id) return projectTopic;
+          break;
         case "document_version":
           if (args && "id" in args && args.id === seed.id)
             return [seed.updated_at, false];
@@ -667,6 +670,24 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
     }),
   ).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+
+  const open = screen.getByRole("button", {
+    name: "Open instructions for tickets",
+  });
+  expect(open.textContent).toBe("Open");
+  open.focus();
+  await user.keyboard("{Enter}");
+  const reopened = await screen.findByRole("dialog", { name: "Instructions" });
+  expect(
+    within(reopened).getByRole("textbox", { name: "Your thought" }),
+  ).toHaveProperty("value", "Link the public issue.");
+  await user.click(within(reopened).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(open));
+
+  await user.click(screen.getByText("Link the public issue.", { exact: true }));
+  const fromRow = await screen.findByRole("dialog", { name: "Instructions" });
+  await user.click(within(fromRow).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(open));
 });
 
 test("trashing a Project’s guide offers plain Restore and Undo of the selection", async () => {

@@ -1,6 +1,7 @@
 import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
+import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
 
 /** A surface of rows divided by hairlines, with an optional `SettingsListFooter`. */
@@ -23,12 +24,12 @@ export function SettingsList({
  * - `top` aligns them on the first line, for switches and wrapping text.
  * - `stacked` puts `children`, a full-width control, under the text.
  *
- * `onOpen` makes the row open something in place: a chevron ends it, and a
- * click anywhere on the row that is not itself a control opens it too. The
- * chevron is the keyboard stop, named by `openLabel`, so a control inside the
- * row (a switch, Copy command) is never nested in another button.
+ * `onOpen` makes the row clickable outside its controls. A separate button
+ * (a chevron by default, or a label with `openText`) is the keyboard stop
+ * and the focus target when returning to the row.
  */
 export function SettingsRow({
+  className,
   leading,
   title,
   description,
@@ -41,9 +42,11 @@ export function SettingsRow({
   tight = false,
   onOpen,
   openLabel,
+  openText,
   openButtonRef,
   children,
 }: {
+  className?: string;
   leading?: ReactNode;
   title?: ReactNode;
   description?: ReactNode;
@@ -60,9 +63,11 @@ export function SettingsRow({
   tight?: boolean;
   /** Opens what the row stands for, in place. Needs `openLabel`. */
   onOpen?: (button: HTMLButtonElement | null) => void;
-  /** Names the chevron: "Open Claude Code". */
+  /** Accessible name of the opener, e.g. "Open Claude Code". */
   openLabel?: string;
-  /** Lets an opened dialog return focus to its row's chevron. */
+  /** Visible label when the opener needs to read as an action. */
+  openText?: string;
+  /** Lets an opened dialog return focus to its row's opener. */
   openButtonRef?: Ref<HTMLButtonElement>;
   /** Content under the text; with `stacked` it spans the row. */
   children?: ReactNode;
@@ -72,9 +77,16 @@ export function SettingsRow({
     openButtonRef,
     () => openButton.current,
   );
+  const openerProps = {
+    type: "button" as const,
+    "aria-label": openLabel,
+    ref: openButton,
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
+      onOpen?.(event.currentTarget),
+  };
   return (
     <div
-      className="settings-list-row"
+      className={cn("settings-list-row", className)}
       data-variant={variant}
       data-tight={tight || undefined}
       data-openable={onOpen ? "" : undefined}
@@ -112,17 +124,16 @@ export function SettingsRow({
       {(trailing || onOpen) && (
         <div className="settings-list-row-trailing">
           {trailing}
-          {onOpen && (
-            <button
-              type="button"
-              className="settings-row-open"
-              aria-label={openLabel}
-              ref={openButton}
-              onClick={(event) => onOpen(event.currentTarget)}
-            >
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
-          )}
+          {onOpen &&
+            (openText ? (
+              <Button variant="outline" size="sm" {...openerProps}>
+                {openText}
+              </Button>
+            ) : (
+              <button className="settings-row-open" {...openerProps}>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            ))}
         </div>
       )}
     </div>
