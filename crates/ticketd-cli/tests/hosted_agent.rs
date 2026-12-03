@@ -975,7 +975,9 @@ fn chat_link_unlink_and_links_manage_chat_links_and_enforce_exit_codes() {
             .args(args)
             .current_dir(path)
             .env("TICKETD_TEST_WORKSPACE", &ws_path)
-            .env_remove(CHAT_ID_VARIABLE);
+            .env_remove(CHAT_ID_VARIABLE)
+            .env_remove("CODEX_TOOL_CALL_ID")
+            .env_remove("ANTIGRAVITY_SOURCE_METADATA");
         if let Some(id) = chat_id {
             command.env(CHAT_ID_VARIABLE, id);
         }
@@ -1160,4 +1162,191 @@ fn chat_link_unlink_and_links_manage_chat_links_and_enforce_exit_codes() {
             .iter()
             .any(|item| item["id"] == ticket_by_ref.id)
     );
+}
+
+#[test]
+fn chat_link_unlink_and_links_route_sub_agents_via_env_keys_and_step_windows() {
+    use ticketd_core::{
+        CHAT_ID_VARIABLE, ChatObservation, ChatOwner, ChatPlannedWrite, ChatPlannedWriteKind,
+        ChatSubAgentState, ChatToolState,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let ws_path = workspace_path(path);
+    let mut workspace = Workspace::open(&ws_path).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: path.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let t_codex = workspace.create_ticket("Codex sub-agent ticket").unwrap();
+    let t_agy = workspace
+        .create_ticket("Antigravity sub-agent ticket")
+        .unwrap();
+    let t_claude = workspace.create_ticket("Claude sub-agent ticket").unwrap();
+    let plan = workspace.create_plan("Forbidden plan").unwrap();
+
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::SubAgentStarted {
+                    native_id: "sa-codex".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: None,
+                    background: false,
+                    payload: "{}".into(),
+                },
+                ChatObservation::Tool {
+                    tool_id: "exec-sub".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-codex".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::SubAgentStarted {
+                    native_id: "conv-agy".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: None,
+                    background: false,
+                    payload: "{}".into(),
+                },
+                ChatObservation::Tool {
+                    tool_id: "conv-agy:call_9".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "conv-agy".into(),
+                    },
+                    name: "run_command".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+            ],
+        )
+        .unwrap();
+
+    let invoke_sub = |codex_key: Option<&str>, agy_meta: Option<&str>, args: &[&str]| -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(args)
+            .current_dir(path)
+            .env("TICKETD_TEST_WORKSPACE", &ws_path)
+            .env(CHAT_ID_VARIABLE, &chat.id)
+            .env_remove("CODEX_TOOL_CALL_ID")
+            .env_remove("ANTIGRAVITY_SOURCE_METADATA");
+        if let Some(key) = codex_key {
+            command.env("CODEX_TOOL_CALL_ID", key);
+        }
+        if let Some(meta) = agy_meta {
+            command.env("ANTIGRAVITY_SOURCE_METADATA", meta);
+        }
+        command.output().unwrap()
+    };
+
+    // Sub-agent non-Ticket targets exit with status 2; unknown key exits with status 1.
+    let bad_plan = invoke_sub(
+        Some("exec-sub"),
+        None,
+        &["chat", "link", "--plan", &plan.id],
+    );
+    assert_eq!(bad_plan.status.code(), Some(2));
+    let unknown_key = invoke_sub(
+        Some("exec-unknown"),
+        None,
+        &["chat", "link", &t_codex.reference],
+    );
+    assert_eq!(unknown_key.status.code(), Some(1));
+
+    // Codex per-call key routes to sa-codex.
+    let linked_codex = invoke_sub(
+        Some("exec-sub"),
+        None,
+        &["chat", "link", &t_codex.reference],
+    );
+    assert!(linked_codex.status.success());
+    let linked_json: Value = serde_json::from_slice(&linked_codex.stdout).unwrap();
+    assert_eq!(linked_json["scope"], "sub_agent");
+    assert_eq!(linked_json["sub_agent_id"], "sa-codex");
+    assert_eq!(linked_json["changed"], true);
+
+    // Antigravity source metadata routes to conv-agy.
+    let agy_meta = r#"{"tool":{"conversationId":"conv-agy","stepIndex":1,"toolCall":{"id":"call_9","name":"run_command"}}}"#;
+    let linked_agy = invoke_sub(None, Some(agy_meta), &["chat", "link", &t_agy.reference]);
+    assert!(linked_agy.status.success());
+    let agy_json: Value = serde_json::from_slice(&linked_agy.stdout).unwrap();
+    assert_eq!(agy_json["scope"], "sub_agent");
+    assert_eq!(agy_json["sub_agent_id"], "conv-agy");
+
+    let listed_agy = invoke_sub(None, Some(agy_meta), &["chat", "links"]);
+    assert!(listed_agy.status.success());
+    let listed_json: Value = serde_json::from_slice(&listed_agy.stdout).unwrap();
+    assert_eq!(listed_json["scope"], "sub_agent");
+    assert_eq!(listed_json["sub_agent_id"], "conv-agy");
+    assert_eq!(listed_json["links"].as_array().unwrap().len(), 1);
+    assert_eq!(listed_json["links"][0]["id"], t_agy.id);
+
+    // Parent Chat links remain empty.
+    assert!(workspace.chat(&chat.id).unwrap().links.is_empty());
+
+    // Without a per-call key while sub-agents run and no open window: exit 1 (never guesses Main).
+    let no_win = invoke_sub(None, None, &["chat", "links"]);
+    assert_eq!(no_win.status.code(), Some(1));
+
+    // Open Claude-style shell Step window routes to sa-codex and unlinks.
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::SubAgentEnded {
+                    native_id: "conv-agy".into(),
+                    native_run_id: None,
+                    state: ChatSubAgentState::Completed,
+                    stopped_by: None,
+                    stop_reason: None,
+                    detail: None,
+                },
+                ChatObservation::Tool {
+                    tool_id: "win-claude".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-codex".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::ShellStep {
+                    tool_id: "win-claude".into(),
+                    writes: vec![ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::ChatLink,
+                        references: vec![t_claude.reference.clone()],
+                    }],
+                },
+            ],
+        )
+        .unwrap();
+    let linked_win = invoke_sub(None, None, &["chat", "link", &t_claude.reference]);
+    assert!(linked_win.status.success());
+    let win_json: Value = serde_json::from_slice(&linked_win.stdout).unwrap();
+    assert_eq!(win_json["scope"], "sub_agent");
+    assert_eq!(win_json["sub_agent_id"], "sa-codex");
+    assert!(workspace.chat(&chat.id).unwrap().links.is_empty());
 }

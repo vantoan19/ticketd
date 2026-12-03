@@ -421,6 +421,23 @@ pub struct CliChatLinksResult {
     pub links: Vec<ChatLinkedRecord>,
 }
 
+/// A Ticket linked to one sub-agent of a Chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubAgentLinkedTicket {
+    pub id: String,
+    pub reference: String,
+    pub title: String,
+    pub status: String,
+    pub trashed: bool,
+}
+
+/// A non-trashed Chat sub-agent linked to a Ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketLinkedSubAgent {
+    pub chat_id: String,
+    pub sub_agent_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewChat {
     pub title: Option<String>,
@@ -1595,6 +1612,32 @@ fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Er
     } else {
         Err(missing(link.id.clone()))
     }
+}
+
+fn target_match_refs(
+    connection: &Connection,
+    target: &ChatLinkTarget,
+) -> Result<Vec<String>, Error> {
+    let raw = target.raw().trim().to_owned();
+    let mut refs = vec![raw.clone()];
+    if matches!(target, ChatLinkTarget::Ticket(_)) && !raw.is_empty() {
+        let found: Option<(String, String)> = connection
+            .query_row(
+                "SELECT id, reference FROM tickets WHERE reference = ?1 OR id = ?1",
+                [&raw],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, reference)) = found {
+            if !refs.contains(&id) {
+                refs.push(id);
+            }
+            if !refs.contains(&reference) {
+                refs.push(reference);
+            }
+        }
+    }
+    Ok(refs)
 }
 
 fn resolve_cli_target(
@@ -2795,6 +2838,49 @@ pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), 
     Ok(())
 }
 
+fn read_sub_agent_link_pairs(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_links WHERE chat_id = ?1 ORDER BY rowid",
+    )?;
+    let mut pairs = statement
+        .query_map([chat_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    auto_link::resolve_sub_agent_links_in_memory(connection, chat_id, &mut pairs)?;
+    Ok(pairs)
+}
+
+fn load_sub_agent_ticket_details(
+    connection: &Connection,
+    ticket_ids: &[&str],
+) -> Result<HashMap<String, SubAgentLinkedTicket>, Error> {
+    if ticket_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids = serde_json::to_string(ticket_ids)?;
+    let mut statement = connection.prepare(
+        "SELECT id, reference, substr(title, 1, 200), status, trashed
+         FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = statement
+        .query_map([&ids], |row| {
+            let ticket = SubAgentLinkedTicket {
+                id: row.get(0)?,
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                status: row.get(3)?,
+                trashed: row.get(4)?,
+            };
+            Ok((ticket.id.clone(), ticket))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(rows)
+}
+
 impl Workspace {
     /// One immediate transaction: records and their change entries commit together or not at all.
     fn chat_write<T>(
@@ -3227,88 +3313,181 @@ impl Workspace {
         self.chat_write(|connection| add_links(connection, id, links))
     }
 
-    /// Explicitly link a target record to the current Chat from the CLI.
+    /// Explicitly link a target record to the current Chat or sub-agent from the CLI.
     /// Clears any unlink suppression, inserts idempotently, and emits `chat_changes`
     /// only when newly added without triggering live session context re-injection.
     pub fn cli_chat_link(
         &mut self,
         chat_id: &str,
-        _call_id: Option<&str>,
+        call_id: Option<&str>,
         target: ChatLinkTarget,
     ) -> Result<CliChatLinkResult, Error> {
-        self.chat_write(|connection| {
-            read_chat(connection, chat_id)?;
-            let (link, reference) = resolve_cli_target(connection, &target, true)?;
-            auto_link::materialize_chat(connection, chat_id, false)?;
-            auto_link::set_chat_suppression(connection, chat_id, &link, false)?;
-            let inserted = connection.execute(
-                "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
-                params![chat_id, name(link.kind)?, link.id],
-            )?;
-            let changed = inserted > 0;
-            if changed {
-                log(connection, chat_id, "chat", chat_id)?;
-                trim(connection, chat_id)?;
-            }
-            Ok(CliChatLinkResult {
-                scope: ChatLinkScope::Chat,
-                chat_id: chat_id.to_owned(),
-                sub_agent_id: None,
-                kind: link.kind,
-                id: link.id,
-                reference,
-                changed,
-            })
-        })
+        self.cli_chat_link_mutation(chat_id, call_id, target, true)
     }
 
-    /// Explicitly unlink a target record from the current Chat via the CLI.
-    /// Deletes from `chat_links` if present (emitting `chat_changes` if removed)
+    /// Explicitly unlink a target record from the current Chat or sub-agent via the CLI.
+    /// Deletes from the target's links if present (emitting `chat_changes` if removed)
     /// and records an unlink suppression.
     pub fn cli_chat_unlink(
         &mut self,
         chat_id: &str,
-        _call_id: Option<&str>,
+        call_id: Option<&str>,
         target: ChatLinkTarget,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.cli_chat_link_mutation(chat_id, call_id, target, false)
+    }
+
+    fn cli_chat_link_mutation(
+        &mut self,
+        chat_id: &str,
+        call_id: Option<&str>,
+        target: ChatLinkTarget,
+        present: bool,
     ) -> Result<CliChatLinkResult, Error> {
         self.chat_write(|connection| {
             read_chat(connection, chat_id)?;
-            let (link, reference) = resolve_cli_target(connection, &target, false)?;
-            auto_link::materialize_chat(connection, chat_id, false)?;
-            let deleted = connection.execute(
-                "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
-                params![chat_id, name(link.kind)?, link.id],
-            )?;
-            auto_link::set_chat_suppression(connection, chat_id, &link, true)?;
-            let changed = deleted > 0;
-            if changed {
-                log(connection, chat_id, "chat", chat_id)?;
-                trim(connection, chat_id)?;
+            let match_refs = target_match_refs(connection, &target)?;
+            let ref_slices: Vec<&str> = match_refs.iter().map(String::as_str).collect();
+            let command = if present {
+                auto_link::CliLinkCommand::Link { refs: &ref_slices }
+            } else {
+                auto_link::CliLinkCommand::Unlink { refs: &ref_slices }
+            };
+            let caller = auto_link::resolve_cli_caller(connection, chat_id, call_id, command)?;
+            match caller {
+                auto_link::Caller::Ambiguous => Err(invalid(
+                    "cannot determine which agent in this Chat ran this command; retry when overlapping commands are not running",
+                )),
+                auto_link::Caller::SubAgent(native_id) => {
+                    if !matches!(target, ChatLinkTarget::Ticket(_)) {
+                        return Err(Error::InvalidChatLinkTarget(
+                            "sub-agents can only link Tickets".into(),
+                        ));
+                    }
+                    let (link, reference) = resolve_cli_target(connection, &target, present)?;
+                    auto_link::materialize_chat(connection, chat_id, false)?;
+                    let changed = if present {
+                        auto_link::set_sub_agent_suppression(
+                            connection, chat_id, &native_id, &link.id, false,
+                        )?;
+                        connection.execute(
+                            "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+                            params![chat_id, native_id, link.id],
+                        )? > 0
+                    } else {
+                        let deleted = connection.execute(
+                            "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+                            params![chat_id, native_id, link.id],
+                        )? > 0;
+                        auto_link::set_sub_agent_suppression(
+                            connection, chat_id, &native_id, &link.id, true,
+                        )?;
+                        deleted
+                    };
+                    if changed {
+                        auto_link::log_sub_agent_change(connection, chat_id, &native_id)?;
+                        trim(connection, chat_id)?;
+                    }
+                    Ok(CliChatLinkResult {
+                        scope: ChatLinkScope::SubAgent,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: Some(native_id),
+                        kind: ChatLinkKind::Ticket,
+                        id: link.id,
+                        reference,
+                        changed,
+                    })
+                }
+                auto_link::Caller::MainAgent => {
+                    let (link, reference) = resolve_cli_target(connection, &target, present)?;
+                    auto_link::materialize_chat(connection, chat_id, false)?;
+                    let changed = if present {
+                        auto_link::set_chat_suppression(connection, chat_id, &link, false)?;
+                        connection.execute(
+                            "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                            params![chat_id, name(link.kind)?, link.id],
+                        )? > 0
+                    } else {
+                        let deleted = connection.execute(
+                            "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+                            params![chat_id, name(link.kind)?, link.id],
+                        )? > 0;
+                        auto_link::set_chat_suppression(connection, chat_id, &link, true)?;
+                        deleted
+                    };
+                    if changed {
+                        log(connection, chat_id, "chat", chat_id)?;
+                        trim(connection, chat_id)?;
+                    }
+                    Ok(CliChatLinkResult {
+                        scope: ChatLinkScope::Chat,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: None,
+                        kind: link.kind,
+                        id: link.id,
+                        reference,
+                        changed,
+                    })
+                }
             }
-            Ok(CliChatLinkResult {
-                scope: ChatLinkScope::Chat,
-                chat_id: chat_id.to_owned(),
-                sub_agent_id: None,
-                kind: link.kind,
-                id: link.id,
-                reference,
-                changed,
-            })
         })
     }
 
-    /// Return the active linked records for the current Chat caller.
+    /// Return the active linked records for the current Chat or sub-agent caller.
     pub fn cli_chat_links(
         &self,
         chat_id: &str,
-        _call_id: Option<&str>,
+        call_id: Option<&str>,
     ) -> Result<CliChatLinksResult, Error> {
-        let links = self.chat_linked_records(chat_id)?;
-        Ok(CliChatLinksResult {
-            scope: ChatLinkScope::Chat,
-            chat_id: chat_id.to_owned(),
-            sub_agent_id: None,
-            links,
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            let caller = auto_link::resolve_cli_caller(
+                connection,
+                chat_id,
+                call_id,
+                auto_link::CliLinkCommand::Links,
+            )?;
+            match caller {
+                auto_link::Caller::Ambiguous => Err(invalid(
+                    "cannot determine which agent in this Chat ran this command; retry when overlapping commands are not running",
+                )),
+                auto_link::Caller::MainAgent => {
+                    let links = self.chat_linked_records(chat_id)?;
+                    Ok(CliChatLinksResult {
+                        scope: ChatLinkScope::Chat,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: None,
+                        links,
+                    })
+                }
+                auto_link::Caller::SubAgent(native_id) => {
+                    let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
+                    let ticket_ids: Vec<&str> = pairs
+                        .iter()
+                        .filter(|(sa, _)| sa == &native_id)
+                        .map(|(_, tid)| tid.as_str())
+                        .collect();
+                    let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+                    let links = ticket_ids
+                        .into_iter()
+                        .filter_map(|tid| {
+                            details.get(tid).map(|ticket| ChatLinkedRecord {
+                                kind: ChatLinkKind::Ticket,
+                                id: ticket.id.clone(),
+                                reference: Some(ticket.reference.clone()),
+                                title: ticket.title.clone(),
+                                trashed: ticket.trashed,
+                            })
+                        })
+                        .collect();
+                    Ok(CliChatLinksResult {
+                        scope: ChatLinkScope::SubAgent,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: Some(native_id),
+                        links,
+                    })
+                }
+            }
         })
     }
 
@@ -4379,6 +4558,158 @@ impl Workspace {
     ) -> Result<Option<ChatSubAgent>, Error> {
         self.read(|_| {
             sub_agents::read_record(&self.connection, &sub_agents::record_id(chat_id, native_id))
+        })
+    }
+
+    /// Tickets linked to each sub-agent of `chat_id`, keyed by sub-agent `native_id` and
+    /// ordered by insertion, resolving any unresolved observations in memory without writes.
+    pub fn sub_agent_linked_tickets(
+        &self,
+        chat_id: &str,
+    ) -> Result<HashMap<String, Vec<SubAgentLinkedTicket>>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
+            let ticket_ids: Vec<&str> = pairs.iter().map(|(_, tid)| tid.as_str()).collect();
+            let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+            let mut by_agent: HashMap<String, Vec<SubAgentLinkedTicket>> = HashMap::new();
+            for (native_id, ticket_id) in pairs {
+                if let Some(ticket) = details.get(&ticket_id) {
+                    by_agent.entry(native_id).or_default().push(ticket.clone());
+                }
+            }
+            Ok(by_agent)
+        })
+    }
+
+    /// Attach or detach a Ticket link on a Chat's sub-agent, updating unlink suppressions
+    /// and emitting `chat_changes` when the link set changes.
+    pub fn set_sub_agent_ticket_link(
+        &mut self,
+        chat_id: &str,
+        sub_agent_native_id: &str,
+        ticket_id: &str,
+        present: bool,
+    ) -> Result<bool, Error> {
+        let native_id = sub_agent_native_id.trim();
+        if native_id.is_empty() {
+            return Err(invalid("sub-agent ID must not be empty"));
+        }
+        self.chat_write(|connection| {
+            read_chat(connection, chat_id)?;
+            auto_link::materialize_chat(connection, chat_id, false)?;
+            let changed = if present {
+                ensure_link_target(
+                    connection,
+                    &ChatLink {
+                        kind: ChatLinkKind::Ticket,
+                        id: ticket_id.to_owned(),
+                    },
+                )?;
+                auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, false)?;
+                connection.execute(
+                    "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+                    params![chat_id, native_id, ticket_id],
+                )? > 0
+            } else {
+                let deleted = connection.execute(
+                    "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+                    params![chat_id, native_id, ticket_id],
+                )? > 0;
+                auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, true)?;
+                deleted
+            };
+            if changed {
+                auto_link::log_sub_agent_change(connection, chat_id, native_id)?;
+                trim(connection, chat_id)?;
+            }
+            Ok(changed)
+        })
+    }
+
+    /// All non-trashed Chat sub-agents linked to `ticket_id`, including unresolved
+    /// observations resolved in memory.
+    pub fn ticket_linked_sub_agents(
+        &self,
+        ticket_id: &str,
+    ) -> Result<Vec<TicketLinkedSubAgent>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT l.chat_id FROM chat_sub_agent_links l
+                 JOIN chats c ON c.id = l.chat_id
+                 WHERE c.trashed = 0 AND l.ticket_id = ?1
+                 UNION
+                 SELECT DISTINCT o.chat_id FROM chat_link_observations o
+                 JOIN chats c ON c.id = o.chat_id
+                 WHERE c.trashed = 0 AND o.resolved = 0
+                 ORDER BY 1",
+            )?;
+            let chat_ids = statement
+                .query_map([ticket_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut linked = Vec::new();
+            for chat_id in chat_ids {
+                for (sub_agent_id, tid) in read_sub_agent_link_pairs(connection, &chat_id)? {
+                    if tid == ticket_id {
+                        linked.push(TicketLinkedSubAgent {
+                            chat_id: chat_id.clone(),
+                            sub_agent_id,
+                        });
+                    }
+                }
+            }
+            Ok(linked)
+        })
+    }
+
+    /// The tickets (ID and reference) that currently have a running sub-agent linked in
+    /// `chat_sub_agent_links` (excluding trashed Chats), including unresolved observations.
+    pub fn tickets_with_running_linked_sub_agents(&self) -> Result<Vec<(String, String)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT s.chat_id, s.native_id
+                 FROM chat_sub_agents s
+                 JOIN chats c ON c.id = s.chat_id
+                 JOIN chat_sub_agent_runs r ON r.sub_agent_id = s.id
+                 WHERE c.trashed = 0
+                   AND r.run = (SELECT MAX(r2.run) FROM chat_sub_agent_runs r2 WHERE r2.sub_agent_id = s.id)
+                   AND r.state = 'running'",
+            )?;
+            let mut running_by_chat: HashMap<String, std::collections::HashSet<String>> =
+                HashMap::new();
+            for row in statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })? {
+                let (chat_id, native_id) = row?;
+                running_by_chat
+                    .entry(chat_id)
+                    .or_default()
+                    .insert(native_id);
+            }
+            if running_by_chat.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut ticket_ids: Vec<String> = Vec::new();
+            for (chat_id, running_agents) in running_by_chat {
+                for (sub_agent_id, ticket_id) in read_sub_agent_link_pairs(connection, &chat_id)? {
+                    if running_agents.contains(&sub_agent_id) {
+                        ticket_ids.push(ticket_id);
+                    }
+                }
+            }
+            if ticket_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids = serde_json::to_string(&ticket_ids)?;
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT id, reference FROM tickets
+                 WHERE id IN (SELECT value FROM json_each(?1))
+                 ORDER BY reference",
+            )?;
+            let tickets = statement
+                .query_map([&ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(tickets)
         })
     }
 

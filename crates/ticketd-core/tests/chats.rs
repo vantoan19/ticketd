@@ -4958,6 +4958,20 @@ fn cli_chat_link_unlink_and_links_cover_all_kinds_idempotency_suppression_and_va
     ));
 
     // Link all 4 kinds (including Ticket by ref and Ticket by ID).
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::Tool {
+                tool_id: "call-1".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            }],
+        )
+        .unwrap();
     let seq_before = workspace.chat_change_sequence().unwrap();
     let res_ticket = workspace
         .cli_chat_link(
@@ -5153,4 +5167,697 @@ fn cli_chat_link_unlink_and_links_cover_all_kinds_idempotency_suppression_and_va
         .unwrap();
     assert!(unlinked_archived.changed);
     assert_eq!(unlinked_archived.kind, ChatLinkKind::Project);
+}
+
+#[test]
+fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_export() {
+    use ticketd_core::{
+        ChatPlannedWrite, ChatPlannedWriteKind, EvidenceInput, EvidenceKind, SubAgentLinkedTicket,
+        TicketLinkedSubAgent,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut host = Workspace::open(&path).unwrap();
+    let chat = host.create_chat(None, new_chat()).unwrap();
+    let trashed_chat = host.create_chat(None, new_chat()).unwrap();
+
+    // Start two sub-agents in `chat` and one in `trashed_chat`.
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            start_sub_agent("sa-1", Some("run-1"), None),
+            start_sub_agent("sa-2", Some("run-2"), None),
+        ],
+    )
+    .unwrap();
+    host.record_chat_observations(
+        &trashed_chat.id,
+        vec![start_sub_agent("sa-trashed", Some("run-t"), None)],
+    )
+    .unwrap();
+
+    // Exact call_id attribution for sa-1 across create (with plan_id!), change, evidence.
+    let plan = host.create_plan("Feature Plan").unwrap();
+    let t_non_status = host.create_ticket("Non-status change ticket").unwrap();
+    let t_evidence = host.create_ticket("Evidence ticket").unwrap();
+    let t_trashed = host.create_ticket("Trashed ticket").unwrap();
+
+    host.record_chat_observations(
+        &chat.id,
+        vec![ChatObservation::Tool {
+            tool_id: "call-sa1".into(),
+            turn_id: None,
+            owner: ChatOwner::SubAgent {
+                native_id: "sa-1".into(),
+            },
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        }],
+    )
+    .unwrap();
+
+    let mut cli_sa1 = Workspace::open(&path).unwrap();
+    cli_sa1
+        .act_for_chat_call(&chat.id, Some("call-sa1"))
+        .unwrap();
+    // Plan-batch restraint does NOT prevent a sub-agent from linking its created Ticket.
+    let t_created_in_plan = cli_sa1
+        .create_ticket_in_context("Sub-agent Plan member", None, Some(&plan.id))
+        .unwrap();
+    cli_sa1
+        .change_ticket(
+            &t_non_status.reference,
+            TicketPatch {
+                title: Some("Edited by sub-agent".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    cli_sa1
+        .add_evidence(
+            &t_evidence.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Verification,
+                name: "unit".into(),
+                value: "pass".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+
+    // While sa-1 is still running (before Step closes), reads reflect all 3 links in insertion order
+    // and parent Chat links remain empty!
+    assert!(host.chat(&chat.id).unwrap().links.is_empty());
+    let sa_links = host.sub_agent_linked_tickets(&chat.id).unwrap();
+    assert_eq!(
+        sa_links.get("sa-1").unwrap(),
+        &vec![
+            SubAgentLinkedTicket {
+                id: t_created_in_plan.id.clone(),
+                reference: t_created_in_plan.reference.clone(),
+                title: "Sub-agent Plan member".into(),
+                status: "Todo".into(),
+                trashed: false,
+            },
+            SubAgentLinkedTicket {
+                id: t_non_status.id.clone(),
+                reference: t_non_status.reference.clone(),
+                title: "Edited by sub-agent".into(),
+                status: "Todo".into(),
+                trashed: false,
+            },
+            SubAgentLinkedTicket {
+                id: t_evidence.id.clone(),
+                reference: t_evidence.reference.clone(),
+                title: "Evidence ticket".into(),
+                status: "Todo".into(),
+                trashed: false,
+            },
+        ]
+    );
+    assert_eq!(
+        host.ticket_linked_sub_agents(&t_created_in_plan.id)
+            .unwrap(),
+        vec![TicketLinkedSubAgent {
+            chat_id: chat.id.clone(),
+            sub_agent_id: "sa-1".into(),
+        }]
+    );
+    let mut running = host.tickets_with_running_linked_sub_agents().unwrap();
+    running.sort();
+    let mut expected_running = vec![
+        (
+            t_created_in_plan.id.clone(),
+            t_created_in_plan.reference.clone(),
+        ),
+        (t_non_status.id.clone(), t_non_status.reference.clone()),
+        (t_evidence.id.clone(), t_evidence.reference.clone()),
+    ];
+    expected_running.sort();
+    assert_eq!(running, expected_running);
+
+    // Trashed Ticket remains attached with trashed: true; trashed Chat is excluded from ticket queries.
+    host.set_trashed(&t_evidence.reference, true, None).unwrap();
+    let sa_links = host.sub_agent_linked_tickets(&chat.id).unwrap();
+    assert!(
+        sa_links["sa-1"]
+            .iter()
+            .any(|t| t.id == t_evidence.id && t.trashed)
+    );
+    assert!(
+        host.set_sub_agent_ticket_link(&trashed_chat.id, "sa-trashed", &t_trashed.id, true)
+            .unwrap()
+    );
+    host.set_chat_trashed(&trashed_chat.id, true).unwrap();
+    assert!(
+        host.ticket_linked_sub_agents(&t_trashed.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !host
+            .tickets_with_running_linked_sub_agents()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| id == &t_trashed.id)
+    );
+
+    // Late call_id (written BEFORE Tool arrives) does NOT leak on &self reads, then resolves once Tool arrives.
+    let t_late = host.create_ticket("Late call ticket").unwrap();
+    let mut cli_late = Workspace::open(&path).unwrap();
+    cli_late
+        .act_for_chat_call(&chat.id, Some("call-late"))
+        .unwrap();
+    cli_late
+        .add_activity(&t_late.reference, "Before tool observed", None)
+        .unwrap();
+    assert!(
+        !host
+            .sub_agent_linked_tickets(&chat.id)
+            .unwrap()
+            .get("sa-2")
+            .is_some_and(|list| list.iter().any(|t| t.id == t_late.id))
+    );
+    assert!(
+        host.ticket_linked_sub_agents(&t_late.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    let seq_before_late = host.chat_change_sequence().unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![ChatObservation::Tool {
+            tool_id: "call-late".into(),
+            turn_id: None,
+            owner: ChatOwner::SubAgent {
+                native_id: "sa-2".into(),
+            },
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Completed,
+            output: None,
+        }],
+    )
+    .unwrap();
+    let ChatCatchUp::Changes { changes, .. } =
+        host.chat_changes(&chat.id, seq_before_late, 50).unwrap()
+    else {
+        panic!("expected ChatCatchUp::Changes");
+    };
+    assert!(
+        changes
+            .iter()
+            .any(|c| matches!(&c.record, ChatRecord::SubAgent(sa) if sa.native_id == "sa-2"))
+    );
+    assert!(
+        host.sub_agent_linked_tickets(&chat.id)
+            .unwrap()
+            .get("sa-2")
+            .unwrap()
+            .iter()
+            .any(|t| t.id == t_late.id)
+    );
+    assert_eq!(
+        host.ticket_linked_sub_agents(&t_late.id).unwrap(),
+        vec![TicketLinkedSubAgent {
+            chat_id: chat.id.clone(),
+            sub_agent_id: "sa-2".into(),
+        }]
+    );
+
+    // Overlapping shell windows disambiguated by ChatPlannedWriteKind (TicketChange vs Evidence).
+    let t_overlap_a = host.create_ticket("Overlap A").unwrap();
+    let t_overlap_b = host.create_ticket("Overlap B").unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-sa1".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-1".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa1".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::TicketChange,
+                    references: vec![t_overlap_a.reference.clone()],
+                }],
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-sa2".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-2".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa2".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Evidence,
+                    references: vec![t_overlap_b.reference.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_win = Workspace::open(&path).unwrap();
+    cli_win.act_for_chat(&chat.id).unwrap();
+    cli_win
+        .change_ticket(
+            &t_overlap_a.reference,
+            TicketPatch {
+                body: Some("Updated body".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    cli_win
+        .add_evidence(
+            &t_overlap_b.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Branch,
+                name: "branch".into(),
+                value: "feat/overlap".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let links_after_overlap = host.sub_agent_linked_tickets(&chat.id).unwrap();
+    assert!(
+        links_after_overlap["sa-1"]
+            .iter()
+            .any(|t| t.id == t_overlap_a.id)
+    );
+    assert!(
+        !links_after_overlap["sa-1"]
+            .iter()
+            .any(|t| t.id == t_overlap_b.id)
+    );
+    assert!(
+        links_after_overlap["sa-2"]
+            .iter()
+            .any(|t| t.id == t_overlap_b.id)
+    );
+    assert!(
+        !links_after_overlap["sa-2"]
+            .iter()
+            .any(|t| t.id == t_overlap_a.id)
+    );
+
+    // Manual unlink suppression via set_sub_agent_ticket_link blocks auto-relinking,
+    // and manual re-link clears suppression.
+    let seq_before_unlink = host.chat_change_sequence().unwrap();
+    assert!(
+        host.set_sub_agent_ticket_link(&chat.id, "sa-1", &t_non_status.id, false)
+            .unwrap()
+    );
+    assert!(
+        !host
+            .set_sub_agent_ticket_link(&chat.id, "sa-1", &t_non_status.id, false)
+            .unwrap()
+    );
+    assert!(host.chat_change_sequence().unwrap() > seq_before_unlink);
+    cli_sa1
+        .change_ticket(
+            &t_non_status.reference,
+            TicketPatch {
+                title: Some("Edited while suppressed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        !host.sub_agent_linked_tickets(&chat.id).unwrap()["sa-1"]
+            .iter()
+            .any(|t| t.id == t_non_status.id)
+    );
+
+    // Resumed sub-agent run retains prior links and accumulates new ones.
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            end_sub_agent("sa-1", Some("run-1"), ChatSubAgentState::Completed),
+            end_sub_agent("sa-2", Some("run-2"), ChatSubAgentState::Completed),
+        ],
+    )
+    .unwrap();
+    assert!(
+        host.tickets_with_running_linked_sub_agents()
+            .unwrap()
+            .is_empty()
+    );
+
+    let t_resumed = host.create_ticket("Resumed run ticket").unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            start_sub_agent("sa-1", Some("run-1b"), None),
+            ChatObservation::Tool {
+                tool_id: "call-sa1-resumed".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-1".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_resumed = Workspace::open(&path).unwrap();
+    cli_resumed
+        .act_for_chat_call(&chat.id, Some("call-sa1-resumed"))
+        .unwrap();
+    cli_resumed
+        .add_activity(&t_resumed.reference, "From resumed run", None)
+        .unwrap();
+
+    let links_resumed = host.sub_agent_linked_tickets(&chat.id).unwrap();
+    assert!(
+        links_resumed["sa-1"]
+            .iter()
+            .any(|t| t.id == t_created_in_plan.id)
+    );
+    assert!(links_resumed["sa-1"].iter().any(|t| t.id == t_resumed.id));
+
+    // Export and backup/restore preserve sub-agent links and suppressions.
+    let export = host.export().unwrap();
+    assert!(
+        export["chat_sub_agent_links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["chat_id"] == chat.id
+                && row["sub_agent_id"] == "sa-1"
+                && row["ticket_id"] == t_resumed.id)
+    );
+    assert!(
+        export["chat_sub_agent_link_suppressions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["chat_id"] == chat.id
+                && row["sub_agent_id"] == "sa-1"
+                && row["ticket_id"] == t_non_status.id)
+    );
+
+    host.backup(&backup).unwrap();
+    let restored_path = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored_path, &backup).unwrap();
+    let mut restored_host = Workspace::open(&restored_path).unwrap();
+    assert_eq!(
+        restored_host.sub_agent_linked_tickets(&chat.id).unwrap(),
+        links_resumed
+    );
+    // Suppression still holds after restore, and re-link clears it.
+    let mut restored_cli = Workspace::open(&restored_path).unwrap();
+    restored_cli
+        .act_for_chat_call(&chat.id, Some("call-sa1-resumed"))
+        .unwrap();
+    restored_cli
+        .add_activity(&t_non_status.reference, "Still suppressed", None)
+        .unwrap();
+    assert!(
+        !restored_host.sub_agent_linked_tickets(&chat.id).unwrap()["sa-1"]
+            .iter()
+            .any(|t| t.id == t_non_status.id)
+    );
+    assert!(
+        restored_host
+            .set_sub_agent_ticket_link(&chat.id, "sa-1", &t_non_status.id, true)
+            .unwrap()
+    );
+    assert!(
+        restored_host.sub_agent_linked_tickets(&chat.id).unwrap()["sa-1"]
+            .iter()
+            .any(|t| t.id == t_non_status.id)
+    );
+}
+
+#[test]
+fn cli_chat_link_unlink_and_links_route_sub_agents_refuse_non_tickets_and_reject_ambiguity() {
+    use ticketd_core::{ChatPlannedWrite, ChatPlannedWriteKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let chat = workspace.create_chat(None, new_chat()).unwrap();
+    let t1 = workspace.create_ticket("First review ticket").unwrap();
+    let t2 = workspace.create_ticket("Second review ticket").unwrap();
+    let plan = workspace.create_plan("Some plan").unwrap();
+    let doc = workspace.create_document(Some("Doc"), "Body").unwrap();
+    let proj_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let proj = workspace
+        .create_project("Proj", proj_dir.to_str().unwrap())
+        .unwrap();
+
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                start_sub_agent("sa-1", Some("run-1"), None),
+                start_sub_agent("sa-2", Some("run-2"), None),
+                ChatObservation::Tool {
+                    tool_id: "call-sa1".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-1".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+            ],
+        )
+        .unwrap();
+
+    // 1. Sub-agent refuses non-Ticket targets with InvalidChatLinkTarget (exit 2 in CLI).
+    for non_ticket in [
+        ChatLinkTarget::Plan(plan.id.clone()),
+        ChatLinkTarget::Document(doc.id.clone()),
+        ChatLinkTarget::Project(proj.id.clone()),
+    ] {
+        assert!(matches!(
+            workspace.cli_chat_link(&chat.id, Some("call-sa1"), non_ticket.clone()),
+            Err(Error::InvalidChatLinkTarget(_))
+        ));
+        assert!(matches!(
+            workspace.cli_chat_unlink(&chat.id, Some("call-sa1"), non_ticket),
+            Err(Error::InvalidChatLinkTarget(_))
+        ));
+    }
+
+    // 2. Sub-agent links Tickets strictly to itself, preserving insertion order & trashed state,
+    //    never touching parent Chat links.
+    let seq_before = workspace.chat_change_sequence().unwrap();
+    let linked_1 = workspace
+        .cli_chat_link(
+            &chat.id,
+            Some("call-sa1"),
+            ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        linked_1,
+        CliChatLinkResult {
+            scope: ChatLinkScope::SubAgent,
+            chat_id: chat.id.clone(),
+            sub_agent_id: Some("sa-1".into()),
+            kind: ChatLinkKind::Ticket,
+            id: t1.id.clone(),
+            reference: Some(t1.reference.clone()),
+            changed: true,
+        }
+    );
+    assert!(workspace.chat_change_sequence().unwrap() > seq_before);
+    assert!(workspace.chat(&chat.id).unwrap().links.is_empty());
+
+    let linked_2 = workspace
+        .cli_chat_link(
+            &chat.id,
+            Some("call-sa1"),
+            ChatLinkTarget::Ticket(t2.id.clone()),
+        )
+        .unwrap();
+    assert!(linked_2.changed);
+    workspace.set_trashed(&t2.reference, true, None).unwrap();
+
+    let listed = workspace
+        .cli_chat_links(&chat.id, Some("call-sa1"))
+        .unwrap();
+    assert_eq!(
+        listed,
+        CliChatLinksResult {
+            scope: ChatLinkScope::SubAgent,
+            chat_id: chat.id.clone(),
+            sub_agent_id: Some("sa-1".into()),
+            links: vec![
+                ChatLinkedRecord {
+                    kind: ChatLinkKind::Ticket,
+                    id: t1.id.clone(),
+                    reference: Some(t1.reference.clone()),
+                    title: t1.title.clone(),
+                    trashed: false,
+                },
+                ChatLinkedRecord {
+                    kind: ChatLinkKind::Ticket,
+                    id: t2.id.clone(),
+                    reference: Some(t2.reference.clone()),
+                    title: t2.title.clone(),
+                    trashed: true,
+                },
+            ],
+        }
+    );
+
+    // 3. Sub-agent unlink removes from sa-1, records per-sub-agent suppression, emits chat_changes.
+    let seq_before_unlink = workspace.chat_change_sequence().unwrap();
+    let unlinked = workspace
+        .cli_chat_unlink(
+            &chat.id,
+            Some("call-sa1"),
+            ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    assert_eq!(unlinked.scope, ChatLinkScope::SubAgent);
+    assert_eq!(unlinked.sub_agent_id.as_deref(), Some("sa-1"));
+    assert!(unlinked.changed);
+    assert!(workspace.chat_change_sequence().unwrap() > seq_before_unlink);
+
+    // Subsequent auto-write by sa-1 to t1 stays suppressed until explicit cli_chat_link.
+    let mut cli = Workspace::open(&path).unwrap();
+    cli.act_for_chat_call(&chat.id, Some("call-sa1")).unwrap();
+    cli.add_activity(&t1.reference, "While suppressed", None)
+        .unwrap();
+    assert_eq!(
+        workspace
+            .cli_chat_links(&chat.id, Some("call-sa1"))
+            .unwrap()
+            .links
+            .iter()
+            .map(|l| l.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str()]
+    );
+
+    // 4. Unknown call_id and no-window while child active fail cleanly (Error::Chat, not InvalidChatLinkTarget).
+    assert!(matches!(
+        workspace.cli_chat_link(
+            &chat.id,
+            Some("unknown-call"),
+            ChatLinkTarget::Ticket(t1.reference.clone()),
+        ),
+        Err(Error::Chat(_))
+    ));
+    assert!(matches!(
+        workspace.cli_chat_links(&chat.id, None),
+        Err(Error::Chat(_))
+    ));
+
+    // 5. Commit-order shell Step windows disambiguate overlapping commands for link/unlink/links,
+    //    and reject genuinely ambiguous overlaps.
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::Tool {
+                    tool_id: "bash-sa2".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-2".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::ShellStep {
+                    tool_id: "bash-sa2".into(),
+                    writes: vec![ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::ChatLink,
+                        references: vec![t1.reference.clone()],
+                    }],
+                },
+                ChatObservation::Tool {
+                    tool_id: "bash-main".into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::ShellStep {
+                    tool_id: "bash-main".into(),
+                    writes: vec![ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::ChatLinks,
+                        references: Vec::new(),
+                    }],
+                },
+            ],
+        )
+        .unwrap();
+
+    // `chat link t1` uniquely matches bash-sa2 (ChatLink for t1); `chat links` uniquely matches bash-main (ChatLinks).
+    let win_linked = workspace
+        .cli_chat_link(&chat.id, None, ChatLinkTarget::Ticket(t1.reference.clone()))
+        .unwrap();
+    assert_eq!(win_linked.scope, ChatLinkScope::SubAgent);
+    assert_eq!(win_linked.sub_agent_id.as_deref(), Some("sa-2"));
+    assert!(workspace.chat(&chat.id).unwrap().links.is_empty());
+
+    let win_links = workspace.cli_chat_links(&chat.id, None).unwrap();
+    assert_eq!(win_links.scope, ChatLinkScope::Chat);
+    assert_eq!(win_links.sub_agent_id, None);
+    assert!(win_links.links.is_empty());
+
+    // Overlapping ChatLinks windows with different owners are ambiguous -> Error::Chat.
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::Tool {
+                    tool_id: "bash-sa2-links".into(),
+                    turn_id: None,
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-2".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::ShellStep {
+                    tool_id: "bash-sa2-links".into(),
+                    writes: vec![ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::ChatLinks,
+                        references: Vec::new(),
+                    }],
+                },
+            ],
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.cli_chat_links(&chat.id, None),
+        Err(Error::Chat(_))
+    ));
 }

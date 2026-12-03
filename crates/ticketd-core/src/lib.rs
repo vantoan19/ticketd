@@ -243,8 +243,9 @@ pub use chats::{
     ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
     ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit, CliChatLinkResult,
     CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
-    ReviewHandoffUnavailable, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt,
-    TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ReviewHandoffUnavailable, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
+    TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
