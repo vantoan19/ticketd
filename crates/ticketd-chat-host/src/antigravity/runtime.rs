@@ -241,6 +241,7 @@ impl Prompt {
             parent,
             tool,
             // The Prompt is held open until its children finish.
+            started_by_person: false,
             background: false,
             native,
         }));

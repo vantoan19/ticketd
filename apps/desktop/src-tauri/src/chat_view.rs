@@ -258,8 +258,10 @@ pub enum Item {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<ChatAttachment>,
         delivery: &'static str,
-        /// The turn that took this message, once one did.
+        /// The turn or sub-agent run that took this message.
         turn_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
         /// Sent to steer a turn in progress: what follows is a new segment of it.
         steer: bool,
         /// What ticketd added for the harness, when it did.
@@ -594,6 +596,7 @@ pub struct ChatState {
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
     pub resume: bool,
+    pub direct_message: bool,
 }
 
 /// One sub-agent of a Chat, as the screens read it. Title, type and model are worded from
@@ -1041,7 +1044,9 @@ impl Tracker {
                 self.touch(Some(turn.started_at.as_str()));
                 self.touch(turn.ended_at.as_deref());
             }
-            ChatItem::Message(message) if message.role == ChatRole::User => {
+            ChatItem::Message(message)
+                if message.role == ChatRole::User && message.owner == ChatOwner::Main =>
+            {
                 if message.awaits_decision() {
                     self.uncertain = Some((message.id.clone(), refused_resend(message)));
                     self.uncertain_text = Some(message.text.clone());
@@ -1295,6 +1300,7 @@ impl Tracker {
             attachments: Vec::new(),
             complete: false,
             turn_id: Some(turn_id.to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -1933,24 +1939,49 @@ pub fn item(
             }
         }
         ChatItem::Message(message) if message.editing && message.queued => return None,
-        ChatItem::Message(message) if message.role == ChatRole::User => Item::User {
-            id: message.id.clone(),
-            at: message.created_at.clone(),
-            text: message.text.clone(),
-            attachments: message.attachments.clone(),
-            delivery: delivery(message, live)?,
-            turn_id: message
-                .attempts
-                .iter()
-                .rev()
-                .find_map(|attempt| attempt.turn_id.clone())
-                .or(message.turn_id.clone()),
-            steer: message
-                .attempts
-                .last()
-                .is_some_and(|attempt| attempt.intent == ChatSubmissionIntent::Steer),
-            note: message.note.clone(),
-        },
+        ChatItem::Message(message) if message.role == ChatRole::User => {
+            let (owner, turn_id, delivery) = match &message.owner {
+                ChatOwner::Main => (
+                    None,
+                    message
+                        .attempts
+                        .iter()
+                        .rev()
+                        .find_map(|attempt| attempt.turn_id.clone())
+                        .or(message.turn_id.clone()),
+                    delivery(message, live)?,
+                ),
+                ChatOwner::SubAgent { native_id } => {
+                    // Refused messages stay with the compose draft. Only native evidence
+                    // makes a message part of this transcript.
+                    let accepted = message.native_sub_agent_run_id.as_ref()?;
+                    let run = tracker
+                        .sub_agent(native_id)?
+                        .runs
+                        .iter()
+                        .find(|run| run.native_run_id.as_ref() == Some(accepted))?;
+                    (
+                        Some(native_id.clone()),
+                        Some(run_id(native_id, Some(run))),
+                        "delivered",
+                    )
+                }
+            };
+            Item::User {
+                id: message.id.clone(),
+                at: message.created_at.clone(),
+                text: message.text.clone(),
+                attachments: message.attachments.clone(),
+                delivery,
+                turn_id,
+                owner,
+                steer: message
+                    .attempts
+                    .last()
+                    .is_some_and(|attempt| attempt.intent == ChatSubmissionIntent::Steer),
+                note: message.note.clone(),
+            }
+        }
         // A sub-agent's message is one of its run's, and complete when it was said.
         ChatItem::Message(message) if let ChatOwner::SubAgent { native_id } = &message.owner => {
             Item::Response {
@@ -2436,6 +2467,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             end: true,
             stop: false,
             resume: false,
+            direct_message: false,
         },
         |support| SubAgentCapabilities {
             brief: support.supported && support.brief,
@@ -2451,6 +2483,10 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
                 && record.background
                 && live.sub_agents > 0,
             resume: support.supported && support.resume,
+            direct_message: support.supported
+                && support.direct_message
+                && live.running
+                && live.sub_agent_direct_input.contains(&record.native_id),
         },
     );
     let said = |key: &str| record.said(key).filter(|said| !said.trim().is_empty());
@@ -4710,6 +4746,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("t1".to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -4819,6 +4856,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("turn".to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -5069,6 +5107,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: None,
+            native_sub_agent_run_id: None,
             owner: ticketd_core::ChatOwner::Main,
             queued: false,
             editing: false,
@@ -5529,6 +5568,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("turn".to_owned()),
+            native_sub_agent_run_id: None,
             owner: super::owner_of(native),
             queued: false,
             editing: false,
@@ -5537,6 +5577,57 @@ mod tests {
             attempts: Vec::new(),
             created_at: "2026-11-27T10:00:30.000Z".to_owned(),
         }
+    }
+
+    #[test]
+    fn direct_input_projects_to_its_own_run_even_when_the_message_was_saved_before_it() {
+        let mut chat = claude_chat(Some("turn"));
+        chat.harness = "codex".to_owned();
+        let mut direct_run = sub_agent_run("a", 2, 30, ChatSubAgentState::Running);
+        direct_run.native_run_id = Some("native-direct".to_owned());
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![
+                sub_agent_run("a", 1, 10, ChatSubAgentState::Completed),
+                direct_run,
+            ],
+        );
+        let input = ChatMessage {
+            role: ChatRole::User,
+            turn_id: None,
+            native_sub_agent_run_id: Some("native-direct".to_owned()),
+            ..said_by("a", "msg", 29, "Check again.")
+        };
+        let item = ChatItem::Message(input);
+        let tracker = Tracker::from_snapshot(std::slice::from_ref(&item), &[record]);
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["kind"], "user");
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["owner"], "a");
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["turn_id"], "a:run-2");
+        assert_eq!(tracker.uncertain, None);
+        assert!(
+            !tracker.sub_agent_views(&chat, &ChatLive::idle())[0]
+                .capabilities
+                .direct_message
+        );
+
+        let live = ChatLive {
+            running: true,
+            sub_agent_direct_input: ["a".to_owned()].into(),
+            ..ChatLive::idle()
+        };
+        assert!(
+            tracker.sub_agent_views(&chat, &live)[0]
+                .capabilities
+                .direct_message
+        );
+        chat.harness = "antigravity".to_owned();
+        assert!(
+            !tracker.sub_agent_views(&chat, &live)[0]
+                .capabilities
+                .direct_message
+        );
     }
 
     fn report_by(native: &str, id: &str, position: i64, name: &str, input: &str) -> ChatTool {

@@ -29,6 +29,7 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
     end: true,
     stop: true,
     resume: true,
+    direct_message: false,
   },
   codex: {
     brief: false,
@@ -38,6 +39,7 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
     end: true,
     stop: true,
     resume: false,
+    direct_message: false,
   },
   antigravity: {
     brief: true,
@@ -47,6 +49,7 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
     end: false,
     stop: false,
     resume: false,
+    direct_message: false,
   },
 };
 

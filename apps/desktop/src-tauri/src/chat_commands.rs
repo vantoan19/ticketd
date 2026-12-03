@@ -910,6 +910,19 @@ pub async fn chat_stop(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcom
 
 /// Stops one sub-agent of a Chat and nothing else. Stale when it no longer runs.
 #[tauri::command]
+pub async fn chat_send_sub_agent(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent: String,
+    text: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_stop_sub_agent(
     bridge: State<'_, ChatBridge>,
     chat_id: String,

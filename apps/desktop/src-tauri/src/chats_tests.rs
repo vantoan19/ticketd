@@ -1190,6 +1190,7 @@ async fn a_launch_step_already_shown_is_taken_away_when_its_sub_agent_row_replac
         run: None,
         parent: None,
         tool: Some(NativeItemId::new("spawn-1")),
+        started_by_person: false,
         background: true,
         native: json!({ "description": "Check limiter test coverage" }),
     }))
@@ -1266,6 +1267,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         run: None,
         parent: None,
         tool: Some(NativeItemId::new("launch")),
+        started_by_person: false,
         background: true,
         native: json!({ "description": "Check the tests" }),
     }))
@@ -4557,6 +4559,7 @@ impl Fixture {
             run: None,
             parent: None,
             tool: None,
+            started_by_person: false,
             background: true,
             native,
         }))

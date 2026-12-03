@@ -15,9 +15,9 @@ use std::time::Duration;
 use ticketd_core::{
     Chat, ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
     ChatInteractionState, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatObservation,
-    ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter,
-    ChatTurnState, Error, FailureKind, Workspace,
+    ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -58,9 +58,10 @@ use crate::{
     InteractionRequest, InteractionResolution, InteractionResponse, InterruptOutcome,
     InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Problem, ProviderDetail, Refusal,
-    RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, StopSubAgentOutcome,
-    StopSubAgentRequest, SubAgentOutcome, SubAgentStopper, Submission, SubmissionId,
-    SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
+    RespondOutcome, RuntimeEvent, RuntimeGeneration, SendSubAgentRequest, SessionStart,
+    StopSubAgentOutcome, StopSubAgentRequest, SubAgentOutcome, SubAgentStopper, Submission,
+    SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
+    TurnStarter,
 };
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
@@ -109,6 +110,11 @@ pub(crate) enum Command {
     /// The person's Stop for one sub-agent.
     StopSubAgent {
         native_id: String,
+        reply: Reply<()>,
+    },
+    SendSubAgent {
+        native_id: String,
+        text: String,
         reply: Reply<()>,
     },
     RecoverStorage(Reply<()>),
@@ -173,6 +179,12 @@ enum Done {
     Dispatched {
         outcome: DispatchOutcome,
     },
+    SubAgentDispatched {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        outcome: DispatchOutcome,
+        reply: Reply<()>,
+    },
     /// The ticketd context read again for the live session after its links changed.
     Context {
         generation: RuntimeGeneration,
@@ -217,6 +229,7 @@ struct Runtime {
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
     turns: HashSet<String>,
+    sub_agent_direct_input: HashSet<String>,
     tools: HashSet<String>,
     /// The shell Steps whose write window is open, by tool id.
     shell_windows: HashSet<String>,
@@ -1044,6 +1057,29 @@ impl Supervisor {
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
             }
+            Command::SendSubAgent {
+                native_id,
+                text,
+                reply,
+            } => match self.prepare_sub_agent_input(native_id, text) {
+                Ok((handle, request)) => {
+                    let done = self.done.clone();
+                    tokio::spawn(async move {
+                        let sub_agent = request.sub_agent.clone();
+                        let submission = request.submission.clone();
+                        let outcome = handle.send_sub_agent(request).await;
+                        let _ = done.send(Done::SubAgentDispatched {
+                            sub_agent,
+                            submission,
+                            outcome,
+                            reply,
+                        });
+                    });
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
             Command::RecoverStorage(reply) => {
                 if self.storage_failed.is_some() {
                     // A check must not restart a queue that was running before the failure.
@@ -2170,6 +2206,76 @@ impl Supervisor {
     /// alone: a foreground one ends with its turn. The harness is asked, and its report of
     /// the sub-agent's end (the person's, as ticketd asked) is what changes the record, so
     /// the record never says stopped while the harness still runs it.
+    fn prepare_sub_agent_input(
+        &mut self,
+        native_id: String,
+        text: String,
+    ) -> Result<(Arc<dyn HarnessRuntime>, SendSubAgentRequest), HostError> {
+        self.recover_storage()?;
+        let unsupported = HostError::SubAgentInputRefused(Refusal::Unsupported);
+        if self.unattended.is_some()
+            || self.closing
+            || self.stop.is_some()
+            || !self
+                .adapter
+                .as_ref()
+                .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
+        {
+            return Err(unsupported);
+        }
+        let Some(runtime) = self
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sub_agent_direct_input.contains(&native_id))
+        else {
+            return Err(unsupported);
+        };
+        let handle = runtime.handle.clone();
+        let generation = runtime.generation;
+        let kind = if self.sub_agents.contains_key(&native_id) {
+            let run = self
+                .sub_agent_runs
+                .get(&native_id)
+                .ok_or(HostError::SubAgentInputRefused(Refusal::StartUnconfirmed))?;
+            SubmissionKind::Steer {
+                expected_turn: NativeTurnId::new(run),
+            }
+        } else {
+            SubmissionKind::StartTurn
+        };
+        let intent = match kind {
+            SubmissionKind::StartTurn => ChatSubmissionIntent::NewTurn,
+            SubmissionKind::Steer { .. } => ChatSubmissionIntent::Steer,
+        };
+        let submission = SubmissionId(Uuid::new_v4().to_string());
+        let chat = self.chat_id.clone();
+        self.write(|core| {
+            core.begin_chat_sub_agent_input(&chat, &native_id, &submission.0, &text, intent)
+        })?;
+        Ok((
+            handle,
+            SendSubAgentRequest {
+                generation,
+                sub_agent: NativeSubAgentId(native_id),
+                submission,
+                kind,
+                text,
+            },
+        ))
+    }
+
+    fn settle_sub_agent_input(
+        &mut self,
+        sub_agent: &NativeSubAgentId,
+        submission: &SubmissionId,
+        outcome: ChatSubAgentInputOutcome,
+    ) -> Result<bool, HostError> {
+        let chat = self.chat_id.clone();
+        Ok(self.write(|core| {
+            core.settle_chat_sub_agent_input(&chat, &sub_agent.0, &submission.0, outcome)
+        })?)
+    }
+
     async fn stop_sub_agent(&mut self, native_id: &str) -> Result<(), HostError> {
         if self.sub_agents.get(native_id) != Some(&true) {
             return Err(HostError::SubAgentGone);
@@ -3572,6 +3678,40 @@ impl Supervisor {
         match done {
             Done::OpenCleanupComplete => {}
             Done::Dispatched { outcome } => self.on_dispatched(outcome),
+            Done::SubAgentDispatched {
+                sub_agent,
+                submission,
+                outcome,
+                reply,
+            } => {
+                let (evidence, error) = match outcome {
+                    DispatchOutcome::Acknowledged { turn } => (
+                        ChatSubAgentInputOutcome::Accepted {
+                            native_run_id: turn.0,
+                        },
+                        Some(HostError::SubAgentInputUnconfirmed),
+                    ),
+                    DispatchOutcome::NotSent(reason) => (
+                        ChatSubAgentInputOutcome::NotSent,
+                        Some(HostError::SubAgentInputRefused(reason)),
+                    ),
+                    DispatchOutcome::Rejected { reason } => (
+                        ChatSubAgentInputOutcome::NotSent,
+                        Some(HostError::SubAgentInputRejected(reason)),
+                    ),
+                    DispatchOutcome::Written | DispatchOutcome::UnknownAfterLoss => (
+                        ChatSubAgentInputOutcome::Uncertain,
+                        Some(HostError::SubAgentInputUnconfirmed),
+                    ),
+                };
+                let result = self
+                    .settle_sub_agent_input(&sub_agent, &submission, evidence)
+                    .and_then(|accepted| match error {
+                        Some(error) if !accepted => Err(error),
+                        _ => Ok(()),
+                    });
+                let _ = reply.send(result);
+            }
             Done::Context {
                 generation,
                 request,
@@ -3730,6 +3870,7 @@ impl Supervisor {
                     origin: opening.origin,
                     native_session: opening.native_session,
                     turns: HashSet::new(),
+                    sub_agent_direct_input: HashSet::new(),
                     tools: HashSet::new(),
                     shell_windows: HashSet::new(),
                     said: HashSet::new(),
@@ -4333,8 +4474,57 @@ impl Supervisor {
                     ChatToolState::Completed,
                 );
             }
+            EventKind::SubAgentDirectInput {
+                sub_agent,
+                available,
+            } => {
+                if let Some(runtime) = &mut self.runtime {
+                    if available {
+                        runtime.sub_agent_direct_input.insert(sub_agent.0);
+                    } else {
+                        runtime.sub_agent_direct_input.remove(&sub_agent.0);
+                    }
+                }
+            }
+            EventKind::SubAgentInputAccepted {
+                sub_agent,
+                submission,
+                run,
+            } => {
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::Accepted {
+                        native_run_id: run.0,
+                    },
+                );
+            }
+            EventKind::SubAgentInputRejected {
+                sub_agent,
+                submission,
+            } => {
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::NotSent,
+                );
+            }
             EventKind::SubAgentStarted(mut start) => {
                 self.name_the_model(&mut start.native);
+                if start.run.is_some()
+                    && self.unattended.is_none()
+                    && self
+                        .adapter
+                        .as_ref()
+                        .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
+                    && let Some(runtime) = &self.runtime
+                {
+                    let handle = runtime.handle.clone();
+                    let sub_agent = start.sub_agent.clone();
+                    tokio::spawn(
+                        async move { handle.refresh_sub_agent_direct_input(sub_agent).await },
+                    );
+                }
                 self.sub_agents
                     .insert(start.sub_agent.0.clone(), start.background);
                 if let Some(run) = &start.run {
@@ -4359,7 +4549,12 @@ impl Supervisor {
                         spawned_in: None,
                     });
                 note.parent = start.parent.as_ref().map(|parent| parent.0.clone());
-                note.spawned_in = self.active.as_ref().map(|active| active.turn_id.clone());
+                let main_turn = if start.started_by_person {
+                    None
+                } else {
+                    self.active.as_ref().map(|active| active.turn_id.clone())
+                };
+                note.spawned_in.clone_from(&main_turn);
                 if let Some(title) = ticketd_core::sub_agent_title(&start.native) {
                     note.title = title;
                 }
@@ -4367,7 +4562,7 @@ impl Supervisor {
                     native_id: start.sub_agent.0,
                     parent: start.parent.map(|parent| parent.0),
                     tool_id: start.tool.map(|item| format!("{run}:{}", item.0)),
-                    turn_id: self.active.as_ref().map(|active| active.turn_id.clone()),
+                    turn_id: main_turn,
                     native_run_id: start.run,
                     background: start.background,
                     payload: start.native.to_string(),
@@ -5012,6 +5207,9 @@ impl Supervisor {
             },
             running: self.runtime.is_some(),
             sub_agents: self.sub_agents.len(),
+            sub_agent_direct_input: self.runtime.as_ref().map_or_else(HashSet::new, |runtime| {
+                runtime.sub_agent_direct_input.clone()
+            }),
             waking: self.wake_until.is_some() || self.wake_waiting() || self.wake_sent.is_some(),
             // Until the session's first turn starts, whatever the process is doing.
             opening: match (&self.opening, &self.runtime) {
@@ -5291,6 +5489,7 @@ mod tests {
                 run: run.map(str::to_owned),
                 parent: None,
                 tool: None,
+                started_by_person: false,
                 background: true,
                 native: serde_json::json!({"description": "Slow check"}),
             }),
@@ -5457,6 +5656,7 @@ mod tests {
                 run: None,
                 parent: None,
                 tool: None,
+                started_by_person: false,
                 background: true,
                 native: serde_json::json!({"description": "Slow check"}),
             }),

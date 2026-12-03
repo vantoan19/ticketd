@@ -33,6 +33,7 @@ const full = {
     end: true,
     stop: true,
     resume: true,
+    direct_message: false,
   },
 };
 

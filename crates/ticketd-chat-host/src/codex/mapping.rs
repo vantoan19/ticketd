@@ -13,10 +13,11 @@ use crate::{
     ApprovalDecision, DeliveryEvidence, EventKind, InteractionAnswer, InteractionKind,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, Refusal,
-    SubmissionId, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
+    SendSubAgentRequest, SubmissionId, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
 };
 
 mod children;
+pub(super) use children::child_input_acknowledged;
 
 use super::report::{REOPEN_WITH, Reports};
 use super::steps::tool_detail;
@@ -67,6 +68,11 @@ pub(super) enum Call {
     OpenThread,
     StartTurn(SubmissionId),
     Steer(SubmissionId),
+    SubAgentInput(SendSubAgentRequest),
+    SubAgentRead {
+        thread: String,
+        revision: u64,
+    },
     ListModels,
     ListPermissionProfiles,
 }
@@ -117,6 +123,9 @@ pub(super) struct Session {
     pub(super) reports: Reports,
     /// The child threads the Chat's thread started: its sub-agents.
     children: Vec<children::Child>,
+    /// The provider may report a loaded thread before the parent announces the child.
+    direct_input_threads: HashSet<String>,
+    reports_direct_input_metadata: bool,
 }
 
 impl Session {
@@ -135,6 +144,7 @@ impl Session {
         self.runtime.disconnected();
         self.tools.clear();
         self.children.clear();
+        self.direct_input_threads.clear();
     }
 
     // -- replies ------------------------------------------------------------------
@@ -153,6 +163,11 @@ impl Session {
                 vec![self.reports.profiles_listed(reply)]
             }
             (Call::OpenThread, Ok(result)) => self.thread_opened(result),
+            (Call::SubAgentInput(request), reply) => self.child_input_reply(request, reply, late),
+            (Call::SubAgentRead { thread, revision }, Ok(result)) => {
+                self.child_read_reply(thread, *revision, result)
+            }
+            (Call::SubAgentRead { .. }, Err(_)) => Vec::new(),
             (Call::StartTurn(submission), Ok(result)) => {
                 let Some(turn) = acknowledged_turn(result) else {
                     return vec![unknown("turn/start reply without a turn", result)];
@@ -203,6 +218,8 @@ impl Session {
             return Vec::new();
         };
         self.thread = Some(thread.to_owned());
+        self.reports_direct_input_metadata =
+            result.pointer("/thread/canAcceptDirectInput").is_some();
         let model = text(result, &["model"]).unwrap_or("unknown");
         let approval = brief(result.get("approvalPolicy"));
         let sandbox = brief(result.get("sandbox"));
@@ -259,6 +276,13 @@ impl Session {
     // -- notifications ------------------------------------------------------------
 
     pub fn notification(&mut self, method: &str, params: &Value) -> Vec<EventKind> {
+        if method == "thread/started"
+            && let Some(thread) = params.get("thread")
+            && let Some(id) = text(thread, &["id"])
+            && self.thread().is_some_and(|main| main != id)
+        {
+            return self.child_thread_started(id, thread);
+        }
         // Another thread of this process is a sub-agent's: what it does is its own, never
         // the Chat's turn.
         if self.is_other_thread(params) {

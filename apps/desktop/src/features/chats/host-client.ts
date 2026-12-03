@@ -428,6 +428,8 @@ export function createHostChatClient(
     stop: (id) => run("chat_stop", { chatId: id }),
     stopSubAgent: (id, subAgent) =>
       run("chat_stop_sub_agent", { chatId: id, subAgent }),
+    sendSubAgent: (id, subAgent, text) =>
+      run("chat_send_sub_agent", { chatId: id, subAgent, text }),
     answer: (id, requestId, answer) =>
       run("chat_answer", { chatId: id, requestId, answer }),
     resolveUncertain: (id, messageId, decision) =>

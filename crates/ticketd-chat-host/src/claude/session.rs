@@ -744,6 +744,7 @@ impl Session {
             parent: text(event, "parent_task_id").map(NativeSubAgentId::new),
             tool: tool_use.map(NativeItemId::new),
             background,
+            started_by_person: false,
             native: json!({
                 "description": event.get("description"),
                 "subagent_type": event.get("subagent_type"),

@@ -287,6 +287,69 @@ async fn open() -> (Peer, Arc<dyn HarnessRuntime>, EventStream) {
     (peer, opened.runtime, opened.events)
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_codex_child_requires_a_current_explicit_direct_input_grant() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"child-turn"}}}"#,
+        "\n"
+    ))
+    .await;
+    assert!(
+        drain(&mut events)
+            .await
+            .iter()
+            .any(|event| matches!(event, EventKind::SubAgentStarted(_)))
+    );
+
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("test-input"),
+        kind: SubmissionKind::Steer {
+            expected_turn: NativeTurnId::new("child-turn"),
+        },
+        text: "Please check the result.".to_owned(),
+    };
+    for change in [
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":false}}}"#,
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":null}}}"#,
+        r#"{"method":"thread/started","params":{"thread":{"id":"child"}}}"#,
+        r#"{"method":"thread/status/changed","params":{"threadId":"child","status":{"type":"notLoaded"}}}"#,
+        r#"{"method":"thread/closed","params":{"threadId":"child"}}"#,
+    ] {
+        peer.send(concat!(
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#,
+            "\n"
+        )).await;
+        assert!(drain(&mut events).await.iter().any(|event| matches!(
+            event,
+            EventKind::SubAgentDirectInput {
+                available: true,
+                ..
+            }
+        )));
+        peer.send(&format!("{change}\n")).await;
+        assert!(drain(&mut events).await.iter().any(|event| matches!(
+            event,
+            EventKind::SubAgentDirectInput {
+                available: false,
+                ..
+            }
+        )));
+        assert_eq!(
+            runtime.send_sub_agent(request.clone()).await,
+            DispatchOutcome::NotSent(Refusal::Unsupported)
+        );
+    }
+    assert!(
+        peer.try_written()
+            .await
+            .expect("check the client pipe")
+            .is_none()
+    );
+}
+
 /// Runs everything until idle, then returns the events so far in short form.
 async fn seen(events: &mut EventStream) -> Vec<String> {
     drain(events).await.iter().map(brief).collect()

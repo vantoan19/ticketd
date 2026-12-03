@@ -26,9 +26,9 @@ use crate::testing::FakeAdapter;
 use crate::{
     ApprovalDecision, DeliveryEvidence, DispatchOutcome, EventKind, EventStream, HarnessAdapter,
     HarnessRuntime, InteractionAnswer, InteractionResolution, InteractionResponse,
-    InterruptOutcome, InterruptRequest, NativeRequestId, NativeTurnId, OpenRequest, Refusal,
-    RespondOutcome, RuntimeGeneration, SessionStart, StartSettings, Submission, SubmissionId,
-    SubmissionKind,
+    InterruptOutcome, InterruptRequest, NativeRequestId, NativeSubAgentId, NativeTurnId,
+    OpenRequest, Refusal, RespondOutcome, RuntimeGeneration, SendSubAgentRequest, SessionStart,
+    StartSettings, Submission, SubmissionId, SubmissionKind,
 };
 
 /// The generation every provider opens its runtime with.
@@ -253,6 +253,16 @@ async fn commands_naming_nothing_live_are_refused_before_any_write(p: &mut dyn P
         })
         .await;
 
+    let direct = runtime
+        .send_sub_agent(SendSubAgentRequest {
+            generation: GENERATION,
+            sub_agent: NativeSubAgentId::new("unconfirmed-child"),
+            submission: SubmissionId::new("child-input"),
+            kind: SubmissionKind::StartTurn,
+            text: "Please check the result.".to_owned(),
+        })
+        .await;
+    assert_eq!(direct, DispatchOutcome::NotSent(Refusal::Unsupported));
     assert_eq!(responded, RespondOutcome::NotSent(Refusal::UnknownRequest));
     assert_eq!(
         interrupted,

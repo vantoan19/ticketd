@@ -1461,6 +1461,9 @@ export function createMockChatClient(
         restIfQuiet(id);
       });
     },
+    async sendSubAgent() {
+      throw new ChatError("failed", "This sub-agent does not accept messages.");
+    },
     async answer(id, requestId, answer) {
       const request = get(id).items.find((item) => item.id === requestId);
       if (request?.kind !== "request" || request.state !== "pending")

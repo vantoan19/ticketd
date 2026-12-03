@@ -498,11 +498,13 @@ pub struct ChatMessage {
     /// False for assistant text still streaming or cut short by a crash.
     pub complete: bool,
     pub turn_id: Option<String>,
-    /// The agent that wrote it, for assistant text: a sub-agent's words are not the main
-    /// agent's reply (format 105). User input is always the main agent's.
+    /// The lane this message belongs to, whether the agent replied or the person wrote.
     #[serde(default)]
     pub owner: ChatOwner,
-    /// User input with no submission that may have reached the harness.
+    /// The harness run that received a direct message, independent of the Main Chat turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_sub_agent_run_id: Option<String>,
+    /// Main Chat input with no submission that may have reached the harness.
     pub queued: bool,
     /// Kept for draft recovery and excluded from dispatch while the edit is held.
     #[serde(default)]
@@ -515,6 +517,13 @@ pub struct ChatMessage {
     pub note: Option<ChatMessageNote>,
     pub attempts: Vec<ChatSubmissionAttempt>,
     pub created_at: String,
+}
+
+/// Evidence for a message sent to a sub-agent, which never enters the Main Chat queue.
+pub enum ChatSubAgentInputOutcome {
+    Accepted { native_run_id: String },
+    NotSent,
+    Uncertain,
 }
 
 /// What ticketd told the harness along with a message, kept as it was said.
@@ -1255,7 +1264,7 @@ fn chat_list_order(filter: ChatListFilter) -> String {
 }
 
 /// Saved input that can be queued, including an original held for editing.
-pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user'
+pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user' AND m.sub_agent_id IS NULL
     AND NOT EXISTS (
         SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
@@ -1301,7 +1310,7 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
     let message = connection
         .query_row(
-            "SELECT id, position, role, text, complete, turn_id, created_at, editing, requires_link_context, sub_agent_id, note FROM chat_messages WHERE id = ?1",
+            "SELECT id, position, role, text, complete, turn_id, created_at, editing, requires_link_context, sub_agent_id, note, native_sub_agent_run_id FROM chat_messages WHERE id = ?1",
             [id],
             |row| {
                 Ok(ChatMessage {
@@ -1317,6 +1326,7 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
                     editing: row.get(7)?,
                     requires_link_context: row.get(8)?,
                     owner: ChatOwner::from_column(row.get(9)?),
+                    native_sub_agent_run_id: row.get(11)?,
                     note: row
                         .get::<_, Option<String>>(10)?
                         .and_then(|text| serde_json::from_str(&text).ok()),
@@ -1350,8 +1360,9 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
             })
         })?
         .collect::<Result<_, _>>()?;
-    message.queued =
-        message.role == ChatRole::User && message.standing() == ChatInputStanding::Queued;
+    message.queued = message.role == ChatRole::User
+        && message.owner == ChatOwner::Main
+        && message.standing() == ChatInputStanding::Queued;
     Ok(Some(message))
 }
 
@@ -2449,7 +2460,7 @@ fn require_input(
         return Err(not_input());
     }
     read_message(connection, message_id)?
-        .filter(|message| message.role == ChatRole::User)
+        .filter(|message| message.role == ChatRole::User && message.owner == ChatOwner::Main)
         .ok_or_else(not_input)
 }
 
@@ -3729,7 +3740,7 @@ impl Workspace {
         Ok(self
             .connection
             .query_row(
-                "SELECT text FROM chat_messages WHERE chat_id = ?1 AND role = 'user'
+                "SELECT text FROM chat_messages WHERE chat_id = ?1 AND role = 'user' AND sub_agent_id IS NULL
                  ORDER BY rowid LIMIT 1",
                 [chat_id],
                 |row| row.get(0),
@@ -3805,6 +3816,107 @@ impl Workspace {
     ) -> Result<bool, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             Ok(require_input(connection, chat_id, message_id)?.requires_link_context)
+        })
+    }
+
+    /// Saves a direct sub-agent message and its possible submission before transport.
+    /// It cannot enter the Main Chat queue, including after a crash.
+    pub fn begin_chat_sub_agent_input(
+        &mut self,
+        chat_id: &str,
+        native_id: &str,
+        attempt_id: &str,
+        text: &str,
+        intent: ChatSubmissionIntent,
+    ) -> Result<(), Error> {
+        if text.trim().is_empty() {
+            return Err(invalid("Chat input must not be empty"));
+        }
+        self.chat_write(|connection| {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
+                return Err(Error::ChatTrashed(chat_id.to_owned()));
+            }
+            let unattended = connection.query_row(
+                "SELECT automation_run_id IS NOT NULL FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if unattended {
+                return Err(invalid("direct sub-agent input is unavailable in Automation Chats"));
+            }
+            let record = sub_agents::record_id(chat_id, native_id);
+            if !owned(connection, "chat_sub_agents", chat_id, &record)? {
+                return Err(invalid("the sub-agent does not belong to this Chat"));
+            }
+            let message_id = Uuid::new_v4().to_string();
+            let position = log(connection, chat_id, "message", &message_id)?;
+            connection.execute(
+                "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, sub_agent_id)
+                 VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
+                params![message_id, chat_id, position, text, native_id],
+            )?;
+            connection.execute(
+                "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
+                 VALUES (?1, ?2, ?3, ?4, 'possible')",
+                params![attempt_id, chat_id, message_id, name(intent)?],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Records evidence only for the named sub-agent's submission. An input echo and
+    /// the reply may arrive in either order. Keep the first acceptance and remove
+    /// messages that definitely did not go out.
+    pub fn settle_chat_sub_agent_input(
+        &mut self,
+        chat_id: &str,
+        native_id: &str,
+        attempt_id: &str,
+        outcome: ChatSubAgentInputOutcome,
+    ) -> Result<bool, Error> {
+        self.chat_write(|connection| {
+            let Some((message_id, delivery)) = connection
+                .query_row(
+                    "SELECT m.id, a.delivery FROM chat_submission_attempts a
+                     JOIN chat_messages m ON m.id = a.message_id
+                     WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
+                    params![attempt_id, chat_id, native_id],
+                    |row| Ok((row.get::<_, String>(0)?, named::<ChatDelivery>(row, 1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(false);
+            };
+            if delivery == ChatDelivery::Acknowledged {
+                // The RPC can settle before its run event reaches the supervisor.
+                // When the native evidence follows, project the saved message again.
+                if matches!(outcome, ChatSubAgentInputOutcome::Accepted { .. }) {
+                    log(connection, chat_id, "message", &message_id)?;
+                    trim(connection, chat_id)?;
+                }
+                return Ok(true);
+            }
+            match outcome {
+                ChatSubAgentInputOutcome::Accepted { native_run_id } => {
+                    connection.execute(
+                        "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
+                        params![message_id, native_run_id],
+                    )?;
+                    observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Acknowledged, None)?;
+                    trim(connection, chat_id)?;
+                    return Ok(true);
+                }
+                ChatSubAgentInputOutcome::NotSent => {
+                    delete_queued_input(connection, &message_id)?;
+                    log(connection, chat_id, "message", &message_id)?;
+                }
+                ChatSubAgentInputOutcome::Uncertain => {
+                    observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Uncertain, None)?;
+                }
+            }
+            trim(connection, chat_id)?;
+            Ok(false)
         })
     }
 

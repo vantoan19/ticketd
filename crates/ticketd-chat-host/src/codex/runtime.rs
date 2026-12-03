@@ -14,10 +14,10 @@ use tokio::time::timeout;
 use crate::{
     ADAPTER_CLOSE_TIMEOUT, AutomationPromptAdmission, Capabilities, CloseOutcome, DispatchOutcome,
     EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse,
-    InterruptOutcome, InterruptRequest, LoginState, OpenRequest, OpenedRuntime, Problem,
-    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration, SessionStart,
-    SettingChange, SettingOutcome, StopSubAgentOutcome, StopSubAgentRequest, Submission,
-    SubmissionKind, UsageState,
+    InterruptOutcome, InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime,
+    Problem, ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration,
+    SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopSubAgentOutcome,
+    StopSubAgentRequest, Submission, SubmissionKind, UsageState,
 };
 
 use crate::attachment_input::AttachmentFiles;
@@ -27,7 +27,9 @@ use crate::json_rpc::{
 use crate::stdio::Io;
 
 use super::discovery;
-use super::mapping::{Call, Session, acknowledged_turn, rejection_reason, unknown};
+use super::mapping::{
+    Call, Session, acknowledged_turn, child_input_acknowledged, rejection_reason, unknown,
+};
 use super::report::{self, Overrides};
 use super::ticket_tool::{self, TicketTool};
 
@@ -892,6 +894,50 @@ impl HarnessRuntime for CodexRuntime {
                 acknowledged_turn,
                 rejection_reason,
                 admission,
+            )
+            .await
+    }
+
+    async fn refresh_sub_agent_direct_input(&self, sub_agent: NativeSubAgentId) {
+        let thread = sub_agent.0;
+        let _ = self
+            .connection
+            .call("thread/read", |session| {
+                let revision = session.prepare_child_read(&thread)?;
+                Ok((
+                    json!({"threadId": thread, "includeTurns": false}),
+                    Call::SubAgentRead { thread, revision },
+                ))
+            })
+            .await;
+    }
+
+    async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+        let kind = request.kind.clone();
+        let method = match kind {
+            SubmissionKind::StartTurn => "turn/start",
+            SubmissionKind::Steer { .. } => "turn/steer",
+        };
+        self.connection
+            .rpc
+            .submit(
+                request.generation,
+                method,
+                |peer| {
+                    peer.session.prepare_child_input(&request)?;
+                    let mut params = json!({
+                        "threadId": request.sub_agent.0,
+                        "clientUserMessageId": request.submission.0,
+                        "input": [{"type": "text", "text": request.text, "text_elements": []}],
+                    });
+                    if let SubmissionKind::Steer { expected_turn } = &request.kind {
+                        params["expectedTurnId"] = json!(expected_turn.0);
+                    }
+                    Ok((params, Call::SubAgentInput(request)))
+                },
+                |reply| child_input_acknowledged(&kind, reply),
+                rejection_reason,
+                None,
             )
             .await
     }

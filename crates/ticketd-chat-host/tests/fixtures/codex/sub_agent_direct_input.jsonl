@@ -1,0 +1,36 @@
+{"note":"Synthetic capability and direct-input frames. Both messages are sent only to the loaded child."}
+{"client":{"id":3,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-1","input":[{"type":"text","text":"Delegate a check","text_elements":[]}]}}}
+{"server":{"id":3,"result":{"turn":{"id":"main-1","status":"inProgress"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"main-1"}}}}
+{"server":{"method":"item/completed","params":{"threadId":"thr_1","turnId":"main-1","item":{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"child-1","agentPath":"/root/child"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-first","rootTurnId":"main-1"}}}}
+{"client":{"id":4,"method":"thread/read","params":{"threadId":"child-1","includeTurns":false}}}
+{"server":{"id":4,"result":{"thread":{"id":"child-1","status":{"type":"active"},"canAcceptDirectInput":true}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-first","status":"interrupted"}}}}
+{"mark":"the sub-agent is idle"}
+{"client":{"id":5,"method":"turn/start","params":{"threadId":"child-1","clientUserMessageId":"sub-2","input":[{"type":"text","text":"Hold","text_elements":[]}]}}}
+{"server":{"id":5,"error":{"code":-32600,"message":"The child stopped accepting direct input for this message."}}}
+{"mark":"the harness refused the direct message"}
+{"client":{"id":6,"method":"turn/start","params":{"threadId":"child-1","clientUserMessageId":"sub-2","input":[{"type":"text","text":"Please check the result","text_elements":[]}]}}}
+{"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-first","status":"interrupted"}}}}
+{"mark":"the direct start is awaiting confirmation"}
+{"server":{"id":6,"result":{"turn":{"id":"child-direct","status":"inProgress"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-direct"}}}}
+{"server":{"method":"item/completed","params":{"threadId":"child-1","turnId":"child-direct","item":{"id":"echo-1","type":"userMessage","clientId":"sub-2"}}}}
+{"mark":"the direct child turn is running"}
+{"client":{"id":7,"method":"turn/steer","params":{"threadId":"child-1","expectedTurnId":"child-direct","clientUserMessageId":"sub-3","input":[{"type":"text","text":"Include the summary","text_elements":[]}]}}}
+{"server":{"method":"item/completed","params":{"threadId":"child-1","turnId":"child-direct","item":{"id":"echo-2","type":"userMessage","clientId":"sub-3"}}}}
+{"server":{"id":7,"result":{"turnId":"child-direct"}}}
+{"server":{"method":"item/completed","params":{"threadId":"child-1","turnId":"child-direct","item":{"id":"reply-1","type":"agentMessage","text":"Checked."}}}}
+{"mark":"the child was steered"}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"main-1","status":"completed"}}}}
+{"client":{"id":8,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-4","input":[{"type":"text","text":"Check the main queue","text_elements":[]}]}}}
+{"server":{"id":8,"result":{"turn":{"id":"main-queue","status":"inProgress"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"main-queue"}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"main-queue","status":"completed"}}}}
+{"mark":"the main queue finished while the child still worked"}
+{"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-direct","status":"completed"}}}}
+{"client":{"id":9,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"wake-1","input":[{"type":"text","text":"Sub-agent \"Child\" finished. Please continue.","text_elements":[]}]}}}
+{"server":{"id":9,"result":{"turn":{"id":"main-wake","status":"inProgress"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"main-wake"}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"main-wake","status":"completed"}}}}

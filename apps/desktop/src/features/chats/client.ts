@@ -437,6 +437,8 @@ export const subAgentCapabilitiesSchema = z.object({
   stop: z.boolean().default(false),
   /** A lost sub-agent can be resumed by the main agent (Claude Code). */
   resume: z.boolean().default(false),
+  /** The loaded sub-agent explicitly accepts messages and steering from the person. */
+  direct_message: z.boolean().default(false),
 });
 export type SubAgentCapabilities = z.infer<typeof subAgentCapabilitiesSchema>;
 
@@ -487,6 +489,7 @@ export const subAgentSchema = z.object({
     end: true,
     stop: false,
     resume: false,
+    direct_message: false,
   }),
 });
 export type SubAgent = z.infer<typeof subAgentSchema>;
@@ -1178,6 +1181,8 @@ export interface ChatClient {
   stop(id: string): Promise<void>;
   /** Stops one sub-agent, where its record's `capabilities.stop` allows. No confirmation. */
   stopSubAgent(id: string, subAgent: string): Promise<void>;
+  /** Sends directly to a loaded sub-agent whose capability confirms support. */
+  sendSubAgent(id: string, subAgent: string, text: string): Promise<void>;
   /** Rejects with a `stale` ChatError unless the request is the live one. */
   answer(id: string, requestId: string, answer: RequestAnswer): Promise<void>;
   /** The person's decision about a submission that may or may not have arrived. */

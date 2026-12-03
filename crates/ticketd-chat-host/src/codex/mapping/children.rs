@@ -17,10 +17,13 @@
 use serde_json::{Value, json};
 
 use super::{
-    EventKind, HashMap, NativeItemId, NativeSubAgentId, Refusal, Session, ToolProgress, ToolStatus,
-    delta, item_detail, item_output, item_status, progress_output, text, tool_title,
+    EventKind, HashMap, HashSet, NativeItemId, NativeSubAgentId, Refusal, Reply,
+    SendSubAgentRequest, Session, SubmissionId, ToolProgress, ToolStatus, delta, item_detail,
+    item_output, item_status, progress_output, text, tool_title,
 };
-use crate::contract::{SubAgentOutcome, SubAgentStart, SubAgentStopper};
+use crate::contract::{
+    NativeTurnId, SubAgentOutcome, SubAgentStart, SubAgentStopper, SubmissionKind,
+};
 
 /// The multi-agent v1 tool that starts a child.
 const SPAWN: &str = "spawnAgent";
@@ -37,6 +40,14 @@ pub(super) struct Child {
     turn: Option<String>,
     /// The latest turn it began, running or over: the run a late announcement is about.
     run: Option<String>,
+    seen_turns: HashSet<String>,
+    /// A metadata reply from before the current load or metadata notification is stale.
+    metadata_revision: u64,
+    metadata_requested: bool,
+    /// A new direct message has been written but its run is not yet known.
+    pending_start: Option<SubmissionId>,
+    /// A person-started run must not be attributed to a concurrent Main Chat turn.
+    started_by_person: bool,
     /// The turn ticketd asked Codex to interrupt: how that turn ended is then the
     /// person's doing.
     stopping: Option<String>,
@@ -66,8 +77,33 @@ fn started(child: &Child, run: Option<String>, tool: Option<&str>, native: Value
         tool: tool.map(NativeItemId::new),
         // Codex's children run on when their parent's turn ends.
         background: true,
+        started_by_person: child.started_by_person,
         native,
     })
+}
+
+fn accepts_direct_input(thread: &Value) -> bool {
+    thread["canAcceptDirectInput"].as_bool() == Some(true)
+        && text(thread, &["status", "type"]) != Some("notLoaded")
+}
+
+fn direct_input(thread: &str, available: bool) -> EventKind {
+    EventKind::SubAgentDirectInput {
+        sub_agent: NativeSubAgentId::new(thread),
+        available,
+    }
+}
+
+pub(in crate::codex) fn child_input_acknowledged(
+    kind: &SubmissionKind,
+    result: &Value,
+) -> Option<NativeTurnId> {
+    match kind {
+        SubmissionKind::StartTurn => text(result, &["turn", "id"]).map(NativeTurnId::new),
+        SubmissionKind::Steer { expected_turn } => text(result, &["turnId"])
+            .filter(|id| *id == expected_turn.0)
+            .map(NativeTurnId::new),
+    }
 }
 
 impl Session {
@@ -128,13 +164,22 @@ impl Session {
             tool: tool.map(str::to_owned),
             turn: None,
             run: None,
+            seen_turns: HashSet::new(),
+            metadata_revision: 0,
+            metadata_requested: false,
+            pending_start: None,
+            started_by_person: false,
             stopping: None,
             stopped: None,
             tools: HashMap::new(),
         };
         let event = started(&child, None, tool, native);
         self.children.push(child);
-        vec![event]
+        let mut events = vec![event];
+        if self.direct_input_threads.contains(thread) {
+            events.push(direct_input(thread, true));
+        }
+        events
     }
 
     /// A child thread's frame arrived before the child was announced: it is a child all
@@ -154,13 +199,22 @@ impl Session {
             tool: None,
             turn: turn.map(str::to_owned),
             run: turn.map(str::to_owned),
+            seen_turns: turn.into_iter().map(str::to_owned).collect(),
+            metadata_revision: 0,
+            metadata_requested: false,
+            pending_start: None,
+            started_by_person: false,
             stopping: None,
             stopped: None,
             tools: HashMap::new(),
         };
         let event = started(&child, turn.map(str::to_owned), None, native);
         self.children.push(child);
-        vec![event]
+        let mut events = vec![event];
+        if self.direct_input_threads.contains(thread) {
+            events.push(direct_input(thread, true));
+        }
+        events
     }
 
     /// A notification about a thread that is not the Chat's own: a sub-agent's.
@@ -169,6 +223,10 @@ impl Session {
             return Vec::new();
         };
         match method {
+            "thread/closed" => self.child_unloaded(thread),
+            "thread/status/changed" if text(params, &["status", "type"]) == Some("notLoaded") => {
+                self.child_unloaded(thread)
+            }
             "turn/started" => text(params, &["turn", "id"])
                 .map(|turn| {
                     let root = text(params, &["turn", "rootTurnId"]);
@@ -192,6 +250,135 @@ impl Session {
             // A child's other reports are never the Chat's.
             _ => Vec::new(),
         }
+    }
+
+    pub(super) fn child_thread_started(
+        &mut self,
+        thread: &str,
+        metadata: &Value,
+    ) -> Vec<EventKind> {
+        if let Some(child) = self.child_mut(thread) {
+            child.metadata_revision += 1;
+            child.metadata_requested = true;
+        }
+        self.child_direct_input(thread, accepts_direct_input(metadata))
+    }
+
+    pub(in crate::codex) fn prepare_child_read(&mut self, thread: &str) -> Result<u64, Refusal> {
+        if !self.reports_direct_input_metadata || self.direct_input_threads.contains(thread) {
+            return Err(Refusal::Unsupported);
+        }
+        let child = self.child_mut(thread).ok_or(Refusal::Unsupported)?;
+        if child.metadata_requested || child.run.is_none() {
+            return Err(Refusal::Unsupported);
+        }
+        child.metadata_requested = true;
+        Ok(child.metadata_revision)
+    }
+
+    pub(super) fn child_read_reply(
+        &mut self,
+        thread: &str,
+        revision: u64,
+        result: &Value,
+    ) -> Vec<EventKind> {
+        let metadata = &result["thread"];
+        if text(metadata, &["id"]) != Some(thread)
+            || self
+                .child(thread)
+                .is_none_or(|child| child.metadata_revision != revision)
+        {
+            return Vec::new();
+        }
+        self.child_direct_input(thread, accepts_direct_input(metadata))
+    }
+
+    fn child_direct_input(&mut self, thread: &str, available: bool) -> Vec<EventKind> {
+        let changed = if available {
+            self.direct_input_threads.insert(thread.to_owned())
+        } else {
+            self.direct_input_threads.remove(thread)
+        };
+        if changed && self.child(thread).is_some() {
+            vec![direct_input(thread, available)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn child_unloaded(&mut self, thread: &str) -> Vec<EventKind> {
+        if let Some(child) = self.child_mut(thread) {
+            child.pending_start = None;
+            child.metadata_revision += 1;
+            child.metadata_requested = false;
+        }
+        self.child_direct_input(thread, false)
+    }
+
+    pub(in crate::codex) fn prepare_child_input(
+        &mut self,
+        request: &SendSubAgentRequest,
+    ) -> Result<(), Refusal> {
+        let thread = &request.sub_agent.0;
+        if !self.direct_input_threads.contains(thread) {
+            return Err(Refusal::Unsupported);
+        }
+        let child = self.child_mut(thread).ok_or(Refusal::Unsupported)?;
+        let active = child.turn.as_deref().map(NativeTurnId::new);
+        match &request.kind {
+            SubmissionKind::StartTurn if active.is_none() && child.run.is_some() => {
+                if child.pending_start.is_some() {
+                    return Err(Refusal::StartUnconfirmed);
+                }
+                child.pending_start = Some(request.submission.clone());
+            }
+            SubmissionKind::StartTurn if child.run.is_none() => {
+                return Err(Refusal::StartUnconfirmed);
+            }
+            SubmissionKind::Steer { expected_turn } if active.as_ref() == Some(expected_turn) => {}
+            _ => return Err(Refusal::TurnMismatch { active }),
+        }
+        Ok(())
+    }
+
+    pub(super) fn child_input_reply(
+        &mut self,
+        request: &SendSubAgentRequest,
+        reply: &Reply,
+        late: bool,
+    ) -> Vec<EventKind> {
+        let thread = &request.sub_agent.0;
+        let pending_start = self
+            .child(thread)
+            .is_some_and(|child| child.pending_start.as_ref() == Some(&request.submission));
+        let Ok(result) = reply else {
+            if pending_start && let Some(child) = self.child_mut(thread) {
+                child.pending_start = None;
+            }
+            return late
+                .then(|| EventKind::SubAgentInputRejected {
+                    sub_agent: request.sub_agent.clone(),
+                    submission: request.submission.clone(),
+                })
+                .into_iter()
+                .collect();
+        };
+        let Some(turn) = child_input_acknowledged(&request.kind, result) else {
+            return Vec::new();
+        };
+        let mut events = Vec::new();
+        if pending_start && self.direct_input_threads.contains(thread) {
+            events.extend(self.child_turn_started(thread, &turn.0, Some(&turn.0)));
+            if let Some(native) = result.get("turn") {
+                events.extend(self.child_turn_completed(thread, native));
+            }
+        }
+        events.push(EventKind::SubAgentInputAccepted {
+            sub_agent: request.sub_agent.clone(),
+            submission: request.submission.clone(),
+            run: turn,
+        });
+        events
     }
 
     fn child_token_usage(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {
@@ -237,9 +424,11 @@ impl Session {
         let Some(child) = self.child_mut(thread) else {
             return Vec::new();
         };
-        if child.turn.as_deref() == Some(turn) {
+        if !child.seen_turns.insert(turn.to_owned()) {
             return Vec::new();
         }
+        child.started_by_person =
+            child.pending_start.take().is_some() && root.is_none_or(|root| root == turn);
         child.turn = Some(turn.to_owned());
         child.run = Some(turn.to_owned());
         child.stopping = None;
@@ -251,8 +440,18 @@ impl Session {
         let Some(id) = text(turn, &["id"]) else {
             return Vec::new();
         };
+        let mut events = Vec::new();
+        // A terminal notification can arrive before the start reply. It still describes
+        // this run, and the late reply cannot open it again.
+        if self
+            .child(thread)
+            .is_some_and(|child| child.pending_start.is_some() && !child.seen_turns.contains(id))
+        {
+            let root = text(turn, &["rootTurnId"]);
+            events.extend(self.child_turn_started(thread, id, root));
+        }
         let Some(child) = self.child_mut(thread) else {
-            return Vec::new();
+            return events;
         };
         let (outcome, detail) = match text(turn, &["status"]) {
             Some("completed") => (SubAgentOutcome::Completed, None),
@@ -277,8 +476,10 @@ impl Session {
         }
         // The end of an older turn than the one it runs now is history: the commands and
         // approvals of the current turn stay. Core ignores an older run's end the same way.
-        if child.turn.as_deref().is_some_and(|current| current != id) {
-            return Vec::new();
+        if child.turn.as_deref().is_some_and(|current| current != id)
+            || (child.turn.is_none() && child.run.is_some())
+        {
+            return events;
         }
         if child.turn.as_deref() == Some(id) {
             child.turn = None;
@@ -287,7 +488,7 @@ impl Session {
         child.tools.clear();
         // What it asked and nobody answered goes with it, and with nothing else.
         let owner = NativeSubAgentId::new(thread);
-        let mut events = self.runtime.withdraw_owned(&owner);
+        events.extend(self.runtime.withdraw_owned(&owner));
         events.push(EventKind::SubAgentEnded {
             sub_agent: owner,
             run: Some(id.to_owned()),
@@ -306,7 +507,31 @@ impl Session {
         };
         let turn = text(params, &["turnId"]);
         let mut events = self.known(thread, turn, json!({}));
+        if kind != "userMessage"
+            && self.child(thread).is_some_and(|child| {
+                turn.is_some_and(|turn| child.run.as_deref().is_some_and(|current| turn != current))
+            })
+        {
+            return events;
+        }
         match kind {
+            "userMessage" => {
+                if let (Some(turn), Some(client)) = (turn, text(item, &["clientId"])) {
+                    if self.child(thread).is_some_and(|child| {
+                        child
+                            .pending_start
+                            .as_ref()
+                            .is_some_and(|submission| submission.0 == client)
+                    }) {
+                        events.extend(self.child_turn_started(thread, turn, Some(turn)));
+                    }
+                    events.push(EventKind::SubAgentInputAccepted {
+                        sub_agent: NativeSubAgentId::new(thread),
+                        submission: SubmissionId(client.to_owned()),
+                        run: NativeTurnId::new(turn),
+                    });
+                }
+            }
             "agentMessage" if completed => {
                 if let Some(words) = text(item, &["text"]).filter(|words| !words.is_empty()) {
                     events.push(EventKind::SubAgentMessage {
@@ -368,13 +593,16 @@ impl Session {
     }
 
     fn child_tool_output(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {
-        let Some((_, item, words)) = delta(params) else {
+        let Some((turn, item, words)) = delta(params) else {
             return Vec::new();
         };
         let mut events = self.known(thread, text(params, &["turnId"]), json!({}));
         let Some(child) = self.child_mut(thread) else {
             return events;
         };
+        if child.run.as_deref().is_some_and(|run| run != turn.0) {
+            return events;
+        }
         let (title, output, input) = progress_output(&mut child.tools, &item.0, words);
         events.push(EventKind::SubAgentToolUpdated {
             sub_agent: NativeSubAgentId::new(thread),

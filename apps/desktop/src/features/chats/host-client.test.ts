@@ -320,6 +320,27 @@ describe("the desktop Chat client", () => {
     });
   });
 
+  it("routes direct input through the sub-agent command and keeps the harness refusal", async () => {
+    const stub = stubBridge({
+      chat_send_sub_agent: {
+        code: "failed",
+        message: "The harness refused this message.",
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client.sendSubAgent("c1", "sa-bypass", "Check again"),
+    ).rejects.toEqual(
+      new ChatError("failed", "The harness refused this message."),
+    );
+    expect(stub.invoke).toHaveBeenCalledWith("chat_send_sub_agent", {
+      chatId: "c1",
+      subAgent: "sa-bypass",
+      text: "Check again",
+    });
+  });
+
   it("passes on overview and quit events only when they are well formed", async () => {
     const stub = stubBridge();
     const client = createHostChatClient(stub.bridge);

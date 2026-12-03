@@ -3,9 +3,9 @@ use ticketd_core::{
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatCatchUp, ChatDelivery, ChatDeliveryDecision, ChatInputChange,
     ChatInputStanding, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
     ChatListFilter, ChatMessage, ChatObservation, ChatOwner, ChatQueueEdit, ChatRecord,
-    ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Status, TicketPatch,
-    TicketWorkAction, TicketWorkState, Workspace,
+    ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat,
+    Status, TicketPatch, TicketWorkAction, TicketWorkState, Workspace,
 };
 
 /// A Workspace file as format `version` left it, holding one Chat (`chat-1`) with one
@@ -4393,6 +4393,90 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
     let origin = active.origin.as_ref().expect("labelled");
     assert_eq!(origin.by, ticketd_core::ChatTurnStarter::Harness);
     assert_eq!(origin.sub_agent.as_deref(), Some("task_a"));
+}
+
+#[test]
+fn uncertain_direct_input_does_not_join_the_main_chat_queue_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![start_sub_agent("child", Some("run-1"), None)],
+        )
+        .unwrap();
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            "Check again",
+            ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+    drop(workspace);
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .settle_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            ChatSubAgentInputOutcome::Uncertain,
+        )
+        .unwrap();
+
+    let snapshot = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    let input = snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Check again" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        input.owner,
+        ChatOwner::SubAgent {
+            native_id: "child".to_owned()
+        }
+    );
+    assert_eq!(input.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert!(!input.queued);
+    assert!(workspace.chat_queue(&chat.id).unwrap().is_empty());
+    assert!(workspace.chat_first_input_text(&chat.id).unwrap().is_none());
+    assert!(
+        workspace
+            .record_chat_resubmission(&chat.id, &input.id, "main-attempt")
+            .is_err()
+    );
+    assert!(
+        !workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "sibling",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "wrong".to_owned()
+                }
+            )
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "run-1".to_owned()
+                }
+            )
+            .unwrap()
+    );
+    let accepted = message(&workspace, &chat, &input.id);
+    assert_eq!(accepted.native_sub_agent_run_id.as_deref(), Some("run-1"));
+    assert_eq!(accepted.turn_id, None);
+    assert_eq!(accepted.attempts[0].delivery, ChatDelivery::Acknowledged);
 }
 
 #[test]

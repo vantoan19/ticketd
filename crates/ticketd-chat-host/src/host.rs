@@ -89,6 +89,14 @@ pub enum HostError {
     SubAgentGone,
     #[error("the harness did not stop the sub-agent: {0}")]
     SubAgentNotStopped(String),
+    #[error("Message to the sub-agent was not sent: {}", .0.reason())]
+    SubAgentInputRefused(crate::Refusal),
+    #[error("The harness refused the message to the sub-agent: {0}")]
+    SubAgentInputRejected(String),
+    #[error(
+        "The harness did not confirm the message to the sub-agent. Check its transcript before sending it again."
+    )]
+    SubAgentInputUnconfirmed,
     #[error("the Chat is already starting its harness")]
     Busy,
     #[error("the Chat is working; try again when it has finished")]
@@ -200,6 +208,8 @@ pub struct ChatLive {
     /// How many sub-agents run now (nested ones too). With no turn they hold the Chat
     /// working: `activity` is `Working` and the person's Stop stops them.
     pub sub_agents: usize,
+    /// Native IDs of the loaded sub-agents that explicitly accept direct input.
+    pub sub_agent_direct_input: HashSet<String>,
     /// The last sub-agent just finished with no turn running, and the main agent is about to
     /// resume, by itself or because ticketd tells it so: still working, with no turn yet.
     pub waking: bool,
@@ -237,6 +247,7 @@ impl ChatLive {
             activity: Activity::Idle,
             running: false,
             sub_agents: 0,
+            sub_agent_direct_input: HashSet::new(),
             waking: false,
             opening: None,
             steering: None,
@@ -1141,6 +1152,21 @@ impl ChatHost {
         let native_id = native_id.to_owned();
         self.ask(chat_id, |reply| Command::StopSubAgent { native_id, reply })
             .await
+    }
+
+    /// Sends text to one sub-agent in the current live session.
+    pub async fn send_sub_agent(
+        &self,
+        chat_id: &str,
+        native_id: &str,
+        text: &str,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::SendSubAgent {
+            native_id: native_id.to_owned(),
+            text: text.to_owned(),
+            reply,
+        })
+        .await
     }
 
     /// Closes the agents an Automation run had working in `chat_ids`, because ticketd
