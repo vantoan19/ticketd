@@ -753,7 +753,7 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
     assert_eq!(tag.icon, None);
 
     let glyph = TicketTagIcon::Builtin {
-        glyph: TicketTagGlyph::Bug,
+        glyph: TicketTagGlyph::new("bug").unwrap(),
     };
     workspace
         .update_ticket_tag_icon(&tag.id, Some(&glyph))
@@ -808,4 +808,43 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
         workspace.show_ticket(&ticket.reference).unwrap().tags,
         ["bug"]
     );
+}
+
+#[test]
+fn a_tag_icon_accepts_any_snake_case_glyph_name_and_rejects_anything_else() {
+    use ticketd_core::{TicketTagGlyph, TicketTagIcon};
+
+    let root = tempdir().unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("A classified ticket").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+
+    let unknown = TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::new("satellite_dish_2").unwrap(),
+    };
+    workspace
+        .update_ticket_tag_icon(&tag.id, Some(&unknown))
+        .unwrap();
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].icon,
+        Some(unknown)
+    );
+
+    let longest = "a".repeat(64);
+    assert!(TicketTagGlyph::new(&longest).is_ok());
+    for malformed in [
+        "",
+        "Bug",
+        "pen-tool",
+        "pen tool",
+        "bug
+",
+        "café",
+        &"a".repeat(65),
+    ] {
+        assert!(TicketTagGlyph::new(malformed).is_err(), "{malformed:?}");
+        let json = format!(r#"{{"kind":"builtin","glyph":{malformed:?}}}"#);
+        assert!(serde_json::from_str::<TicketTagIcon>(&json).is_err());
+    }
 }

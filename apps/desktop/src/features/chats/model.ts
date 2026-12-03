@@ -733,6 +733,35 @@ type DraftResponse = {
   kept?: false;
 };
 
+/** Joins two response fragments with a paragraph break when they do not already have one. */
+function joinResponseText(first: string, next: string): string {
+  if (!first) return next;
+  if (!next) return first;
+  const trailing = first.endsWith("\n\n") ? 2 : first.endsWith("\n") ? 1 : 0;
+  const leading = next.startsWith("\n\n") ? 2 : next.startsWith("\n") ? 1 : 0;
+  const gap =
+    trailing + leading >= 2 ? "" : trailing + leading === 1 ? "\n" : "\n\n";
+  return `${first}${gap}${next}`;
+}
+
+/** Merges consecutive response items with no steps between them into one response. */
+function mergeResponses(
+  first: ItemOf<"response">,
+  next: ItemOf<"response">,
+): ItemOf<"response"> {
+  const state =
+    first.state === "streaming" || next.state === "streaming"
+      ? "streaming"
+      : first.state === "partial" || next.state === "partial"
+        ? "partial"
+        : "complete";
+  return {
+    ...first,
+    text: joinResponseText(first.text, next.text),
+    state,
+  };
+}
+
 /**
  * A turn's rows in order, and every step as it now reads. Steps merge across the
  * items they arrived in. `running` is what a step still running reads as: running,
@@ -778,9 +807,12 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
     if (item.kind === "request" && item.folded) continue;
     if (item.kind === "sub_agent")
       rows.push({ kind: "sub_agent", key: item.id, item, kept: true });
-    else if (item.kind === "response")
-      rows.push({ kind: "response", key: item.id, item });
-    else if (item.kind === "reasoning") {
+    else if (item.kind === "response") {
+      const previous = rows.at(-1);
+      if (previous?.kind === "response")
+        previous.item = mergeResponses(previous.item, item);
+      else rows.push({ kind: "response", key: item.id, item });
+    } else if (item.kind === "reasoning") {
       if (reasoningShown(item))
         rows.push({ kind: "reasoning", key: item.id, item });
     } else if (item.kind === "plan") {

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
-    DocumentRole, Error, Status, Workspace, document_links, history,
+    DocumentRole, Error, Status, TicketTagIcon, Workspace, document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source,
     sync::{RecordKind, mark_dirty, ticket_tags},
@@ -116,10 +116,14 @@ const FILE_FORMAT_WITH_PROJECT_ARCHIVE: i64 = 4;
 const FILE_FORMAT_WITH_DOCUMENT_SUMMARY: i64 = 5;
 const FILE_FORMAT_WITH_DOCUMENT_ROLE: i64 = 6;
 const FILE_FORMAT_WITH_GROUP_VALUES: i64 = 7;
+const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
+/// A tag appearance whose icon is a built-in glyph beyond the first five. The release this
+/// builds on (v0.2.0-rc.5) already reads format 8 with only those five, so these need a number
+/// it does not read.
+const FILE_FORMAT_WITH_TAG_GLYPHS: i64 = 9;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_SCOPED_TAGS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TAG_GLYPHS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -834,6 +838,12 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
     }
 }
 
+fn has_new_glyph(fields: &Fields) -> bool {
+    text(fields, "icon")
+        .and_then(|icon| serde_json::from_str::<TicketTagIcon>(icon).ok())
+        .is_some_and(|icon| matches!(icon, TicketTagIcon::Builtin { glyph } if !glyph.is_legacy()))
+}
+
 /// A line of text that would read as file structure and is therefore written escaped.
 fn structural(line: &str) -> bool {
     line.trim_start_matches('\\').starts_with("<!-- ticketd:")
@@ -872,6 +882,13 @@ fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels
         }
         Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        // A released ticketd rejects a glyph outside its five as a mistake and replaces the file,
+        // even one that reads format 8; only a number it does not read makes it leave the file
+        // alone. The format follows the icon, so a legacy glyph, an image or no icon returns to
+        // format 1.
+        Block::Record(SyncKind::TicketTagAppearance) if has_new_glyph(fields) => {
+            FILE_FORMAT_WITH_TAG_GLYPHS
+        }
         Block::Record(SyncKind::Ticket) if fields.contains_key(ticket_tags::SCOPED_TICKET) => {
             FILE_FORMAT_WITH_SCOPED_TAGS
         }
@@ -2775,7 +2792,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "source_provider_name source_provider_icon_svg group_values\n",
         );
         let format_8 = format_7.replace("pinned role\n", "pinned role group_values\n");
-        assert_eq!(LATEST_FILE_FORMAT, 8);
+        // Format 9 adds a value form (a built-in glyph in a tag appearance's icon), not a field.
+        let format_9 = format_8.clone();
+        assert_eq!(LATEST_FILE_FORMAT, 9);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -2785,6 +2804,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (6, format_6.as_str()),
             (7, format_7.as_str()),
             (8, format_8.as_str()),
+            (9, format_9.as_str()),
         ] {
             let parts = [SyncPartKind::Activity, SyncPartKind::Evidence];
             let blocks = SyncKind::ALL
