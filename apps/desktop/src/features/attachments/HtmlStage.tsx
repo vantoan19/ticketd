@@ -51,30 +51,6 @@ export type HtmlFindCommands = {
   close: () => boolean;
 };
 
-export function openHtmlFindShortcut(
-  event: React.KeyboardEvent,
-  commands: HtmlFindCommands | null,
-) {
-  if (
-    commands &&
-    !(
-      event.target instanceof HTMLElement &&
-      event.target.closest(
-        "[data-html-page-picker], [role='listbox'], [role='menu']",
-      )
-    ) &&
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === "f"
-  ) {
-    event.preventDefault();
-    commands.open();
-    return true;
-  }
-  return false;
-}
-
 function previewPageBase(session: HtmlPreviewSession) {
   return `/p/${session.token}/`;
 }
@@ -82,6 +58,41 @@ function previewPageBase(session: HtmlPreviewSession) {
 function previewPageUrl(session: HtmlPreviewSession, path: string) {
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
   return session.origin + previewPageBase(session) + encodedPath;
+}
+
+/** The iframe reveals its own text. The outer viewport may still clip the scaled page. */
+function revealFindResult(
+  result: HtmlPreviewFindResult,
+  frame: HTMLIFrameElement,
+  viewport: HTMLDivElement,
+  scale: number,
+) {
+  if (!result.rect) return;
+  const page = frame.getBoundingClientRect();
+  const clip = viewport.getBoundingClientRect();
+  const viewportScale = viewport.offsetWidth
+    ? clip.width / viewport.offsetWidth
+    : 1;
+  const pageScale = frame.offsetWidth
+    ? page.width / frame.offsetWidth
+    : scale * viewportScale;
+  const inset = PAGE_INSET * viewportScale;
+  const reveal = (first: number, last: number, min: number, max: number) =>
+    (first < min ? first - min : Math.max(0, last - max)) / viewportScale;
+  const x = reveal(
+    page.left + result.rect.left * pageScale,
+    page.left + result.rect.right * pageScale,
+    clip.left + inset,
+    clip.right - inset,
+  );
+  const y = reveal(
+    page.top + result.rect.top * pageScale,
+    page.top + result.rect.bottom * pageScale,
+    clip.top + inset,
+    clip.bottom - inset,
+  );
+  if (x) viewport.scrollLeft += x;
+  if (y) viewport.scrollTop += y;
 }
 
 type Loaded =
@@ -183,10 +194,8 @@ function HtmlReport({
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
-  const [start] = useState(() =>
-    decodeURIComponent(
-      new URL(session.url).pathname.slice(previewPageBase(session).length),
-    ),
+  const start = decodeURIComponent(
+    new URL(session.url).pathname.slice(previewPageBase(session).length),
   );
   const [activePath, setActivePath] = useState(start);
   const [request, setRequest] = useState({ path: start, revision: 0 });
@@ -248,7 +257,10 @@ function HtmlReport({
     },
     onOpenFind: () => openFind(frame.current),
     onFindResult: (result) => {
-      if (finding && query) setMatches(result);
+      if (!finding || !query) return;
+      setMatches(result);
+      if (frame.current && viewport.current)
+        revealFindResult(result, frame.current, viewport.current, scale);
     },
     onMetrics: ({ width }) => {
       // A document's reported width includes its viewport. Expand once for an

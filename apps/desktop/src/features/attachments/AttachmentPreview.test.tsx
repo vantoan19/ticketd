@@ -915,6 +915,41 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("Find reveals an HTML match beyond the visible edge at Actual size", async () => {
+  serveReport();
+  const user = userEvent.setup();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  const viewport = screen.getByRole("region", { name: "HTML page viewport" });
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 1200, 690),
+  );
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(16, 16, 1680, 670),
+  );
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  const post = vi.spyOn(frame.contentWindow, "postMessage");
+
+  await user.click(screen.getByRole("button", { name: "Actual size (100%)" }));
+  await user.click(screen.getByRole("button", { name: "Find in page" }));
+  const query = screen.getByRole("textbox", { name: "Find in page" });
+  fireEvent.change(query, { target: { value: "release" } });
+  const command = post.mock.lastCall?.[0] as { requestId: number };
+  reportMessage(frame, {
+    type: "find-result",
+    requestId: command.requestId,
+    total: 1,
+    current: 1,
+    rect: { left: 1440, top: 60, right: 1515, bottom: 84 },
+  });
+  expect(viewport.scrollLeft).toBe(347);
+  expect(document.activeElement).toBe(query);
+});
+
 test("HTML zoom steps from Fit and Actual size without replacing the frame", async () => {
   serveReport();
   const user = userEvent.setup();

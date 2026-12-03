@@ -31,7 +31,7 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
-import { openHtmlFindShortcut, type HtmlFindCommands } from "./HtmlStage";
+import type { HtmlFindCommands } from "./HtmlStage";
 import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
@@ -76,6 +76,30 @@ function useCompact(): boolean {
       window.matchMedia(COMPACT).matches,
     () => false,
   );
+}
+
+function openHtmlFindShortcut(
+  event: React.KeyboardEvent,
+  commands: HtmlFindCommands | null,
+) {
+  if (
+    commands &&
+    !(
+      event.target instanceof HTMLElement &&
+      event.target.closest(
+        "[data-html-page-picker], [role='listbox'], [role='menu']",
+      )
+    ) &&
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "f"
+  ) {
+    event.preventDefault();
+    commands.open();
+    return true;
+  }
+  return false;
 }
 
 /** The failure of the last action (open, export, rename, restore), in place. */

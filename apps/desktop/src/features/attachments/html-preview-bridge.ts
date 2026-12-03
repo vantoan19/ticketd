@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 
 export type HtmlPreviewMetrics = { width: number; height: number };
-export type HtmlPreviewFindResult = { total: number; current: number };
+export type HtmlPreviewFindResult = {
+  total: number;
+  current: number;
+  rect?: { left: number; top: number; right: number; bottom: number };
+};
 
 type FindDirection = -1 | 0 | 1;
 type FindCommand =
@@ -21,6 +25,7 @@ export type HtmlPreviewBridgeCallbacks = {
 
 const nonce = z.string();
 const dimension = z.int().positive().max(1_000_000);
+const coordinate = z.number().min(-1_000_000).max(1_000_000);
 const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("open-external"),
@@ -37,6 +42,15 @@ const previewMessage = z.discriminatedUnion("type", [
     requestId: z.int().positive(),
     total: z.int().nonnegative(),
     current: z.int().nonnegative(),
+    rect: z
+      .strictObject({
+        left: coordinate,
+        top: coordinate,
+        right: coordinate,
+        bottom: coordinate,
+      })
+      .refine(({ left, top, right, bottom }) => left <= right && top <= bottom)
+      .optional(),
   }),
   z.strictObject({ type: z.literal("escape"), nonce }),
   z.strictObject({
@@ -108,11 +122,16 @@ export function useHtmlPreviewBridge(
           pendingFind.current?.token !== session.token ||
           pendingFind.current.requestId !== data.requestId ||
           data.current > data.total ||
-          (data.total > 0 && data.current === 0)
+          (data.total > 0 && data.current === 0) ||
+          (data.rect && data.current === 0)
         )
           return;
         pendingFind.current = null;
-        callbacks.onFindResult?.({ total: data.total, current: data.current });
+        callbacks.onFindResult?.({
+          total: data.total,
+          current: data.current,
+          ...(data.rect && { rect: data.rect }),
+        });
         break;
       case "escape":
         if (focused()) callbacks.onEscape?.();

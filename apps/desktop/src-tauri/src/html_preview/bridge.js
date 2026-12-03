@@ -158,6 +158,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     range.startContainer.parentElement?.scrollIntoView({
       block: "nearest",
       inline: "nearest",
+      behavior: "instant",
     });
     const rect = range.getBoundingClientRect();
     const offset = (start, end, limit) =>
@@ -165,6 +166,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     window.scrollBy({
       left: offset(rect.left, rect.right, innerWidth),
       top: offset(rect.top, rect.bottom, innerHeight),
+      behavior: "instant",
     });
   }
 
@@ -207,7 +209,23 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       if (activeMatch < 0) activeMatch = total - 1;
       paintMatches();
     }
-    send("find-result", { total, current: activeMatch + 1, requestId });
+    const rect = matches[activeMatch]?.getBoundingClientRect();
+    send("find-result", {
+      total,
+      current: activeMatch + 1,
+      requestId,
+      ...(rect &&
+        [rect.left, rect.top, rect.right, rect.bottom].every(
+          (value) => Math.abs(value) <= 1000000,
+        ) && {
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+          },
+        }),
+    });
   }
 
   window.addEventListener("message", (event) => {
