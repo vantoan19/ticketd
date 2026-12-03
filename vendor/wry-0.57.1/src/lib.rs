@@ -607,7 +607,8 @@ struct WebViewAttributes<'a> {
   ///
   /// ## Platform-specific
   ///
-  /// - **Windows**: scripts are always injected into sub frames.
+  /// - **Windows**: main-frame-only scripts run inside a conditional block. Use
+  ///   `window` properties to share values between scripts.
   /// - **Android:** When [addDocumentStartJavaScript] is not supported,
   ///   we prepend them to each HTML head (implementation only supported on custom protocol URLs).
   ///   For remote URLs, we use [onPageStarted] which is not guaranteed to run before other scripts.
@@ -1001,7 +1002,7 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// ## Platform-specific
   ///
-  ///- **Windows:** scripts are always added to subframes.
+  ///- **Windows:** scripts run inside a conditional block in the main frame.
   /// - **Android:** When [addDocumentStartJavaScript] is not supported,
   ///   we prepend them to each HTML head (implementation only supported on custom protocol URLs).
   ///   For remote URLs, we use [onPageStarted] which is not guaranteed to run before other scripts.
@@ -1026,7 +1027,8 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// ## Platform-specific:
   ///
-  /// - **Windows:** scripts are always added to subframes regardless of the `for_main_frame_only` option.
+  /// - **Windows:** main-frame-only scripts run inside a conditional block. Use
+  ///   `window` properties to share values between scripts.
   /// - **Android**: When [addDocumentStartJavaScript] is not supported, scripts are always injected into main frame only.
   ///
   /// [addDocumentStartJavaScript]: https://developer.android.com/reference/androidx/webkit/WebViewCompat#addDocumentStartJavaScript(android.webkit.WebView,java.lang.String,java.util.Set%3Cjava.lang.String%3E)
@@ -2615,7 +2617,8 @@ pub struct InitializationScript {
   ///
   /// ## Platform-specific
   ///
-  /// - **Windows**: scripts are always injected into subframes regardless of this option.
+  /// - **Windows**: main-frame-only scripts run inside a conditional block. Use
+  ///   `window` properties to share values between scripts.
   ///   This will be the case until Webview2 implements a proper API to inject a script only on the main frame.
   /// - **Android**: When [addDocumentStartJavaScript] is not supported, scripts are always injected into main frame only.
   ///

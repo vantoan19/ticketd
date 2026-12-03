@@ -514,7 +514,11 @@ impl InnerWebView {
 
     // Initialize main and subframe scripts
     for init_script in attributes.initialization_scripts {
-      Self::add_script_to_execute_on_document_created(&webview, init_script.script)?;
+      Self::add_script_to_execute_on_document_created(
+        &webview,
+        init_script.script,
+        init_script.for_main_frame_only,
+      )?;
     }
 
     // Enable clipboard
@@ -966,6 +970,7 @@ impl InnerWebView {
         String::from(
           r#"Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: s => window.chrome.webview.postMessage(s) }) });"#,
         ),
+        true,
       )?;
 
       webview.add_WebMessageReceived(
@@ -1409,7 +1414,18 @@ impl InnerWebView {
   }
 
   #[inline]
-  fn add_script_to_execute_on_document_created(webview: &ICoreWebView2, js: String) -> Result<()> {
+  fn add_script_to_execute_on_document_created(
+    webview: &ICoreWebView2,
+    js: String,
+    for_main_frame_only: bool,
+  ) -> Result<()> {
+    // WebView2 has no main-frame-only registration API. Check the frame at
+    // document start, before any authored code runs or the script installs IPC.
+    let js = if for_main_frame_only {
+      format!("if (window === window.top) {{\n{js}\n}}")
+    } else {
+      js
+    };
     let webview = webview.clone();
     AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
       Box::new(move |handler| unsafe {
