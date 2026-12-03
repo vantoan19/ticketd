@@ -16,5 +16,5 @@ junit.path = "junit.xml"
 # These Windows fixtures launch gh or Node subprocesses with fixed deadlines.
 # Reserve all test slots while each fixture runs to avoid contention from other tests.
 platform = 'cfg(windows)'
-filter = 'package(=ticketd-cli) & (binary(=pull_request_context) | binary(=source_command) | binary(=source_extension))'
+filter = 'package(=ticketd-cli) & (binary(=source_command) | binary(=source_extension))'
 threads-required = "num-test-threads"
