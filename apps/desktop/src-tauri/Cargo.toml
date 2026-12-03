@@ -48,6 +48,7 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
 ticketd-core = { workspace = true, features = ["fake-remote"] }
 tempfile = "3"

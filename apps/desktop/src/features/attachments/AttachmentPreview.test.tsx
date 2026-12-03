@@ -2018,3 +2018,94 @@ test("after Next is clicked with the mouse the stage has focus again, so the rea
   });
   await waitFor(() => expect(document.activeElement).toBe(stage));
 });
+
+const bundleFile = {
+  ...reportFile,
+  id: "bundle-1",
+  display_name: "Mock screens",
+  original_filename: "screens.zip",
+};
+const bundlePreview = {
+  ...reportPreview,
+  attachment: bundleFile,
+  html: false,
+  text_excerpt: null,
+};
+
+test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", async () => {
+  const pages = ["index.html", "screens/detail.htm"];
+  const bundleSession = { ...reportSession, pages };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return {
+        ...bundlePreview,
+        html_bundle: { default_entry: "index.html", pages },
+      };
+    if (command === "open_html_preview") return bundleSession;
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+
+  const frame = await screen.findByLabelText("Report: Mock screens");
+  expect(frame.getAttribute("src")).toBe(bundleSession.url);
+  expect(screen.getByText("HTML bundle · 2 pages")).toBeTruthy();
+  expect(
+    screen.getByText("Isolated sandbox · Interactive & online"),
+  ).toBeTruthy();
+});
+
+test.each([
+  {
+    status: "unsupported",
+    message: null,
+    sentence: "ticketd can't show what's inside a ZIP archive.",
+  },
+  {
+    status: "invalid_archive",
+    message: "This ZIP archive is damaged or uses an unsupported format.",
+    sentence: "This ZIP archive is damaged or uses an unsupported format.",
+  },
+  {
+    status: "too_large",
+    message: "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+    sentence:
+      "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+  },
+])(
+  "a ZIP in the $status state keeps Open and Export available",
+  async ({ status, message, sentence }) => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_preview")
+        return {
+          ...bundlePreview,
+          status,
+          message,
+        };
+      return null;
+    });
+    render(
+      <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+    );
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
+    expect(
+      within(card).getByText((text) => text.startsWith(sentence)),
+    ).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Export…" }),
+    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "open_html_preview",
+      expect.anything(),
+    );
+  },
+);

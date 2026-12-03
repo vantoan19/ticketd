@@ -5428,6 +5428,7 @@ dependencies = [
  "tracing",
  "uuid",
  "webkit2gtk",
+ "zip",
 ]
 
 [[package]]

@@ -36,6 +36,7 @@ export function PreviewFacts({
   if (!file) return null;
   const type = fileType(file.original_filename, info?.media_type);
   const usage = info?.usage;
+  const pages = info?.html_bundle?.pages.length;
   const facts = (
     <dl className="attachment-facts">
       <dt>Added</dt>
@@ -62,7 +63,9 @@ export function PreviewFacts({
           </dd>
           <dt>Type</dt>
           <dd>
-            {type.word}
+            {pages === undefined
+              ? type.word
+              : `HTML bundle · ${pages} ${pages === 1 ? "page" : "pages"}`}
             {pictureSize &&
               ` · ${pictureSize.width} × ${pictureSize.height} px`}
           </dd>
@@ -72,7 +75,7 @@ export function PreviewFacts({
       )}
       <dt>Original name</dt>
       <dd className="attachment-facts-name">{file.original_filename}</dd>
-      {info?.html && (
+      {(info?.html || info?.html_bundle) && (
         <>
           <dt>Preview</dt>
           <dd>Isolated sandbox · Interactive &amp; online</dd>

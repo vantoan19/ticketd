@@ -3,7 +3,7 @@ use tokio::{
     net::TcpStream,
 };
 
-use super::{EntryReader, PreviewHost, PreviewSession};
+use super::{PreviewHost, PreviewSession, authorize_attachment};
 use ticketd_core::Workspace;
 
 const FIRST: &[u8] = b"<!doctype html><main>First report</main>";
@@ -23,20 +23,11 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
         .unwrap();
     drop(workspace);
 
-    let reader = |id: String| -> EntryReader {
-        let db = db.clone();
-        let identity = identity.clone();
-        std::sync::Arc::new(move |path| {
-            Workspace::open(&db)?.attachment_html_entry(&identity, &id, path)
-        })
-    };
     let host = PreviewHost::default();
-    let one = host
-        .open(reader(first.id), "tauri://localhost".to_owned())
+    let one = open_attachment(&host, &db, &identity, first.id)
         .await
         .unwrap();
-    let two = host
-        .open(reader(second.id), "tauri://localhost".to_owned())
+    let two = open_attachment(&host, &db, &identity, second.id)
         .await
         .unwrap();
 
@@ -136,4 +127,113 @@ async fn fetch(
         String::from_utf8(bytes[..head].to_vec()).unwrap(),
         bytes[head..].to_vec(),
     )
+}
+
+#[tokio::test]
+async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capability() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let contents: [(&str, &str, &[u8]); 7] = [
+        ("01 page #1.html", "text/html; charset=utf-8", FIRST),
+        ("02 page.htm", "text/html; charset=utf-8", SECOND),
+        (
+            "assets/site.css",
+            "text/css; charset=utf-8",
+            b"article { color: navy }",
+        ),
+        (
+            "assets/main.mjs",
+            "text/javascript; charset=utf-8",
+            b"export const ready = true;",
+        ),
+        (
+            "assets/mark.svg",
+            "image/svg+xml",
+            b"<svg xmlns='http://www.w3.org/2000/svg' />",
+        ),
+        ("assets/sample.woff2", "font/woff2", b"wOF2"),
+        ("assets/pixel.png", "image/png", b"\x89PNG\r\n\x1a\n"),
+    ];
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, _, content) in contents {
+        writer
+            .start_file(format!("wrapper/{path}"), SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content).unwrap();
+    }
+    let archive = writer.finish().unwrap().into_inner();
+    let bundle = workspace
+        .import_attachment_bytes("bundle", "bundle.zip", &archive, |_, _| true)
+        .unwrap();
+    let report = workspace
+        .import_attachment_bytes("report", "report.html", SECOND, |_, _| true)
+        .unwrap();
+    drop(workspace);
+
+    let host = PreviewHost::default();
+    let bundle = open_attachment(&host, &db, &identity, bundle.id)
+        .await
+        .unwrap();
+    let report = open_attachment(&host, &db, &identity, report.id)
+        .await
+        .unwrap();
+    assert_eq!(bundle.pages, ["01 page #1.html", "02 page.htm"]);
+    let base = format!("/p/{}/", bundle.token);
+    let first = format!("{base}01%20page%20%231.html");
+    assert_eq!(bundle.url, format!("{}{first}", bundle.origin));
+    for (path, marker) in [
+        (first, "<main>First report</main>"),
+        (format!("{base}02%20page.htm"), "<main>Second report</main>"),
+    ] {
+        let (headers, body) = fetch(&bundle, "GET", &path, "").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(String::from_utf8(body).unwrap().contains(marker));
+    }
+
+    for (name, mime, expected) in &contents[2..] {
+        let (headers, bytes) = fetch(&bundle, "GET", &format!("{base}{name}?v=1"), "").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains(&format!("Content-Type: {mime}\r\n")));
+        assert_eq!(bytes, *expected);
+    }
+
+    for (session, target) in [
+        (&report, format!("{base}assets/main.mjs")),
+        (&report, format!("/p/{}/assets/main.mjs", report.token)),
+        (&bundle, format!("{base}%2e%2e/assets/main.mjs")),
+    ] {
+        assert!(
+            fetch(session, "GET", &target, "")
+                .await
+                .0
+                .starts_with("HTTP/1.1 404 Not Found\r\n")
+        );
+    }
+    host.shutdown();
+}
+
+async fn open_attachment(
+    host: &PreviewHost,
+    db: &std::path::Path,
+    identity: &str,
+    id: String,
+) -> Result<PreviewSession, crate::BridgeFailure> {
+    let db = db.to_owned();
+    let identity = identity.to_owned();
+    let read_db = db.clone();
+    let read_identity = identity.clone();
+    let read_id = id.clone();
+    host.open(
+        move || authorize_attachment(&Workspace::open(db)?, &identity, &id),
+        std::sync::Arc::new(move |path| {
+            Workspace::open(&read_db)?.attachment_html_entry(&read_identity, &read_id, path)
+        }),
+        "tauri://localhost".to_owned(),
+    )
+    .await
 }

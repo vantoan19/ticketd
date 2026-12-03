@@ -10,7 +10,7 @@ use std::{
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
-use ticketd_core::{AttachmentHtmlEntry, HTML_PREVIEW_ENTRY};
+use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, Workspace};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -93,17 +93,17 @@ impl Default for PreviewHost {
 impl PreviewHost {
     async fn open(
         &self,
+        authorize: impl FnOnce() -> Result<(String, Vec<String>), Error> + Send + 'static,
         read: EntryReader,
         ancestors: String,
     ) -> Result<PreviewSession, BridgeFailure> {
-        let check = Arc::clone(&read);
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        tokio::task::spawn_blocking(move || {
+        let (default_entry, pages) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            check(HTML_PREVIEW_ENTRY).map(|_| ())
+            authorize()
         })
         .await
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
@@ -113,7 +113,14 @@ impl PreviewHost {
         let nonce = capability()?;
         let (listener, host) = self.bind().await?;
         let origin = format!("http://{host}");
-        let url = format!("{origin}/p/{token}/{HTML_PREVIEW_ENTRY}");
+        let invalid_url = |_| BridgeFailure::plain("Could not address the HTML preview.");
+        let mut url = tauri::Url::parse(&origin).map_err(invalid_url)?;
+        url.path_segments_mut()
+            .map_err(|()| BridgeFailure::plain("Could not address the HTML preview."))?
+            .clear()
+            .push("p")
+            .push(&token)
+            .extend(default_entry.split('/'));
         let (lease, _) = watch::channel(Some(Instant::now()));
         let server = Server {
             host,
@@ -151,11 +158,11 @@ impl PreviewHost {
             task: tokio::spawn(Arc::new(server).serve(listener)),
         });
         Ok(PreviewSession {
-            url,
+            url: url.into(),
             origin,
             token,
             nonce,
-            pages: Vec::new(),
+            pages,
         })
     }
 
@@ -480,6 +487,24 @@ async fn response(
     stream.shutdown().await
 }
 
+fn authorize_attachment(
+    workspace: &Workspace,
+    identity: &str,
+    id: &str,
+) -> Result<(String, Vec<String>), Error> {
+    let preview = workspace.attachment_preview(identity, id)?;
+    let (default_entry, pages) = preview.html_bundle.map_or_else(
+        || (HTML_PREVIEW_ENTRY.to_owned(), Vec::new()),
+        |bundle| (bundle.default_entry, bundle.pages),
+    );
+    // A standalone report has already passed its UTF-8 check. ZIP metadata
+    // describes the paths and sizes, so check the initial page's actual bytes.
+    if !preview.html {
+        workspace.attachment_html_entry(identity, id, &default_entry)?;
+    }
+    Ok((default_entry, pages))
+}
+
 #[tauri::command]
 pub(crate) async fn open_html_preview(
     app: tauri::AppHandle,
@@ -495,8 +520,16 @@ pub(crate) async fn open_html_preview(
         ancestors.push(' ');
         ancestors.push_str(&url.origin().ascii_serialization());
     }
+    let read_workspace = workspace.clone();
+    let read_id = id.clone();
     host.open(
-        Arc::new(move |path| open_workspace()?.attachment_html_entry(&workspace, &id, path)),
+        move || {
+            let current = open_workspace()?;
+            authorize_attachment(&current, &workspace, &id)
+        },
+        Arc::new(move |path| {
+            open_workspace()?.attachment_html_entry(&read_workspace, &read_id, path)
+        }),
         ancestors,
     )
     .await
