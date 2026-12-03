@@ -422,7 +422,7 @@ function HtmlReport({
         {failed ? (
           <FailureState
             failure={{
-              code: "unknown",
+              code: "failed",
               title: `Couldn't load ${filename}`,
               sentence: `The preview did not respond. Folder ${folder}.`,
               action: "retry",
