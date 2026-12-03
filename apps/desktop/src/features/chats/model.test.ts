@@ -1291,6 +1291,43 @@ test("a response with more steps after it is a progress note, never the final an
   expect(turn?.rows[0]).toMatchObject({ item: { id: "r1" } });
 });
 
+test("adjacent responses with no steps between them merge into one final response", () => {
+  const [askQuestionTurn] = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("completed", "2026-11-10T10:00:30Z"),
+        said("r1", "Here are the tradeoffs."),
+        did("s-hidden"),
+        said("r2", "\nWhich option?\n- [1] Alpha\n- [2] Beta\n"),
+      ],
+      idle,
+    ),
+  );
+  expect(askQuestionTurn?.final?.id).toBe("r1");
+  expect(askQuestionTurn?.final?.text).toBe(
+    "Here are the tradeoffs.\n\nWhich option?\n- [1] Alpha\n- [2] Beta\n",
+  );
+  expect(askQuestionTurn?.rows).toEqual([]);
+
+  const [thoughtSplitTurn] = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("completed", "2026-11-10T10:00:30Z"),
+        did("s1", read("a.ts")),
+        said("r1", "### Research\n\nFindings."),
+        said("r2", "\n\nTypecheck passed."),
+      ],
+      idle,
+    ),
+  );
+  expect(thoughtSplitTurn?.final?.text).toBe(
+    "### Research\n\nFindings.\n\nTypecheck passed.",
+  );
+  expect(thoughtSplitTurn?.rows.map((row) => row.kind)).toEqual(["step"]);
+});
+
 test("while a turn runs every response in it is a progress note", () => {
   const [turn] = turnsOf(
     turns(
