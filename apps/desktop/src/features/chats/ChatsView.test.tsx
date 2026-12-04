@@ -6555,6 +6555,9 @@ test("reorders queued messages from their rows without sending them", async () =
     "first",
   ]);
   expect(queueHead("Queued 2 · Paused")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    queue.getByRole("group", { name: "Second queued" }),
+  );
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
@@ -6605,7 +6608,69 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
   fireEvent.keyDown(find, { key: "Escape" });
   expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
   expect(document.activeElement).toBe(box);
+  fireEvent.keyDown(box, { key: "Escape" });
   expect(button("Stop")).toBeTruthy();
+});
+
+test("preserves the conversation search below the file tabs when a preview takes focus", async () => {
+  await open(
+    one({ id: "c1", title: "Searchable Chat" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Read the release notes",
+        delivery: "delivered",
+        attachments: [
+          { id: "release-notes", name: "notes.txt", media_type: "text/plain" },
+        ],
+      },
+    ]),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        attachmentPreview: async () => ({
+          kind: "text",
+          text: "The file's own contents",
+        }),
+      }),
+    },
+  );
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search Chats" }), {
+    key: "f",
+    ctrlKey: true,
+  });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  fireEvent.click(button("Find in Chat"));
+  const input = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(input, { target: { value: "release" } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+
+  fireEvent.click(button("notes.txt"));
+  const preview = await screen.findByRole("region", { name: "notes.txt" });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  expect(button("Find in Chat")).toHaveProperty("disabled", true);
+  await screen.findByText("The file's own contents");
+  preview.focus();
+  const user = userEvent.setup();
+  await user.keyboard("{Control>}f{/Control}");
+  const fileSearch = await screen.findByRole("textbox", {
+    name: "Find in the text",
+  });
+  fireEvent.keyDown(fileSearch, { key: "Escape" });
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
+  fireEvent.keyDown(preview, { key: "Escape" });
+
+  const tabs = screen.getByRole("tablist", { name: "Chat file previews" });
+  const search = screen.getByRole("searchbox", { name: "Find in Chat" });
+  expect(search).toHaveProperty("value", "release");
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    tabs.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("drops a screenshot from the transcript into the current draft", async () => {
@@ -6613,13 +6678,19 @@ test("drops a screenshot from the transcript into the current draft", async () =
   const transcript = screen.getByLabelText("Conversation");
   const dataTransfer = {
     types: ["Files"],
-    files: [new File([screenshotBytes], "capture.png", { type: "image/png" })],
+    files: [
+      new File([screenshotBytes], "capture.png", { type: "image/png" }),
+      new File(["release notes"], "notes.txt", { type: "text/plain" }),
+    ],
     dropEffect: "none",
   };
   fireEvent.dragOver(transcript, { dataTransfer });
   expect(screen.getByText("Drop files to attach")).toBeTruthy();
   fireEvent.drop(transcript, { dataTransfer });
   expect(await screen.findByRole("img", { name: "capture.png" })).toBeTruthy();
+  expect(
+    screen.getByRole("list", { name: "Message attachments" }).textContent,
+  ).toContain("notes.txt");
   expect(screen.queryByText("Drop files to attach")).toBeNull();
   fireEvent.click(button("Remove capture.png"));
   expect(screen.queryByRole("img", { name: "capture.png" })).toBeNull();

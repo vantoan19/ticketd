@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { Ref } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -22,13 +22,14 @@ export function ChatSearchBar({
 }) {
   return (
     <div
-      className="flex items-center justify-end gap-1 border-b px-3 py-1"
+      className="flex h-10 shrink-0 items-center gap-1.5 border-b border-(--group-hairline) px-3"
       role="search"
       aria-label="Find in Chat"
     >
+      <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <Input
         ref={inputRef}
-        className="h-8 w-40 min-w-0"
+        className="h-7 min-w-0 flex-1 [&::-webkit-search-cancel-button]:hidden"
         type="search"
         aria-label="Find in Chat"
         placeholder="Find in Chat…"

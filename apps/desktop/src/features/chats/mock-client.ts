@@ -30,7 +30,7 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { canSteer, changeLine } from "@/features/chats/model";
+import { canSteer, changeLine, stepWords } from "@/features/chats/model";
 import {
   ticketAgentsSchema,
   type TicketAgent,
@@ -649,6 +649,19 @@ export function createMockChatClient(
         .at(-1);
     const marker = items.at(-1)?.kind === "marker" ? last("marker") : undefined;
     const ticket = chat.links.find((link) => link.kind === "ticket");
+    const active = last("turn");
+    const runningStep =
+      active?.outcome === "active"
+        ? items
+            .flatMap((item) =>
+              item.kind === "steps" &&
+              !item.owner &&
+              item.turn_id === active.turn_id
+                ? item.steps
+                : [],
+            )
+            .findLast((step) => step.state === "running")
+        : undefined;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
@@ -674,6 +687,7 @@ export function createMockChatClient(
       first_ticket: ticket?.kind === "ticket" ? ticket.reference : null,
       retention: chat.retention,
       activity: chat.activity,
+      ...(runningStep && { current_step: stepWords(runningStep).label }),
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
       muted: chat.muted,

@@ -85,6 +85,8 @@ export function findChatMatches(
       const { item } = part;
       if (item.kind === "user") add(item.text, { anchor: item.id });
       if (item.kind === "response") add(replyText(item), { anchor: item.id });
+      if (item.kind === "marker" && item.reason === "note")
+        add(markerText(item, harness, false), { anchor: item.id });
     } else if (part.kind === "turn") {
       const { turn } = part;
       for (const block of turn.blocks) {

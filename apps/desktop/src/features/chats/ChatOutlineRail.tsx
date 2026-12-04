@@ -45,6 +45,7 @@ function Outline({
   const [mode, setMode] = useState<"hover" | "open" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chosen = useRef(false);
+  const popover = useRef<HTMLDivElement>(null);
   const clearHover = () => clearTimeout(timer.current);
   const leave = () => {
     clearHover();
@@ -80,6 +81,7 @@ function Outline({
               if (mode !== "hover") return;
               event.preventDefault();
               setMode("open");
+              popover.current?.querySelector("button")?.focus();
             }}
             onKeyDown={(event) => {
               if (event.key === "Escape" && mode === "hover") {
@@ -112,6 +114,7 @@ function Outline({
           </button>
         </PopoverTrigger>
         <PopoverContent
+          ref={popover}
           side="left"
           align="start"
           aria-label="Turn Outline"

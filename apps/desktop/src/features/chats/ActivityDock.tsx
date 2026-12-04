@@ -583,11 +583,23 @@ function QueueCard({
   onRemove: () => void;
 }) {
   const textId = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const reorder = (by: -1 | 1) => {
+    // The move button can become disabled at either end of the queue.
+    row.current?.focus({ preventScroll: true });
+    move?.run(by);
+  };
   const [sending, setSending] = useState(false);
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
-      <Rise className="flex w-full items-center min-h-8">
+      <Rise
+        ref={row}
+        className="flex min-h-8 w-full items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+        role="group"
+        aria-labelledby={textId}
+        tabIndex={0}
+      >
         <span className="chat-queue-main">
           <span id={textId} className="chat-queue-text">
             {[
@@ -614,7 +626,7 @@ function QueueCard({
                   label="Move queued message up"
                   aria-describedby={textId}
                   disabled={!move.up}
-                  onClick={() => move.run(-1)}
+                  onClick={() => reorder(-1)}
                 >
                   <ArrowUp aria-hidden />
                 </IconButton>
@@ -622,7 +634,7 @@ function QueueCard({
                   label="Move queued message down"
                   aria-describedby={textId}
                   disabled={!move.down}
-                  onClick={() => move.run(1)}
+                  onClick={() => reorder(1)}
                 >
                   <ArrowDown aria-hidden />
                 </IconButton>
