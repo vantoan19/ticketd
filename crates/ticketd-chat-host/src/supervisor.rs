@@ -5390,10 +5390,14 @@ impl Supervisor {
                 }
             }
         }
-        let shown = self.preview.published_through().min(committed);
-        if shown > self.preview.retired_through() {
+        let retire_through = if self.subscribers.is_empty() {
+            committed
+        } else {
+            self.preview.published_through().min(committed)
+        };
+        if retire_through > self.preview.retired_through() {
             self.preview.retire_committed(
-                shown,
+                retire_through,
                 |id| self.interactions.contains_key(id),
                 self.attached_history.as_mut(),
             );
@@ -5680,6 +5684,59 @@ mod tests {
             next_steps(&mut updates).await,
             [("first".into(), true), ("second".into(), true)]
         );
+    }
+
+    #[tokio::test]
+    async fn confirmed_projections_move_into_the_cache_even_after_the_last_view_detaches() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, updates) = supervisor.attach(None, false).unwrap();
+        drop(updates);
+        for (position, id) in [(1, "first"), (2, "second")] {
+            let batch = ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::Tool {
+                    tool_id: id.into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    name: id.into(),
+                    input: String::new(),
+                    state: ChatToolState::Completed,
+                    output: None,
+                }],
+            );
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.preview.accepted(position, items);
+        }
+        supervisor.accepted = 2;
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            committed: 1,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        let cursor = supervisor.cursor;
+        supervisor.publish();
+        assert_eq!(supervisor.preview.retired_through(), 1);
+        let mut snapshot = supervisor
+            .attached_history
+            .as_ref()
+            .unwrap()
+            .window(None)
+            .unwrap();
+        let tools = |snapshot: &ticketd_core::ChatSnapshot| {
+            snapshot
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ChatItem::Tool(tool) => Some(tool.id.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(snapshot.sequence, cursor);
+        assert_eq!(tools(&snapshot), ["first"]);
+        supervisor.preview.overlay(&mut snapshot);
+        assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 
     #[test]
