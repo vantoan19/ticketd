@@ -2826,6 +2826,14 @@ impl Chats {
                 return;
             }
         }
+        let restoring = lock(&self.restore_state).replacing;
+        if restoring {
+            // Restore ends the host subscription even if replacement fails. Retire
+            // the feed before waiting for admission to reopen.
+            lock(&self.feeds).remove(&view.id);
+            drop(subscription);
+            drop(self.restore_owner.lock().await);
+        }
         let change = number(&mut view, json!({ "kind": "resync" }));
         sink(change);
     }

@@ -4898,6 +4898,80 @@ async fn a_pending_seen_write_retries_when_restore_leaves_the_original_feed() {
 }
 
 #[tokio::test]
+async fn a_failed_restore_reopens_the_original_chat_and_marks_its_outcome_seen() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+
+    let core = f.core();
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(core.backup(&backup).unwrap());
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (original, changes) = f.open(&id).await;
+    assert!(original.snapshot.chat.unseen);
+
+    let (started, replacing) = oneshot::channel();
+    let (finish, finishing) = oneshot::channel();
+    let chats = f.chats.clone();
+    let restore = tokio::spawn(async move {
+        chats
+            .restore(backup, move |_| {
+                started.send(()).unwrap();
+                let _ = finishing.blocking_recv();
+                Err(ticketd_core::Error::Backup("replacement failed".into()))
+            })
+            .await
+    });
+    wait_until("restore stops admitting Chats", || {
+        matches!(f.chats.automation_host(), Err(HostError::Restoring))
+    })
+    .await;
+    writer.execute_batch("ROLLBACK").unwrap();
+    tokio::time::timeout(Duration::from_secs(10), replacing)
+        .await
+        .unwrap()
+        .unwrap();
+
+    wait_until("the original host subscription closes", || {
+        !lock(&f.chats.feeds).contains_key(&original.subscription)
+    })
+    .await;
+    let resync_count = || {
+        changes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|change| change["kind"] == "resync")
+            .count()
+    };
+    assert_eq!(resync_count(), 0);
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+
+    finish.send(()).unwrap();
+    assert!(
+        restore
+            .await
+            .unwrap()
+            .unwrap_err()
+            .contains("replacement failed")
+    );
+    wait_until("the original view can resync", || resync_count() > 0).await;
+    assert_eq!(resync_count(), 1);
+    let (reopened, _) = f.open(&id).await;
+    assert!(!reopened.snapshot.chat.unseen);
+    assert!(core.chat(&id).unwrap().seen_through > 0);
+    assert_eq!(f.fake.opens().len(), 1);
+}
+
+#[tokio::test]
 async fn explicit_mark_unread_cancels_a_seen_retry_that_already_checked_out_the_workspace() {
     let f = Fixture::new().await;
     let id = f.chat().await;
