@@ -3,8 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use ticketd_core::{
-    CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState, ChatItem,
-    ChatMessage, ChatObservation, ChatObservationBatch, ChatOwner, ChatRecord, ChatRole,
+    CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState,
+    ChatItem, ChatMessage, ChatObservation, ChatObservationBatch, ChatOwner, ChatRecord, ChatRole,
     ChatSnapshot, ChatTool, ChatTurn, ChatTurnState,
 };
 
@@ -35,12 +35,25 @@ impl Preview {
         for observation in &batch.observations {
             self.next_position += 1;
             let position = self.next_position;
-            if let Some(mut item) = self.project(batch, observation, position) {
-                if let Some(previous) = self.latest(key(&item.item)) {
-                    set_position(&mut item.item, previous.position());
+            if let Some(mut projection) = self.project(batch, observation, position) {
+                if let Projection::Item { item, .. } = &mut projection
+                    && let Some(previous) = self.latest(key(item))
+                {
+                    set_position(item, previous.position());
                 }
-                items.push(item);
+                items.push(projection);
             }
+        }
+        if let (Some(loss), Some(receipt)) = (&batch.runtime_loss, &batch.turn_end) {
+            items.push(Projection::TurnEnded(ProjectedTurnEnding {
+                id: receipt.turn_id().to_owned(),
+                state: ChatTurnState::Unknown,
+                detail: Some(loss.detail.clone()),
+                problem: None,
+                problem_resets_at: None,
+                ending: Some(loss.ending.clone()),
+                ended_at: receipt.observed_at().map(str::to_owned),
+            }));
         }
         items
     }
@@ -75,15 +88,18 @@ impl Preview {
             && last > 0
         {
             let projections = self.history.range(..last).flat_map(|batch| &batch.items);
-            overlay_items(&mut cached.0, projections);
+            overlay_items(&mut cached.0, projections, true);
             cached.bound();
         }
         for projection in self.history.drain(..last).flat_map(|batch| batch.items) {
-            if let ChatItem::Interaction(request) = &projection.item
+            if let Projection::Item {
+                item: ChatItem::Interaction(request),
+                ..
+            } = projection
                 && is_live(&request.id)
             {
                 self.live_requests
-                    .insert(request.id.clone(), projection.item);
+                    .insert(request.id.clone(), ChatItem::Interaction(request));
             }
         }
     }
@@ -139,7 +155,7 @@ impl Preview {
             let items = batch
                 .items
                 .iter()
-                .filter_map(|projection| match &projection.item {
+                .filter_map(|projection| match projection.item()? {
                     ChatItem::Message(message) if !message.complete => None,
                     item => Some(item.clone()),
                 })
@@ -149,7 +165,11 @@ impl Preview {
     }
 
     pub(crate) fn overlay(&self, snapshot: &mut ChatSnapshot) {
-        overlay_items(snapshot, self.history.iter().flat_map(|batch| &batch.items));
+        overlay_items(
+            snapshot,
+            self.history.iter().flat_map(|batch| &batch.items),
+            false,
+        );
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -157,7 +177,7 @@ impl Preview {
             .iter()
             .rev()
             .flat_map(|batch| batch.items.iter().rev())
-            .map(|projection| &projection.item)
+            .filter_map(Projection::item)
             .find(|item| key(item) == id)
     }
 
@@ -191,6 +211,30 @@ impl Preview {
                 ended_at: None,
                 origin: origin.clone(),
             }),
+            ChatObservation::TurnEnded {
+                turn_id,
+                state,
+                detail,
+                problem,
+                problem_resets_at,
+                ending,
+            } => {
+                return Some(Projection::TurnEnded(ProjectedTurnEnding {
+                    id: turn_id.clone(),
+                    state: *state,
+                    detail: detail.clone(),
+                    problem: problem.clone(),
+                    problem_resets_at: problem_resets_at
+                        .filter(|at| (0..=CHAT_RESET_TIME_MAX).contains(at)),
+                    ending: ending.clone(),
+                    ended_at: batch
+                        .turn_end
+                        .as_ref()
+                        .filter(|receipt| receipt.turn_id() == turn_id)
+                        .and_then(|receipt| receipt.observed_at())
+                        .map(str::to_owned),
+                }));
+            }
             ChatObservation::AssistantText {
                 message_id,
                 turn_id,
@@ -289,11 +333,15 @@ impl Preview {
             }
             _ => return None,
         };
-        Some(Projection { item, append_from })
+        Some(Projection::Item { item, append_from })
     }
 }
 
-fn overlay_items<'a>(snapshot: &mut ChatSnapshot, items: impl IntoIterator<Item = &'a Projection>) {
+fn overlay_items<'a>(
+    snapshot: &mut ChatSnapshot,
+    projections: impl IntoIterator<Item = &'a Projection>,
+    committed: bool,
+) {
     let mut positions: HashMap<String, usize> = snapshot
         .items
         .iter()
@@ -303,13 +351,22 @@ fn overlay_items<'a>(snapshot: &mut ChatSnapshot, items: impl IntoIterator<Item 
     let mut next_position = snapshot.items.last().map_or(snapshot.sequence, |item| {
         item.position().max(snapshot.sequence)
     });
-    for projection in items {
-        if let Some(&index) = positions.get(key(&projection.item))
+    for projection in projections {
+        let (item, append_from) = match projection {
+            Projection::Item { item, append_from } => (item, append_from),
+            Projection::TurnEnded(ending) => {
+                if committed {
+                    ending.update(snapshot, &positions);
+                }
+                continue;
+            }
+        };
+        if let Some(&index) = positions.get(key(item))
             && let Some(existing) = snapshot.items.get_mut(index)
         {
-            projection.update(existing);
-        } else if projection.append_from.is_none_or(|offset| offset == 0) {
-            let mut item = projection.item.clone();
+            overlay_item(existing, item, *append_from);
+        } else if append_from.is_none_or(|offset| offset == 0) {
+            let mut item = item.clone();
             next_position += 1;
             set_position(&mut item, next_position);
             if let ChatItem::Turn(turn) = &item {
@@ -321,22 +378,85 @@ fn overlay_items<'a>(snapshot: &mut ChatSnapshot, items: impl IntoIterator<Item 
     }
 }
 
-/// A pending item carries only the text newly accepted at a checkpoint.
-pub(crate) struct Projection {
-    item: ChatItem,
-    append_from: Option<usize>,
+pub(crate) struct ProjectedTurnEnding {
+    id: String,
+    state: ChatTurnState,
+    detail: Option<String>,
+    problem: Option<String>,
+    problem_resets_at: Option<i64>,
+    ending: Option<String>,
+    ended_at: Option<String>,
+}
+
+impl ProjectedTurnEnding {
+    fn update(&self, snapshot: &mut ChatSnapshot, positions: &HashMap<String, usize>) {
+        if self.state == ChatTurnState::Active {
+            return;
+        }
+        if let Some(&index) = positions.get(&self.id)
+            && let Some(ChatItem::Turn(turn)) = snapshot.items.get_mut(index)
+            && turn.state != self.state
+            && matches!(turn.state, ChatTurnState::Active | ChatTurnState::Unknown)
+        {
+            turn.state = self.state;
+            turn.detail.clone_from(&self.detail);
+            turn.problem.clone_from(&self.problem);
+            turn.problem_resets_at = self.problem_resets_at;
+            turn.ending.clone_from(&self.ending);
+            if turn.ended_at.is_none() {
+                turn.ended_at.clone_from(&self.ended_at);
+            }
+        }
+        if snapshot
+            .chat
+            .active_turn
+            .as_ref()
+            .is_some_and(|turn| turn.id == self.id)
+        {
+            snapshot.chat.active_turn = None;
+        }
+    }
+}
+
+pub(crate) enum Projection {
+    Item {
+        item: ChatItem,
+        /// A streamed checkpoint keeps only the newly accepted suffix.
+        append_from: Option<usize>,
+    },
+    /// These only update the attached cache after the batch is confirmed. The
+    /// feed gets authoritative terminal records via Workspace changes.
+    TurnEnded(ProjectedTurnEnding),
 }
 
 impl Projection {
+    fn item(&self) -> Option<&ChatItem> {
+        match self {
+            Self::Item { item, .. } => Some(item),
+            Self::TurnEnded(_) => None,
+        }
+    }
+
     fn retained_bytes(&self) -> usize {
         let len = |value: Option<&str>| value.map_or(0, str::len);
         let owner_len = |owner: &ChatOwner| match owner {
             ChatOwner::Main => 0,
             ChatOwner::SubAgent { native_id } => native_id.len(),
         };
+        let item = match self {
+            Self::Item { item, .. } => item,
+            Self::TurnEnded(ending) => {
+                return size_of::<Self>()
+                    + ending.id.len()
+                    + len(ending.detail.as_deref())
+                    + len(ending.problem.as_deref())
+                    + len(ending.ending.as_deref())
+                    + len(ending.ended_at.as_deref());
+            }
+        };
         size_of::<Self>()
-            + key(&self.item).len()
-            + match &self.item {
+            + key(item).len()
+            + match item {
                 ChatItem::Turn(turn) => {
                     turn.started_at.len()
                         + len(turn.native_turn_id.as_deref())
@@ -367,37 +487,37 @@ impl Projection {
                 _ => 0,
             }
     }
+}
 
-    fn update(&self, item: &mut ChatItem) {
-        // The Workspace keeps the identity, position, owner and creation metadata
-        // of an existing row when applying an observation.
-        match (item, &self.item) {
-            (ChatItem::Message(saved), ChatItem::Message(update)) => {
-                if let Some(offset) = self.append_from {
-                    // The snapshot may already include this checkpoint, or its final text.
-                    if !saved.complete && saved.text.len() == offset {
-                        saved.text.push_str(&update.text);
-                    }
-                } else {
-                    saved.text.clone_from(&update.text);
-                    saved.complete = update.complete;
+fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usize>) {
+    // The Workspace keeps the identity, position, owner and creation metadata
+    // of an existing row when applying an observation.
+    match (item, update) {
+        (ChatItem::Message(saved), ChatItem::Message(update)) => {
+            if let Some(offset) = append_from {
+                // The snapshot may already include this checkpoint, or its final text.
+                if !saved.complete && saved.text.len() == offset {
+                    saved.text.push_str(&update.text);
                 }
+            } else {
+                saved.text.clone_from(&update.text);
+                saved.complete = update.complete;
             }
-            (ChatItem::Tool(saved), ChatItem::Tool(update)) => {
-                saved.name.clone_from(&update.name);
-                saved.input.clone_from(&update.input);
-                saved.state = update.state;
-                saved.output.clone_from(&update.output);
-                saved.output_truncated = update.output_truncated;
-            }
-            (ChatItem::Interaction(saved), ChatItem::Interaction(update))
-                if update.state != ChatInteractionState::Pending =>
-            {
-                saved.state = update.state;
-                saved.response.clone_from(&update.response);
-            }
-            _ => {}
         }
+        (ChatItem::Tool(saved), ChatItem::Tool(update)) => {
+            saved.name.clone_from(&update.name);
+            saved.input.clone_from(&update.input);
+            saved.state = update.state;
+            saved.output.clone_from(&update.output);
+            saved.output_truncated = update.output_truncated;
+        }
+        (ChatItem::Interaction(saved), ChatItem::Interaction(update))
+            if update.state != ChatInteractionState::Pending =>
+        {
+            saved.state = update.state;
+            saved.response.clone_from(&update.response);
+        }
+        _ => {}
     }
 }
 

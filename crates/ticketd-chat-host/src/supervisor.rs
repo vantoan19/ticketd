@@ -6004,6 +6004,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn confirmed_turn_endings_reach_a_cached_reattach_during_a_later_save() {
+        for contact_lost in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+            let turn_id = "runtime-1:turn-1";
+            supervisor
+                .core(|core| {
+                    core.record_chat_observations(
+                        &chat.id,
+                        vec![ChatObservation::TurnStarted {
+                            turn_id: turn_id.into(),
+                            native_turn_id: Some("turn-1".into()),
+                            origin: Some(ChatTurnOrigin {
+                                by: ChatTurnStarter::Harness,
+                                sub_agent: Some("agent-1".into()),
+                            }),
+                        }],
+                    )
+                })
+                .unwrap();
+            let (attached, _earlier) = supervisor.attach(None, false).unwrap();
+            let active = attached.snapshot.chat.active_turn.unwrap();
+
+            let mut batch = ChatObservationBatch::new(chat.id.clone(), Vec::new());
+            batch.turn_end = Some(
+                supervisor
+                    .persistence
+                    .receipt_reader
+                    .capture(turn_id.into()),
+            );
+            if contact_lost {
+                batch.runtime_loss = Some(ChatRuntimeLoss {
+                    detail: "Connection lost".to_owned(),
+                    ending: TurnEnding::ContactLost(None).key(),
+                });
+            } else {
+                batch.observations.push(ChatObservation::TurnEnded {
+                    turn_id: turn_id.into(),
+                    state: ChatTurnState::Failed,
+                    detail: Some("Usage limit reached".to_owned()),
+                    problem: Some("usage-limit".to_owned()),
+                    problem_resets_at: Some(123),
+                    ending: Some("failed".to_owned()),
+                });
+            }
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.accepted = 1;
+            supervisor.preview.accepted(1, items);
+            queue_preview(
+                &mut supervisor,
+                vec![observed_tool("later", ChatToolState::Completed)],
+            );
+
+            let (pending, _updates) = supervisor.attach(None, false).unwrap();
+            assert_eq!(pending.snapshot.chat.active_turn, Some(active.clone()));
+            let expected = supervisor
+                .core(|core| {
+                    core.apply_chat_observation_batch(&batch)?;
+                    core.chat_latest_turn(&chat.id)
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(expected.started_at, active.started_at);
+            assert_eq!(expected.native_turn_id, active.native_turn_id);
+            assert_eq!(expected.origin, active.origin);
+            assert!(expected.ended_at.is_some());
+
+            let report = Confirmation {
+                committed: 1,
+                waiting_for_workspace: true,
+                ..Confirmation::default()
+            };
+            let (_confirmation, receiver) = watch::channel(report.clone());
+            supervisor.confirmations = receiver;
+            supervisor.on_confirmation(report);
+            supervisor.open_workspace = Arc::new(|| Err(Error::NoDataDirectory));
+            supervisor.publish();
+            assert_eq!(supervisor.preview.retired_through(), 1);
+            let (late, _) = supervisor.attach(None, false).unwrap();
+            assert_eq!(late.snapshot.sequence, attached.snapshot.sequence);
+            assert_eq!(late.snapshot.chat.active_turn, None);
+            assert!(late.snapshot.items.contains(&ChatItem::Turn(expected)));
+            assert!(late.snapshot.items.iter().any(|item| matches!(
+                item, ChatItem::Tool(tool) if tool.id == "later"
+            )));
+        }
+    }
+
+    #[tokio::test]
     async fn confirmed_projections_move_into_the_cache_even_after_the_last_view_detaches() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
