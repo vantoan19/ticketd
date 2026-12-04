@@ -1774,11 +1774,13 @@ async fn streamed_text_is_coalesced_checkpointed_and_flushed_before_a_request() 
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_view_that_falls_behind_is_told_to_resync_while_work_continues() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
+    f.wait_for_submissions(1).await;
     let (_, mut slow) = f.host.attach(&f.chat.id).await.unwrap();
+    let mut changed = f.host.changed();
 
     for tool in 0..=SUBSCRIBER_BACKLOG_ITEMS {
         let update = EventKind::ToolUpdated {
@@ -1791,11 +1793,30 @@ async fn a_view_that_falls_behind_is_told_to_resync_while_work_continues() {
         };
         assert!(f.fake.emit(update).await);
     }
-    settle().await;
+
+    let last_tool = format!(":tool-{SUBSCRIBER_BACKLOG_ITEMS}");
+    let workspace = f.core();
+    let (view, _fresh) = tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            if !f.host.live()[&f.chat.id].saving
+                && workspace
+                    .chat_snapshot(&f.chat.id, 1)
+                    .unwrap()
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ChatItem::Tool(tool) if tool.id.ends_with(&last_tool)))
+            {
+                // Attaching a new view publishes committed changes to the old one first.
+                break f.host.attach(&f.chat.id).await.unwrap();
+            }
+            changed.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the last Step is saved and the views catch up");
 
     assert_eq!(slow.next().await, Some(ChatUpdate::Resync));
     assert_eq!(slow.next().await, None);
-    let (view, _fresh) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(view.snapshot.earlier);
     assert!(view.live.running);
     let tools = f
