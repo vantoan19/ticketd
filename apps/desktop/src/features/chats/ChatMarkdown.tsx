@@ -2,20 +2,8 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { chatImageSource, useChatClient } from "./client";
-import { ChatFilesContext } from "./files";
+import { ChatFilesContext, localChatImagePath } from "./files";
 import type { OpenChatFile } from "./chat-file-tabs";
-
-function imagePath(source: string) {
-  try {
-    const path = decodeURIComponent(source);
-    if (!path || path.startsWith("//")) return null;
-    if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path))
-      return null;
-    return path;
-  } catch {
-    return null;
-  }
-}
 
 function LocalChatImage({
   chatId,
@@ -31,7 +19,7 @@ function LocalChatImage({
   onOpen: OpenChatFile;
 }) {
   const client = useChatClient();
-  const path = imagePath(source);
+  const path = localChatImagePath(source);
   const [loaded, setLoaded] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {

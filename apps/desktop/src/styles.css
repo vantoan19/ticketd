@@ -3159,19 +3159,20 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: var(--shadow-border);
   border-radius: var(--radius);
 }
-.markdown-code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+:is(.markdown-code-block, .chat-unified-diff)
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
   color: var(--syntax-keyword);
 }
-.markdown-code-block :is(.hljs-title, .hljs-function) {
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-title, .hljs-function) {
   color: var(--syntax-title);
 }
-.markdown-code-block :is(.hljs-string, .hljs-attr) {
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-string, .hljs-attr) {
   color: var(--syntax-string);
 }
-.markdown-code-block .hljs-number {
+:is(.markdown-code-block, .chat-unified-diff) .hljs-number {
   color: var(--syntax-number);
 }
-.markdown-code-block .hljs-comment {
+:is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
   color: var(--syntax-comment);
 }
 .markdown-block-toolbar {

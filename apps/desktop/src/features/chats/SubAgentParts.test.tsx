@@ -270,6 +270,41 @@ test("an owned approval uses the status row and keeps the harness's command and 
   expect(document.activeElement).toBe(screen.getByLabelText("Conversation"));
 });
 
+test.each(["Stop", "Steer"])(
+  "an arriving approval keeps focus on the child’s %s control",
+  async (verb) => {
+    const fixture = codexWithDirectInput();
+    const ownedApproval = fixtures().approval.items?.find(
+      (item) => item.kind === "request",
+    );
+    if (!ownedApproval) throw new Error("Expected an approval fixture");
+    const client = await open(fixture);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /^Sub-agent Update the refund calls/,
+      }),
+    );
+    const field = await screen.findByRole("textbox", {
+      name: "Message Update the refund calls",
+    });
+    fireEvent.change(field, { target: { value: "Check partial refunds" } });
+    const footer = within(
+      screen.getByRole("region", { name: "Sub-agent status and actions" }),
+    );
+    const label = `${verb} Update the refund calls`;
+    footer.getByRole("button", { name: label }).focus();
+    act(() =>
+      client.push(fixture.chat.id, { ...ownedApproval, owner: "sa-refunds" }),
+    );
+    const card = await footer.findByRole("group", {
+      name: /Update the refund calls wants to run/,
+    });
+    expect(document.activeElement).toBe(
+      within(card).getByRole("button", { name: label }),
+    );
+  },
+);
+
 test("in another sub-agent's view a line says who needs you, and Review goes there", async () => {
   await open(fixtures().approval);
   fireEvent.click(

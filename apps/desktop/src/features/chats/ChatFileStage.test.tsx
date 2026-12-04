@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
 import { ChatFileStage } from "./ChatFileStage";
@@ -81,7 +87,18 @@ test("a changed file displays an in-app unified diff with external open secondar
     { fileDiff, openFile },
   );
   expect(await screen.findByText("@@ -12,1 +12,1 @@")).toBeTruthy();
-  expect(screen.getByText("+const updated = 2;")).toBeTruthy();
+  const diff = screen.getByRole("region", {
+    name: "Unified diff for src/app.ts",
+  });
+  expect(diff.textContent).toContain("+const updated = 2;");
+  await waitFor(() => {
+    expect(
+      diff.querySelector("[data-kind=add] .hljs-keyword")?.textContent,
+    ).toBe("const");
+    expect(
+      diff.querySelector("[data-kind=add] .hljs-number")?.textContent,
+    ).toBe("2");
+  });
   expect(fileDiff).toHaveBeenCalledExactlyOnceWith(
     "current-chat",
     "src/app.ts",
@@ -93,4 +110,27 @@ test("a changed file displays an in-app unified diff with external open secondar
     "current-chat",
     "src/app.ts",
   );
+});
+
+test("reports a failed full command-output read and retries it", async () => {
+  const stepOutput = vi
+    .fn<ChatClient["stepOutput"]>()
+    .mockRejectedValueOnce(new Error("The command log could not be read."))
+    .mockResolvedValueOnce("line from the start\nlast line");
+  show(
+    {
+      key: "1",
+      kind: "output",
+      id: "run",
+      title: "Build output",
+      toolId: "tool-run",
+      output: { command: "npm run build", text: "last line", wrap: false },
+    },
+    { stepOutput },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  const output = await screen.findByRole("region", {
+    name: "Output of npm run build",
+  });
+  expect(output.textContent).toContain("line from the start");
 });

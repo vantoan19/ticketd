@@ -187,7 +187,7 @@ test("a finished plan is one row in its turn", async () => {
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
 
-test("changed files sit below the response, open in their app, and say why one did not", async () => {
+test("changed files below the response open their report's diff and can open externally", async () => {
   const files: TranscriptItem = {
     id: "files-1",
     at,
@@ -228,6 +228,12 @@ test("changed files sit below the response, open in their app, and say why one d
     // Recorded at the first edit, before the response.
     items: [you, files, reply],
   });
+  const readDiff = vi.spyOn(client, "fileDiff").mockResolvedValue({
+    path: "src/limiter.ts",
+    binary: false,
+    baseline_missing: true,
+    hunks: [],
+  });
   const row = screen.getByRole("button", { name: /3 files changed/ });
   expect(row.textContent).toBe("3 files changed · +53 −7 · 1 not confirmed");
   // Below the response.
@@ -241,9 +247,19 @@ test("changed files sit below the response, open in their app, and say why one d
   fireEvent.click(row);
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Open src/limiter.ts in your editor, new file, 48 lines added",
+      name: "Open src/limiter.ts diff, new file, 48 lines added",
     }),
   );
+  expect(
+    await screen.findByText("No previous version is available for this diff."),
+  ).toBeTruthy();
+  expect(readDiff).toHaveBeenCalledExactlyOnceWith(
+    "c1",
+    "/work/src/limiter.ts",
+    "files-1",
+  );
+  expect(client.openedFiles).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
   await waitFor(() =>
     expect(client.openedFiles).toEqual(["/work/src/limiter.ts"]),
   );

@@ -14,33 +14,27 @@ import { prepareReport } from "./html-report";
  * script to forward them without weakening its isolation. Instead, when a click
  * moves focus into the frame, focus goes straight back to the stage: wheel,
  * touch and scrollbar scrolling and mouse selection need no focus and carry on.
- * A person who Tabs into the frame chose it (arrow and Space scrolling need its
- * focus), so that arrival is left alone.
+ * Tab stays in the containing stage so Escape can return to the conversation.
  */
-const TAB_ARRIVAL_MS = 150;
 function useFocusStaysOutside(frame: RefObject<HTMLIFrameElement | null>) {
   useEffect(() => {
-    let tabbedAt = Number.NEGATIVE_INFINITY;
-    const noteTab = (event: KeyboardEvent) => {
-      if (event.key === "Tab") tabbedAt = event.timeStamp;
-    };
-    const onBlur = (blur: Event) => {
+    let check: ReturnType<typeof setTimeout> | undefined;
+    const onBlur = () => {
       // Focus arrives in the frame after the window's blur; look once it settled.
-      setTimeout(() => {
+      clearTimeout(check);
+      check = setTimeout(() => {
         const element = frame.current;
         if (!element || document.activeElement !== element) return;
         // The window itself losing focus is not a click into the frame.
         if (!document.hasFocus()) return;
-        if (blur.timeStamp - tabbedAt < TAB_ARRIVAL_MS) return;
         const holder =
           element.parentElement?.closest<HTMLElement>("[tabindex]");
         holder?.focus({ preventScroll: true });
       }, 0);
     };
-    document.addEventListener("keydown", noteTab, true);
     window.addEventListener("blur", onBlur);
     return () => {
-      document.removeEventListener("keydown", noteTab, true);
+      clearTimeout(check);
       window.removeEventListener("blur", onBlur);
     };
   }, [frame]);
@@ -77,6 +71,7 @@ export function StaticHtmlStage({
         ref={frame}
         className="min-h-0 w-full flex-1 border-0"
         aria-label={`Report: ${title}`}
+        tabIndex={-1}
         sandbox=""
         referrerPolicy="no-referrer"
         srcDoc={report.srcdoc}

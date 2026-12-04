@@ -25,6 +25,19 @@ export const SentLinksContext = createContext<{
   trashed: string[];
 }>({ links: [], trashed: [] });
 
+/** Admit image paths as data for the host's Chat-folder-scoped reader. */
+export function localChatImagePath(source: string) {
+  try {
+    const path = decodeURIComponent(source);
+    if (!path || path.startsWith("//")) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path))
+      return null;
+    return path;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A path as its folder and its file name, cut from the start: a long folder keeps its
  * last parts behind "…/", and the name is never cut. `folder` ends in "/" (or is empty

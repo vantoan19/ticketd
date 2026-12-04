@@ -19,7 +19,9 @@ use uuid::Uuid;
 use crate::{Error, FailureKind, Workspace};
 
 pub(crate) mod attachments;
-pub use attachments::{ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview};
+pub use attachments::{
+    ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
+};
 pub(crate) use credit::migrate as migrate_credit;
 mod credit;
 pub use credit::{
@@ -4560,6 +4562,29 @@ impl Workspace {
         )?;
         Ok(statement
             .query_map(params![chat_id, before], tool_from_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Completed Steps of the agent who reported these files, within the same turn.
+    pub fn chat_steps_for_report(
+        &self,
+        chat_id: &str,
+        report: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        // A report without a turn cannot establish which earlier edit it covers.
+        let Some(turn_id) = &report.turn_id else {
+            return Ok(Vec::new());
+        };
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS ?3
+               AND state = 'completed' AND id <> ?4 ORDER BY position DESC",
+        )?;
+        Ok(statement
+            .query_map(
+                params![chat_id, turn_id, report.owner.column(), report.id],
+                tool_from_row,
+            )?
             .collect::<Result<_, _>>()?)
     }
 
