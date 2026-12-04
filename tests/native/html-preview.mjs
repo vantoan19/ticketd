@@ -240,6 +240,43 @@ async function capture(browser, label) {
   }
 }
 
+async function checkReportCanvas(browser, iframe, scheme) {
+  let screenshot;
+  await browser.waitUntil(
+    async () => {
+      screenshot = await browser.takeElementScreenshot(iframe.elementId);
+      const pixel = await browser.execute(async (png) => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        const sample = document.createElement("canvas");
+        sample.width = 1;
+        sample.height = 1;
+        const context = sample.getContext("2d");
+        // The center of the ZIP page contains only the composed backdrop.
+        context.drawImage(
+          image,
+          -Math.floor(image.width / 2),
+          -Math.floor(image.height / 2),
+        );
+        return Array.from(context.getImageData(0, 0, 1, 1).data);
+      }, screenshot);
+      const [red, green, blue, alpha] = pixel;
+      return (
+        alpha === 255 &&
+        [red, green, blue].every((channel) =>
+          scheme === "dark" ? channel < 100 : channel > 200,
+        )
+      );
+    },
+    { timeout: 10000, timeoutMsg: `The ZIP did not paint a ${scheme} canvas` },
+  );
+  writeFileSync(
+    `native-html-preview-bundle-canvas-${scheme}.png`,
+    Buffer.from(screenshot, "base64"),
+  );
+}
+
 async function readTrustedAttachments(browser, useFallback = false) {
   return browser.execute(async (useFallback) => {
     if (window !== window.top) throw new Error("Expected the desktop shell");
@@ -647,30 +684,7 @@ try {
           .sheet.cssRules[0].style.setProperty("color-scheme", scheme);
       }, scheme);
       await browser.switchFrame(null);
-      await browser.waitUntil(
-        () =>
-          browser.execute(
-            (frame, scheme) => {
-              const canvas = getComputedStyle(
-                frame.parentElement,
-              ).backgroundColor;
-              const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(canvas);
-              return rgb
-                ?.slice(1)
-                .every((channel) =>
-                  scheme === "dark"
-                    ? Number(channel) < 100
-                    : Number(channel) > 200,
-                );
-            },
-            iframe,
-            scheme,
-          ),
-        {
-          timeout: 10000,
-          timeoutMsg: `ZIP canvas did not follow its ${scheme} scheme`,
-        },
-      );
+      await checkReportCanvas(browser, iframe, scheme);
       await browser.switchFrame(iframe);
     }
     await browser.execute(() => history.replaceState({}, "", "history.html"));

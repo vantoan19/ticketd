@@ -903,6 +903,13 @@ test.each([
   },
 );
 
+function lastReportRequest(calls: readonly (readonly unknown[])[]) {
+  return calls.findLast(
+    ([message]) =>
+      typeof message === "object" && message !== null && "requestId" in message,
+  );
+}
+
 test("HTML Find refreshes after the same document finishes loading and resets on replacement", async () => {
   serveReport();
   renderView(
@@ -916,7 +923,8 @@ test("HTML Find refreshes after the same document finishes loading and resets on
   const frame =
     await screen.findByLabelText<HTMLIFrameElement>("Report: E2E report");
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
-  const latest = () => post.mock.lastCall?.[0] as { requestId: number };
+  const latest = () =>
+    lastReportRequest(post.mock.calls)?.[0] as { requestId: number };
   reportMessage(frame, { type: "location", path: "index.html" });
   fireEvent.click(screen.getByRole("button", { name: "Find in page" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
@@ -944,10 +952,10 @@ test("HTML Find refreshes after the same document finishes loading and resets on
     path: "index.html",
   });
   expect(screen.getByText("2 of 3")).toBeTruthy();
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find-refresh", query: "release" }),
     reportSession.origin,
-  );
+  ]);
   reportMessage(frame, {
     type: "find-result",
     requestId: latest().requestId,
@@ -964,10 +972,10 @@ test("HTML Find refreshes after the same document finishes loading and resets on
     documentId: "f".repeat(32),
   });
   expect(screen.queryByText("0 matches")).toBeNull();
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find", query: "release", direction: 0 }),
     reportSession.origin,
-  );
+  ]);
 });
 
 test("HTML Find works from the viewer and the frame, and Escape clears it first", async () => {
@@ -991,7 +999,9 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
   expect(document.activeElement).toBe(query);
   fireEvent.change(query, { target: { value: "release" } });
   const result = (current: number, total: number) => {
-    const command = post.mock.lastCall?.[0] as { requestId: number };
+    const command = lastReportRequest(post.mock.calls)?.[0] as {
+      requestId: number;
+    };
     reportMessage(frame, {
       type: "find-result",
       requestId: command.requestId,
@@ -999,10 +1009,10 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
       total,
     });
   };
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find", query: "release", direction: 0 }),
     reportSession.origin,
-  );
+  ]);
   result(0, 0);
   const status = within(within(viewer).getByRole("search")).getByRole("status");
   expect(status.textContent).toBe("0 matches");
@@ -1014,34 +1024,34 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
   result(1, 3);
   expect(status.textContent).toBe("1 of 3");
   await user.keyboard("{Enter}");
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({
       type: "find",
       query: "release notes",
       direction: 1,
     }),
     reportSession.origin,
-  );
+  ]);
   result(2, 3);
   await user.keyboard("{Shift>}{Enter}{/Shift}");
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({
       type: "find",
       query: "release notes",
       direction: -1,
     }),
     reportSession.origin,
-  );
+  ]);
 
   await user.keyboard("{Escape}");
   expect(
     within(viewer).queryByRole("textbox", { name: "Find in page" }),
   ).toBeNull();
   expect(document.activeElement).toBe(details);
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find-clear" }),
     reportSession.origin,
-  );
+  ]);
 
   result(0, 0); // The iframe acknowledges find-clear.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -1081,7 +1091,9 @@ test("Find reveals an HTML match beyond the visible edge at Actual size", async 
   await user.click(screen.getByRole("button", { name: "Find in page" }));
   const query = screen.getByRole("textbox", { name: "Find in page" });
   fireEvent.change(query, { target: { value: "release" } });
-  const command = post.mock.lastCall?.[0] as { requestId: number };
+  const command = lastReportRequest(post.mock.calls)?.[0] as {
+    requestId: number;
+  };
   reportMessage(frame, {
     type: "find-result",
     requestId: command.requestId,
@@ -1500,11 +1512,13 @@ test("Reload refreshes the capability for a linked ZIP page at the current zoom 
     throw new Error("The reloaded frame is unavailable.");
   const post = vi.spyOn(reloaded.contentWindow, "postMessage");
   reportMessage(reloaded, { type: "location", path }, refreshed);
-  expect(post).toHaveBeenLastCalledWith(
+  expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find", query: "Help", direction: 0 }),
     refreshed.origin,
-  );
-  const command = post.mock.lastCall?.[0] as { requestId: number };
+  ]);
+  const command = lastReportRequest(post.mock.calls)?.[0] as {
+    requestId: number;
+  };
   const result = {
     type: "find-result",
     requestId: command.requestId,
