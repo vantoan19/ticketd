@@ -2,10 +2,12 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
+import { rawBytes } from "@/lib/api/attachments";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatSnapshotSchema,
   chatSummarySchema,
@@ -363,6 +365,17 @@ export function createHostChatClient(
         }
         return z.string().parse(reply);
       });
+    },
+    async attachmentPreview(chatId, attachmentId) {
+      const args = { chatId, attachmentId };
+      const preview = chatAttachmentPreviewSchema.parse(
+        await call("chat_attachment_preview", args),
+      );
+      if (preview.kind !== "pdf") return preview;
+      return {
+        kind: "pdf",
+        bytes: rawBytes(await call("chat_attachment_pdf", args), "PDF"),
+      };
     },
     async exportAttachment(id, file) {
       const destination = await bridge.saveFile(file.name);

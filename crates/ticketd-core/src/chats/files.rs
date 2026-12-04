@@ -490,6 +490,7 @@ fn diff_bytes(
         null
     };
     let output = read_git(copies.path())
+        .env_remove("GIT_DIFF_OPTS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", null)
@@ -500,6 +501,7 @@ fn diff_bytes(
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
+            "--unified=3",
             "--",
             before_path,
             after_path,

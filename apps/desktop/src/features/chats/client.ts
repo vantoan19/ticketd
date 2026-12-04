@@ -527,6 +527,19 @@ const chatAttachmentSchema = z.object({
   media_type: z.string(),
 });
 export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+
+export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("image"), src: z.string() }),
+  z.object({ kind: z.literal("pdf") }),
+  z.object({ kind: z.literal("html"), text: z.string() }),
+  z.object({ kind: z.literal("svg"), text: z.string() }),
+  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({ kind: z.literal("unsupported") }),
+]);
+
+export type ChatAttachmentPreview =
+  | Exclude<z.infer<typeof chatAttachmentPreviewSchema>, { kind: "pdf" }>
+  | { kind: "pdf"; bytes: Uint8Array };
 /**
  * A turn the person did not start (T-UB270): the harness resumed the main agent
  * after a sub-agent finished ("Started by Claude Code: sub-agent finished"), or
@@ -1144,6 +1157,10 @@ export interface ChatClient {
     queueEdit?: QueueEditSave,
   ): Promise<void>;
   captureAttachment(file: File): Promise<ChatAttachmentInput>;
+  attachmentPreview(
+    id: string,
+    attachmentId: string,
+  ): Promise<ChatAttachmentPreview>;
   exportAttachment(id: string, file: ChatAttachment): Promise<void>;
   queue(
     id: string,

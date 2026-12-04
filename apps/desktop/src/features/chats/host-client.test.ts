@@ -73,6 +73,29 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("reads attachment previews through their scoped metadata and binary paths", async () => {
+    const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
+    const pdf = stubBridge({
+      chat_attachment_preview: { kind: "pdf" },
+      chat_attachment_pdf: bytes.buffer,
+    });
+    expect(
+      await createHostChatClient(pdf.bridge).attachmentPreview("c1", "pdf1"),
+    ).toEqual({ kind: "pdf", bytes });
+    expect(pdf.invoke.mock.calls).toEqual([
+      ["chat_attachment_preview", { chatId: "c1", attachmentId: "pdf1" }],
+      ["chat_attachment_pdf", { chatId: "c1", attachmentId: "pdf1" }],
+    ]);
+
+    const text = stubBridge({
+      chat_attachment_preview: { kind: "text", text: "Saved notes" },
+    });
+    expect(
+      await createHostChatClient(text.bridge).attachmentPreview("c1", "text1"),
+    ).toEqual({ kind: "text", text: "Saved notes" });
+    expect(text.invoke).toHaveBeenCalledTimes(1);
+  });
+
   it("reads ticket work from the initial Chat overview and its updates", async () => {
     const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
     const agents = ticketAgentFixtures().subAgent;

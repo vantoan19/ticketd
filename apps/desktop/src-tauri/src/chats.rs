@@ -2826,6 +2826,10 @@ impl Chats {
         Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
     }
 
+    pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        Ok(self.workspace()?.chat_attachment_pdf(chat_id, id)?)
+    }
+
     pub fn export_attachment(&self, chat_id: &str, id: &str, destination: &Path) -> Outcome<()> {
         self.host()?;
         self.workspace()?

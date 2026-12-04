@@ -350,6 +350,15 @@ pub(crate) fn brief(kind: &EventKind) -> String {
         } => {
             format!("sub-agent-direct-input {} {available}", sub_agent.0)
         }
+        EventKind::SubAgentStartInvalidated {
+            sub_agent,
+            submission,
+        } => {
+            format!(
+                "sub-agent-start-invalidated {} {}",
+                sub_agent.0, submission.0
+            )
+        }
         EventKind::SubAgentInputAccepted {
             sub_agent,
             submission,

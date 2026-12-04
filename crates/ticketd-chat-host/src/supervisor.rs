@@ -1817,12 +1817,13 @@ impl Supervisor {
     }
 
     /// Whether Stop finds the Chat working at rest: no turn, no input on its way, no
-    /// session opening and nothing unsent in its queue, only sub-agents running or the main
-    /// agent about to be told of one's finish.
+    /// session opening and nothing unsent in its queue. The remaining work is with
+    /// sub-agents, a wake, or a previous Stop's cleanup.
     fn stop_finds_it_working_at_rest(&self) -> bool {
         let chat = self.chat_id.clone();
         (!self.sub_agents.is_empty()
             || self.has_pending_sub_agent_start()
+            || self.lifecycle.has_retired_permission_runtime(&self.chat_id)
             || self.wake_after.is_some()
             || self.wake_until.is_some())
             && self.active.is_none()
@@ -2359,7 +2360,8 @@ impl Supervisor {
         self.wake_until = None;
         self.unreported.clear();
         self.wake_after = None;
-        if self.sub_agents.is_empty() && !pending_child {
+        let retrying_cleanup = self.lifecycle.has_retired_permission_runtime(&self.chat_id);
+        if self.sub_agents.is_empty() && !pending_child && !retrying_cleanup {
             return Ok(());
         }
         let running = if main_at_rest {
@@ -2367,7 +2369,7 @@ impl Supervisor {
         } else {
             0
         };
-        if self.runtime.is_none() {
+        if self.runtime.is_none() && !retrying_cleanup {
             self.end_sub_agents_stopped(&mut Vec::new(), Some(running));
             return Ok(());
         }
@@ -2381,7 +2383,14 @@ impl Supervisor {
                 self.notice(format!("Stopping the harness was not confirmed: {reason}"));
                 Err(HostError::SubAgentNotStopped(reason))
             }
-            None => Ok(()),
+            None => {
+                if retrying_cleanup
+                    && matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. }))
+                {
+                    self.problem = None;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -3038,7 +3047,11 @@ impl Supervisor {
         }
         self.runtime_gone(ending, false);
         if let Some(reason) = &unconfirmed {
-            if permission_restart || self.unattended.is_some() || worktree_use.is_some() {
+            if permission_restart
+                || self.stopping_for_person.is_some()
+                || self.unattended.is_some()
+                || worktree_use.is_some()
+            {
                 self.lifecycle.retire_runtime(
                     &self.chat_id,
                     handle,
@@ -4544,6 +4557,10 @@ impl Supervisor {
                     }
                 }
             }
+            EventKind::SubAgentStartInvalidated {
+                sub_agent,
+                submission,
+            } => self.clear_sub_agent_start(&sub_agent, &submission),
             EventKind::SubAgentInputAccepted {
                 sub_agent,
                 submission,
@@ -6035,7 +6052,7 @@ mod tests {
                     reason: "the process did not exit".to_owned(),
                 });
             }
-            let (mut supervisor, chat) = supervisor_with(path.clone(), fake);
+            let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
             let generation = open(&mut supervisor, &chat).await;
             start_child(&mut supervisor, generation, "child", None);
 
@@ -6065,6 +6082,35 @@ mod tests {
                     .unwrap()
                     .queue_paused
             );
+            if confirmed {
+                assert!(!supervisor.lifecycle.has_runtime_cleanup(&chat.id));
+                continue;
+            }
+
+            let (send, mut reply) = oneshot::channel();
+            supervisor.open(
+                &chat,
+                SessionStart::New,
+                ChatSessionOrigin::New,
+                None,
+                Some(send),
+            );
+            assert!(matches!(
+                reply.try_recv(),
+                Ok(Err(HostError::PermissionRestartCleanupUnconfirmed))
+            ));
+
+            let (send, reply) = oneshot::channel();
+            supervisor.on_command(Command::Stop(send)).await;
+            assert!(matches!(
+                reply.await.unwrap(),
+                Err(HostError::SubAgentNotStopped(_))
+            ));
+            fake.set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+            let (send, reply) = oneshot::channel();
+            supervisor.on_command(Command::Stop(send)).await;
+            assert!(reply.await.unwrap().is_ok());
+            assert!(!supervisor.lifecycle.has_runtime_cleanup(&chat.id));
         }
     }
 

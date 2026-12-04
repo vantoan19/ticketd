@@ -587,6 +587,12 @@ pub enum EventKind {
         sub_agent: NativeSubAgentId,
         available: bool,
     },
+    /// A thread unloaded before the adapter confirmed this start. This releases
+    /// the reservation while late delivery evidence can still arrive.
+    SubAgentStartInvalidated {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+    },
     /// Native acknowledgment or a correlated echo of a person-sent sub-agent message.
     SubAgentInputAccepted {
         sub_agent: NativeSubAgentId,

@@ -300,10 +300,13 @@ impl Session {
         thread: &str,
         metadata: &Value,
     ) -> Vec<EventKind> {
+        if text(metadata, &["status", "type"]) == Some("notLoaded") {
+            return self.child_unloaded(thread);
+        }
         if let Some(child) = self.child_mut(thread) {
             child.metadata_revision += 1;
             child.metadata_reported = metadata["canAcceptDirectInput"].is_boolean();
-            child.unloaded = text(metadata, &["status", "type"]) == Some("notLoaded");
+            child.unloaded = false;
         }
         self.child_direct_input(thread, accepts_direct_input(metadata))
     }
@@ -360,15 +363,22 @@ impl Session {
     }
 
     fn child_unloaded(&mut self, thread: &str) -> Vec<EventKind> {
-        if let Some(child) = self.child_mut(thread) {
-            child.pending_start = None;
+        let invalidated = self.child_mut(thread).and_then(|child| {
             child.pending_start_run = None;
             child.metadata_revision += 1;
             child.metadata_read_run = None;
             child.metadata_reported = false;
             child.unloaded = true;
+            child.pending_start.take()
+        });
+        let mut events = self.child_direct_input(thread, false);
+        if let Some(submission) = invalidated {
+            events.push(EventKind::SubAgentStartInvalidated {
+                sub_agent: NativeSubAgentId::new(thread),
+                submission,
+            });
         }
-        self.child_direct_input(thread, false)
+        events
     }
 
     fn child_loaded(&mut self, thread: &str) -> Vec<EventKind> {

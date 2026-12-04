@@ -3525,6 +3525,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_capture_attachment,
             chat_commands::chat_export_attachment,
             chat_commands::chat_attachment_preview,
+            chat_commands::chat_attachment_pdf,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
             chat_commands::chat_dismiss_ticket_work,

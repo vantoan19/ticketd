@@ -36,12 +36,12 @@ pub struct ChatAttachment {
     pub media_type: String,
 }
 
-/// In-memory input to the shared attachment preview stages.
+/// In-memory input to the shared attachment preview stages. PDF bytes travel separately.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatAttachmentPreview {
     Image { src: String },
-    Pdf { bytes: Vec<u8> },
+    Pdf,
     Html { text: String },
     Svg { text: String },
     Text { text: String },
@@ -157,21 +157,21 @@ impl ChatAttachmentContent {
         )
     }
 
+    fn is_preview_image(&self) -> bool {
+        self.is_image() && self.bytes.len() as u64 <= super::files::LOCAL_IMAGE_BYTES
+    }
+
     fn preview(self) -> ChatAttachmentPreview {
         use ChatAttachmentPreview::{Html, Image, Pdf, Svg, Text, Unsupported};
 
         let size = self.bytes.len() as u64;
-        if self.is_image() && size <= super::files::LOCAL_IMAGE_BYTES {
+        if self.is_preview_image() {
             return Image {
                 src: self.data_url(),
             };
         }
         if looks_like_pdf(&self.bytes) {
-            return if size <= attachment_previews::PDF_PREVIEW_BYTES {
-                Pdf { bytes: self.bytes }
-            } else {
-                Unsupported
-            };
+            return Pdf;
         }
         if attachment_previews::is_html_name(&self.name) {
             if size > attachment_previews::HTML_PREVIEW_BYTES {
@@ -324,10 +324,28 @@ impl Workspace {
         chat_id: &str,
         id: &str,
     ) -> Result<ChatAttachmentPreview, Error> {
+        Ok(self.chat_attachment_preview_content(chat_id, id)?.map_or(
+            ChatAttachmentPreview::Unsupported,
+            ChatAttachmentContent::preview,
+        ))
+    }
+
+    /// The bounded PDF snapshot for the desktop's binary preview response.
+    pub fn chat_attachment_pdf(&self, chat_id: &str, id: &str) -> Result<Vec<u8>, Error> {
+        self.chat_attachment_preview_content(chat_id, id)?
+            .filter(|content| !content.is_preview_image() && looks_like_pdf(&content.bytes))
+            .map(|content| content.bytes)
+            .ok_or_else(|| invalid("This attachment is not a previewable PDF."))
+    }
+
+    fn chat_attachment_preview_content(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Result<Option<ChatAttachmentContent>, Error> {
         // The PDF preview cap is the largest cap; SQLite can check a BLOB's length
         // without pulling its bytes into the preview request.
-        let content = self
-            .connection
+        self.connection
             .query_row(
                 "SELECT a.name, a.media_type,
                         CASE WHEN length(a.bytes) <= ?3 THEN a.bytes END
@@ -342,11 +360,7 @@ impl Workspace {
                 },
             )
             .optional()?
-            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))?;
-        Ok(content.map_or(
-            ChatAttachmentPreview::Unsupported,
-            ChatAttachmentContent::preview,
-        ))
+            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))
     }
 
     pub fn export_chat_attachment(

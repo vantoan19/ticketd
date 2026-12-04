@@ -1319,6 +1319,7 @@ export function createMockChatClient(
     send: (id, text, links = [], files, edit) =>
       saveDraft(send, id, text, links, files, edit),
     captureAttachment: (file) => captureChatAttachment(file, 100 * 1024 * 1024),
+    attachmentPreview: async () => ({ kind: "unsupported" }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),

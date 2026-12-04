@@ -380,7 +380,7 @@ export type DriveConfiguration = z.infer<typeof driveConfigurationSchema>;
  * Tauri's custom protocol fails it retries through postMessage, which delivers the same bytes
  * as a plain array of integers from 0 to 255; anything else in an array is not bytes.
  */
-function rawBytes(value: unknown, what: string): Uint8Array {
+export function rawBytes(value: unknown, what: string): Uint8Array {
   if (
     value instanceof Uint8Array ||
     Object.prototype.toString.call(value) === "[object Uint8Array]"

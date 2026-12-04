@@ -816,6 +816,70 @@ async fn a_v2_child_with_failed_or_negative_metadata_stays_read_only() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_idle_child_can_start_again_after_unloading_an_unconfirmed_start() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_stop"),
+            fixture!("codex", "sub_agent_direct_input_reload"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    h.play_to("the main turn is finished").await;
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let child = only_sub_agent(&h).native_id;
+    let target = child.clone();
+    let sent =
+        tokio::spawn(async move { host.send_sub_agent(&chat, &target, "Check again").await });
+    h.settle().await;
+    h.play_to("the child start is written without a reply")
+        .await;
+    h.pass(std::time::Duration::from_secs(31)).await;
+    assert!(matches!(
+        sent.await.unwrap(),
+        Err(crate::HostError::SubAgentInputUnconfirmed)
+    ));
+    assert!(h.live().await.sub_agent_starting);
+
+    h.play_to("after codex/sub_agent_direct_input_stop.jsonl")
+        .await;
+    h.play_to("the idle child unloaded").await;
+    let live = h.live().await;
+    assert!(!live.sub_agent_starting);
+    assert!(!live.sub_agent_direct_input.contains(&child));
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Check again"
+            && message.attempts[0].delivery == ticketd_core::ChatDelivery::Uncertain
+    )));
+
+    h.play_to("the child reported a fresh grant").await;
+    assert!(h.live().await.sub_agent_direct_input.contains(&child));
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let target = child.clone();
+    h.call("new direct message", async move {
+        host.send_sub_agent(&chat, &target, "Follow up").await
+    })
+    .await;
+    h.play_to("the old request received its reply").await;
+    assert!(h.live().await.sub_agent_starting);
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Check again"
+            && message.native_sub_agent_run_id.as_deref() == Some("old-direct")
+    )));
+
+    h.play_to("the new request received its reply").await;
+    assert!(!h.live().await.sub_agent_starting);
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Follow up"
+            && message.native_sub_agent_run_id.as_deref() == Some("new-direct")
+    )));
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
     let mut h = HostScript::codex()
         .process([

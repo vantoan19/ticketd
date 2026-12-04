@@ -1959,12 +1959,15 @@ pub fn item(
                         .sub_agent(native_id)?
                         .runs
                         .iter()
-                        .find(|run| run.native_run_id.as_ref() == Some(accepted))?;
-                    (
-                        Some(native_id.clone()),
-                        Some(run_id(native_id, Some(run))),
-                        "delivered",
-                    )
+                        .find(|run| run.native_run_id.as_ref() == Some(accepted));
+                    // A terminal frame can precede acknowledgment while another run
+                    // owns the live child. Keep the accepted input grouped by its
+                    // native run without promoting that run into the live history.
+                    let turn_id = run.map_or_else(
+                        || format!("{native_id}:native-run:{accepted}"),
+                        |run| run_id(native_id, Some(run)),
+                    );
+                    (Some(native_id.clone()), Some(turn_id), "delivered")
                 }
             };
             Item::User {

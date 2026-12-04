@@ -464,15 +464,24 @@ async fn a_late_start_reply_cannot_reopen_a_direct_run_that_completed_during_ano
         kind: SubmissionKind::StartTurn,
         text: "Check again".to_owned(),
     };
-    let sent = tokio::spawn(async move { runtime.send_sub_agent(request).await });
+    let sending = runtime.clone();
+    let sent = tokio::spawn(async move { sending.send_sub_agent(request).await });
     let start = peer.try_written().await.unwrap().expect("the start frame");
     assert_eq!(start["method"], "turn/start");
     peer.send(concat!(
         r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"parent-run","rootTurnId":"main"}}}"#, "\n",
+        r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"child","turnId":"parent-run","itemId":"exec","command":"ls"}}"#, "\n",
         r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"person-run","status":"completed","rootTurnId":"person-run"}}}"#, "\n",
-        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"parent-run","status":"completed"}}}"#, "\n",
     )).await;
-    let _ = drain(&mut events).await;
+    let during = drain(&mut events).await;
+    assert!(during.iter().any(|event| matches!(
+        event, EventKind::InteractionRequested(request) if request.request.0 == "90"
+            && request.owner.as_ref().is_some_and(|owner| owner.0 == "child")
+    )));
+    assert!(!during.iter().any(|event| matches!(
+        event,
+        EventKind::InteractionResolved { .. } | EventKind::SubAgentEnded { .. }
+    )));
     let reply = json!({
         "id": start["id"],
         "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
@@ -484,9 +493,30 @@ async fn a_late_start_reply_cannot_reopen_a_direct_run_that_completed_during_ano
             turn: NativeTurnId::new("person-run"),
         }
     );
-    assert!(!drain(&mut events).await.iter().any(|event| matches!(
-        event, EventKind::SubAgentStarted(start) if start.run.as_deref() == Some("person-run")
+    let after = drain(&mut events).await;
+    assert!(after.iter().any(|event| matches!(
+        event, EventKind::SubAgentInputAccepted { run, launch_confirmed: true, .. }
+            if run.0 == "person-run"
     )));
+    assert!(!after.iter().any(|event| matches!(
+        event,
+        EventKind::SubAgentStarted(_) | EventKind::InteractionResolved { .. }
+    )));
+    assert_eq!(
+        runtime
+            .respond(approve("90", ApprovalDecision::Allow))
+            .await,
+        RespondOutcome::Sent
+    );
+    let answered = peer
+        .try_written()
+        .await
+        .unwrap()
+        .expect("the approval answer");
+    assert_eq!(
+        answered,
+        json!({"id": 90, "result": {"decision": "accept"}})
+    );
 }
 
 /// Runs everything until idle, then returns the events so far in short form.

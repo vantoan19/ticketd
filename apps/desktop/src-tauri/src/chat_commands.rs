@@ -690,6 +690,26 @@ pub fn chat_attachment_preview(
     bridge.chats.attachment_preview(&chat_id, &attachment_id)
 }
 
+#[tauri::command]
+pub async fn chat_attachment_pdf(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<tauri::ipc::Response> {
+    let chats = Arc::clone(&bridge.chats);
+    tauri::async_runtime::spawn_blocking(move || {
+        chats
+            .attachment_pdf(&chat_id, &attachment_id)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| ChatFailure {
+        code: "failed",
+        message: error.to_string(),
+        prepared_worktree: None,
+    })?
+}
+
 #[tauri::command(async)]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,

@@ -6241,6 +6241,63 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
 }
 
 #[tokio::test]
+async fn a_chat_previews_small_edits_with_bounded_context_despite_git_diff_opts() {
+    const FIXTURE: &str = "TICKETD_TEST_CHAT_DIFF_OPTS";
+    if std::env::var_os(FIXTURE).is_none() {
+        // Isolate the inherited Git setting from other tests in this process.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("chats::tests::a_chat_previews_small_edits_with_bounded_context_despite_git_diff_opts")
+            .env(FIXTURE, "1")
+            .env("GIT_DIFF_OPTS", "--unified=21000")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let path = root.join("file.txt");
+    let context = "same\n".repeat(10_500);
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(&path, format!("{context}old\n{context}")).unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(&path, format!("{context}new\n{context}")).unwrap();
+
+    let diff = f.chats.file_diff(&id, "file.txt", None).unwrap();
+    let [hunk] = diff.hunks.as_slice() else {
+        panic!("expected one hunk");
+    };
+    assert_eq!(
+        hunk.lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["same", "same", "same", "old", "new", "same", "same", "same"]
+    );
+}
+
+#[tokio::test]
 async fn a_chat_opened_in_git_metadata_cannot_read_the_checkouts_head() {
     let f = Fixture::new().await;
     let root = f.dir.path();
@@ -6405,7 +6462,72 @@ async fn an_edit_step_can_preview_its_recorded_diff_after_the_file_changes_again
 }
 
 #[tokio::test]
-async fn a_chat_previews_its_saved_html_and_text_snapshots_in_memory() {
+async fn a_late_acknowledgment_keeps_input_in_its_childs_history() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut core = f.core();
+    let started = |run: &str| ticketd_core::ChatObservation::SubAgentStarted {
+        native_id: "child".to_owned(),
+        parent: None,
+        tool_id: None,
+        turn_id: None,
+        native_run_id: Some(run.to_owned()),
+        background: true,
+        payload: "{}".to_owned(),
+    };
+    core.record_chat_observations(
+        &id,
+        vec![
+            started("first"),
+            ticketd_core::ChatObservation::SubAgentEnded {
+                native_id: "child".to_owned(),
+                native_run_id: Some("first".to_owned()),
+                state: ticketd_core::ChatSubAgentState::Completed,
+                stopped_by: None,
+                stop_reason: None,
+                detail: None,
+            },
+        ],
+    )
+    .unwrap();
+    core.begin_chat_sub_agent_input(
+        &id,
+        "child",
+        "direct",
+        "Check again",
+        ChatSubmissionIntent::NewTurn,
+    )
+    .unwrap();
+    core.record_chat_observations(&id, vec![started("parent-run")])
+        .unwrap();
+    core.settle_chat_sub_agent_input(
+        &id,
+        "child",
+        "direct",
+        ticketd_core::ChatSubAgentInputOutcome::Accepted {
+            native_run_id: "person-run".to_owned(),
+        },
+    )
+    .unwrap();
+    drop(core);
+
+    let (opened, _) = f.open(&id).await;
+    let items = serde_json::to_value(&opened.snapshot.items).unwrap();
+    let input = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["text"] == "Check again")
+        .expect("the accepted input appears in the reopened Chat");
+    assert_eq!(input["owner"], "child");
+    assert_eq!(input["turn_id"], "child:native-run:person-run");
+    assert_eq!(input["delivery"], "delivered");
+    let state = serde_json::to_value(&opened.snapshot.chat).unwrap();
+    assert_eq!(state["sub_agents"][0]["status"], "running");
+}
+
+#[tokio::test]
+async fn a_chat_previews_its_saved_html_text_and_pdf_snapshots_in_memory() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     let other = f.chat().await;
@@ -6438,13 +6560,21 @@ async fn a_chat_previews_its_saved_html_and_text_snapshots_in_memory() {
     let saved = core
         .save_chat_input_with_attachments(None, &id, "My files", &files)
         .unwrap();
+    assert_eq!(saved.attachments.len(), 3);
     for (file, expected) in saved.attachments.iter().zip([
         json!({"kind":"html", "text":"<h1>Report</h1>"}),
         json!({"kind":"text", "text":"Example header: %PDF-1.7\n"}),
-        json!({"kind":"pdf", "bytes": pdf.as_slice()}),
+        json!({"kind":"pdf"}),
     ]) {
         let preview = f.chats.attachment_preview(&id, &file.id).unwrap();
         assert_eq!(serde_json::to_value(preview).unwrap(), expected);
         assert!(f.chats.attachment_preview(&other, &file.id).is_err());
     }
+    let [html, text, report] = saved.attachments.as_slice() else {
+        panic!("expected three saved attachments");
+    };
+    assert_eq!(f.chats.attachment_pdf(&id, &report.id).unwrap(), pdf);
+    assert!(f.chats.attachment_pdf(&id, &html.id).is_err());
+    assert!(f.chats.attachment_pdf(&id, &text.id).is_err());
+    assert!(f.chats.attachment_pdf(&other, &report.id).is_err());
 }
