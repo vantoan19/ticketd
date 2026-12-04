@@ -1778,12 +1778,15 @@ impl ChatHost {
     /// Refuses new work, then stops every running Chat. Close storage after this returns.
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
         self.inner.lifecycle.quitting.store(true, Ordering::SeqCst);
-        self.stop_all(StopReason::Quit).await
+        let unconfirmed = self.stop_all(StopReason::Quit).await;
+        let _ = timeout(CLOSE_TIMEOUT, self.inner.persistence.pause_drain()).await;
+        unconfirmed
     }
 
     /// Accept new work again when an installer handoff fails to close the app.
     #[cfg(windows)]
     pub fn cancel_quit(&self) {
+        self.inner.persistence.resume_drain();
         self.inner.lifecycle.quitting.store(false, Ordering::SeqCst);
     }
 

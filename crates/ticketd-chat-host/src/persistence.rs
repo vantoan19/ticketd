@@ -276,6 +276,9 @@ pub(crate) struct Confirmation {
 
 struct State {
     draining: bool,
+    drain_paused: bool,
+    #[cfg(windows)]
+    drain_runtime: Option<tokio::runtime::Handle>,
     epoch: u64,
     recovering: bool,
     accepted: u64,
@@ -283,11 +286,26 @@ struct State {
     deferred_bytes: usize,
 }
 
+struct DrainWorker {
+    persistence: Arc<Persistence>,
+    // Drop the journal reference before reporting that the worker is finished.
+    _completion: DrainCompletion,
+}
+
+struct DrainCompletion(watch::Sender<usize>);
+
+impl Drop for DrainCompletion {
+    fn drop(&mut self) {
+        self.0.send_modify(|workers| *workers -= 1);
+    }
+}
+
 pub(crate) struct Persistence {
     // Take the store before state when an operation needs both. SQLite calls keep
     // the journal binding serialized without holding the drain state lock.
     store: Mutex<Box<dyn PendingStore>>,
     state: Mutex<State>,
+    active_drains: watch::Sender<usize>,
     confirmation: watch::Sender<Confirmation>,
     pub(crate) open: WorkspaceOpener,
     pub(crate) receipt_reader: ChatReceiptReader,
@@ -305,12 +323,16 @@ impl Persistence {
             store: Mutex::new(store),
             state: Mutex::new(State {
                 draining: false,
+                drain_paused: false,
+                #[cfg(windows)]
+                drain_runtime: None,
                 epoch: 0,
                 recovering: false,
                 accepted: 0,
                 deferred_batches: 0,
                 deferred_bytes: 0,
             }),
+            active_drains: watch::channel(0).0,
             confirmation: watch::channel(Confirmation::default()).0,
             open,
             receipt_reader,
@@ -422,13 +444,63 @@ impl Persistence {
         Ok(())
     }
 
-    fn start(self: &Arc<Self>, state: &mut State) {
-        if !state.draining {
-            state.draining = true;
-            let persistence = Arc::clone(self);
-            let epoch = state.epoch;
-            tokio::spawn(async move { persistence.drain(epoch).await });
+    pub(crate) async fn pause_drain(&self) {
+        {
+            let mut state = self.state();
+            state.drain_paused = true;
+            #[cfg(windows)]
+            {
+                // The installer can cancel its handoff from a synchronous thread.
+                state.drain_runtime = Some(tokio::runtime::Handle::current());
+            }
         }
+        let _ = self
+            .active_drains
+            .subscribe()
+            .wait_for(|workers| *workers == 0)
+            .await;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn resume_drain(self: &Arc<Self>) {
+        let mut state = self.state();
+        state.drain_paused = false;
+        let report = self.confirmation.borrow();
+        if let Some(runtime) = state.drain_runtime.take()
+            && state.accepted > report.committed
+            && report.failure.is_none()
+        {
+            let _entered = runtime.enter();
+            self.start(&mut state);
+        }
+    }
+
+    fn start(self: &Arc<Self>, state: &mut State) {
+        if !state.draining && !state.drain_paused {
+            state.draining = true;
+            self.active_drains.send_modify(|workers| *workers += 1);
+            let worker = DrainWorker {
+                persistence: self.clone(),
+                _completion: DrainCompletion(self.active_drains.clone()),
+            };
+            let epoch = state.epoch;
+            tokio::spawn(async move {
+                worker.persistence.drain(epoch).await;
+                drop(worker);
+            });
+        }
+    }
+
+    fn continue_drain(&self, epoch: u64) -> bool {
+        let mut state = self.state();
+        if state.epoch != epoch {
+            return false;
+        }
+        if state.drain_paused {
+            state.draining = false;
+            return false;
+        }
+        true
     }
 
     fn fail(&self, state: &mut State, error: String) {
@@ -441,10 +513,13 @@ impl Persistence {
 
     async fn drain(self: &Arc<Self>, epoch: u64) {
         loop {
+            if !self.continue_drain(epoch) {
+                return;
+            }
             let persistence = self.clone();
             let first = tokio::task::spawn_blocking(move || {
                 let store = persistence.store();
-                if persistence.state().epoch != epoch {
+                if !persistence.continue_drain(epoch) {
                     return Ok(None);
                 }
                 let first = store.first()?;
@@ -566,7 +641,7 @@ impl Persistence {
     ) -> bool {
         let mut waiting = None;
         loop {
-            if self.state().epoch != epoch {
+            if !self.continue_drain(epoch) {
                 return false;
             }
             let open = self.open.clone();
@@ -622,7 +697,7 @@ impl Persistence {
             let pending = entry.clone();
             let confirmation = tokio::task::spawn_blocking(move || {
                 let mut store = persistence.store();
-                if persistence.state().epoch != epoch {
+                if !persistence.continue_drain(epoch) {
                     return None;
                 }
                 Some(store.committed(&pending))
@@ -646,12 +721,16 @@ impl Persistence {
                                 )
                             });
                         }
+                        // An append updates accepted and starts the drain under
+                        // this lock. Reaching its last position needs no store read.
+                        let more = state.accepted > entry.position() && !state.drain_paused;
+                        state.draining = more;
                         self.confirmation.send_modify(|report| {
                             report.committed = entry.position();
                             report.waiting_for_workspace = false;
                             report.failure = None;
                         });
-                        return true;
+                        return more;
                     }
                     Ok(Some(Err(error))) if error.kind() == FailureKind::WorkspaceLocked => {
                         self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
@@ -841,5 +920,65 @@ mod tests {
         let cutoff = ChatJournalCutoff::capture(path).unwrap();
         assert_eq!(cutoff.accepted(), later);
         assert!(cutoff.settled().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_paused_drain_releases_the_journal_with_accepted_history_still_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let session = WorkspaceSession::for_file(&path).unwrap();
+        let mut workspace = session.workspace().unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let store = DurableStore::open(&workspace, MAX_PENDING_BYTES, None).unwrap();
+        let receipt_reader = workspace.chat_receipt_reader();
+        let persistence = Persistence::new(
+            Arc::new(move || session.workspace()),
+            Arc::new(HostLifecycle::default()),
+            receipt_reader,
+            Box::new(store),
+        );
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let batch = ChatObservationBatch::new(
+            chat.id,
+            vec![ChatObservation::Notice {
+                notice_id: "pending".into(),
+                text: "pending".into(),
+                from_harness: true,
+            }],
+        );
+        let Admission::Accepted(position) = persistence.try_accept(0, &batch).unwrap() else {
+            panic!("the local journal can record history while the Workspace is busy");
+        };
+        let mut confirmations = persistence.confirmations();
+        {
+            let waiting = timeout(
+                Duration::from_secs(10),
+                confirmations.wait_for(|report| report.waiting_for_workspace),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(waiting.committed < position);
+        }
+
+        timeout(Duration::from_secs(5), persistence.pause_drain())
+            .await
+            .unwrap();
+        drop(persistence);
+
+        let journal = ChatJournal::open(&workspace, MAX_PENDING_BYTES).unwrap();
+        assert_eq!(journal.first().unwrap().unwrap().position(), position);
     }
 }
