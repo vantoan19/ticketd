@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{
-    Error, Workspace,
+    ChatJournalCutoff, Error, Workspace,
     backup_review::{BackupCheck, Ladder, check_backup},
 };
 use rusqlite::{Connection, backup::Backup};
@@ -123,6 +123,20 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
 }
 
 impl Workspace {
+    /// Saves a complete backup of the default Workspace, including accepted Chat history.
+    pub fn backup_default(path: impl AsRef<Path>) -> Result<bool, Error> {
+        Self::backup_file(crate::default_path()?, path)
+    }
+
+    /// Settles the accepted Chat history before opening the Workspace for a complete backup.
+    pub fn backup_file(workspace: impl AsRef<Path>, path: impl AsRef<Path>) -> Result<bool, Error> {
+        let workspace = workspace.as_ref();
+        let cutoff = ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+        let workspace = Self::open(workspace)?;
+        cutoff.verify_workspace(&workspace)?;
+        workspace.backup(path)
+    }
+
     /// Create a consistent backup without overwriting an existing file.
     /// Returns whether the backup was also recorded as the last backup; the
     /// backup itself is saved either way.

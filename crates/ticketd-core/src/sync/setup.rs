@@ -25,7 +25,7 @@ use super::{
     ticket_tags::applicable_conflict,
 };
 use crate::{
-    Error, SyncKind, Workspace,
+    Error, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},
     sync_files::MAX_FILE_BYTES,
 };
@@ -1464,6 +1464,27 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder_id: &str,
     ) -> Result<(Workspace, PathBuf), Error> {
+        self.sync_download_with_safety_copy(remote, folder_id, None)
+    }
+
+    /// Downloads over a Workspace after settling the safety-copy cutoff outside the
+    /// session's exclusive replacement.
+    pub fn sync_download_workspace_at_cutoff(
+        self,
+        remote: &dyn RemoteStorage,
+        folder_id: &str,
+        cutoff: &SettledChatJournalCutoff,
+    ) -> Result<(Workspace, PathBuf), Error> {
+        cutoff.verify_workspace(&self)?;
+        self.sync_download_with_safety_copy(remote, folder_id, Some(cutoff))
+    }
+
+    fn sync_download_with_safety_copy(
+        self,
+        remote: &dyn RemoteStorage,
+        folder_id: &str,
+        cutoff: Option<&SettledChatJournalCutoff>,
+    ) -> Result<(Workspace, PathBuf), Error> {
         remote.check_usable()?;
         let folder = remote
             .folders()?
@@ -1516,7 +1537,7 @@ impl Workspace {
             empty.backup(&replacement)?;
         }
         drop(self);
-        let safety = Workspace::restore_from(&path, &replacement, true)?;
+        let safety = Workspace::restore_from(&path, &replacement, true, cutoff)?;
         Ok((Workspace::open(&path)?, safety))
     }
 

@@ -3,7 +3,7 @@
 use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use fs2::FileExt;
@@ -12,11 +12,13 @@ use uuid::Uuid;
 
 use super::{ChatObservationBatch, observation_batch};
 use crate::{
-    Error, Workspace, backup,
+    Error, FailureKind, Workspace, backup,
     session::{FileIdentity, file_identity},
 };
 
 const JOURNAL_WAIT: Duration = Duration::from_millis(250);
+const CUTOFF_WAIT: Duration = Duration::from_secs(45);
+const CUTOFF_CHECK: Duration = Duration::from_millis(100);
 const MAX_PENDING_BATCHES: usize = 4096;
 const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.";
 const WORKSPACE_REPLACED: &str =
@@ -24,6 +26,10 @@ const WORKSPACE_REPLACED: &str =
 
 fn journal_path(path: &Path) -> PathBuf {
     sibling(path, ".chat-journal.sqlite3")
+}
+
+fn owner_path(path: &Path) -> PathBuf {
+    sibling(path, ".chat-journal.owner")
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -109,6 +115,23 @@ pub struct ChatJournalCutoff {
     accepted: u64,
 }
 
+/// A cutoff confirmed before acquiring the locks needed to save or replace a Workspace.
+pub struct SettledChatJournalCutoff(ChatJournalCutoff);
+
+impl SettledChatJournalCutoff {
+    /// Checks the snapshot source. An absent source at capture can be initialized by the opener.
+    pub fn verify_workspace(&self, workspace: &Workspace) -> Result<(), Error> {
+        if self.0.file.is_none() && workspace_path(workspace)? == self.0.path {
+            return Ok(());
+        }
+        self.0.verify_workspace(workspace)
+    }
+
+    pub(crate) fn verify_path(&self, path: &Path) -> Result<(), Error> {
+        self.0.verify_path(path)
+    }
+}
+
 impl ChatJournalCutoff {
     /// Captures the accepted position without checking out or locking a Workspace session.
     pub fn capture(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -160,6 +183,80 @@ impl ChatJournalCutoff {
     /// Reports whether the captured prefix committed. Later admissions do not move it.
     pub fn settled(&self) -> Result<bool, Error> {
         self.settled_prefix().map_err(unavailable)
+    }
+
+    /// Waits only for the captured prefix. The caller must leave Workspace access available.
+    pub fn wait_for_settlement(
+        self,
+        waiting: impl FnOnce(),
+    ) -> Result<SettledChatJournalCutoff, Error> {
+        let started = Instant::now();
+        let mut waiting = Some(waiting);
+        let result = self.wait_for_prefix(started, || {
+            if let Some(waiting) = waiting.take() {
+                tracing::info!(
+                    accepted_position = self.accepted,
+                    "backup waiting for accepted Chat history"
+                );
+                waiting();
+            }
+        });
+        if waiting.is_none() {
+            tracing::info!(
+                accepted_position = self.accepted,
+                wait_ms = started.elapsed().as_millis(),
+                error_kind = result.as_ref().err().map(|error| error.kind().code()),
+                "backup finished waiting for Chat history"
+            );
+        }
+        result.map(|()| SettledChatJournalCutoff(self))
+    }
+
+    fn wait_for_prefix(&self, started: Instant, mut waiting: impl FnMut()) -> Result<(), Error> {
+        loop {
+            self.verify_file(&self.path)?;
+            match self.settled() {
+                Ok(true) => return Ok(()),
+                Ok(false) if !self.owner_running().map_err(unavailable)? => {
+                    // The owner may have committed the prefix before releasing its lease.
+                    if self.settled()? {
+                        return Ok(());
+                    }
+                    return Err(journal_error(
+                        "The Chat history needed for this backup is waiting to save. Open ticketd to finish saving it, then retry.",
+                    ));
+                }
+                Ok(false) => {}
+                Err(error) if error.kind() == FailureKind::WorkspaceLocked => {}
+                Err(error) => return Err(error),
+            }
+            if started.elapsed() >= CUTOFF_WAIT {
+                return Err(journal_error(
+                    "The Chat history needed for this backup is still waiting to save. Wait for the Workspace to become writable, then retry.",
+                ));
+            }
+            waiting();
+            std::thread::sleep(CUTOFF_CHECK);
+        }
+    }
+
+    fn owner_running(&self) -> Result<bool, Error> {
+        let owner = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(owner_path(&self.path))
+        {
+            Ok(owner) => owner,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        match FileExt::try_lock_exclusive(&owner) {
+            Ok(()) => Ok(false),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                Ok(true)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn settled_prefix(&self) -> Result<bool, Error> {
@@ -310,7 +407,7 @@ impl ChatJournal {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(sibling(&workspace.path, ".chat-journal.owner"))?;
+            .open(owner_path(&workspace.path))?;
         FileExt::try_lock_exclusive(&owner).map_err(|error| {
             if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
                 journal_error("Another ticketd process owns this Workspace's Chat journal. Close it and retry.")

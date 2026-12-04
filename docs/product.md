@@ -908,10 +908,15 @@ holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.
+Complete backups and restore points wait for the Chat history already accepted when
+the copy was requested. The Chat can keep running while the backup waits for that
+fixed point. If the history cannot be saved, ticketd reports how to retry.
 `ticketd inspect-backup` verifies integrity and checksums without restoring, and
 `ticketd restore-workspace` restores after saving a safety copy (with `--target`, into
 a separate database). The desktop offers the same review and restore, and missing or
-damaged bytes block restoration before the current Workspace changes. `ticketd export`
+damaged bytes block restoration before the current Workspace changes. Pending Chat
+history stays with the Workspace that accepted it, including after replacement.
+`ticketd export`
 writes a portable JSON snapshot, and `ticketd export-markdown` writes Markdown with
 files. Backups preserve tag assignments and group scope. The Markdown bundle
 manifest includes the saved Document's tags and the tags of known files in the

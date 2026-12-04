@@ -1332,11 +1332,13 @@ pub fn sync_download_workspace(
     folder_id: String,
 ) -> Outcome<Downloaded> {
     check_folder_id(&folder_id)?;
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(ticketd_core::default_workspace_path()?)?;
     let remote = signed_in(&*open_workspace()?)?;
+    let cutoff = cutoff.wait_for_settlement(|| {})?;
     let no_run = host.scheduler.hold();
     let (status, safety_backup) = workspace_session()?.exclusive(|path| {
-        let (replaced, safety_backup) =
-            Workspace::open_existing(path)?.sync_download_workspace(remote.as_ref(), &folder_id)?;
+        let (replaced, safety_backup) = Workspace::open_existing(path)?
+            .sync_download_workspace_at_cutoff(remote.as_ref(), &folder_id, &cutoff)?;
         Ok((replaced.sync_status()?, safety_backup))
     })?;
     // Let go first, so the run this wakes is not turned away by the hold.

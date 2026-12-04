@@ -228,7 +228,9 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
-pub use chats::journal::{ChatJournal, ChatJournalCutoff, JournaledChatBatch};
+pub use chats::journal::{
+    ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
+};
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
     CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,

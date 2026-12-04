@@ -1,12 +1,16 @@
 //! Restore points on the desktop: the daily one, saved in the background, and the list the
 //! Backups section shows. The rules (what a day is, how many are kept, the check after
 //! writing) are the core's; this file only decides when to ask.
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use ticketd_core::{DailyRestorePointOutcome, RestorePoint, RestorePointList, WorkspaceGuard};
+use ticketd_core::{
+    ChatJournalCutoff, DailyRestorePointOutcome, Error, RestorePoint, RestorePointList, Workspace,
+    WorkspaceGuard,
+};
 
 use crate::BridgeFailure;
 
@@ -69,8 +73,10 @@ pub(crate) fn start(
             std::thread::sleep(START_AFTER);
             let mut reported: Option<String> = None;
             loop {
-                let result = open().and_then(|workspace| {
-                    workspace.save_daily_restore_point_with(|| publish(&app, true, None))
+                let result = ticketd_core::default_workspace_path().and_then(|path| {
+                    Workspace::save_daily_restore_point_for(path, &open, || {
+                        publish(&app, true, None)
+                    })
                 });
                 match result {
                     Ok(DailyRestorePointOutcome::Saved(point)) => {
@@ -84,7 +90,11 @@ pub(crate) fn start(
                     }
                     Ok(DailyRestorePointOutcome::AlreadyVerified) => {
                         reported = None;
-                        let recovered = app.state::<DailyRestorePoints>().lock().failure.is_some();
+                        let state = app.state::<DailyRestorePoints>();
+                        let recovered = {
+                            let status = state.lock();
+                            status.running || status.failure.is_some()
+                        };
                         if recovered {
                             publish(&app, false, None);
                         }
@@ -96,7 +106,11 @@ pub(crate) fn start(
                             "Today's daily restore point can't be restored.".to_owned(),
                         )),
                     ),
-                    Ok(DailyRestorePointOutcome::Skipped) => {}
+                    Ok(DailyRestorePointOutcome::Skipped) => {
+                        if app.state::<DailyRestorePoints>().lock().running {
+                            publish(&app, false, None);
+                        }
+                    }
                     Err(error) => {
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
@@ -129,7 +143,18 @@ pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
 /// Back up now: one more restore point, with no file to choose.
 #[tauri::command(async)]
 pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
-    crate::open_workspace()
-        .and_then(|workspace| workspace.save_manual_restore_point())
+    ticketd_core::default_workspace_path()
+        .and_then(|path| save_manual(&path, crate::open_workspace, || {}))
         .map_err(BridgeFailure::from)
+}
+
+pub(crate) fn save_manual(
+    path: &Path,
+    open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
+    waiting: impl FnOnce(),
+) -> Result<RestorePoint, Error> {
+    let cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
+    let workspace = open()?;
+    cutoff.verify_workspace(&workspace)?;
+    workspace.save_manual_restore_point()
 }
