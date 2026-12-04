@@ -1,4 +1,4 @@
-# Allow direct input when Codex confirms it
+# ADR 0040 · Allow direct input when Codex confirms it
 
 [ADR 0029](0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md) made the
 sub-agent view read-only. Codex can confirm that a loaded sub-agent accepts

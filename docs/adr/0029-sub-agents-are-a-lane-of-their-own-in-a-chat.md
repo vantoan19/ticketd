@@ -11,7 +11,7 @@ running, and a ticket a sub-agent updated could not say who updated it.
 This decision gives a Chat a sub-agent lane beside its Turns. ticketd shows
 the sub-agents the harness starts; it does not start them.
 
-[ADR 0039](0039-allow-direct-input-when-codex-confirms-it.md) supersedes the
+[ADR 0040](0040-allow-direct-input-when-codex-confirms-it.md) supersedes the
 read-only rule in decision 8 for supported Codex sub-agents.
 
 ## Decision
