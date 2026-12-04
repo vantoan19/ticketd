@@ -1643,6 +1643,8 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
     let mut f = Fixture::new(FakeAdapter::codex());
     let (locked, _) = checkout_gate(&mut f);
     f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     let request = NativeRequestId::new("question-1");
     f.emit(EventKind::InteractionRequested(InteractionRequest {
         request: request.clone(),
@@ -5921,14 +5923,24 @@ async fn a_permission_choice_follows_pending_harness_settings() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let (locked, attempts) = checkout_gate(&mut f);
     f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(recorded("full")).await;
     f.emit(EventKind::SettingsState(settings("full"))).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     eventually(|| {
-        f.turns()
-            .first()
-            .is_some_and(|turn| turn.state == ChatTurnState::Completed)
-            && !f.host.live()[&f.chat.id].saving
+        let live = &f.host.live()[&f.chat.id];
+        live.activity == Activity::Idle
+            && !live.saving
+            && live
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.reported.permission.as_ref())
+                .and_then(|permission| permission.current.as_deref())
+                == Some("full")
+            && f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Completed)
     })
     .await;
 
@@ -5940,6 +5952,16 @@ async fn a_permission_choice_follows_pending_harness_settings() {
             .unwrap(),
         SettingChangeState::Sent
     );
+    eventually(|| {
+        f.fake.written().iter().any(|written| {
+            matches!(
+                written,
+                Written::Setting(change) if change.setting == SettingKey::Permission
+                    && change.value == "ask"
+            )
+        })
+    })
+    .await;
     locked.store(true, Ordering::SeqCst);
     f.emit(EventKind::Notice {
         turn: None,
