@@ -1431,8 +1431,7 @@ impl Chats {
             }
         } else {
             for feed in lock(&self.feeds).values() {
-                feed.seen_retry
-                    .send_if_modified(|pending| std::mem::take(pending));
+                feed.seen_retry.send_if_modified(std::mem::take);
             }
         }
     }
