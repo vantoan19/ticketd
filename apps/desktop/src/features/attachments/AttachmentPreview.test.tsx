@@ -904,10 +904,14 @@ test.each([
 );
 
 function lastReportRequest(calls: readonly (readonly unknown[])[]) {
-  return calls.findLast(
-    ([message]) =>
-      typeof message === "object" && message !== null && "requestId" in message,
-  );
+  return calls
+    .filter(
+      ([message]) =>
+        typeof message === "object" &&
+        message !== null &&
+        "requestId" in message,
+    )
+    .at(-1);
 }
 
 test("HTML Find refreshes after the same document finishes loading and resets on replacement", async () => {
