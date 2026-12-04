@@ -56,6 +56,9 @@ const fixtureNames = [
   "native-bundle.zip",
   "native-image.png",
 ];
+const httpsReportUrl =
+  "https://reports.example.invalid/report?edition=one#summary";
+const mailtoReportUrl = "mailto:qa@example.invalid?subject=Native%20report";
 
 async function waitForServer(url, child, ready = () => true) {
   const deadline = Date.now() + 30000;
@@ -110,6 +113,8 @@ function seedFiles(localUrl) {
 <style>#fit-panel[data-expanded] { width: 4096px; height: 1px; }</style>
 <div id="fit-panel" data-expanded></div>
 <div id="app"></div>
+<p><a href="HTTPS://REPORTS.EXAMPLE.INVALID:443/report?edition=one#summary">Report website</a></p>
+<p><a href="${mailtoReportUrl}">Email report team</a></p>
 <script type="module">
   const button = document.createElement("button");
   button.textContent = "Run report";
@@ -265,6 +270,149 @@ async function readTrustedAttachments(browser, useFallback = false) {
   }, useFallback);
 }
 
+async function checkExternalLinks(browser, iframe, expectedAttachments) {
+  const [, , token] = new URL(await iframe.getAttribute("src")).pathname.split(
+    "/",
+  );
+  assert.match(token, /^[0-9a-f]{64}$/);
+  await browser.execute((useWryFallback) => {
+    if (window !== window.top) throw new Error("Expected the desktop shell");
+    const { convertFileSrc, runCallback } = window.__TAURI_INTERNALS__;
+    const opener = "open_html_preview_link";
+    const list = "list_attachments";
+    const openerIpc = convertFileSrc(opener, "ipc");
+    const listIpc = convertFileSrc(list, "ipc");
+    const originalFetch = window.fetch;
+    const originalDispatch = document.dispatchEvent;
+    const smoke = {
+      calls: [],
+      transportActive: false,
+      restore() {
+        window.fetch = originalFetch;
+        if (useWryFallback) delete document.dispatchEvent;
+        delete window.ticketdSmokeExternalLinks;
+      },
+    };
+    window.ticketdSmokeExternalLinks = smoke;
+    const interceptFetch = (input, options) => {
+      if (input === openerIpc) {
+        smoke.calls.push(JSON.parse(options.body));
+        return Promise.resolve(
+          new Response("null", {
+            headers: {
+              "content-type": "application/json",
+              "Tauri-Response": "ok",
+            },
+          }),
+        );
+      }
+      const response = originalFetch.call(window, input, options);
+      if (input !== listIpc) return response;
+      return response.then((result) => {
+        smoke.transportActive = result.headers.get("Tauri-Response") === "ok";
+        return result;
+      });
+    };
+    window.fetch = interceptFetch;
+    if (window.fetch !== interceptFetch)
+      throw new Error("Could not intercept custom-protocol IPC");
+    // WebKitGTK can already be using Wry's isolated fallback when the smoke starts.
+    if (useWryFallback) {
+      const interceptDispatch = function (event) {
+        if (event.type === "wry:ipc" && typeof event.detail === "string") {
+          const { cmd, payload, callback } = JSON.parse(event.detail);
+          if (cmd === opener) {
+            smoke.calls.push(payload);
+            queueMicrotask(() => runCallback(callback, null));
+            return true;
+          }
+          if (cmd === list) smoke.transportActive = true;
+        }
+        return originalDispatch.call(this, event);
+      };
+      document.dispatchEvent = interceptDispatch;
+      if (document.dispatchEvent !== interceptDispatch)
+        throw new Error("Could not intercept Wry fallback IPC");
+    }
+  }, !windows);
+
+  const prompt =
+    '//section[@aria-label="File preview"]//section[@aria-labelledby and .//*[normalize-space(text())="Open external link?"]]';
+  const openRequests = () =>
+    browser.execute(() => window.ticketdSmokeExternalLinks.calls);
+  async function verifyTransport() {
+    await browser.execute(() => {
+      window.ticketdSmokeExternalLinks.transportActive = false;
+    });
+    assert.deepEqual(
+      await readTrustedAttachments(browser),
+      expectedAttachments,
+    );
+    assert.equal(
+      await browser.execute(
+        () => window.ticketdSmokeExternalLinks.transportActive,
+      ),
+      true,
+      "Expected trusted commands to use the interceptable IPC transport",
+    );
+  }
+  const expectedRequests = [];
+  try {
+    for (const [label, url, action] of [
+      ["Report website", httpsReportUrl, "Cancel"],
+      ["Report website", httpsReportUrl, "Open link"],
+      ["Email report team", mailtoReportUrl, "Open link"],
+    ]) {
+      await verifyTransport();
+      await browser.switchFrame(iframe);
+      try {
+        await click(browser, `a=${label}`);
+      } finally {
+        await browser.switchFrame(null);
+      }
+      const confirmation = await browser.$(prompt);
+      await confirmation.waitForDisplayed({ timeout: 10000 });
+      assert.equal(
+        await browser.execute(
+          (section, destination) =>
+            Array.from(section.querySelectorAll("p")).some(
+              (paragraph) =>
+                paragraph.textContent === destination &&
+                !paragraph.querySelector("a"),
+            ),
+          confirmation,
+          url,
+        ),
+        true,
+        `Expected the exact destination as plain text: ${url}`,
+      );
+      const cancel = await confirmation.$("button=Cancel");
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            (button) => document.activeElement === button,
+            cancel,
+          ),
+        { timeout: 10000, timeoutMsg: "Cancel did not receive focus" },
+      );
+      assert.deepEqual(await openRequests(), expectedRequests);
+      if (action === "Cancel") await capture(browser, "external-link");
+      if (windows && action === "Open link") await verifyTransport();
+      await click(browser, `${prompt}//button[normalize-space(.)="${action}"]`);
+      await (
+        await browser.$(prompt)
+      ).waitForDisplayed({
+        timeout: 10000,
+        reverse: true,
+      });
+      if (action === "Open link") expectedRequests.push({ token, url });
+      assert.deepEqual(await openRequests(), expectedRequests);
+    }
+  } finally {
+    await browser.execute(() => window.ticketdSmokeExternalLinks.restore());
+  }
+}
+
 let localRequests = 0;
 const local = createServer((_request, response) => {
   localRequests += 1;
@@ -412,6 +560,8 @@ try {
       baselineLocalRequests,
       "The local fixture received a preview request",
     );
+    await browser.switchFrame(null);
+    await checkExternalLinks(browser, iframe, expectedAttachments);
   });
   await capture(browser, "report");
   const findButton =
@@ -495,7 +645,7 @@ try {
     console.log("WebKitGTK isolated IPC fallback read the synthetic Workspace");
   }
   console.log(
-    `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments, the preview and nested frame lacked Tauri, Wry and WebKit IPC, and the local origin was refused.`,
+    `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments and confirmed external links. The preview and nested frame lacked Tauri, Wry and WebKit IPC, and the local origin was refused.`,
   );
 } catch (error) {
   failed = true;
