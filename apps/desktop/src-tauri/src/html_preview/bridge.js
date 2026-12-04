@@ -539,8 +539,12 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
         event.button === 0 &&
         !link.hasAttribute("download") &&
         (url.protocol === "https:" || url.protocol === "mailto:")
-      )
+      ) {
+        // Mouse activation does not always focus links in a WebView. Give
+        // focus to this link so the viewer can check which frame has focus.
+        link.focus?.({ preventScroll: true });
         send("open-external", { url: url.href });
+      }
     },
     true,
   );

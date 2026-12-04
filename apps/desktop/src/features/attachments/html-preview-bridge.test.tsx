@@ -102,8 +102,12 @@ test("an external link prompt requires an eligible request from the active previ
     frame.removeAttribute("inert");
     expect(requestExternalLink).not.toHaveBeenCalled();
 
-    // WebKitGTK can retain the shell's active element during a report click.
+    // The host's transient activation is also set during unrelated shell input.
     screen.getByRole("button", { name: "Viewer control" }).focus();
+    send(message);
+    expect(requestExternalLink).not.toHaveBeenCalled();
+
+    frame.focus();
     send(message);
     send(message);
     expect(requestExternalLink).toHaveBeenCalledExactlyOnceWith(url);

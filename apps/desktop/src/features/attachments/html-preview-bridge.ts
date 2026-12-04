@@ -186,11 +186,10 @@ export function useHtmlPreviewBridge(
       document.activeElement === frame && document.hasFocus();
     switch (data.type) {
       case "open-external": {
-        // WebKitGTK can activate the focused host on a report click without
-        // updating its activeElement. This request only shows a confirmation.
+        // Input in the desktop shell can also set transient activation.
         const now = performance.now();
         if (
-          !document.hasFocus() ||
+          !focused() ||
           frame.closest("[inert]") ||
           !navigator.userActivation?.isActive ||
           now - lastExternal.current < EXTERNAL_LINK_INTERVAL
