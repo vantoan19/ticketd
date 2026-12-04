@@ -14,6 +14,7 @@ const htmlPreviewSessionSchema = lazySchema(() =>
       origin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
       token: z.string().regex(/^[0-9a-f]{64}$/),
       nonce: z.string().regex(/^[0-9a-f]{64}$/),
+      linkNonce: z.string().regex(/^[0-9a-f]{64}$/),
       pages: z.array(z.string()),
     })
     .refine(({ url, origin, token }) => {

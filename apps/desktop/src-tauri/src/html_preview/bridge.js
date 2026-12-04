@@ -1,9 +1,15 @@
-function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
+function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
   // A nested document belongs to the report, not to the surrounding viewer.
   if (window.parent === window || window.parent !== window.top) return;
 
   const send = (type, fields = {}) =>
     window.parent.postMessage({ type, nonce, ...fields }, parentOrigin);
+  // Keep the private proof on the browser's click-to-parent path. Report
+  // scripts can replace their own DOM methods after this script runs.
+  const postLink = window.parent.postMessage.bind(window.parent);
+  const call = Reflect.apply;
+  const clickPath = Event.prototype.composedPath;
+  const matchesSelector = Element.prototype.matches;
   const documentId = Array.from(
     crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, "0"),
@@ -519,12 +525,18 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   window.addEventListener(
     "click",
     (event) => {
-      const link = event
-        .composedPath()
-        .find(
-          (node) =>
-            node instanceof Element && node.matches("a[href], area[href]"),
-        );
+      const path = call(clickPath, event, []);
+      let link;
+      for (let index = 0; index < path.length; index++) {
+        const node = path[index];
+        if (
+          node instanceof Element &&
+          call(matchesSelector, node, ["a[href], area[href]"])
+        ) {
+          link = node;
+          break;
+        }
+      }
       if (!link || event.defaultPrevented) return;
 
       let url;
@@ -564,6 +576,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
 
       event.preventDefault();
       if (
+        linkNonce &&
         event.isTrusted &&
         event.button === 0 &&
         !link.hasAttribute("download") &&
@@ -572,7 +585,15 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
         // Mouse activation does not always focus links in a WebView. Give
         // focus to this link so the viewer can check which frame has focus.
         link.focus?.({ preventScroll: true });
-        send("open-external", { url: url.href });
+        postLink(
+          {
+            type: "open-external",
+            nonce,
+            linkNonce,
+            url: url.href,
+          },
+          parentOrigin,
+        );
       }
     },
     true,

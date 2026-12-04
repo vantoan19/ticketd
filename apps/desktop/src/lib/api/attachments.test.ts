@@ -30,6 +30,7 @@ test("an HTML preview session requires a decodable start page", async () => {
     origin,
     token,
     nonce: "b".repeat(64),
+    linkNonce: "c".repeat(64),
     url: `${origin}/p/${token}/chapters/caf%C3%A9%20%25.html`,
     pages: ["chapters/café %.html"],
   };

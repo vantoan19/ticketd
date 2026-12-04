@@ -13,6 +13,7 @@ const session: HtmlPreviewSession = {
   url: "http://127.0.0.1:43100/p/" + "a".repeat(64) + "/index.html",
   token: "a".repeat(64),
   nonce: "b".repeat(64),
+  linkNonce: "d".repeat(64),
   pages: ["index.html", "boards/Team space.html"],
 };
 
@@ -74,7 +75,8 @@ test("an external link prompt requires an eligible request from the active previ
   );
   const { frame, send } = previewFrame();
   const url = "https://example.test/preview-reference";
-  const message = { type: "open-external", url };
+  const request = { type: "open-external", url };
+  const message = { ...request, linkNonce: session.linkNonce };
   const activation = { isActive: false, hasBeenActive: false };
   Object.defineProperty(navigator, "userActivation", {
     configurable: true,
@@ -89,6 +91,8 @@ test("an external link prompt requires an eligible request from the active previ
     focus.mockReturnValue(false);
     send(message);
     focus.mockReturnValue(true);
+    send(request);
+    send({ ...request, linkNonce: session.nonce });
     send(message, { source: window });
     send(message, { origin: "https://example.test" });
     send(message, { data: { ...message, nonce: "c".repeat(64) } });

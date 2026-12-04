@@ -56,6 +56,7 @@ const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("open-external"),
     nonce,
+    linkNonce: z.string().regex(/^[0-9a-f]{64}$/),
     url: z
       .string()
       .max(MAX_EXTERNAL_URL_LENGTH)
@@ -191,6 +192,7 @@ export function useHtmlPreviewBridge(
         // Input in the desktop shell can also set transient activation.
         const now = performance.now();
         if (
+          data.linkNonce !== session.linkNonce ||
           !focused() ||
           frame.closest("[inert]") ||
           !navigator.userActivation?.isActive ||

@@ -640,6 +640,7 @@ const reportSession = {
   origin: "http://127.0.0.1:43000",
   token: "a".repeat(64),
   nonce: "b".repeat(64),
+  linkNonce: "d".repeat(64),
   pages: [],
 };
 
@@ -756,7 +757,7 @@ test("Escape dismisses an external link confirmation before closing the viewer",
   try {
     frame.focus();
     const url = "https://example.test/preview-reference";
-    send({ type: "open-external", url });
+    send({ type: "open-external", url, linkNonce: reportSession.linkNonce });
     const confirmation = await screen.findByRole("region", {
       name: "Open external link?",
     });
@@ -1563,6 +1564,7 @@ function nextReportSession(session: HtmlPreviewSession): HtmlPreviewSession {
     origin: "http://127.0.0.1:43001",
     token: "c".repeat(64),
     nonce: "d".repeat(64),
+    linkNonce: "f".repeat(64),
     url: session.url
       .replace("43000", "43001")
       .replace(session.token, "c".repeat(64)),

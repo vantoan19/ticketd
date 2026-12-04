@@ -33,6 +33,7 @@ const session: HtmlPreviewSession = {
   url: "http://127.0.0.1:43000/p/" + "a".repeat(64) + "/index.html",
   token: "a".repeat(64),
   nonce: "b".repeat(64),
+  linkNonce: "e".repeat(64),
   pages: ["index.html", "detail.html"],
 };
 const newSession: HtmlPreviewSession = {
@@ -40,6 +41,7 @@ const newSession: HtmlPreviewSession = {
   url: session.url.replace(session.token, "c".repeat(64)),
   token: "c".repeat(64),
   nonce: "d".repeat(64),
+  linkNonce: "f".repeat(64),
 };
 const confirmation = { name: "Open external link?" };
 const externalUrl = "https://example.test/preview-reference";
@@ -95,7 +97,11 @@ function requestLink(
   activeSession = session,
 ) {
   frame.focus();
-  send(frame, { type: "open-external", url }, activeSession);
+  send(
+    frame,
+    { type: "open-external", url, linkNonce: activeSession.linkNonce },
+    activeSession,
+  );
 }
 
 function preview(attempt = 0) {
@@ -135,7 +141,11 @@ test.each([
     expect(launchCalls()).toEqual([]);
 
     clock += 1_001;
-    send(frame, { type: "open-external", url: "https://elsewhere.test/" });
+    send(frame, {
+      type: "open-external",
+      url: "https://elsewhere.test/",
+      linkNonce: session.linkNonce,
+    });
     expect(prompt.getByText(destination)).toBe(shown);
     expect(launchCalls()).toEqual([]);
 
