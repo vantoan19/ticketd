@@ -723,8 +723,22 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
 
     for missing in [false, true] {
         let mut f = Fixture::new(FakeAdapter::codex());
-        let (locked, _) = checkout_gate(&mut f);
+        let (locked, attempts) = checkout_gate(&mut f);
         let ticket = f.core().create_ticket("Reset email").unwrap();
+        // Keep the WAL open as a warm Workspace does, without taking the file lock
+        // used to make the end boundary unavailable in one variant.
+        let database = rusqlite::Connection::open(&f.path).unwrap();
+        assert_eq!(
+            database
+                .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+                .unwrap(),
+            "wal"
+        );
+        database
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
         f.send("Update the ticket").await;
         eventually(|| {
             f.turns()
@@ -732,14 +746,26 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
                 .is_some_and(|turn| turn.state == ChatTurnState::Active)
         })
         .await;
-        {
+        let before = {
             let mut writer = f.core();
             writer.act_for_chat(&f.chat.id).unwrap();
             writer
                 .add_activity(&ticket.reference, "Before the end", Some("codex"))
-                .unwrap();
+                .unwrap()
+        };
+        if missing {
+            // The conservative fallback excludes a write tied with the end time.
+            eventually(|| {
+                database
+                    .query_row(
+                        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') > ?1",
+                        [&before.reported_at],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            })
+            .await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
 
         locked.store(true, Ordering::SeqCst);
         let exclusive = if missing {
@@ -758,15 +784,26 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
         f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
         eventually(|| {
             let live = &f.host.live()[&f.chat.id];
-            live.activity == Activity::Idle && live.saving
+            live.activity == Activity::Idle && live.saving && attempts.load(Ordering::SeqCst) > 0
         })
         .await;
         drop(exclusive);
-        {
+        assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+        let after = {
             let mut writer = f.core();
             writer.act_for_chat(&f.chat.id).unwrap();
             writer
                 .add_activity(&ticket.reference, "After the end", Some("codex"))
+                .unwrap()
+        };
+        if !missing {
+            // A timestamp alone could credit both writes. Only the original feed
+            // head distinguishes a later write with the same timestamp.
+            database
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                    [&before.reported_at, &after.id],
+                )
                 .unwrap();
         }
         locked.store(false, Ordering::SeqCst);
@@ -1662,7 +1699,7 @@ async fn provider_requests_are_handled_and_answered_while_a_submission_is_pendin
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let (locked, attempts) = checkout_gate(&mut f);
@@ -1670,24 +1707,37 @@ async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix
     let (_, mut subscription) = f.host.attach(&f.chat.id).await.unwrap();
     eventually(|| {
         let live = &f.host.live()[&f.chat.id];
-        live.running && !live.saving
+        live.activity == Activity::Working
+            && live.opening.is_none()
+            && !live.saving
+            && f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
     })
     .await;
     locked.store(true, Ordering::SeqCst);
     f.emit(text_delta("First")).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(subscription.next().await.unwrap(),
+            ChatUpdate::Text { delta, .. } if delta == "First"
+        ) {}
+    })
+    .await
+    .expect("the subscription should display the first chunk");
+    // The Turn start was already saved, so this attempt is the first text checkpoint.
     eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
     f.emit(text_delta(" and second")).await;
 
-    tokio::time::timeout(Duration::from_secs(1), async {
+    tokio::time::timeout(Duration::from_secs(5), async {
         while !matches!(subscription.next().await.unwrap(),
             ChatUpdate::Text { delta, .. } if delta == " and second"
         ) {}
     })
     .await
-    .unwrap();
+    .expect("the subscription should display the second chunk before storage recovers");
 
     locked.store(false, Ordering::SeqCst);
-    let checkpoint = tokio::time::timeout(Duration::from_secs(2), async {
+    let checkpoint = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let ChatUpdate::Changes(changes) = subscription.next().await.unwrap()
                 && let Some(text) = changes.into_iter().find_map(|change| match change.record {
@@ -1704,8 +1754,17 @@ async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix
         }
     })
     .await
-    .unwrap();
+    .expect("recovering storage should publish the saved checkpoint");
     assert_eq!(checkpoint, "First and second");
+    let saved = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((saved.text.as_str(), saved.complete), ("First", false));
 }
 
 #[tokio::test(start_paused = true)]
