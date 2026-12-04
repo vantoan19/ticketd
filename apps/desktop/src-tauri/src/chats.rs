@@ -42,6 +42,7 @@ use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
 /// History read to build a list row. A Chat's latest outcome is near its end.
 pub(crate) const SUMMARY_ITEMS: usize = 50;
+const SEEN_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The requests the host still holds that a history window of `SUMMARY_ITEMS` left out: an
 /// older request stays answerable while other agents add history, so its asker is read
@@ -974,6 +975,7 @@ fn messages(workspace: &Workspace, chat_id: &str) -> Result<Vec<ChatMessage>, ti
 /// One open view's feed, so it can be closed or told to read a new snapshot.
 struct Feed {
     chat_id: String,
+    seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
     _end: oneshot::Sender<()>,
 }
@@ -981,6 +983,7 @@ struct Feed {
 /// What a view's feed remembers between updates.
 struct View {
     chat: Chat,
+    seen_retry: watch::Receiver<bool>,
     live: ChatLive,
     tracker: Tracker,
     history_start: Option<i64>,
@@ -1418,16 +1421,18 @@ impl Chats {
         self.wake_usage();
         if focused {
             for chat_id in self.in_view() {
-                log_failure(
-                    Some(&chat_id),
-                    "mark the Chat seen",
-                    self.mark_seen(&chat_id, false).await,
-                );
+                let retry = self.try_mark_seen(&chat_id).await;
+                self.set_seen_retry(&chat_id, retry);
                 log_failure(
                     Some(&chat_id),
                     "read the Chat again",
                     self.reread(&chat_id).await,
                 );
+            }
+        } else {
+            for feed in lock(&self.feeds).values() {
+                feed.seen_retry
+                    .send_if_modified(|pending| std::mem::take(pending));
             }
         }
     }
@@ -1454,12 +1459,7 @@ impl Chats {
         let updated = if wait {
             workspace.mark_chat_seen(chat_id)?
         } else {
-            match workspace.try_mark_chat_seen(chat_id) {
-                Err(error) if error.kind() == ticketd_core::FailureKind::WorkspaceLocked => {
-                    return Ok(());
-                }
-                result => result?,
-            }
+            workspace.try_mark_chat_seen(chat_id)?
         };
         if seen(&updated) != before {
             drop(workspace);
@@ -1468,15 +1468,40 @@ impl Chats {
         Ok(())
     }
 
+    /// A visible Chat can try again after contention without delaying its view.
+    async fn try_mark_seen(&self, chat_id: &str) -> bool {
+        match self.mark_seen(chat_id, false).await {
+            Err(failure) if failure.code == ticketd_core::FailureKind::WorkspaceLocked.code() => {
+                true
+            }
+            result => {
+                log_failure(Some(chat_id), "mark the Chat seen", result);
+                false
+            }
+        }
+    }
+
+    fn set_seen_retry(&self, chat_id: &str, retry: bool) {
+        let feeds = lock(&self.feeds);
+        let retry = retry && self.is_focused();
+        for feed in feeds.values().filter(|feed| feed.chat_id == chat_id) {
+            feed.seen_retry
+                .send_if_modified(|pending| std::mem::replace(pending, retry) != retry);
+        }
+    }
+
     /// Mark as read: clears an unseen outcome, never a live request.
     pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
-        self.mark_seen(chat_id, true).await
+        self.mark_seen(chat_id, true).await?;
+        self.set_seen_retry(chat_id, false);
+        Ok(())
     }
 
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         self.workspace()?.mark_chat_unread(chat_id)?;
+        self.set_seen_retry(chat_id, false);
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -2297,12 +2322,8 @@ impl Chats {
         sink: Sink,
     ) -> Outcome<Opened> {
         let host = self.host()?;
-        // Opening a Chat any way marks it seen. A view keeps working if that fails.
-        log_failure(
-            Some(chat_id),
-            "mark the Chat seen",
-            self.mark_seen(chat_id, false).await,
-        );
+        // A view keeps working when its incidental mark-as-seen write has to wait.
+        let retry = self.try_mark_seen(chat_id).await;
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
@@ -2364,8 +2385,10 @@ impl Chats {
                 Some((item["id"].as_str()?.to_owned(), item))
             })
             .collect();
+        let (seen_retry, seen_pending) = watch::channel(retry && self.is_focused());
         let view = View {
             chat,
+            seen_retry: seen_pending,
             live: attached.live,
             tracker,
             history_start,
@@ -2380,6 +2403,7 @@ impl Chats {
             id,
             Feed {
                 chat_id: chat_id.to_owned(),
+                seen_retry,
                 _end: resync,
             },
         );
@@ -2435,18 +2459,39 @@ impl Chats {
             change["seq"] = json!(view.sequence);
             change
         };
+        let mut retry_seen =
+            tokio::time::interval_at(Instant::now() + SEEN_RETRY_INTERVAL, SEEN_RETRY_INTERVAL);
+        retry_seen.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
                 Workspace,
             }
+            let pending = *view.seen_retry.borrow();
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
                 Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
+                Ok(()) = view.seen_retry.changed() => {
+                    retry_seen.reset();
+                    continue;
+                }
+                _ = retry_seen.tick(), if pending => {
+                    if view.seen_retry.has_changed().is_err() {
+                        break;
+                    }
+                    let pending = *view.seen_retry.borrow();
+                    if pending {
+                        let retry = self.is_focused() && self.try_mark_seen(&view.chat.id).await;
+                        if !retry {
+                            self.set_seen_retry(&view.chat.id, false);
+                        }
+                    }
+                    continue;
+                }
             };
             let mut ended = false;
             // A Step the view shows that its sub-agent's row now replaces: a change
@@ -2618,12 +2663,9 @@ impl Chats {
                 Update::Chat(Some(ChatUpdate::Resync) | None) => break,
             };
             // A turn that ends while its Chat is in view is seen.
-            if ended && self.focused.load(Ordering::SeqCst) {
-                log_failure(
-                    Some(&view.chat.id),
-                    "mark the Chat seen",
-                    self.mark_seen(&view.chat.id, false).await,
-                );
+            if ended && self.is_focused() {
+                let retry = self.try_mark_seen(&view.chat.id).await;
+                self.set_seen_retry(&view.chat.id, retry);
             }
             // At most one workspace use per update, and only when something needs it.
             let mut lent = None;

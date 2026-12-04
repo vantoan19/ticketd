@@ -2634,13 +2634,7 @@ async fn stopping_an_automation_run_interrupts_before_the_stop_can_save() {
         move || tokio::runtime::Handle::current().block_on(runner.stop_run(&run.id))
     });
 
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !interrupted(&f) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Stop reaches the Harness while the Workspace is locked");
+    eventually(|| interrupted(&f)).await;
     f.end_turn(TurnOutcome::Interrupted).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
     assert!(!stop.is_finished());
@@ -2654,6 +2648,40 @@ async fn stopping_an_automation_run_interrupts_before_the_stop_can_save() {
         Some(TurnEnding::StoppedByTicketd(StopReason::RunEnded))
     );
     assert_eq!(f.runs()[0].steps.len(), 1);
+    assert!(f.notifications.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_the_run_settles_even_when_the_prompt_fence_outlasts_close() {
+    let f = Fixture::new();
+    add_notification_step(&f);
+    let (admitted, release) = f.fake.hold_next_submit_write();
+    f.tag("Fix login");
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), admitted)
+        .await
+        .unwrap()
+        .unwrap();
+    let run = f.runs().remove(0);
+
+    let mut stopping = std::pin::pin!(f.runner.stop_run(&run.id));
+    tokio::select! {
+        stopped = &mut stopping => panic!("Stop returned while the Prompt was fenced: {stopped:?}"),
+        () = tokio::time::sleep(ticketd_chat_host::CLOSE_TIMEOUT + Duration::from_millis(1)) => {}
+    }
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|write| matches!(write, Written::Close(_)))
+    );
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+
+    release.send(()).unwrap();
+    let stopped = stopping.await.unwrap();
+    assert_eq!(stopped.status, AutomationRunStatus::NeedsAttention);
+    assert_eq!(stopped.reason.as_deref(), Some("You stopped this run."));
+    assert_eq!(stopped.steps.len(), 1);
     assert!(f.notifications.lock().unwrap().is_empty());
 }
 

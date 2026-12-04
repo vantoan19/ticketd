@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{AutomationRunStatus, ChatItem, ChatObservation, Workspace};
+use ticketd_core::{ChatItem, ChatObservation, Workspace};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -17,6 +17,7 @@ use crate::{ProblemKind, StopReason, TurnEnding, Unattended};
 /// The registration shared by the Automation waiter and its supervisor.
 pub(crate) struct UnattendedChat {
     pub(crate) settings: Unattended,
+    pub(crate) workspace_generation: u64,
     pub(crate) first_message: OnceLock<String>,
     pub(crate) prompt_fence: Arc<Mutex<()>>,
     pub(crate) turned_off: watch::Sender<bool>,
@@ -35,9 +36,14 @@ pub(crate) struct ObservedEnd {
 }
 
 impl UnattendedChat {
-    pub(crate) fn new(settings: Unattended, prompt_fence: Arc<Mutex<()>>) -> Arc<Self> {
+    pub(crate) fn new(
+        settings: Unattended,
+        prompt_fence: Arc<Mutex<()>>,
+        workspace_generation: u64,
+    ) -> Arc<Self> {
         Arc::new(Self {
             settings,
+            workspace_generation,
             first_message: OnceLock::new(),
             prompt_fence,
             turned_off: watch::channel(false).0,
@@ -98,9 +104,10 @@ impl ChatHost {
         unattended: Unattended,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
+        self.refresh_journal_workspace()?;
         let generation = self.workspace_generation();
-        let prompt_fence = self.prompt_fence(&unattended.run_id);
-        let unattended = UnattendedChat::new(unattended, prompt_fence);
+        let prompt_fence = self.prompt_fence(&unattended.run_id, generation);
+        let unattended = UnattendedChat::new(unattended, prompt_fence, generation);
         if !self.register_unattended(chat_id, unattended.clone())? {
             return Ok(TurnEnd::TakenOver);
         }
@@ -108,7 +115,7 @@ impl ChatHost {
             .first_turn(chat_id, &unattended, text, time_limit)
             .await;
         self.stop_listening(chat_id);
-        self.wait_for_takeover(chat_id).await;
+        self.wait_for_takeover(chat_id, generation).await;
         let why = match ended {
             Ok(TurnEnd::TimeLimitReached) => StopReason::TimeLimit,
             _ => StopReason::RunEnded,
@@ -131,7 +138,7 @@ impl ChatHost {
             )
             .await?;
         }
-        self.wait_for_takeover(chat_id).await;
+        self.wait_for_takeover(chat_id, generation).await;
         ended
     }
 
@@ -145,18 +152,7 @@ impl ChatHost {
         // Subscribed before the send, so no step of the turn is missed.
         let mut changed = self.listen(chat_id);
         let mut turned_off = unattended.turned_off.subscribe();
-        // Whoever ended the run before the Chat was registered as unattended found
-        // no agent to stop, so the run is looked at after registering. Whoever ends
-        // it from here on finds the registration, and `unattended_sender` sees that.
-        if self
-            .workspace()?
-            .automation_run(&unattended.settings.run_id)?
-            .status
-            != AutomationRunStatus::Running
-        {
-            return Ok(TurnEnd::TakenOver);
-        }
-        let Some(agent) = self.unattended_sender(chat_id)? else {
+        let Some(agent) = self.unattended_sender(chat_id, unattended)? else {
             return Ok(TurnEnd::TakenOver);
         };
         let (reply, sent) = oneshot::channel();

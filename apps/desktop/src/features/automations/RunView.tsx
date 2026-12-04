@@ -286,7 +286,10 @@ export function RunView({
       void automationsClient.run(id).then(
         (loaded) => {
           reading = false;
-          if (active && last.current?.status === "running") showRun(loaded);
+          if (active && last.current?.status === "running") {
+            onRead("run");
+            showRun(loaded);
+          }
         },
         () => {
           reading = false;
@@ -297,7 +300,7 @@ export function RunView({
       active = false;
       window.clearInterval(interval);
     };
-  }, [chat, id, running, showRun]);
+  }, [chat, id, onRead, running, showRun]);
   /** The projects, read only when a condition names one, to say which. */
   const [projects, setProjects] = useState<Project[]>([]);
   const namesProject =
