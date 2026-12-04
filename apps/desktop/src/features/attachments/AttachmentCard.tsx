@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEventHandler, type ReactNode } from "react";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -83,7 +83,7 @@ export function AttachmentCard({
    * storage is not taken for a lost or undrawable one.
    */
   storageKnown?: boolean;
-  onOpen: () => void;
+  onOpen: MouseEventHandler<HTMLButtonElement>;
   action?: ReactNode;
   width?: number | undefined;
 }) {

@@ -5,7 +5,8 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { X } from "lucide-react";
+import { File, Image, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -22,7 +23,8 @@ import {
   SubAgentTree,
   type AgentTreeState,
 } from "@/features/chats/SubAgentTree";
-import { SentAttachment } from "@/features/chats/Transcript";
+import type { Attachment } from "@/lib/api/attachments";
+import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
 import { FileRow, PlanSteps } from "@/features/chats/TurnReports";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 
@@ -31,13 +33,20 @@ type DockSection = "files" | "plan" | "context";
 function conversationFiles(items: readonly TranscriptItem[]) {
   const files = new Map<string, ChangedFile>();
   const attachments = new Map<string, ChatAttachment>();
+  const images = new Map<string, Attachment>();
   for (const item of items) {
     if (item.kind === "files")
       for (const file of item.files) files.set(file.open_path, file);
-    if (item.kind === "user")
+    if (item.kind === "user") {
       for (const file of item.attachments ?? []) attachments.set(file.id, file);
+      for (const image of item.images ?? []) images.set(image.id, image);
+    }
   }
-  return { files: [...files.values()], attachments: [...attachments.values()] };
+  return {
+    files: [...files.values()],
+    attachments: [...attachments.values()],
+    images: [...images.values()],
+  };
 }
 
 export function RightChatSidebar({
@@ -52,7 +61,7 @@ export function RightChatSidebar({
   drawerHost,
   returnFocus,
   onOpenFile,
-  onOpenAttachment,
+  onPreview,
 }: {
   id: string;
   snapshot: ChatSnapshot;
@@ -65,7 +74,7 @@ export function RightChatSidebar({
   drawerHost: HTMLDivElement | null;
   returnFocus: RefObject<HTMLButtonElement | null>;
   onOpenFile: (path: string) => Promise<void>;
-  onOpenAttachment: (file: ChatAttachment) => Promise<void>;
+  onPreview: OpenChatFile;
 }) {
   const { chat, items } = snapshot;
   const [tree, setTree] = useState<AgentTreeState>(() => ({
@@ -73,8 +82,13 @@ export function RightChatSidebar({
     showEarlier: false,
     expanded: new Map(),
   }));
-  const { files, attachments } = conversationFiles(items);
-  const fileCount = files.length + attachments.length;
+  const { files, attachments, images } = conversationFiles(items);
+  const fileCount = files.length + attachments.length + images.length;
+  const previewFromDrawer = useRef(false);
+  const openPreview = (file: ChatFileTarget, opener?: HTMLElement) => {
+    previewFromDrawer.current = drawerHost !== null;
+    onPreview(file, opener);
+  };
   const plan = runningPlan(items);
   const hasPlan = !!plan?.steps.length;
   const hasContext = !!(chat.folder.path || chat.links.length || chat.context);
@@ -164,15 +178,50 @@ export function RightChatSidebar({
                     key={file.open_path}
                     file={file}
                     onOpen={onOpenFile}
+                    onPreview={openPreview}
                   />
                 ))}
                 {attachments.map((file) => (
-                  <SentAttachment
-                    key={file.id}
-                    file={file}
-                    variant="ghost"
-                    exportAttachment={onOpenAttachment}
-                  />
+                  <li key={file.id}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      className="w-full justify-start"
+                      onClick={(event) =>
+                        openPreview(
+                          { kind: "sent", title: file.name, file },
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      <File data-icon="inline-start" aria-hidden />{" "}
+                      <span className="truncate">{file.name}</span>
+                    </Button>
+                  </li>
+                ))}
+                {images.map((file) => (
+                  <li key={file.id}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      className="w-full justify-start"
+                      onClick={(event) =>
+                        openPreview(
+                          {
+                            kind: "attachment",
+                            title: file.display_name,
+                            target: { id: file.id, initial: file },
+                          },
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      <Image data-icon="inline-start" aria-hidden />{" "}
+                      <span className="truncate">{file.display_name}</span>
+                    </Button>
+                  </li>
                 ))}
               </ul>
             </Disclosure>
@@ -240,6 +289,15 @@ export function RightChatSidebar({
           if (!ticketOpener.current?.beside) return;
           event.preventDefault();
           if (!restoreTicketLink()) drawerTitle.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!previewFromDrawer.current) return;
+          previewFromDrawer.current = false;
+          event.preventDefault();
+          returnFocus.current
+            ?.closest(".chat-layout")
+            ?.querySelector<HTMLElement>("[data-chat-file-preview]")
+            ?.focus({ preventScroll: true });
         }}
         aria-describedby={undefined}
       >

@@ -4712,3 +4712,117 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
     assert_eq!(after.sub_agents, saved.sub_agents);
     assert_eq!(after, saved);
 }
+
+#[test]
+fn a_chat_previews_only_svg_documents_as_images() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    for (source, svg) in [
+        ("notes from the design session", false),
+        ("<div><svg/></div>", false),
+        ("<svg><path/></svg>", true),
+        (
+            "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            true,
+        ),
+    ] {
+        let url = format!("data:image/svg+xml;base64,{}", STANDARD.encode(source));
+        let file = ChatAttachmentContent::from_data_url("diagram.svg", &url, 1024).unwrap();
+        let sent = workspace
+            .save_chat_input_with_attachments(None, &chat.id, "files", &[file])
+            .unwrap();
+        let preview = workspace
+            .chat_attachment_preview(&chat.id, &sent.attachments[0].id)
+            .unwrap();
+        assert_eq!(
+            preview,
+            if svg {
+                ChatAttachmentPreview::Svg {
+                    text: source.into(),
+                }
+            } else {
+                ChatAttachmentPreview::Text {
+                    text: source.into(),
+                }
+            }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_diff_refuses_a_symlink_and_never_shows_the_targets_patch() {
+    use std::{fs, os::unix::fs::symlink, path::Path};
+    use ticketd_core::{ChatFilePatch, ChatPatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, _) = workspace_with_chat(&dir);
+    let mut config = new_chat();
+    config.execution_folder = dir.path().to_string_lossy().into_owned();
+    let chat = workspace.create_chat(None, config).unwrap();
+    fs::write(dir.path().join("target.txt"), "target\n").unwrap();
+    symlink("target.txt", dir.path().join("requested.txt")).unwrap();
+    let saved = [ChatFilePatch {
+        path: "target.txt".into(),
+        change: ChatPatch::Added("the target's patch\n".into()),
+    }];
+    assert!(
+        workspace
+            .chat_file_diff(&chat.id, Path::new("requested.txt"), &saved)
+            .is_err()
+    );
+    let target = workspace
+        .chat_file_diff(&chat.id, Path::new("target.txt"), &saved)
+        .unwrap();
+    assert_eq!(target.path, "target.txt");
+    assert_eq!(target.hunks[0].lines[0].text, "the target's patch");
+}
+
+#[test]
+fn a_chat_diff_reports_changes_in_non_utf8_text_as_binary() {
+    use std::{fs, path::Path, process::Command};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init"]);
+    fs::write(repo.join("legacy.txt"), b"value \xff\n").unwrap();
+    git(&["add", "legacy.txt"]);
+    git(&[
+        "-c",
+        "user.name=Preview Test",
+        "-c",
+        "user.email=preview@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-m",
+        "Before",
+    ]);
+    fs::write(repo.join("legacy.txt"), b"value \xfe\n").unwrap();
+
+    let (mut workspace, _) = workspace_with_chat(&dir);
+    let mut config = new_chat();
+    config.execution_folder = repo.to_string_lossy().into_owned();
+    let chat = workspace.create_chat(None, config).unwrap();
+    let diff = workspace
+        .chat_file_diff(&chat.id, Path::new("legacy.txt"), &[])
+        .unwrap();
+    assert!(diff.binary);
+    assert!(diff.hunks.is_empty());
+}

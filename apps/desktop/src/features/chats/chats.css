@@ -754,10 +754,31 @@
 .chat-output-prompt {
   user-select: none;
 }
-.chat-output-copy {
+.chat-output-view[data-wrap] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-output-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   position: absolute;
   top: 4px;
   right: 4px;
+}
+.chat-output[data-controls] > .chat-output-view {
+  margin-right: 0;
+  margin-top: 36px;
+}
+.chat-output[data-expanded] {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.chat-output[data-expanded] > .chat-output-view {
+  flex: 1;
+  max-height: none;
 }
 .chat-line .chat-spacer {
   flex: 1;

@@ -29,9 +29,10 @@ impl ScopedPath {
         }
         let root = folder.canonicalize()?;
         let candidate = folder.join(path);
-        if !candidate.starts_with(folder) && !candidate.starts_with(&root) {
-            return Err(outside());
-        }
+        let requested = candidate
+            .strip_prefix(folder)
+            .or_else(|_| candidate.strip_prefix(&root))
+            .map_err(|_| outside())?;
         let resolved = if allow_missing {
             canonical_path_for_diff(&candidate)?
         } else {
@@ -41,10 +42,15 @@ impl ScopedPath {
         if path.as_os_str().is_empty() {
             return Err(invalid("Choose a file inside the Chat's folder."));
         }
-        Ok(Self {
-            root,
-            path: path.to_owned(),
-        })
+        let path = if allow_missing {
+            // Git and captured patches name the requested file, not a link's target.
+            // Keep its lexical identity and refuse aliases that a text diff cannot show.
+            refuse_symlink(&root, requested)?;
+            requested.to_owned()
+        } else {
+            path.to_owned()
+        };
+        Ok(Self { root, path })
     }
 
     fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
@@ -63,6 +69,29 @@ impl ScopedPath {
         }
         Ok(bytes)
     }
+}
+
+fn refuse_symlink(root: &Path, requested: &Path) -> Result<(), Error> {
+    let mut current = root.to_path_buf();
+    for component in requested.components() {
+        current.push(component.as_os_str());
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(invalid("Cannot show a diff for a symbolic link."));
+            }
+        }
+        if metadata.is_symlink() {
+            return Err(invalid("Cannot show a diff for a symbolic link."));
+        }
+    }
+    Ok(())
 }
 
 /// A tracked file and its parent directories may already be deleted. Resolve the
@@ -510,7 +539,15 @@ fn diff_bytes(
     if !matches!(output.status.code(), Some(0 | 1)) {
         return Err(git_failure("compare this file", &output));
     }
-    let mut diff = read_patch(name, &String::from_utf8_lossy(&output.stdout))?;
+    let mut diff = match std::str::from_utf8(&output.stdout) {
+        Ok(patch) => read_patch(name, patch)?,
+        Err(_) => ChatFileDiff {
+            path: name.to_owned(),
+            binary: true,
+            change: None,
+            hunks: Vec::new(),
+        },
+    };
     diff.change = match (before, after) {
         (None, Some(_)) => Some(ChatFileDiffKind::Added),
         (Some(_), None) => Some(ChatFileDiffKind::Deleted),

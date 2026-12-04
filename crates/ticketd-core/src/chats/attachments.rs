@@ -1,9 +1,10 @@
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rusqlite::{Connection, OptionalExtension, params};
+use quick_xml::{NsReader, events::Event, name::ResolveResult};
+use rusqlite::{Connection, MAIN_DB, OptionalExtension, blob::Blob, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -171,16 +172,13 @@ impl ChatAttachmentContent {
     }
 
     fn preview(self) -> ChatAttachmentPreview {
-        use ChatAttachmentPreview::{Html, Image, Pdf, Svg, Text, Unsupported};
+        use ChatAttachmentPreview::{Html, Image, Svg, Text, Unsupported};
 
         let size = self.bytes.len() as u64;
         if self.is_preview_image() {
             return Image {
                 src: self.data_url(),
             };
-        }
-        if looks_like_pdf(&self.bytes) {
-            return Pdf;
         }
         if attachment_previews::is_html_name(&self.name) {
             if size > attachment_previews::HTML_PREVIEW_BYTES {
@@ -195,6 +193,7 @@ impl ChatAttachmentContent {
         if svg_name(&self.name)
             && size <= 5 * 1024 * 1024
             && let Ok(text) = std::str::from_utf8(&self.bytes)
+            && is_svg(text)
         {
             return Svg {
                 text: text.to_owned(),
@@ -231,16 +230,63 @@ impl ChatAttachmentContent {
     }
 }
 
-fn looks_like_pdf(bytes: &[u8]) -> bool {
-    let header = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    // A PDF header can follow a preamble. In that case require a trailer too,
-    // so a note or log quoting the version marker still opens as text.
-    let trailer = &bytes[bytes.len().saturating_sub(1024)..];
-    attachment_previews::has_pdf_marker(bytes)
-        && (header.starts_with(b"%PDF-")
-            || trailer
-                .windows(b"%%EOF".len())
-                .any(|window| window == b"%%EOF"))
+const PDF_TRAILER_BYTES: usize = 1024;
+
+fn looks_like_pdf(file: &mut (impl Read + Seek), size: usize) -> io::Result<bool> {
+    let mut header = [0; attachment_previews::PDF_PROBE_BYTES];
+    let header = &mut header[..size.min(attachment_previews::PDF_PROBE_BYTES)];
+    file.read_exact(header)?;
+    if !attachment_previews::has_pdf_marker(header) {
+        return Ok(false);
+    }
+    if header
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(header)
+        .starts_with(b"%PDF-")
+    {
+        return Ok(true);
+    }
+    // A header after a preamble needs a trailer, so a log quoting a version marker stays text.
+    let mut trailer = [0; PDF_TRAILER_BYTES];
+    let trailer = &mut trailer[..size.min(PDF_TRAILER_BYTES)];
+    file.seek(SeekFrom::Start((size - trailer.len()) as u64))?;
+    file.read_exact(trailer)?;
+    Ok(trailer
+        .windows(b"%%EOF".len())
+        .any(|window| window == b"%%EOF"))
+}
+
+fn is_svg(text: &str) -> bool {
+    let mut reader = NsReader::from_str(text);
+    reader.config_mut().trim_text(true);
+    let mut seen = false;
+    loop {
+        let event = match reader.read_event() {
+            Ok(event) => event,
+            Err(_) => return false,
+        };
+        match event {
+            Event::Start(ref root) | Event::Empty(ref root) if !seen => {
+                let (namespace, name) = reader.resolver().resolve_element(root.name());
+                seen = name.as_ref() == "svg"
+                    && match namespace {
+                        ResolveResult::Unbound => root.name().as_ref() == "svg",
+                        ResolveResult::Bound(uri) => uri.as_ref() == "http://www.w3.org/2000/svg",
+                        ResolveResult::Unknown(_) => false,
+                    };
+                if !seen
+                    || (matches!(event, Event::Start(_))
+                        && reader.read_to_end(root.name()).is_err())
+                {
+                    return false;
+                }
+            }
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Decl(_) | Event::DocType(_) if !seen => {}
+            Event::Eof => return seen,
+            _ => return false,
+        }
+    }
 }
 
 fn svg_name(name: &str) -> bool {
@@ -333,43 +379,62 @@ impl Workspace {
         chat_id: &str,
         id: &str,
     ) -> Result<ChatAttachmentPreview, Error> {
-        Ok(self.chat_attachment_preview_content(chat_id, id)?.map_or(
-            ChatAttachmentPreview::Unsupported,
-            ChatAttachmentContent::preview,
-        ))
+        self.with_chat_attachment_blob(chat_id, id, |name, media_type, mut blob| {
+            let size = blob.len();
+            if size as u64 > attachment_previews::PDF_PREVIEW_BYTES {
+                return Ok(ChatAttachmentPreview::Unsupported);
+            }
+            let image =
+                supported_image(&media_type) && size as u64 <= super::files::LOCAL_IMAGE_BYTES;
+            if !image && looks_like_pdf(&mut blob, size)? {
+                return Ok(ChatAttachmentPreview::Pdf);
+            }
+            Ok(ChatAttachmentContent {
+                name,
+                media_type,
+                bytes: read_blob(blob)?,
+            }
+            .preview())
+        })
     }
 
     /// The bounded PDF snapshot for the desktop's binary preview response.
     pub fn chat_attachment_pdf(&self, chat_id: &str, id: &str) -> Result<Vec<u8>, Error> {
-        self.chat_attachment_preview_content(chat_id, id)?
-            .filter(|content| !content.is_preview_image() && looks_like_pdf(&content.bytes))
-            .map(|content| content.bytes)
-            .ok_or_else(|| invalid("This attachment is not a previewable PDF."))
+        self.with_chat_attachment_blob(chat_id, id, |_, media_type, mut blob| {
+            let size = blob.len();
+            if size as u64 > attachment_previews::PDF_PREVIEW_BYTES
+                || (supported_image(&media_type) && size as u64 <= super::files::LOCAL_IMAGE_BYTES)
+                || !looks_like_pdf(&mut blob, size)?
+            {
+                return Err(invalid("This attachment is not a previewable PDF."));
+            }
+            read_blob(blob)
+        })
     }
 
-    fn chat_attachment_preview_content(
+    fn with_chat_attachment_blob<T>(
         &self,
         chat_id: &str,
         id: &str,
-    ) -> Result<Option<ChatAttachmentContent>, Error> {
-        // The PDF preview cap is the largest cap; SQLite can check a BLOB's length
-        // without pulling its bytes into the preview request.
-        self.connection
+        read: impl FnOnce(String, String, Blob<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        // A single read transaction binds the Chat ownership lookup to the BLOB handle.
+        // An attachment removed and replaced by another writer cannot reuse that row here.
+        let tx = self.connection.unchecked_transaction()?;
+        let (rowid, name, media_type) = tx
             .query_row(
-                "SELECT a.name, a.media_type,
-                        CASE WHEN length(a.bytes) <= ?3 THEN a.bytes END
-                 FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id
-                 WHERE m.chat_id = ?1 AND a.id = ?2",
-                params![chat_id, id, attachment_previews::PDF_PREVIEW_BYTES],
-                |row| {
-                    if row.get_ref(2)? == rusqlite::types::ValueRef::Null {
-                        return Ok(None);
-                    }
-                    read_content(row).map(Some)
-                },
+                "SELECT a.rowid, a.name, a.media_type FROM chat_attachments a
+             JOIN chat_messages m ON m.id = a.message_id
+             WHERE m.chat_id = ?1 AND a.id = ?2",
+                params![chat_id, id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?
-            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))
+            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))?;
+        let blob = tx.blob_open(MAIN_DB, "chat_attachments", "bytes", rowid, true)?;
+        let preview = read(name, media_type, blob)?;
+        tx.commit()?;
+        Ok(preview)
     }
 
     pub fn export_chat_attachment(
@@ -404,4 +469,54 @@ fn read_content(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatAttachmentConte
         media_type: row.get(1)?,
         bytes: row.get(2)?,
     })
+}
+
+fn read_blob(blob: Blob<'_>) -> Result<Vec<u8>, Error> {
+    let mut bytes = vec![0; blob.len()];
+    blob.read_at_exact(&mut bytes, 0)?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn a_chat_pdf_kind_reads_only_its_header_and_trailer() {
+        struct Probe {
+            source: Cursor<Vec<u8>>,
+            read_bytes: usize,
+        }
+        impl Read for Probe {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let size = self.source.read(buf)?;
+                self.read_bytes += size;
+                assert!(
+                    self.read_bytes <= attachment_previews::PDF_PROBE_BYTES + PDF_TRAILER_BYTES
+                );
+                Ok(size)
+            }
+        }
+        impl Seek for Probe {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+                self.source.seek(pos)
+            }
+        }
+        let size = attachment_previews::PDF_PREVIEW_BYTES as usize;
+        let mut bytes = vec![0; size];
+        let head = b"preamble\n%PDF-1.7\n";
+        let tail = b"%%EOF\n";
+        bytes[..head.len()].copy_from_slice(head);
+        bytes[size - tail.len()..].copy_from_slice(tail);
+        let mut probe = Probe {
+            source: Cursor::new(bytes),
+            read_bytes: 0,
+        };
+        assert!(looks_like_pdf(&mut probe, size).unwrap());
+        assert_eq!(
+            probe.read_bytes,
+            attachment_previews::PDF_PROBE_BYTES + PDF_TRAILER_BYTES
+        );
+    }
 }
