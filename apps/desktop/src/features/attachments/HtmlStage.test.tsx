@@ -9,7 +9,9 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment, HtmlPreviewSession } from "@/lib/api/attachments";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { HtmlStage } from "./HtmlStage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -175,6 +177,31 @@ test("Enter on Cancel and Escape leave the report and Find intact", async () => 
   expect(document.activeElement).toBe(frame);
   expect(find.value).toBe("report text");
   expect(launchCalls()).toEqual([]);
+});
+
+test("a rate-limited launch explains how to retry from the report", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "open_html_preview") return session;
+    if (command === "open_html_preview_link")
+      throw new BridgeFailure(
+        "rate_limited",
+        "Wait a moment before opening another preview link.",
+      );
+    return null;
+  });
+  render(<StatusLineRegion>{preview()}</StatusLineRegion>);
+  const frame = await report();
+  requestLink(frame);
+  fireEvent.click(screen.getByRole("button", { name: "Open link" }));
+
+  expect(
+    await screen.findByText(
+      "Wait a moment, then follow the preview link again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  expect(frame.closest("[inert]")).toBeNull();
+  expect(launchCalls()).toHaveLength(1);
 });
 
 test("document changes and a renewed lease discard an unresolved link", async () => {

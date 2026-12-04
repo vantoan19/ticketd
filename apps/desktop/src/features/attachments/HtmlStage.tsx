@@ -29,6 +29,7 @@ import {
   type Attachment,
   type HtmlPreviewSession,
 } from "@/lib/api/attachments";
+import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
   type FailureDescription,
@@ -431,8 +432,14 @@ function HtmlReport({
     dismissExternalLink();
     void attachments
       .openHtmlPreviewLink(externalLink.token, externalLink.url)
-      .catch(() => {
-        show({ tone: "error", message: "Couldn't open the preview link." });
+      .catch((reason: unknown) => {
+        show({
+          tone: "error",
+          message:
+            toFailure(reason).kind === "rate_limited"
+              ? "Wait a moment, then follow the preview link again."
+              : "Couldn't open the preview link.",
+        });
       });
   }
 
