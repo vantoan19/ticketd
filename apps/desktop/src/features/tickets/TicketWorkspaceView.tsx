@@ -633,6 +633,7 @@ export function TicketWorkspaceView({
         <BesideTicket.Provider value={chatBeside ? selected : null}>
           <div className="inbox-chat-detail" data-inbox-chat>
             <ChatDetail
+              key={triage.chatId}
               id={triage.chatId}
               visible={!hidden}
               expanded={expanded}
