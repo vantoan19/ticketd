@@ -1495,6 +1495,34 @@ export function ChatDetail({
     tabs.subscribe,
     () => tabs.snapshot().active !== null,
   );
+
+  // A ticket beside the Chat takes the list's place: the Chat has no list to
+  // return to, and Expand and Close belong to the ticket's pane.
+  const beside = useContext(BesideTicket) !== null;
+  const { snapshot, error, retry, history, loadEarlier } = useChat(id);
+  const historyControl = snapshot?.earlier && history && (
+    <EarlierMessages history={history} loadEarlier={loadEarlier} />
+  );
+  const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
+  const [linking, setLinking] = useState(false);
+  const chat = snapshot?.chat;
+  const agents = chat?.sub_agents;
+  const items = snapshot?.items;
+  const { branches, approvalCount, pathTo } = useMemo(
+    () => agentBranches(agents ?? [], items ?? []),
+    [agents, items],
+  );
+  const sidebarId = useId();
+  const layout = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLElement | null>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const [drawerHost, setDrawerHost] = useState<HTMLDivElement | null>(null);
+  const connectLayout = useCallback((element: HTMLDivElement | null) => {
+    layout.current = element;
+    workspace.current =
+      element?.closest<HTMLElement>(".plan-workspace") ?? element;
+    setDrawerHost(element);
+  }, []);
   const fileOpener = useRef<{ chatId: string; element?: HTMLElement } | null>(
     null,
   );
@@ -1528,33 +1556,6 @@ export function ChatDetail({
     restoreFileFocus();
   };
 
-  // A ticket beside the Chat takes the list's place: the Chat has no list to
-  // return to, and Expand and Close belong to the ticket's pane.
-  const beside = useContext(BesideTicket) !== null;
-  const { snapshot, error, retry, history, loadEarlier } = useChat(id);
-  const historyControl = snapshot?.earlier && history && (
-    <EarlierMessages history={history} loadEarlier={loadEarlier} />
-  );
-  const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
-  const [linking, setLinking] = useState(false);
-  const chat = snapshot?.chat;
-  const agents = chat?.sub_agents;
-  const items = snapshot?.items;
-  const { branches, approvalCount, pathTo } = useMemo(
-    () => agentBranches(agents ?? [], items ?? []),
-    [agents, items],
-  );
-  const sidebarId = useId();
-  const layout = useRef<HTMLDivElement>(null);
-  const workspace = useRef<HTMLElement | null>(null);
-  const sidebarToggle = useRef<HTMLButtonElement>(null);
-  const [drawerHost, setDrawerHost] = useState<HTMLDivElement | null>(null);
-  const connectLayout = useCallback((element: HTMLDivElement | null) => {
-    layout.current = element;
-    workspace.current =
-      element?.closest<HTMLElement>(".plan-workspace") ?? element;
-    setDrawerHost(element);
-  }, []);
   // The workspace width includes the Chats list. The reader itself is
   // narrower, especially after the pinned 288px rail takes its place.
   const compactWorkspace = useNarrowPane(workspace, 960);
