@@ -1,4 +1,10 @@
-import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
 import { z } from "zod";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 
@@ -116,6 +122,7 @@ const previewMessage = z.discriminatedUnion("type", [
 
 // Activation can stay active across several messages from one gesture.
 const EXTERNAL_LINK_INTERVAL = 1000;
+const CANVAS_SAMPLE_INTERVAL = 500;
 
 function externalLinkDestination(value: string) {
   let url: URL;
@@ -150,8 +157,9 @@ function knownPage(session: HtmlPreviewSession, path: string) {
 export function useHtmlPreviewBridge(
   session: HtmlPreviewSession | null,
   iframe: RefObject<HTMLIFrameElement | null>,
-  callbacks: HtmlPreviewBridgeCallbacks,
+  callbacks: HtmlPreviewBridgeCallbacks & { observeCanvas?: boolean },
 ) {
+  const { observeCanvas } = callbacks;
   const lastExternal = useRef(-Infinity);
   const lastFind = useRef(0);
   const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
@@ -246,8 +254,7 @@ export function useHtmlPreviewBridge(
         );
         break;
       case "navigate":
-        if (session.pages.includes(data.path))
-          callbacks.onNavigate?.(data.path);
+        if (session.pages.includes(data.path)) callbacks.onNavigate?.(data.path);
         break;
       case "page-failed":
         if (session.pages.includes(data.path))
@@ -261,6 +268,20 @@ export function useHtmlPreviewBridge(
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
   }, []);
+
+  useEffect(() => {
+    if (!session || !observeCanvas) return;
+    // Editing a CSS rule can change the report's scheme without changing its
+    // DOM, dimensions, or media queries. Sample only while the preview is up.
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      iframe.current?.contentWindow?.postMessage(
+        { type: "sample-canvas", nonce: session.nonce },
+        session.origin,
+      );
+    }, CANVAS_SAMPLE_INTERVAL);
+    return () => window.clearInterval(timer);
+  }, [iframe, observeCanvas, session]);
 
   function send(command: FindCommand) {
     const target = iframe.current?.contentWindow;

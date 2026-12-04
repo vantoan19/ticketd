@@ -326,6 +326,7 @@ function HtmlReport({
   const findTrigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const bridge = useHtmlPreviewBridge(session, frame, {
+    observeCanvas: ready && !failed && !externalLink,
     onEscape: () => {
       if (!handleEscape()) onEscape?.();
     },

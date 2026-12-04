@@ -42,9 +42,61 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   let observedBody;
   let lastMetrics;
   let shrinkRevision = 0;
-  const canvasSample = document.createElement("meta");
-  canvasSample.style.setProperty("display", "none", "important");
-  canvasSample.style.setProperty("color", "Canvas", "important");
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+  const forcedColors = matchMedia("(forced-colors: active)");
+  const canvasProperty = `--ticketd-preview-canvas-${documentId}`;
+  const canvasSheet =
+    typeof CSSPropertyRule !== "undefined" &&
+    typeof CSSStyleSheet.prototype.replaceSync === "function" &&
+    "adoptedStyleSheets" in document
+      ? new CSSStyleSheet()
+      : null;
+  canvasSheet?.replaceSync(`
+    @property ${canvasProperty} {
+      syntax: "<color>";
+      inherits: false;
+      initial-value: transparent;
+    }
+    :root { ${canvasProperty}: Canvas; }
+  `);
+  let lastCanvasInputs;
+  let canvasColor;
+
+  function sampleCanvas(root) {
+    if (!canvasSheet || !root) return false;
+    const { colorScheme, forcedColorAdjust } = getComputedStyle(root);
+    const defaultScheme =
+      colorScheme === "normal" &&
+      Array.from(
+        document.head?.querySelectorAll(
+          'meta[name="color-scheme" i][content]',
+        ) ?? [],
+      ).find(({ content }) => CSS.supports("color-scheme", content))?.content;
+    const inputs = JSON.stringify([
+      colorScheme,
+      defaultScheme,
+      forcedColorAdjust,
+      prefersDark.matches,
+      forcedColors.matches,
+    ]);
+    if (inputs === lastCanvasInputs) return false;
+    lastCanvasInputs = inputs;
+
+    // Resolve the system color on the root for this read only. Canvas depends
+    // on the root's scheme, so it cannot be the registered initial value.
+    const sheets = document.adoptedStyleSheets;
+    sheets.push(canvasSheet);
+    let color;
+    try {
+      color = getComputedStyle(root).getPropertyValue(canvasProperty);
+    } finally {
+      sheets.pop();
+    }
+    const changed = canvasColor !== color;
+    canvasColor = color;
+    return changed;
+  }
+
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
     if (!animation) animation = requestAnimationFrame(reportLayout);
@@ -69,10 +121,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const viewportWidth = window.innerWidth;
     const clientWidth =
       document.scrollingElement?.clientWidth ?? root.clientWidth;
-    // The embedding stage uses this behind transparent pages. Sample the
-    // browser's document color without changing the report's own scheme or paint.
-    if (!canvasSample.isConnected) document.head?.append(canvasSample);
-    const canvasColor = getComputedStyle(canvasSample).color;
+    sampleCanvas(root);
     const metrics = {
       width,
       height,
@@ -409,11 +458,14 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     if (
       event.source !== window.parent ||
       event.origin !== parentOrigin ||
-      data?.nonce !== nonce ||
-      !Number.isSafeInteger(data.requestId) ||
-      data.requestId <= 0
+      data?.nonce !== nonce
     )
       return;
+    if (data.type === "sample-canvas") {
+      if (sampleCanvas(document.documentElement)) scheduleLayout();
+      return;
+    }
+    if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
     if (data.type === "check-location") {
       const path = pagePath(location.pathname);
       send("location-confirmed", {
@@ -554,10 +606,8 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   window.addEventListener("DOMContentLoaded", onLoad);
   window.addEventListener("hashchange", reportLocation);
   window.addEventListener("popstate", reportLocation);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener(
-    "change",
-    scheduleLayout,
-  );
+  prefersDark.addEventListener("change", scheduleLayout);
+  forcedColors.addEventListener("change", scheduleLayout);
   window.addEventListener("resize", scheduleLayout);
   window.addEventListener("scroll", scheduleLayout, true);
   new MutationObserver((changes) => {
