@@ -1056,7 +1056,44 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     })
     .await
     .expect("live text should continue while the local journal is busy");
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    let (reattached, mut view) = f.host.attach(&second.id).await.unwrap();
+    assert!(!reattached.snapshot.earlier);
+    assert!(reattached.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.role == ChatRole::User && message.text == "second Chat"
+    )));
+    let response = reattached
+        .snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(response.text, "before the Step and after it");
+    assert!(!response.complete);
+    assert!(reattached.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.position > response.position && tool.output.as_deref() == Some("Passed")
+    )));
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    assert!(second_harness.emit(text_delta(" again")).await);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { message_id, delta, .. } if message_id == response.id && delta == " again") {}
+    })
+    .await
+    .expect("the reattached view should receive only the new text");
+    assert!(
+        second_harness
+            .emit(EventKind::MessageCompleted {
+                turn: turn_1(),
+                item: NativeItemId::new("message-1"),
+                text: "The build passed.".into(),
+            })
+            .await
+    );
 
     // Ordinary Queue input and Stop must both leave the actor available while
     // the earlier history still cannot be admitted.
@@ -1091,6 +1128,31 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
         live.saving && live.activity == Activity::Idle && live.problem.is_none()
     })
     .await;
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    let start = reattached.snapshot.items.first().map(ChatItem::position);
+    let (paged, _) = f
+        .host
+        .attach_with_history(&second.id, start, true)
+        .await
+        .unwrap();
+    let responses: Vec<_> = paged
+        .snapshot
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => {
+                Some((message.id.as_str(), message.text.as_str(), message.complete))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        responses,
+        [(response.id.as_str(), "The build passed.", true)]
+    );
     assert_eq!(
         ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
         cutoff.accepted()
@@ -1133,11 +1195,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
         .collect::<Vec<_>>();
     assert_eq!(
         saved,
-        [
-            "Some(StoppedByPerson)",
-            "before the Step and after it",
-            "Passed",
-        ]
+        ["Some(StoppedByPerson)", "The build passed.", "Passed"]
     );
 }
 

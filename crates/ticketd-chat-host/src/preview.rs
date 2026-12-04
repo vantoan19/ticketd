@@ -1,4 +1,4 @@
-//! Current history from committed records and locally accepted observations.
+//! Current history from committed records and live observations.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -35,7 +35,7 @@ impl Preview {
         for observation in &batch.observations {
             self.next_position += 1;
             let position = self.next_position;
-            if let Some(mut projection) = self.project(batch, observation, position) {
+            if let Some(mut projection) = self.project(batch, observation, position, |_| None) {
                 if let Projection::Item { item, .. } = &mut projection
                     && let Some(previous) = self.latest(key(item))
                 {
@@ -87,8 +87,10 @@ impl Preview {
         if let Some(cached) = cached
             && last > 0
         {
-            let projections = self.history.range(..last).flat_map(|batch| &batch.items);
-            overlay_items(&mut cached.0, projections, true);
+            let mut overlay = SnapshotOverlay::new(&mut cached.0);
+            for projection in self.history.range(..last).flat_map(|batch| &batch.items) {
+                overlay.apply(projection, true);
+            }
             cached.bound();
         }
         for projection in self.history.drain(..last).flat_map(|batch| batch.items) {
@@ -164,12 +166,28 @@ impl Preview {
         })
     }
 
-    pub(crate) fn overlay(&self, snapshot: &mut ChatSnapshot) {
-        overlay_items(
-            snapshot,
-            self.history.iter().flat_map(|batch| &batch.items),
-            false,
-        );
+    pub(crate) fn overlay<'a>(
+        &self,
+        snapshot: &mut ChatSnapshot,
+        deferred: impl IntoIterator<Item = &'a ChatObservationBatch>,
+    ) {
+        let mut overlay = SnapshotOverlay::new(snapshot);
+        for projection in self.history.iter().flat_map(|batch| &batch.items) {
+            overlay.apply(projection, false);
+        }
+        // Deferred observations are visible to this view without entering the
+        // accepted preview feed or moving its journal cursor.
+        for batch in deferred {
+            for observation in &batch.observations {
+                if let Some(projection) =
+                    self.project(batch, observation, overlay.next_position + 1, |id| {
+                        overlay.item(id)
+                    })
+                {
+                    overlay.apply(&projection, false);
+                }
+            }
+        }
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -181,11 +199,12 @@ impl Preview {
             .find(|item| key(item) == id)
     }
 
-    fn project(
-        &self,
+    fn project<'a>(
+        &'a self,
         batch: &ChatObservationBatch,
         observation: &ChatObservation,
         position: i64,
+        current: impl FnOnce(&str) -> Option<&'a ChatItem>,
     ) -> Option<Projection> {
         let mut append_from = None;
         let item = match observation {
@@ -319,8 +338,8 @@ impl Preview {
                 state,
                 response,
             } => {
-                let original = self
-                    .latest(interaction_id)
+                let original = current(interaction_id)
+                    .or_else(|| self.latest(interaction_id))
                     .or_else(|| self.live_requests.get(interaction_id))?;
                 let ChatItem::Interaction(original) = original else {
                     return None;
@@ -337,43 +356,58 @@ impl Preview {
     }
 }
 
-fn overlay_items<'a>(
-    snapshot: &mut ChatSnapshot,
-    projections: impl IntoIterator<Item = &'a Projection>,
-    committed: bool,
-) {
-    let mut positions: HashMap<String, usize> = snapshot
-        .items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| (key(item).to_owned(), index))
-        .collect();
-    let mut next_position = snapshot.items.last().map_or(snapshot.sequence, |item| {
-        item.position().max(snapshot.sequence)
-    });
-    for projection in projections {
+struct SnapshotOverlay<'a> {
+    snapshot: &'a mut ChatSnapshot,
+    positions: HashMap<String, usize>,
+    next_position: i64,
+}
+
+impl<'a> SnapshotOverlay<'a> {
+    fn new(snapshot: &'a mut ChatSnapshot) -> Self {
+        let positions = snapshot
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (key(item).to_owned(), index))
+            .collect();
+        let next_position = snapshot.items.last().map_or(snapshot.sequence, |item| {
+            item.position().max(snapshot.sequence)
+        });
+        Self {
+            snapshot,
+            positions,
+            next_position,
+        }
+    }
+
+    fn item(&self, id: &str) -> Option<&ChatItem> {
+        self.snapshot.items.get(*self.positions.get(id)?)
+    }
+
+    fn apply(&mut self, projection: &Projection, committed: bool) {
         let (item, append_from) = match projection {
             Projection::Item { item, append_from } => (item, append_from),
             Projection::TurnEnded(ending) => {
                 if committed {
-                    ending.update(snapshot, &positions);
+                    ending.update(self.snapshot, &self.positions);
                 }
-                continue;
+                return;
             }
         };
-        if let Some(&index) = positions.get(key(item))
-            && let Some(existing) = snapshot.items.get_mut(index)
+        if let Some(&index) = self.positions.get(key(item))
+            && let Some(existing) = self.snapshot.items.get_mut(index)
         {
             overlay_item(existing, item, *append_from);
         } else if append_from.is_none_or(|offset| offset == 0) {
             let mut item = item.clone();
-            next_position += 1;
-            set_position(&mut item, next_position);
+            self.next_position += 1;
+            set_position(&mut item, self.next_position);
             if let ChatItem::Turn(turn) = &item {
-                snapshot.chat.active_turn = Some(turn.clone());
+                self.snapshot.chat.active_turn = Some(turn.clone());
             }
-            positions.insert(key(&item).to_owned(), snapshot.items.len());
-            snapshot.items.push(item);
+            self.positions
+                .insert(key(&item).to_owned(), self.snapshot.items.len());
+            self.snapshot.items.push(item);
         }
     }
 }

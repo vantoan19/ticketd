@@ -1800,7 +1800,10 @@ impl Supervisor {
                 Err(error) => return Err(error.into()),
             }
         };
-        self.preview.overlay(&mut snapshot);
+        self.preview.overlay(
+            &mut snapshot,
+            self.deferred.iter().map(|deferred| &deferred.batch),
+        );
         if !load_earlier {
             self.restore_streaming_responses(&mut snapshot);
         }
@@ -6428,7 +6431,9 @@ mod tests {
         };
         assert_eq!(snapshot.sequence, cursor);
         assert_eq!(tools(&snapshot), ["first"]);
-        supervisor.preview.overlay(&mut snapshot);
+        supervisor
+            .preview
+            .overlay(&mut snapshot, std::iter::empty());
         assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 
