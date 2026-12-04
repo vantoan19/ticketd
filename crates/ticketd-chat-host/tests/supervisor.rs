@@ -6307,28 +6307,61 @@ async fn a_refused_request_keeps_a_change_on_its_way_holding_dispatch() {
     assert_eq!(written_kinds(&f), ["submit", "setting", "submit"]);
 }
 
-/// A record that could not be saved is not shown: the idle Chat keeps showing what its
-/// next session will open with, the saved record.
-#[tokio::test(start_paused = true)]
-async fn an_unsaved_record_is_not_shown_on_the_idle_chat() {
-    let f = Fixture::new(FakeAdapter::codex());
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_record_rejected_by_the_journal_is_not_shown_on_the_idle_chat() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(recorded("full")).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let full = r#"{"permission":"full"}"#;
+    eventually(|| {
+        let saved = f.core().chat(&f.chat.id).unwrap();
+        saved.effective_settings.as_deref() == Some(full)
+            && saved.active_turn.is_none()
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
 
-    f.storage_up.store(false, Ordering::SeqCst);
+    let journal =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER reject_settings BEFORE INSERT ON chat_pending_observations
+         WHEN EXISTS (
+             SELECT 1 FROM json_each(CAST(NEW.payload AS TEXT), '$.observations')
+             WHERE json_extract(value, '$.observation') = 'effective_settings'
+         ) BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure recording settings');
+         END;",
+        )
+        .unwrap();
     f.emit(recorded("ask")).await;
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    f.storage_up.store(true, Ordering::SeqCst);
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        !live.running
+            && matches!(
+                &live.problem,
+                Some(ChatProblem::StorageFailed { detail })
+                    if detail.contains("temporary journal failure recording settings")
+            )
+    })
+    .await;
 
-    let shown = f
-        .live()
-        .await
-        .settings
-        .unwrap_or_else(|| panic!("idle once the harness is stopped"));
+    let shown = f.live().await.settings.unwrap();
     assert_eq!(
         shown.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
+    );
+    assert_eq!(
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref(),
+        Some(full)
     );
 }
 
