@@ -402,11 +402,12 @@ pub(super) fn read_changes(
     // Legacy windows fall back to timestamps where a boundary was not recorded.
     // Untagged writes cannot use an earlier submission. A locally authored
     // Activity can use the observed heads even if its clock moved backward:
-    // its latest creation event shares the timestamp set by the INSERT. Require the
-    // exact heads of other Turns to place this Activity outside their windows
-    // before crediting it in spite of the timestamp.
+    // its latest creation event shares the timestamp set by the INSERT. For
+    // every untagged change, compare competing Turn boundaries by feed position
+    // where possible. When this Turn's time disagrees with feed order, an
+    // uncertain competing boundary cannot establish that the change is ours.
     let mut statement = connection.prepare(
-        "WITH changes AS (
+        "WITH feed_changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
                     w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start,
@@ -420,6 +421,11 @@ pub(super) fn read_changes(
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
              WHERE a.number > :activities_start AND a.number <= :activities_end
+         ), changes AS (
+             SELECT *,
+                    CASE source WHEN 0 THEN '$.history' ELSE '$.activities' END AS feed_path,
+                    (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) AS in_observed_time
+             FROM feed_changes
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
          WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
@@ -427,7 +433,7 @@ pub(super) fn read_changes(
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
             OR (writer IS NULL AND agent = :harness
              AND (NOT :ordered_observed_start OR after_observed_start)
-             AND (at > :observed_start OR (at = :observed_start AND NOT :missing_start)
+             AND (in_observed_time
                 OR (:ordered_observed_start AND activity_id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM workspace_events e
                     WHERE e.id = (
@@ -437,22 +443,21 @@ pub(super) fn read_changes(
                           AND json_extract(created.current, '$.id') = changes.activity_id
                         ORDER BY created.id DESC LIMIT 1
                     ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation')
-                ) AND NOT EXISTS (
-                    SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
-                    WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND NOT EXISTS (
-                        SELECT 1 FROM chat_record_writes h
-                        WHERE h.chat_id = o.chat_id AND (
-                            (h.activity_id = CAST(:start_key || o.id AS BLOB)
-                             AND json_extract(h.history_number, '$.activities') >= changes.seq)
-                            OR (h.activity_id = CAST(:end_key || o.id AS BLOB)
-                             AND json_extract(h.history_number, '$.activities') < changes.seq)
-                        )
-                    )
                 )))
-             AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
+             AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end))
+             AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
-                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND ticketd_receipt_timestamp(o.started_at) <= at
-                   AND (o.ended_at IS NULL OR ticketd_receipt_timestamp(o.ended_at) >= at)))
+                 LEFT JOIN chat_record_writes opening
+                   ON opening.chat_id = o.chat_id AND opening.activity_id = CAST(:start_key || o.id AS BLOB)
+                 LEFT JOIN chat_record_writes closing
+                   ON closing.chat_id = o.chat_id AND closing.activity_id = CAST(:end_key || o.id AS BLOB)
+                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id
+                   AND COALESCE(changes.seq > json_extract(opening.history_number, changes.feed_path),
+                                NOT changes.in_observed_time OR ticketd_receipt_timestamp(o.started_at) <= changes.at)
+                   AND COALESCE(changes.seq <= json_extract(closing.history_number, changes.feed_path),
+                                NOT changes.in_observed_time OR o.ended_at IS NULL
+                                    OR ticketd_receipt_timestamp(o.ended_at) >= changes.at)
+             ))
          ORDER BY at, source, seq LIMIT :limit",
     )?;
     let changes = statement
@@ -801,13 +806,7 @@ mod tests {
                 Some("codex"),
             )
             .unwrap();
-        // Wall-clock order disagrees with feed order on both sides of the start.
-        const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
-        for (id, time) in [
-            (before.id, "2026-01-01T00:00:02.000Z"),
-            (after.id, BACKDATED),
-            (replaced.id.clone(), BACKDATED),
-        ] {
+        let pin_time = |workspace: &Workspace, id: &str, time: &str| {
             workspace
                 .connection
                 .execute(
@@ -823,7 +822,12 @@ mod tests {
                     params![time, id],
                 )
                 .unwrap();
-        }
+        };
+        // Wall-clock order disagrees with feed order on both sides of the start.
+        const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
+        pin_time(&workspace, &before.id, "2026-01-01T00:00:02.000Z");
+        pin_time(&workspace, &after.id, BACKDATED);
+        pin_time(&workspace, &replaced.id, BACKDATED);
 
         workspace
             .delete_activity(&ticket.reference, &replaced.id)
@@ -881,7 +885,7 @@ mod tests {
         assert_eq!(
             workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
             [ChatAgentChange::Update {
-                reference: ticket.reference,
+                reference: ticket.reference.clone(),
                 excerpt: "After the observed start".into(),
             }]
         );
@@ -908,6 +912,12 @@ mod tests {
         );
         batch.turn_start = Some(overlap);
         workspace.apply_chat_observation_batch(&batch).unwrap();
+        // This Activity came after both starts. Its time alone appears to place
+        // it in the first Turn, before the second had started.
+        let mixed_clock = workspace
+            .add_activity(&ticket.reference, "After both starts", Some("codex"))
+            .unwrap();
+        pin_time(&workspace, &mixed_clock.id, "2026-01-01T00:00:01.250Z");
         for (chat_id, turn_id) in [(&chat.id, "turn"), (&other.id, "overlap")] {
             assert!(
                 workspace
