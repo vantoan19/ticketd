@@ -21,7 +21,9 @@ export function useChatFileDrop(
   draft: ComposerDraft,
 ) {
   const [over, setOver] = useState(false);
-  const failure = useNativeFileDrop(pane, enabled, ignoreNativePaths, setOver);
+  const failure = useNativeFileDrop(pane, enabled, ignoreNativePaths, (over) =>
+    setOver(over && !draft.locked()),
+  );
   const receive = useEffectEvent(
     ({ id, names, position }: DroppedChatFiles) => {
       if (enabled && !draft.locked() && nativeDropPoint(pane.current, position))

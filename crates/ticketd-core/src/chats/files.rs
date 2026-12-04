@@ -124,7 +124,7 @@ fn canonical_path_for_diff(candidate: &Path) -> Result<PathBuf, Error> {
 /// Open each canonical directory by its own handle so a concurrent replacement with
 /// a symlink cannot redirect a preview after its path was checked.
 #[cfg(unix)]
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open, openat};
 
     const DIRECTORY: OFlags = OFlags::RDONLY
@@ -183,7 +183,7 @@ fn open_directories(path: &Path) -> io::Result<Vec<File>> {
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 #[cfg(windows)]
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;

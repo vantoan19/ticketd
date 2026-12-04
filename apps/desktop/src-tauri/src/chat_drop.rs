@@ -1,9 +1,7 @@
 //! The native drop grants a draft temporary access to those exact selected files.
 use std::{
     collections::VecDeque,
-    fs::{self, File},
-    io::Read,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -89,33 +87,6 @@ fn refused(message: impl Into<String>) -> ChatFailure {
     }
 }
 
-fn capture(path: &Path, limit: u64) -> Outcome<ChatAttachmentContent> {
-    let unreadable = |_| refused("The dropped file could not be read.");
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| refused("The dropped file has an invalid name."))?;
-    if !fs::symlink_metadata(path).map_err(unreadable)?.is_file() {
-        return Err(refused("Drop a regular file to attach it."));
-    }
-    let file = File::open(path).map_err(unreadable)?;
-    let metadata = file.metadata().map_err(unreadable)?;
-    if !metadata.is_file() {
-        return Err(refused("Drop a regular file to attach it."));
-    }
-    if metadata.len() > limit {
-        return Err(refused(
-            ticketd_core::Error::UploadLimit { limit }.to_string(),
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    ChatAttachmentContent::from_file_bytes(name, bytes, limit)
-        .map_err(|error| refused(error.to_string()))
-}
-
 #[tauri::command]
 pub async fn chat_capture_dropped_file(
     window: tauri::Window,
@@ -129,7 +100,9 @@ pub async fn chat_capture_dropped_file(
         .ok_or_else(|| refused("Drop the file again to attach it."))?;
     tauri::async_runtime::spawn_blocking(move || {
         let limit = crate::open_workspace()?.attachment_upload_limit()?;
-        capture(&path, limit).map(AttachmentInput::from_content)
+        ChatAttachmentContent::from_selected_file(&path, limit)
+            .map(AttachmentInput::from_content)
+            .map_err(|error| refused(error.to_string()))
     })
     .await
     .map_err(|_| refused("The dropped file could not be read."))?
@@ -139,7 +112,9 @@ pub async fn chat_capture_dropped_file(
 mod tests {
     use std::fs;
 
-    use super::{DroppedFiles, capture};
+    use ticketd_core::ChatAttachmentContent;
+
+    use super::DroppedFiles;
 
     #[test]
     fn a_drop_grants_each_selected_file_once_and_capture_limits_bytes() {
@@ -157,6 +132,7 @@ mod tests {
         let selected = drops.take(&batch.id, 0).unwrap();
         assert_eq!(selected, good);
         assert!(drops.take(&batch.id, 0).is_none());
+        let capture = ChatAttachmentContent::from_selected_file;
         assert_eq!(capture(&selected, 5).unwrap().bytes(), b"hello");
         assert!(capture(&drops.take(&batch.id, 1).unwrap(), 5).is_err());
         assert!(capture(&drops.take(&batch.id, 2).unwrap(), 5).is_err());
