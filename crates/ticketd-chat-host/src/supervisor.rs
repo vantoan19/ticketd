@@ -790,7 +790,7 @@ impl Supervisor {
             // Publish the storage failure while the Harness is still being closed.
             self.publish();
             if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
-                self.notice(format!("Stopping the harness was not confirmed: {reason}"));
+                self.problem = Some(ChatProblem::CleanupUnconfirmed { reason });
             }
         }
     }
@@ -896,14 +896,13 @@ impl Supervisor {
         let mut batch = Vec::new();
         for buffer in &mut self.text {
             if buffer.saved < buffer.text.len() {
-                buffer.saved = buffer.text.len();
-                batch.push(ChatObservation::AssistantText {
+                batch.push(ChatObservation::AssistantTextAppend {
                     message_id: buffer.message_id.clone(),
-                    turn_id: Some(buffer.turn_id.clone()),
-                    owner: ChatOwner::Main,
-                    text: buffer.text.clone(),
-                    complete: false,
+                    turn_id: buffer.turn_id.clone(),
+                    offset: buffer.saved,
+                    text: buffer.text[buffer.saved..].to_owned(),
                 });
+                buffer.saved = buffer.text.len();
             }
         }
         batch.extend(self.pending_tools.drain(..).map(|(_, tool)| tool));
@@ -920,9 +919,6 @@ impl Supervisor {
         match self.persistence.accept(self.workspace_generation, batch) {
             Ok(position) => {
                 self.accepted = position;
-                if let Some(history) = &mut self.attached_history {
-                    history.accepted(&preview);
-                }
                 self.preview.accepted(position, preview);
                 Ok(())
             }
@@ -984,8 +980,6 @@ impl Supervisor {
 
     fn on_confirmation(&mut self, report: Confirmation) {
         self.unpublished = true;
-        self.preview
-            .committed(report.committed, |id| self.interactions.contains_key(id));
         if self.accepted > report.committed
             && let Some(error) = report.failure
         {
@@ -1544,13 +1538,12 @@ impl Supervisor {
         self.publish();
         let chat = self.chat_id.clone();
         let committed = self.confirmations.borrow().committed;
-        let snapshot = match self
+        let mut snapshot = match self
             .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
         {
-            Ok(mut snapshot) => {
+            Ok(snapshot) => {
                 self.preview
                     .committed(committed, |id| self.interactions.contains_key(id));
-                self.preview.overlay(&mut snapshot);
                 self.cursor = snapshot.sequence;
                 self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
                 snapshot
@@ -1571,6 +1564,7 @@ impl Supervisor {
             }
             Err(error) => return Err(error.into()),
         };
+        self.preview.overlay(&mut snapshot);
         let (publisher, subscription) = subscription::channel();
         self.subscribers.push(publisher);
         let live = self.live();
@@ -5286,7 +5280,12 @@ impl Supervisor {
                 .as_ref())
             {
                 Some(detail) => Some(ChatProblem::StorageFailed {
-                    detail: detail.clone(),
+                    detail: match &self.problem {
+                        Some(ChatProblem::CleanupUnconfirmed { reason }) => format!(
+                            "{detail} Stopping the harness was not confirmed. Tools it started may still be running. {reason}"
+                        ),
+                        _ => detail.clone(),
+                    },
                 }),
                 // The Automation still reports the reason it lost its own run.
                 // A replacement supervisor reports the pending cleanup instead.
@@ -5338,43 +5337,61 @@ impl Supervisor {
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
         self.subscribers.retain(Publisher::open);
+        let (committed, workspace_waiting) = {
+            let report = self.confirmations.borrow();
+            (
+                report.committed,
+                self.accepted > report.committed
+                    && (report.waiting_for_workspace || report.failure.is_some()),
+            )
+        };
         if self.subscribers.is_empty() {
             if live.activity == Activity::Idle && !live.saving {
                 self.attached_history = None;
             }
             if self.attached_history.is_none() {
+                self.preview
+                    .committed(committed, |id| self.interactions.contains_key(id));
                 return;
             }
         }
-        let waiting_through = {
-            let report = self.confirmations.borrow();
-            (self.accepted > report.committed
-                && (report.waiting_for_workspace || report.failure.is_some()))
-            .then_some(report.committed)
-        };
-        if let Some(committed) = waiting_through.filter(|_| !self.subscribers.is_empty()) {
-            // Ordinary saves already produce the authoritative item. Show the journal
-            // records separately when a Workspace save has to wait or has failed.
-            self.publish_live(live);
-            for items in self.preview.for_feed(committed) {
-                let visible = items
-                    .iter()
-                    .filter(|item| !matches!(item, ChatItem::Message(message) if !message.complete))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if !visible.is_empty() {
+
+        // A later batch can be blocked even when an earlier batch already committed.
+        // Bring the attached views through the committed prefix before showing previews.
+        let new_commits = committed > self.preview.committed_through();
+        if (self.accepted <= committed || (workspace_waiting && new_commits))
+            && self.publish_changes(new_commits, workspace_waiting)
+        {
+            self.preview
+                .committed(committed, |id| self.interactions.contains_key(id));
+        }
+        self.publish_live(live);
+        if workspace_waiting && !self.subscribers.is_empty() {
+            for items in self.preview.for_feed() {
+                if !items.is_empty() {
                     for subscriber in &self.subscribers {
-                        subscriber.push(ChatUpdate::Preview(visible.clone()));
+                        subscriber.push(ChatUpdate::Preview(items.clone()));
                     }
                 }
             }
-            return;
         }
+    }
+
+    fn publish_changes(&mut self, new_commits: bool, workspace_waiting: bool) -> bool {
         let chat = self.chat_id.clone();
+        self.unpublished |= new_commits;
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
-        while !self.saving() && std::mem::take(&mut self.unpublished) {
+        while std::mem::take(&mut self.unpublished) {
             let cursor = self.cursor;
-            match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
+            let changes = |core: &mut Workspace| core.chat_changes(&chat, cursor, 500);
+            // During an outstanding save, try reading once. If the Workspace
+            // cannot be read, keep the earlier projections in the live feed.
+            let result = if workspace_waiting {
+                (self.open_workspace)().and_then(|mut workspace| changes(&mut workspace))
+            } else {
+                self.core(changes)
+            };
+            match result {
                 Ok(ticketd_core::ChatCatchUp::Changes {
                     mut changes,
                     sequence,
@@ -5411,16 +5428,16 @@ impl Supervisor {
                     for subscriber in self.subscribers.drain(..) {
                         subscriber.resync();
                     }
-                    return;
+                    return true;
                 }
                 // Storage trouble is reported by the write that hits it.
                 Err(_) => {
                     self.unpublished = true;
-                    break;
+                    return false;
                 }
             }
         }
-        self.publish_live(live);
+        true
     }
 
     fn publish_live(&mut self, live: ChatLive) {
@@ -5510,6 +5527,72 @@ mod tests {
             lifecycle,
         );
         (supervisor, chat)
+    }
+
+    #[tokio::test]
+    async fn a_committed_step_reaches_the_feed_before_a_later_pending_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        let tool = |id: &str| ChatObservation::Tool {
+            tool_id: id.into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: id.into(),
+            input: String::new(),
+            state: ChatToolState::Completed,
+            output: None,
+        };
+        for (position, id) in [(1, "first"), (2, "second")] {
+            let batch = ChatObservationBatch::new(chat.id.clone(), vec![tool(id)]);
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.preview.accepted(position, items);
+        }
+        supervisor.accepted = 2;
+        supervisor
+            .core(|core| core.record_chat_observations(&chat.id, vec![tool("first")]))
+            .unwrap();
+        let report = Confirmation {
+            committed: 1,
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        };
+        let (confirmation, receiver) = watch::channel(report.clone());
+        supervisor.confirmations = receiver;
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        let observed = timeout(Duration::from_secs(1), async {
+            let mut steps = Vec::new();
+            while let Some(update) = updates.next().await {
+                match update {
+                    ChatUpdate::Changes(changes) => {
+                        steps.extend(changes.into_iter().filter_map(
+                            |change| match change.record {
+                                ticketd_core::ChatRecord::Item(ChatItem::Tool(tool)) => {
+                                    Some((tool.id, true))
+                                }
+                                _ => None,
+                            },
+                        ));
+                    }
+                    ChatUpdate::Preview(items) => {
+                        steps.extend(items.into_iter().filter_map(|item| match item {
+                            ChatItem::Tool(tool) => Some((tool.id, false)),
+                            _ => None,
+                        }));
+                    }
+                    _ => {}
+                }
+                if steps.len() == 2 {
+                    break;
+                }
+            }
+            steps
+        })
+        .await
+        .unwrap();
+        assert_eq!(observed, [("first".into(), true), ("second".into(), false)]);
+        drop(confirmation);
     }
 
     #[test]

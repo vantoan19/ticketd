@@ -934,7 +934,7 @@ pub enum ChatObservation {
     EffectiveSettings {
         settings: String,
     },
-    /// A checkpoint of an assistant message: `text` replaces what was stored.
+    /// A full assistant message or a legacy checkpoint: replaces what was stored.
     AssistantText {
         message_id: String,
         /// The turn it was said in, when one was active. Must be this Chat's.
@@ -945,6 +945,14 @@ pub enum ChatObservation {
         owner: ChatOwner,
         text: String,
         complete: bool,
+    },
+    /// A streamed checkpoint appends text at the accepted UTF-8 byte position.
+    AssistantTextAppend {
+        message_id: String,
+        /// The Turn it was said in. Must be this Chat's.
+        turn_id: String,
+        offset: usize,
+        text: String,
     },
     Tool {
         tool_id: String,
@@ -2249,6 +2257,41 @@ fn observe(
                 connection.execute(
                     "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7)",
                     params![message_id, chat_id, position, text, complete, turn_id, owner.column()],
+                )?;
+            }
+            Ok(())
+        }
+        ChatObservation::AssistantTextAppend {
+            message_id,
+            turn_id,
+            offset,
+            text,
+        } => {
+            require_turn(connection, chat_id, &turn_id)?;
+            if owned(connection, "chat_messages", chat_id, &message_id)? {
+                let updated = connection.execute(
+                    "UPDATE chat_messages SET text = text || ?2
+                     WHERE id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL
+                     AND turn_id = ?3 AND NOT complete AND length(CAST(text AS BLOB)) = ?4",
+                    params![message_id, text, turn_id, offset],
+                )?;
+                if updated == 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' does not follow its stored text"
+                    )));
+                }
+                log(connection, chat_id, "message", &message_id)?;
+            } else {
+                if offset != 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' has no stored prefix"
+                    )));
+                }
+                let position = log(connection, chat_id, "message", &message_id)?;
+                connection.execute(
+                    "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id)
+                     VALUES (?1, ?2, ?3, 'assistant', ?4, 0, ?5)",
+                    params![message_id, chat_id, position, text, turn_id],
                 )?;
             }
             Ok(())

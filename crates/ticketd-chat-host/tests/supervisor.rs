@@ -443,6 +443,9 @@ async fn recover_after_exit(after_commit: bool) {
             .count(),
         1
     );
+    assert!(view.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Started 🦀 and finished." && message.complete
+    )));
     assert_eq!(
         view.snapshot.items.iter().filter(|item| matches!(
             item, ChatItem::Tool(tool) if tool.name == "Build check" && tool.output.as_deref() == Some("Passed")
@@ -524,6 +527,7 @@ async fn save_chat_history_then_exit() {
     drop(workspace);
     let writer = rusqlite::Connection::open(&path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(fake.emit(text_delta("Started 🦀")).await);
     fake.emit(EventKind::ToolUpdated {
         turn: turn_1(),
         item: NativeItemId::new("build"),
@@ -533,6 +537,7 @@ async fn save_chat_history_then_exit() {
         detail: None,
     })
     .await;
+    assert!(fake.emit(text_delta(" and finished.")).await);
     fake.emit(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("final"),
@@ -1023,6 +1028,152 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     )));
     assert_eq!(f.queued(), ["keep queued"]);
     assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streamed_checkpoints_use_the_pending_budget_once_and_keep_committed_metadata() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    f.host = chat_host_with_durable_pending_bytes(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        320 * 1024,
+    )
+    .unwrap();
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let step = |status, output| EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("step"),
+        title: "Read file".into(),
+        status,
+        output,
+        detail: None,
+    };
+    let read_items = |items: Vec<ChatItem>| {
+        let mut message = None;
+        let mut tool = None;
+        for item in items {
+            match item {
+                ChatItem::Message(item) if item.role == ChatRole::Assistant => message = Some(item),
+                ChatItem::Tool(item) if item.name == "Read file" => tool = Some(item),
+                _ => {}
+            }
+        }
+        message.zip(tool)
+    };
+    f.emit(text_delta("Prefix: 🦀")).await;
+    f.emit(step(ToolStatus::Running, None)).await;
+    eventually(|| read_items(f.items()).is_some()).await;
+    let (before, step_before) = read_items(f.items()).unwrap();
+    assert_eq!(before.text, "Prefix: 🦀");
+    assert!(!before.created_at.is_empty());
+    assert!(step_before.started_at.is_some());
+    let (_, _updates) = f.host.attach(&f.chat.id).await.unwrap();
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let before_lock = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
+    let section = "é".repeat(32 * 1024);
+    for _ in 0..2 {
+        f.emit(text_delta(&section)).await;
+    }
+    f.emit(step(ToolStatus::Succeeded, Some("Read result".into())))
+        .await;
+    for _ in 0..2 {
+        f.emit(text_delta(&section)).await;
+    }
+    // Four text checkpoints and the interleaved Step completion have been admitted.
+    eventually(|| {
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() >= before_lock + 5)
+    })
+    .await;
+    let (view, _updates) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(view.live.saving);
+    assert_eq!(view.live.problem, None);
+    let (preview, step_preview) = read_items(view.snapshot.items).unwrap();
+    let expected = format!("{}{}", before.text, section.repeat(4));
+    assert_eq!(preview.text, expected);
+    assert_eq!(
+        (preview.position, preview.created_at),
+        (before.position, before.created_at)
+    );
+    assert_eq!(step_preview.state, ChatToolState::Completed);
+    assert_eq!(step_preview.output.as_deref(), Some("Read result"));
+    assert_eq!(
+        (step_preview.position, step_preview.started_at),
+        (step_before.position, step_before.started_at)
+    );
+
+    writer.execute_batch("ROLLBACK").unwrap();
+    eventually(|| {
+        read_items(f.items()).is_some_and(|(message, tool)| {
+            message.text == expected && tool.state == ChatToolState::Completed
+        })
+    })
+    .await;
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("message-1"),
+        text: "Authoritative final response.".into(),
+    })
+    .await;
+    eventually(|| {
+        read_items(f.items()).is_some_and(|(message, _)| {
+            message.complete && message.text == "Authoritative final response."
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn storage_failure_reports_cleanup_only_when_exit_is_unconfirmed() {
+    for (outcome, cleanup_warning) in [
+        (CloseOutcome::Confirmed { exit_code: Some(0) }, false),
+        (
+            CloseOutcome::Unconfirmed {
+                reason: "process still running".into(),
+            },
+            true,
+        ),
+    ] {
+        let mut f = Fixture::new(FakeAdapter::codex());
+        let path = f.path.clone();
+        f.host = chat_host_with_durable_pending_bytes(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(f.fake.clone())],
+            4 * 1024,
+        )
+        .unwrap();
+        f.send("first").await;
+        f.wait_for_submissions(1).await;
+        f.fake.set_close_outcome(outcome);
+        f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        f.emit(EventKind::MessageCompleted {
+            turn: turn_1(),
+            item: NativeItemId::new("message-1"),
+            text: "x".repeat(8 * 1024),
+        })
+        .await;
+        eventually(|| {
+            f.host.live().get(&f.chat.id).is_some_and(|live| {
+                !live.running && matches!(&live.problem, Some(ChatProblem::StorageFailed { .. }))
+            })
+        })
+        .await;
+        let Some(ChatProblem::StorageFailed { detail }) = f.live().await.problem else {
+            panic!("the Chat should still report its storage failure");
+        };
+        assert!(detail.contains("local limit"));
+        assert_eq!(
+            detail.contains("Stopping the harness was not confirmed"),
+            cleanup_warning
+        );
+        assert_eq!(detail.contains("process still running"), cleanup_warning);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5181,8 +5332,13 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
     })
     .await;
 
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Completed)
+    })
+    .await;
     let turn = &f.turns()[0];
-    assert_eq!(turn.state, ChatTurnState::Completed);
     // The first event identifies both boundaries, each with its own SQLite read.
     assert!(turn.ended_at.as_deref().unwrap() >= turn.started_at.as_str());
     cli.add_activity(&ticket.reference, "After the Turn", Some("claude-code"))

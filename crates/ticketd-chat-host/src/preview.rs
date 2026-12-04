@@ -10,23 +10,24 @@ use ticketd_core::{
 
 #[derive(Default)]
 pub(crate) struct Preview {
-    history: VecDeque<(u64, Vec<ChatItem>)>,
+    history: VecDeque<(u64, Vec<Projection>)>,
     /// Requests whose own batch has committed while the Harness still awaits a decision.
     live_requests: HashMap<String, ChatItem>,
     next_position: i64,
     published_through: u64,
+    committed_through: u64,
 }
 
 impl Preview {
-    pub(crate) fn observe(&mut self, batch: &ChatObservationBatch, cursor: i64) -> Vec<ChatItem> {
+    pub(crate) fn observe(&mut self, batch: &ChatObservationBatch, cursor: i64) -> Vec<Projection> {
         let mut items = Vec::new();
         self.next_position = self.next_position.max(cursor);
         for observation in &batch.observations {
             self.next_position += 1;
             let position = self.next_position;
             if let Some(mut item) = self.project(batch, observation, position) {
-                if let Some(previous) = self.latest(key(&item)) {
-                    set_position(&mut item, previous.position());
+                if let Some(previous) = self.latest(key(&item.item)) {
+                    set_position(&mut item.item, previous.position());
                 }
                 items.push(item);
             }
@@ -34,40 +35,53 @@ impl Preview {
         items
     }
 
-    pub(crate) fn accepted(&mut self, position: u64, items: Vec<ChatItem>) {
+    pub(crate) fn accepted(&mut self, position: u64, items: Vec<Projection>) {
         if !items.is_empty() {
             self.history.push_back((position, items));
         }
     }
 
+    pub(crate) fn committed_through(&self) -> u64 {
+        self.committed_through
+    }
+
     pub(crate) fn committed(&mut self, position: u64, is_live: impl Fn(&str) -> bool) {
+        self.committed_through = self.committed_through.max(position);
         self.live_requests.retain(|id, _| is_live(id));
         while let Some((_, items)) = self
             .history
             .pop_front_if(|(pending, _)| *pending <= position)
         {
-            for item in items {
-                if let ChatItem::Interaction(request) = &item
+            for projection in items {
+                if let ChatItem::Interaction(request) = &projection.item
                     && is_live(&request.id)
                 {
-                    self.live_requests.insert(request.id.clone(), item);
+                    self.live_requests
+                        .insert(request.id.clone(), projection.item);
                 }
             }
         }
     }
 
-    /// The pending records that the attached views have yet to receive.
-    pub(crate) fn for_feed(&mut self, committed: u64) -> impl Iterator<Item = &[ChatItem]> {
-        let after = committed.max(self.published_through);
+    /// Text checkpoints reach attached views as deltas. Other pending records retain order,
+    /// including a committed prefix if the Workspace read could not catch the view up.
+    pub(crate) fn for_feed(&mut self) -> impl Iterator<Item = Vec<ChatItem>> {
+        let after = self.committed_through.max(self.published_through);
         if let Some((position, _)) = self.history.back() {
             self.published_through = after.max(*position);
         }
         let first = self
             .history
             .partition_point(|(position, _)| *position <= after);
-        self.history
-            .range(first..)
-            .map(|(_, items)| items.as_slice())
+        self.history.range(first..).map(|(_, items)| {
+            items
+                .iter()
+                .filter_map(|projection| match &projection.item {
+                    ChatItem::Message(message) if !message.complete => None,
+                    item => Some(item.clone()),
+                })
+                .collect()
+        })
     }
 
     pub(crate) fn overlay(&self, snapshot: &mut ChatSnapshot) {
@@ -79,17 +93,13 @@ impl Preview {
             .collect();
         let mut next_position = snapshot.sequence;
         for (_, pending) in &self.history {
-            for item in pending {
-                let mut item = item.clone();
-                if let Some(&index) = positions.get(key(&item))
+            for projection in pending {
+                if let Some(&index) = positions.get(key(&projection.item))
                     && let Some(existing) = snapshot.items.get_mut(index)
                 {
-                    if !matches!(existing, ChatItem::Turn(turn) if turn.state != ChatTurnState::Active)
-                    {
-                        set_position(&mut item, existing.position());
-                        *existing = item;
-                    }
-                } else {
+                    projection.update(existing);
+                } else if projection.append_from.is_none_or(|offset| offset == 0) {
+                    let mut item = projection.item.clone();
                     next_position += 1;
                     set_position(&mut item, next_position);
                     if let ChatItem::Turn(turn) = &item {
@@ -106,7 +116,9 @@ impl Preview {
         self.history
             .iter()
             .rev()
-            .find_map(|(_, items)| items.iter().rev().find(|item| key(item) == id))
+            .flat_map(|(_, items)| items.iter().rev())
+            .map(|projection| &projection.item)
+            .find(|item| key(item) == id)
     }
 
     fn project(
@@ -114,8 +126,9 @@ impl Preview {
         batch: &ChatObservationBatch,
         observation: &ChatObservation,
         position: i64,
-    ) -> Option<ChatItem> {
-        Some(match observation {
+    ) -> Option<Projection> {
+        let mut append_from = None;
+        let item = match observation {
             ChatObservation::TurnStarted {
                 turn_id,
                 native_turn_id,
@@ -144,22 +157,30 @@ impl Preview {
                 owner,
                 text,
                 complete,
-            } => ChatItem::Message(ChatMessage {
-                id: message_id.clone(),
+            } => ChatItem::Message(assistant_message(
                 position,
-                role: ChatRole::Assistant,
-                text: text.clone(),
-                attachments: Vec::new(),
-                complete: *complete,
-                turn_id: turn_id.clone(),
-                owner: owner.clone(),
-                queued: false,
-                editing: false,
-                requires_link_context: false,
-                note: None,
-                attempts: Vec::new(),
-                created_at: String::new(),
-            }),
+                message_id,
+                turn_id.clone(),
+                owner.clone(),
+                text,
+                *complete,
+            )),
+            ChatObservation::AssistantTextAppend {
+                message_id,
+                turn_id,
+                offset,
+                text,
+            } => {
+                append_from = Some(*offset);
+                ChatItem::Message(assistant_message(
+                    position,
+                    message_id,
+                    Some(turn_id.clone()),
+                    ticketd_core::ChatOwner::Main,
+                    text,
+                    false,
+                ))
+            }
             ChatObservation::Tool {
                 tool_id,
                 turn_id,
@@ -227,7 +248,74 @@ impl Preview {
                 })
             }
             _ => return None,
-        })
+        };
+        Some(Projection { item, append_from })
+    }
+}
+
+/// A pending item carries only the text newly accepted at a checkpoint.
+pub(crate) struct Projection {
+    item: ChatItem,
+    append_from: Option<usize>,
+}
+
+impl Projection {
+    fn update(&self, item: &mut ChatItem) {
+        // The Workspace keeps the identity, position, owner and creation metadata
+        // of an existing row when applying an observation.
+        match (item, &self.item) {
+            (ChatItem::Message(saved), ChatItem::Message(update)) => {
+                if let Some(offset) = self.append_from {
+                    // The snapshot may already include this checkpoint, or its final text.
+                    if !saved.complete && saved.text.len() == offset {
+                        saved.text.push_str(&update.text);
+                    }
+                } else {
+                    saved.text.clone_from(&update.text);
+                    saved.complete = update.complete;
+                }
+            }
+            (ChatItem::Tool(saved), ChatItem::Tool(update)) => {
+                saved.name.clone_from(&update.name);
+                saved.input.clone_from(&update.input);
+                saved.state = update.state;
+                saved.output.clone_from(&update.output);
+                saved.output_truncated = update.output_truncated;
+            }
+            (ChatItem::Interaction(saved), ChatItem::Interaction(update))
+                if update.state != ChatInteractionState::Pending =>
+            {
+                saved.state = update.state;
+                saved.response.clone_from(&update.response);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn assistant_message(
+    position: i64,
+    message_id: &str,
+    turn_id: Option<String>,
+    owner: ticketd_core::ChatOwner,
+    text: &str,
+    complete: bool,
+) -> ChatMessage {
+    ChatMessage {
+        id: message_id.to_owned(),
+        position,
+        role: ChatRole::Assistant,
+        text: text.to_owned(),
+        attachments: Vec::new(),
+        complete,
+        turn_id,
+        owner,
+        queued: false,
+        editing: false,
+        requires_link_context: false,
+        note: None,
+        attempts: Vec::new(),
+        created_at: String::new(),
     }
 }
 
@@ -261,26 +349,6 @@ impl AttachedHistory {
             snapshot.items.drain(..before);
         }
         Some(snapshot)
-    }
-
-    pub(crate) fn accepted(&mut self, items: &[ChatItem]) {
-        let mut position = self
-            .0
-            .items
-            .last()
-            .map_or(self.0.sequence, ChatItem::position)
-            .max(self.0.sequence);
-        for item in items {
-            let mut item = item.clone();
-            if let Some(old) = self.0.items.iter().find(|old| key(old) == key(&item)) {
-                set_position(&mut item, old.position());
-            } else {
-                position += 1;
-                set_position(&mut item, position);
-            }
-            self.item(item);
-        }
-        self.bound();
     }
 
     pub(crate) fn committed(&mut self, changes: &[ChatChange], sequence: i64) {
