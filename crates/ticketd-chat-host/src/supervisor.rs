@@ -3009,7 +3009,12 @@ impl Supervisor {
         );
         if self.stopping_for_person.is_some() {
             // Keep the handle even if the event stream closes during the interrupts.
-            self.drive(handle.interrupt_sub_agents(generation)).await;
+            let _ = self
+                .drive(timeout(
+                    CLOSE_TIMEOUT,
+                    handle.interrupt_sub_agents(generation),
+                ))
+                .await;
         }
         if let Some(active) = &self.active {
             let request = InterruptRequest {
@@ -6073,6 +6078,34 @@ mod tests {
         // Once looked at again and still blocked, it does not keep waking the loop.
         supervisor.pump();
         assert_ne!(supervisor.next_timer(), supervisor.wake_after);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_closes_the_process_when_child_interrupts_do_not_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let interrupt = fake.hold_next_child_interrupts();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        start_child(&mut supervisor, generation, "child", None);
+
+        timeout(
+            CLOSE_TIMEOUT + Duration::from_secs(1),
+            supervisor.stop_sub_agents_or_pending_start(),
+        )
+        .await
+        .expect("child interrupts cannot hold Stop open")
+        .unwrap();
+
+        assert!(interrupt.send(()).is_err());
+        assert_eq!(
+            latest_run(&path, &chat, "child"),
+            (
+                ChatSubAgentState::Stopped,
+                Some(ChatSubAgentStopper::Person)
+            )
+        );
     }
 
     #[tokio::test(start_paused = true)]

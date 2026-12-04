@@ -4396,6 +4396,50 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
 }
 
 #[test]
+fn a_refused_direct_input_resyncs_a_reader_that_saw_it_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![start_sub_agent("child", Some("run-1"), None)],
+        )
+        .unwrap();
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            "Check again",
+            ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+    let pending = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    let is_input = |item: &ChatItem| matches!(item, ChatItem::Message(message) if message.text == "Check again");
+    assert!(pending.items.iter().any(is_input));
+
+    assert!(
+        !workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::NotSent,
+            )
+            .unwrap()
+    );
+
+    assert!(matches!(
+        workspace
+            .chat_changes(&chat.id, pending.sequence, 10)
+            .unwrap(),
+        ChatCatchUp::Resync
+    ));
+    let current = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    assert!(!current.items.iter().any(is_input));
+}
+
+#[test]
 fn uncertain_direct_input_does_not_join_the_main_chat_queue_on_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
