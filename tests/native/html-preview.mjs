@@ -357,6 +357,7 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
     );
   }
   const expectedRequests = [];
+  let nextActivationAt = 0;
   try {
     for (const [label, url, action] of [
       ["Report website", httpsReportUrl, "Cancel"],
@@ -364,12 +365,18 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
       ["Email report team", mailtoReportUrl, "Open link"],
     ]) {
       await verifyTransport();
+      // Successive link requests respect the viewer's admission interval.
+      await browser.waitUntil(() => performance.now() >= nextActivationAt, {
+        timeout: 2000,
+        interval: 50,
+      });
       await browser.switchFrame(iframe);
       try {
         await click(browser, `a=${label}`);
       } finally {
         await browser.switchFrame(null);
       }
+      nextActivationAt = performance.now() + 1000;
       const confirmation = await browser.$(prompt);
       await confirmation.waitForDisplayed({ timeout: 10000 });
       assert.equal(

@@ -725,8 +725,9 @@ test("Full-window and compact sizing keep the same live preview", async () => {
   ).toHaveLength(1);
 });
 
-test("an HTML preview opens a clicked link and dismisses the viewer on unhandled Escape", async () => {
+test("Escape dismisses an external link confirmation before closing the viewer", async () => {
   serveReport();
+  const user = userEvent.setup();
   const onClose = vi.fn();
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={onClose} />,
@@ -756,10 +757,19 @@ test("an HTML preview opens a clicked link and dismisses the viewer on unhandled
     frame.focus();
     const url = "https://example.test/preview-reference";
     send({ type: "open-external", url });
-    expect(invoke).toHaveBeenCalledWith("open_html_preview_link", {
-      token: reportSession.token,
-      url,
+    const confirmation = await screen.findByRole("region", {
+      name: "Open external link?",
     });
+    expect(within(confirmation).getByText(url)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("region", { name: "Open external link?" }),
+    ).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "open_html_preview_link",
+      expect.anything(),
+    );
 
     send({ type: "escape" });
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
