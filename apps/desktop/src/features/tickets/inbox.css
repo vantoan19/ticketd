@@ -126,7 +126,7 @@
 }
 .inbox-snooze-time {
   margin-left: auto;
-  padding-left: 16px;
+  padding-left: 12px;
 }
 
 .inbox-triage-document {
@@ -137,10 +137,18 @@
   padding: 24px 40px 0;
 }
 .inbox-triage-card {
-  padding: 14px 16px 12px;
+  padding: 16px 20px;
 }
-.inbox-triage-context,
-.inbox-triage-actions {
+.inbox-triage-card > p {
+  max-width: 64ch;
+}
+.inbox-triage-document [data-slot="card-footer"] {
+  gap: 8px;
+}
+.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+  padding-inline: 9px;
+}
+.inbox-triage-context {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -149,12 +157,6 @@
 .inbox-triage-context svg {
   width: 16px;
   height: 16px;
-}
-.inbox-triage-actions {
-  margin-top: 12px;
-}
-.inbox-triage-spacer {
-  flex: 1;
 }
 .inbox-chat-detail {
   display: flex;
@@ -200,15 +202,18 @@
 }
 .inbox-triage-evidence {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-top: 8px;
+  gap: 8px 14px;
+  margin-top: 10px;
   overflow: hidden;
 }
-.inbox-triage-evidence > span {
+.inbox-triage-evidence-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 100%;
 }
 .inbox-loading {
   pointer-events: none;

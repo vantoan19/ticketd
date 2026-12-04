@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ListChecks, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ListChecks, X, type LucideIcon } from "lucide-react";
+import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import { Glide } from "@/components/ui/motion";
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetTitle,
@@ -107,20 +109,29 @@ export function SettingsNav({
   };
   const content = (
     <>
-      <button
-        type="button"
-        className="settings-back"
-        data-responsive-navigation="settings-back"
-        onClick={() => {
-          setNavOpen(false);
-          onBack();
-        }}
-      >
-        <ArrowLeft size={16} aria-hidden="true" />
-        <Tooltip content={`Back to ${origin}`} overflowOnly>
-          <span className="settings-nav-label">{`Back to ${origin}`}</span>
-        </Tooltip>
-      </button>
+      <div className="settings-nav-heading">
+        <button
+          type="button"
+          className="settings-back"
+          data-responsive-navigation="settings-back"
+          onClick={() => {
+            setNavOpen(false);
+            onBack();
+          }}
+        >
+          <ArrowLeft size={16} aria-hidden="true" />
+          <Tooltip content={`Back to ${origin}`} overflowOnly>
+            <span className="settings-nav-label">{`Back to ${origin}`}</span>
+          </Tooltip>
+        </button>
+        {mobile && (
+          <SheetClose asChild>
+            <IconButton label="Close settings navigation" tooltipSide="bottom">
+              <X aria-hidden="true" />
+            </IconButton>
+          </SheetClose>
+        )}
+      </div>
       <nav aria-label="Settings sections">
         {/* A field above the groups: typing shows the results in the page. */}
         <div className="settings-nav-search">

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MessageSquarePlus, SquarePen } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -231,12 +231,13 @@ export function SelectionAddToChat() {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="sm"
+                size="compact"
                 tabIndex={-1}
                 aria-keyshortcuts={ariaKeyShortcuts("add-to-chat")}
               >
-                <MessageSquarePlus aria-hidden />
+                <MessageSquarePlus aria-hidden="true" />
                 Add to chat
+                <ButtonKeyHint>{shortcutLabel("add-to-chat")}</ButtonKeyHint>
               </Button>
             </DropdownMenuTrigger>
           </Tooltip>

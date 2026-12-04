@@ -1,10 +1,12 @@
 import { useId, useState } from "react";
+import { Download, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import {
   SettingsList,
+  SettingsListFooter,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -85,7 +87,7 @@ export function AboutUpdates() {
       break;
     case "ready":
       title = `ticketd ${state.update.version} is ready`;
-      // A format change never installs on quit (ADR 0019): the row says what
+      // A format change never installs on quit (ADR 0019): the footer says what
       // it does to the Workspace, and leaves the moment to the person.
       description = state.update.upgrades_workspace
         ? `It upgrades your Workspace, and older versions can’t open it after.${
@@ -98,67 +100,56 @@ export function AboutUpdates() {
       break;
   }
 
-  const release = releaseLink;
+  const release = releaseLink && (
+    <Button
+      variant={state.status === "manual_install" ? "outline" : "ghost"}
+      size="compact"
+      asChild
+    >
+      <a
+        href={releaseLink.url}
+        onClick={(event) => {
+          event.preventDefault();
+          void act("open the release", () =>
+            workspaceClient.openLink(releaseLink.url),
+          );
+        }}
+      >
+        {state.status !== "ready" && (
+          <Download data-icon="inline-start" aria-hidden="true" />
+        )}
+        {releaseLink.label}
+      </a>
+    </Button>
+  );
+
+  let action;
+  if (state.status === "ready") {
+    action = (
+      <Button size="compact" onClick={() => updates?.openRestart(state.update)}>
+        <RotateCw data-icon="inline-start" aria-hidden="true" />
+        Restart to update
+      </Button>
+    );
+  } else if (state.status === "manual_install") {
+    action = release;
+  } else if (state.status !== "unavailable") {
+    action = (
+      <Button
+        variant="outline"
+        size="compact"
+        busy={checking}
+        onClick={() => void act("check for updates", updateClient.check)}
+      >
+        <RefreshCw data-icon="inline-start" aria-hidden="true" />
+        {checkLabel}
+      </Button>
+    );
+  }
+
   return (
     <SettingsSection title="Updates">
       <SettingsList>
-        <SettingsRow
-          variant={state.status === "ready" ? "top" : "center"}
-          title={
-            <span className="flex items-center gap-2" role="status">
-              {state.status === "ready" && <StatusDot tone="unread" />}
-              {title}
-            </span>
-          }
-          description={description}
-          trailing={
-            <>
-              {release && (
-                <Button
-                  variant={
-                    state.status === "manual_install" ? "outline" : "ghost"
-                  }
-                  size="sm"
-                  asChild
-                >
-                  <a
-                    href={release.url}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void act("open the release", () =>
-                        workspaceClient.openLink(release.url),
-                      );
-                    }}
-                  >
-                    {release.label}
-                  </a>
-                </Button>
-              )}
-              {state.status === "ready" ? (
-                <Button
-                  size="sm"
-                  onClick={() => updates?.openRestart(state.update)}
-                >
-                  Restart to update
-                </Button>
-              ) : (
-                state.status !== "manual_install" &&
-                state.status !== "unavailable" && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={checking}
-                    onClick={() =>
-                      void act("check for updates", updateClient.check)
-                    }
-                  >
-                    {checkLabel}
-                  </Button>
-                )
-              )}
-            </>
-          }
-        />
         {state.status !== "unavailable" && (
           <SettingsRow
             variant="top"
@@ -185,6 +176,18 @@ export function AboutUpdates() {
             }
           />
         )}
+        <SettingsListFooter actions={action}>
+          <div className="flex flex-wrap items-center gap-x-2">
+            <div className="min-w-0 wrap-anywhere" role="status">
+              <div className="flex items-center gap-2 font-mono">
+                {state.status === "ready" && <StatusDot tone="unread" />}
+                <span>{title}</span>
+              </div>
+              <div>{description}</div>
+            </div>
+            {state.status !== "manual_install" && release}
+          </div>
+        </SettingsListFooter>
       </SettingsList>
       {failure && <FailureAlert size="compact" failure={failure} />}
     </SettingsSection>

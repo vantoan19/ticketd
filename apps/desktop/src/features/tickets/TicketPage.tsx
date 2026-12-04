@@ -1,3 +1,4 @@
+import { RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { ReadingPlaceContext } from "./reading-place";
+import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
@@ -223,6 +225,7 @@ export function TicketPage({
           <DropdownMenuItem
             onSelect={() => setEvidenceRequest((count) => count + 1)}
           >
+            <CheckCheck aria-hidden="true" />
             Evidence…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -230,6 +233,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "file", key: Date.now() })
             }
           >
+            <Paperclip aria-hidden="true" />
             File…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -237,6 +241,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "document", key: Date.now() })
             }
           >
+            <FileText aria-hidden="true" />
             Document…
           </DropdownMenuItem>
         </>
@@ -355,20 +360,22 @@ export function TicketPage({
       <div className="detail-document" ref={readingColumn}>
         {/* One notice for the whole state; the header and rail keep their shape. */}
         {ticket.trashed && (
-          <Alert size="compact" role="status" className="mb-6">
+          <Alert role="status" className="mb-6">
             <AlertDescription>
               In Trash. Relationships are kept.
             </AlertDescription>
-            <AlertActions>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={trash.pending}
-                onClick={() => void trash.setTrashed(ticket.reference, false)}
-              >
-                Restore
-              </Button>
-            </AlertActions>
+            <AlertActions
+              trailing={
+                <Button
+                  size="sm"
+                  disabled={trash.pending}
+                  onClick={() => void trash.setTrashed(ticket.reference, false)}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  Restore
+                </Button>
+              }
+            />
           </Alert>
         )}
         {active && (

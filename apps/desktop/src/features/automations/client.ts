@@ -479,9 +479,17 @@ export const automationsClient = {
       .array(automationAgentSchema)
       .parse(await invoke("automation_agent_list"));
   },
-  /** A new agent starts from the core's defaults and is edited in place. */
-  async createAgent(): Promise<AutomationAgent> {
-    return automationAgentSchema.parse(await invoke("automation_agent_create"));
+  async agentDefaults(): Promise<AutomationAgentSettings> {
+    return automationAgentSettingsSchema.parse(
+      await invoke("automation_agent_defaults"),
+    );
+  },
+  async createAgent(
+    settings?: AutomationAgentSettings,
+  ): Promise<AutomationAgent> {
+    return automationAgentSchema.parse(
+      await invoke("automation_agent_create", settings && { settings }),
+    );
   },
   async updateAgent(
     id: string,

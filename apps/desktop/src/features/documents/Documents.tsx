@@ -64,9 +64,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import {
+  ArrowDownAZ,
   ArrowLeft,
   Clock,
   FileText,
+  History,
   MoreHorizontal,
   Pin,
   Plus,
@@ -1433,12 +1435,15 @@ export function Documents({
                     onValueChange={chooseSort}
                   >
                     <DropdownMenuRadioItem value="opened">
+                      <Clock aria-hidden="true" />
                       Recently opened
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="updated">
+                      <History aria-hidden="true" />
                       Recently updated
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="title">
+                      <ArrowDownAZ aria-hidden="true" />
                       Title
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -1451,6 +1456,7 @@ export function Documents({
               checked={includeSupport}
               onCheckedChange={chooseSupport}
             >
+              <FileText aria-hidden="true" />
               Show update details
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />

@@ -291,11 +291,11 @@ opens the graph to understand dependency chains.
   pane; Escape or × returns to the full Flow. The Board keeps its peek over the board.
   Where the panes stack, the ticket replaces the pane and names the way back, as
   "← Flow".
-- **Plans.** Two-line rows show progress, current status words, and the latest
+- **Plans.** Cards show progress, current status words, and the latest
   member change. Plans with reviews come first, then newest changes, with the
   order held while the page is open. An orange dot marks reviews or a Plan
   ready to wrap up. Otherwise a blue dot marks Plans that moved since the last
-  look on this computer. The sidebar also marks Plans with reviews. Archived rows
+  look on this computer. The sidebar also marks Plans with reviews. Archived cards
   show how much work is left and offer Reactivate with Undo.
 - **Editor.** Descriptions, Activities, and Documents edit in place with Markdown
   shortcuts, slash commands, checklists, fenced code, simple GFM tables, and offline

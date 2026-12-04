@@ -1,4 +1,4 @@
-import { BookOpenText, ChevronDown, Plus } from "lucide-react";
+import { BookOpenText, ChevronDown, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -261,11 +261,13 @@ export function WorkflowGuideSection({
                             value={guide.id}
                             textValue={guide.heading}
                           >
+                            <BookOpenText aria-hidden="true" />
                             <span className="truncate">{guide.heading}</span>
                           </DropdownMenuRadioItem>
                         ))}
                         {hasGuides && <DropdownMenuSeparator />}
                         <DropdownMenuRadioItem value="">
+                          <X aria-hidden="true" />
                           No guide
                         </DropdownMenuRadioItem>
                       </DropdownMenuRadioGroup>

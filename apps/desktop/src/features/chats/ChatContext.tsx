@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
-  PopoverBody,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -488,20 +487,18 @@ function ContextPopover({
             }
           }}
         >
-          <PopoverBody>
-            <div className="chat-pop">
-              <FolderGroup chat={chat} />
-              <HarnessGroup chat={chat} />
-              <WorkflowGuideGroup guide={guide} />
-              {chat.context && (
-                <ContextGroup
-                  context={chat.context}
-                  asOf={asOf}
-                  groupRef={group}
-                />
-              )}
-            </div>
-          </PopoverBody>
+          <div className="chat-pop">
+            <FolderGroup chat={chat} />
+            <HarnessGroup chat={chat} />
+            <WorkflowGuideGroup guide={guide} />
+            {chat.context && (
+              <ContextGroup
+                context={chat.context}
+                asOf={asOf}
+                groupRef={group}
+              />
+            )}
+          </div>
           <PlacesGroup
             chat={chat}
             guideAction={

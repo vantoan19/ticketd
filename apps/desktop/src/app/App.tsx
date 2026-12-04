@@ -71,8 +71,11 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { WindowBar } from "@/components/layout/WindowBar";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
-import { useUpdateNotice } from "@/features/updates/update-state";
-import { StatusLineRegion, StatusLineSpot } from "@/components/ui/status-line";
+import { UpdatePrompt } from "@/features/updates/UpdatePrompt";
+import {
+  StatusLineBoundary,
+  StatusLineRegion,
+} from "@/components/ui/status-line";
 import { NewPlanDialog } from "@/features/plans/NewPlanDialog";
 import {
   useCallback,
@@ -284,7 +287,6 @@ function ticketsWayBackName(
 }
 
 function AppContent() {
-  const updateNotice = useUpdateNotice();
   const workspaceReplaced = useReplaced();
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
@@ -1138,7 +1140,7 @@ function AppContent() {
                     needsPageRef={needsPageRef}
                   >
                     <SidebarProvider open={!sidebarCollapsed}>
-                      <StatusLineSpot>
+                      <StatusLineBoundary>
                         <a
                           className="skip-link"
                           href="#main-content"
@@ -1150,16 +1152,13 @@ function AppContent() {
                           Skip to content
                         </a>
                         <WindowBar />
-                        <StatusLineRegion
-                          host={{ current: contentPanel }}
-                          notice={
-                            // About already shows the update, and the notice
-                            // would cover its Help list.
-                            view === "settings" && settingsSection === "about"
-                              ? undefined
-                              : updateNotice
-                          }
-                        >
+                        <StatusLineRegion host={{ current: contentPanel }}>
+                          <UpdatePrompt
+                            // About already shows the update inline.
+                            suppressed={
+                              view === "settings" && settingsSection === "about"
+                            }
+                          />
                           <PageZoomStatus zoom={pageZoom} />
                           <NewPlanDialog
                             open={creatingPlan}
@@ -2018,7 +2017,7 @@ function AppContent() {
                             </OverlayBoundary>
                           </main>
                         </div>
-                      </StatusLineSpot>
+                      </StatusLineBoundary>
                     </SidebarProvider>
                   </SettingsStateProvider>
                 </SourceActivityContext.Provider>

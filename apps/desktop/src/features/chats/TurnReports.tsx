@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import "@/features/chats/turn-reports.css";
 import { Button } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -130,9 +131,9 @@ function StepGlyph({
   open: "Not finished" | "Not confirmed" | "In progress";
 }) {
   return step.status === "completed" ? (
-    <CircleCheck size={16} role="img" aria-label="Done" />
+    <CircleCheck size={14} role="img" aria-label="Done" />
   ) : (
-    <Circle size={16} role="img" aria-label={open} />
+    <Circle size={14} role="img" aria-label={open} />
   );
 }
 
@@ -149,6 +150,7 @@ function PlanSteps({
       {steps.map((step, index) => (
         <li
           key={index}
+          data-done={step.status === "completed" ? "" : undefined}
           data-now={step.status === "in_progress" && !open ? "" : undefined}
         >
           <StepGlyph
@@ -199,28 +201,33 @@ export function PlanCard({
     );
   const open = item.state === "unconfirmed" ? "Not confirmed" : "Not finished";
   return (
-    <section className="chat-plan" aria-label={`Plan, ${count.text}`}>
-      <div className="chat-plan-head">
-        <span className="chat-plan-title">Plan · {count.text}</span>
+    <Card asChild>
+      <section className="chat-plan" aria-label={`Plan, ${count.text}`}>
+        <div className="chat-plan-body">
+          <div className="chat-plan-head">
+            <span className="chat-plan-title">Plan · {count.text}</span>
+          </div>
+          {item.explanation && (
+            <p className="chat-plan-note">{item.explanation}</p>
+          )}
+          <PlanSteps steps={item.steps} open={open} />
+        </div>
         {!readOnly && (
-          // Shown on hover or focus; an icon in a narrow pane.
-          <span className="chat-plan-save">
-            <span className="chat-plan-save-wide">
-              <Button variant="ghost" size="xs" onClick={() => onSave(item)}>
-                <FilePlus2 aria-hidden /> Save as Document
+          <CardFooter
+            trailing={
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={() => onSave(item)}
+              >
+                <FilePlus2 aria-hidden="true" />
+                Save as Document
               </Button>
-            </span>
-            <span className="chat-plan-save-narrow">
-              <IconButton label="Save as Document" onClick={() => onSave(item)}>
-                <FilePlus2 aria-hidden />
-              </IconButton>
-            </span>
-          </span>
+            }
+          />
         )}
-      </div>
-      {item.explanation && <p className="chat-plan-note">{item.explanation}</p>}
-      <PlanSteps steps={item.steps} open={open} />
-    </section>
+      </section>
+    </Card>
   );
 }
 

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Check, GitBranch } from "lucide-react";
+import { Check, Folder, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
 import {
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -31,7 +31,9 @@ function FolderOption({
     <span className="chat-folder-option">
       <span className="chat-folder-option-line">
         <span className="truncate">{name}</span>
-        {current && <Check aria-hidden />}
+        {current && (
+          <Check className="size-3.5 text-foreground" aria-hidden="true" />
+        )}
       </span>
       {detail}
     </span>
@@ -58,12 +60,13 @@ function WorktreeChoices({
         return (
           <DropdownMenuItem
             key={worktree.id}
+            className="items-start"
             aria-label={`${worktree.branch} ${shown}`}
             aria-current={shown === selected || undefined}
             textValue={worktree.branch}
             onSelect={() => pick(worktree)}
           >
-            <GitBranch aria-hidden />
+            <GitBranch aria-hidden="true" className="mt-0.5" />
             <FolderOption
               name={worktreeName(worktree.branch)}
               detail={<PathText path={worktree.path} layout="folder" />}
@@ -155,9 +158,11 @@ export function ChatFolderChoices({
             return (
               <DropdownMenuItem
                 key={path}
+                className="items-start"
                 aria-current={shown === selected || undefined}
                 onSelect={() => onPick(path)}
               >
+                <Folder aria-hidden="true" className="mt-0.5" />
                 <FolderOption
                   name={name}
                   detail={<small>{parent || shown}</small>}
@@ -167,9 +172,11 @@ export function ChatFolderChoices({
             );
           })}
           <DropdownMenuItem
+            className="items-start"
             aria-current={selected === null || undefined}
             onSelect={draft.onScratch}
           >
+            <FolderPlus aria-hidden="true" className="mt-0.5" />
             <FolderOption
               name={SCRATCH_FOLDER}
               detail={<small>A new empty folder kept by ticketd</small>}
@@ -186,6 +193,7 @@ export function ChatFolderChoices({
             .then((path) => path && onPick(path), onBrowseError)
         }
       >
+        <FolderOpen aria-hidden="true" />
         Choose a folder…
       </DropdownMenuItem>
       {projectFolders.length > 0 ? (
@@ -198,11 +206,13 @@ export function ChatFolderChoices({
               return (
                 <DropdownMenuItem
                   key={JSON.stringify([project.id, path])}
+                  className="items-start"
                   aria-label={`${project.title} ${shown}`}
                   aria-current={shown === selected || undefined}
                   textValue={project.title}
                   onSelect={() => onPick(path)}
                 >
+                  <Folder aria-hidden="true" className="mt-0.5" />
                   <FolderOption
                     name={project.title}
                     detail={<PathText path={path} layout="folder" />}

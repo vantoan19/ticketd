@@ -7,6 +7,7 @@ const alertVariants = cva("ui-notice", {
   variants: {
     presentation: {
       inline: "",
+      card: "ui-notice-card",
       callout: "ui-notice-callout",
       floating: "ui-notice-floating",
       hint: "ui-notice-hint",
@@ -47,6 +48,7 @@ const ToneContext = React.createContext<Tone>("neutral");
  * error colour. It is `role="alert"` unless the caller passes another role,
  * such as `status` for a calm update. `presentation="floating"` takes the
  * place of a floating action bar and wraps its full failure explanation.
+ * `presentation="card"` gives a wide actionable notice the paper surface.
  * `presentation="callout"` gives a content section a recessed panel.
  */
 function Alert({
@@ -107,14 +109,63 @@ function AlertDescription({
   );
 }
 
-/** The notice's real buttons, in a wrapping row. */
-function AlertActions({ className, ...props }: React.ComponentProps<"div">) {
+function hasSlotContent(node: React.ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * The notice's real buttons. Pass `leading` (bottom-left auxiliary links,
+ * dismissals, or status notes) and/or `trailing` (bottom-right secondary and
+ * primary recovery actions) for Quiet Footer Flow (F2 Edge-to-Edge Hairline),
+ * or plain `children` for compact inline notices.
+ */
+function AlertActions({
+  className,
+  leading,
+  trailing,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & {
+  /** Optional bottom-left slot for auxiliary links, utilities, status notes, or dismissals. */
+  leading?: React.ReactNode;
+  /** Optional bottom-right slot for secondary and primary recovery actions. */
+  trailing?: React.ReactNode;
+}) {
+  const hasSlotProp = leading !== undefined || trailing !== undefined;
+  const hasLeading = hasSlotContent(leading);
+  const trailingContent = trailing !== undefined ? trailing : children;
+  const hasTrailing = hasSlotContent(trailingContent);
+
   return (
     <div
       data-slot="alert-actions"
+      data-layout={hasSlotProp ? "footer" : undefined}
       className={cn("ui-notice-actions", className)}
       {...props}
-    />
+    >
+      {hasSlotProp ? (
+        <>
+          {hasLeading && (
+            <div
+              data-slot="alert-actions-leading"
+              className="ui-footer-leading"
+            >
+              {leading}
+            </div>
+          )}
+          {hasTrailing && (
+            <div
+              data-slot="alert-actions-trailing"
+              className="ui-footer-trailing"
+            >
+              {trailingContent}
+            </div>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </div>
   );
 }
 

@@ -43,7 +43,12 @@ import {
   type TicketCommandScope,
 } from "@/lib/ticket-command-actions";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
-import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+  type ShortcutId,
+} from "@/lib/shortcuts";
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
 import { useResultCascade } from "./use-result-cascade";
@@ -90,8 +95,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Reference } from "@/components/ui/reference";
-import { KeyChords, Kbd } from "@/components/ui/kbd";
-import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { useTicketSearch } from "@/features/tickets/useTicketSearch";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
@@ -636,13 +640,15 @@ export function CommandPalette({
                                 <span className="size-4" />
                               )}
                               <span className="flex-1">{option.label}</span>
-                              <CommandShortcut>
-                                {option.selected && (
-                                  <Check aria-hidden="true" />
-                                )}
-                                {index < 9 && option.value !== "Duplicate" && (
-                                  <Kbd>{index + 1}</Kbd>
-                                )}
+                              <CommandShortcut aria-hidden="true">
+                                <span className="flex items-center gap-2">
+                                  {option.selected && (
+                                    <Check aria-hidden="true" />
+                                  )}
+                                  {index < 9 &&
+                                    option.value !== "Duplicate" &&
+                                    index + 1}
+                                </span>
                               </CommandShortcut>
                             </CommandItem>
                           );
@@ -658,7 +664,6 @@ export function CommandPalette({
                     .filter((action) => matches(action.label))
                     .map((action) => {
                       const Icon = icons[action.scope];
-                      const keys = shortcut(action.shortcut);
                       const value =
                         action.scope === "Status"
                           ? actions.ticket?.status
@@ -675,6 +680,7 @@ export function CommandPalette({
                         <CommandItem
                           key={action.scope}
                           value={action.scope}
+                          shortcutId={action.shortcut}
                           disabled={actions.blocked}
                           onSelect={() => drill(action.scope)}
                         >
@@ -690,7 +696,10 @@ export function CommandPalette({
                             <CommandMatch text={action.label} query={filter} />
                           </span>
                           <CommandShortcut>
-                            {value} <KeyChords keys={keys.keys} />
+                            {value && `${value} · `}
+                            <span aria-hidden="true">
+                              {shortcutLabel(action.shortcut)}
+                            </span>
                           </CommandShortcut>
                         </CommandItem>
                       );
@@ -700,6 +709,7 @@ export function CommandPalette({
                     matches("Write an update") && (
                       <CommandItem
                         value="ticket-update"
+                        shortcutId="ticket-update"
                         onSelect={() =>
                           run(() => requestAnimationFrame(writeUpdate))
                         }
@@ -708,8 +718,8 @@ export function CommandPalette({
                         <span className="flex-1">
                           <CommandMatch text="Write an update" query={filter} />
                         </span>
-                        <CommandShortcut>
-                          <KeyChords keys={shortcut("ticket-update").keys} />
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel("ticket-update")}
                         </CommandShortcut>
                       </CommandItem>
                     )}
@@ -742,6 +752,7 @@ export function CommandPalette({
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
+                      shortcutId="ticket-copy-reference"
                       onSelect={() => {
                         void navigator.clipboard.writeText(
                           actions.ticket!.reference,
@@ -751,10 +762,8 @@ export function CommandPalette({
                     >
                       <Copy aria-hidden="true" />
                       <span className="flex-1">Copy reference</span>
-                      <CommandShortcut>
-                        <KeyChords
-                          keys={shortcut("ticket-copy-reference").keys}
-                        />
+                      <CommandShortcut aria-hidden="true">
+                        {shortcutLabel("ticket-copy-reference")}
                       </CommandShortcut>
                     </CommandItem>
                   )}
@@ -810,6 +819,7 @@ export function CommandPalette({
                   {matches("Search this Documents list") && (
                     <CommandItem
                       value="documents-search"
+                      shortcutId="documents-search"
                       onSelect={() =>
                         run(() =>
                           requestAnimationFrame(documentCommands.search),
@@ -823,14 +833,15 @@ export function CommandPalette({
                           query={filter}
                         />
                       </span>
-                      <CommandShortcut>
-                        <KeyChords keys={shortcut("documents-search").keys} />
+                      <CommandShortcut aria-hidden="true">
+                        {shortcutLabel("documents-search")}
                       </CommandShortcut>
                     </CommandItem>
                   )}
                   {matches("Pin or unpin the focused Document") && (
                     <CommandItem
                       value="documents-pin"
+                      shortcutId="documents-pin"
                       disabled={!documentCommands.pin}
                       onSelect={() =>
                         run(() =>
@@ -843,8 +854,8 @@ export function CommandPalette({
                         {documentCommands.pinned ? "Unpin" : "Pin"} the focused
                         Document
                       </span>
-                      <CommandShortcut>
-                        <KeyChords keys={shortcut("documents-pin").keys} />
+                      <CommandShortcut aria-hidden="true">
+                        {shortcutLabel("documents-pin")}
                       </CommandShortcut>
                     </CommandItem>
                   )}
@@ -858,6 +869,7 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        shortcutId={command.id}
                         disabled={!!command.disabledReason}
                         onSelect={() =>
                           run(() => requestAnimationFrame(command.run))
@@ -870,8 +882,8 @@ export function CommandPalette({
                             <span> · {command.disabledReason}</span>
                           )}
                         </span>
-                        <CommandShortcut>
-                          <KeyChords keys={shortcut(command.id).keys} />
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel(command.id)}
                         </CommandShortcut>
                       </CommandItem>
                     ))}
@@ -879,43 +891,46 @@ export function CommandPalette({
               )}
               {!scope && attachmentCommands && (
                 <CommandGroup heading="Files actions">
-                  {[
-                    {
-                      id: "attachments-search",
-                      label: "Search files",
-                      run: attachmentCommands.search,
-                    },
-                    {
-                      id: "attachments-add",
-                      label: "Add files",
-                      run: attachmentCommands.add,
-                    },
-                    {
-                      id: "attachments-open",
-                      label: "Open file",
-                      run: attachmentCommands.open,
-                    },
-                    {
-                      id: "attachments-more",
-                      label: "More file actions",
-                      run: attachmentCommands.more,
-                    },
-                    {
-                      id: "attachments-back",
-                      label: "Back to Files",
-                      alias: "Back to Attachments",
-                      run: attachmentCommands.back,
-                    },
-                  ]
+                  {(
+                    [
+                      {
+                        id: "attachments-search",
+                        label: "Search files",
+                        run: attachmentCommands.search,
+                      },
+                      {
+                        id: "attachments-add",
+                        label: "Add files",
+                        run: attachmentCommands.add,
+                      },
+                      {
+                        id: "attachments-open",
+                        label: "Open file",
+                        run: attachmentCommands.open,
+                      },
+                      {
+                        id: "attachments-more",
+                        label: "More file actions",
+                        run: attachmentCommands.more,
+                      },
+                      {
+                        id: "attachments-back",
+                        label: "Back to Files",
+                        alias: "Back to Attachments",
+                        run: attachmentCommands.back,
+                      },
+                    ] as const
+                  )
                     .filter(
                       (command) =>
                         matches(command.label) ||
-                        (command.alias && matches(command.alias)),
+                        ("alias" in command && matches(command.alias)),
                     )
                     .map((command) => (
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        shortcutId={command.id}
                         disabled={!command.run}
                         onSelect={() =>
                           run(() =>
@@ -927,13 +942,8 @@ export function CommandPalette({
                         <span className="flex-1">
                           <CommandMatch text={command.label} query={filter} />
                         </span>
-                        <CommandShortcut>
-                          <KeyChords
-                            keys={
-                              SHORTCUTS.find((entry) => entry.id === command.id)
-                                ?.keys ?? []
-                            }
-                          />
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel(command.id)}
                         </CommandShortcut>
                       </CommandItem>
                     ))}
@@ -960,6 +970,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
+                        shortcutId={item.id}
                         onSelect={() =>
                           run(() => workspaceGraphCommand(item.command))
                         }
@@ -967,8 +978,8 @@ export function CommandPalette({
                         <span className="flex-1">
                           <CommandMatch text={item.label} query={filter} />
                         </span>
-                        <CommandShortcut>
-                          <KeyChords keys={shortcut(item.id).keys} />
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel(item.id)}
                         </CommandShortcut>
                       </CommandItem>
                     ))}
@@ -982,6 +993,7 @@ export function CommandPalette({
                   <CommandGroup heading="Plan">
                     <CommandItem
                       value="plan-full-graph"
+                      shortcutId="flow-full-graph"
                       onSelect={() =>
                         run(() =>
                           openGraph(currentPlan, {
@@ -992,8 +1004,8 @@ export function CommandPalette({
                     >
                       <PlanIcon aria-hidden="true" />
                       <span className="flex-1">Open the full graph</span>
-                      <CommandShortcut>
-                        <KeyChords keys={shortcut("flow-full-graph").keys} />
+                      <CommandShortcut aria-hidden="true">
+                        {shortcutLabel("flow-full-graph")}
                       </CommandShortcut>
                     </CommandItem>
                   </CommandGroup>
@@ -1019,11 +1031,11 @@ export function CommandPalette({
                         (target.alias && matches(target.alias)),
                     )
                     .map((target) => {
-                      const keys = target.key ? shortcut(target.key) : null;
                       return (
                         <CommandItem
                           key={target.id}
                           value={target.id}
+                          shortcutId={target.key}
                           aria-label={
                             target.id === "automations" && automationCount
                               ? `Automations, ${automationCount} ${automationCount === 1 ? "run needs" : "runs need"} you`
@@ -1058,13 +1070,9 @@ export function CommandPalette({
                               {readyCount} tickets
                             </CommandShortcut>
                           )}
-                          {keys && (
-                            <CommandShortcut>
-                              <KeyChords
-                                sequenceStyle="compact"
-                                keys={keys.keys}
-                                sequences={keys.sequences}
-                              />
+                          {target.key && (
+                            <CommandShortcut aria-hidden="true">
+                              {shortcutLabel(target.key)}
                             </CommandShortcut>
                           )}
                         </CommandItem>
@@ -1091,6 +1099,7 @@ export function CommandPalette({
                       <CommandItem
                         key={target.id}
                         value={target.id}
+                        shortcutId={target.id}
                         disabled={!navigateSettings}
                         onSelect={() =>
                           run(() => navigateSettings?.(target.section))
@@ -1100,8 +1109,8 @@ export function CommandPalette({
                         <span className="flex-1">
                           <CommandMatch text={target.label} query={filter} />
                         </span>
-                        <CommandShortcut>
-                          <KeyChords keys={shortcut(target.id).keys} />
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel(target.id)}
                         </CommandShortcut>
                       </CommandItem>
                     ))}
@@ -1166,6 +1175,11 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={`create-${item.id}`}
+                        shortcutId={
+                          !createDisabledReason && "key" in item
+                            ? item.key
+                            : undefined
+                        }
                         disabled={!!createDisabledReason}
                         onSelect={() => run(() => create(item.id))}
                       >
@@ -1178,8 +1192,8 @@ export function CommandPalette({
                             {createDisabledReason}
                           </CommandShortcut>
                         ) : "key" in item ? (
-                          <CommandShortcut>
-                            <KeyChords keys={shortcut(item.key).keys} />
+                          <CommandShortcut aria-hidden="true">
+                            {shortcutLabel(item.key)}
                           </CommandShortcut>
                         ) : null}
                       </CommandItem>
@@ -1222,7 +1236,10 @@ export function CommandPalette({
                           {pageZoom.pending
                             ? "Changing…"
                             : `${pageZoom.percent}%`}
-                          <KeyChords keys={shortcut(item.id).keys} />
+                          <span aria-hidden="true">
+                            {" "}
+                            · {shortcutLabel(item.id)}
+                          </span>
                         </CommandShortcut>
                       </CommandItem>
                     ))}

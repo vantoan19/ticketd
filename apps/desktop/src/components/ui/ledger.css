@@ -115,6 +115,9 @@
   background: var(--popover);
   box-shadow: var(--shadow-menu);
 }
+.bulk-divider {
+  background: var(--group-hairline);
+}
 .bulk-menu-caption {
   color: var(--muted-foreground);
   font-size: var(--text-caption);

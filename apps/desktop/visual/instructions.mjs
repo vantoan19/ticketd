@@ -660,8 +660,20 @@ async function documentsAndChat(page, capture) {
     popup,
     "Workflow guide, sent with your first message. It isn't shown in the Chat.",
   ).waitFor();
-  await buttonStyle(openGuide, "outline");
-  await buttonStyle(openInstructions, "ghost");
+  assert.equal(await openGuide.getAttribute("data-variant"), "default");
+  assert.equal(await openGuide.getAttribute("data-size"), "compact");
+  assert.equal(await openInstructions.getAttribute("data-variant"), "ghost");
+  assert.equal(await openInstructions.getAttribute("data-size"), "compact");
+  pixels((await box(openGuide)).height, 28, "New Chat guide primary height");
+  pixels(
+    (await box(openInstructions)).height,
+    28,
+    "New Chat guide utility height",
+  );
+  assert(
+    (await box(openInstructions)).x < (await box(openGuide)).x,
+    "New Chat guide utility precedes the primary",
+  );
   pixels(
     (await box(openGuide)).y,
     (await box(openInstructions)).y,

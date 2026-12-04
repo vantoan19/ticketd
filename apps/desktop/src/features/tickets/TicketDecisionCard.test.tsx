@@ -549,7 +549,9 @@ A paragraph without a checklist.`,
   const card = within(
     await screen.findByRole("region", { name: "Ready for review" }),
   );
-  expect(await card.findByText("No report yet")).toBeTruthy();
+  const notice = await card.findByText("No report yet");
+  const state = card.getByRole("heading", { name: "Ready for review" });
+  expect(state.parentElement?.contains(notice)).toBe(true);
   expect(card.queryByRole("button", { name: /Acceptance/ })).toBeNull();
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
 });

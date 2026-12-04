@@ -262,11 +262,10 @@
   padding: 0;
 }
 .take-ownership-effects {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 8px 12px;
   margin: 0;
-  padding-left: 18px;
 }
 .source-caption {
   margin: 8px 0 0;
@@ -313,13 +312,6 @@
 }
 .rail-source > .ui-button {
   margin-left: -12px;
-}
-.take-ownership-popover {
-  width: 400px;
-  max-width: calc(100vw - 32px);
-  padding: 20px;
-  display: grid;
-  gap: 12px;
 }
 
 /* A trashed ticket with no description says so, muted, at the text edge. */

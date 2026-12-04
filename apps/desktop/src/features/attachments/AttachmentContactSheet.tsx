@@ -184,7 +184,7 @@ function ContactSheet({
                       void copy("link", `ticketd://${source.kind}/${target}`)
                     }
                   >
-                    <Link /> Copy link
+                    <Link aria-hidden="true" /> Copy link
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={!first}
@@ -197,7 +197,7 @@ function ContactSheet({
                       )
                     }
                   >
-                    <List /> Copy file names
+                    <List aria-hidden="true" /> Copy file names
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
               </DropdownMenuContent>

@@ -55,6 +55,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -1196,9 +1197,12 @@ const BoardCard = memo(function BoardCard({
                 ))}
               </DropdownMenuRadioGroup>
               {source && (
-                <p className="status-menu-caption">
-                  Status choices follow {source.provider_name}.
-                </p>
+                <>
+                  <DropdownMenuSeparator />
+                  <p className="status-menu-caption">
+                    Status choices follow {source.provider_name}.
+                  </p>
+                </>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
