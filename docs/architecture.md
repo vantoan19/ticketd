@@ -111,7 +111,7 @@ Workspace. The Workspace commits each batch with its replay receipt. After a
 process exit, the host checks that it has the same Workspace instance and
 replays accepted observations before reconciling the previous Harness or
 releasing new work. See
-[ADR 0039](adr/0039-retain-accepted-chat-observations.md).
+[ADR 0040](adr/0040-retain-accepted-chat-observations.md).
 
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
