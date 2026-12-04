@@ -1054,8 +1054,8 @@ shows its setup and skill status with usage marked “Not reported.”
 - **Autonomous and explicit links.** Qualifying `ticketd` CLI writes inside a hosted
   Chat (`TICKETD_CHAT_ID`) link touched records automatically when attribution is
   unambiguous across Claude Code, Codex, Antigravity, and Automation Chats; when
-  concurrent Steps make attribution ambiguous, the write is skipped and left unlinked
-  rather than assigned to a Chat or sub-agent. Main-agent writes link Plans (`plan create`,
+  concurrent Steps make attribution ambiguous, no automatic link is created.
+  Main-agent writes link Plans (`plan create`,
   `plan rename`, `plan purpose`, `plan spec`, `plan document`, `plan add`) and
   standalone tickets (`create` without a Plan, `change`, `activity add`/`edit`,
   `evidence add`/`edit`, `batch`, `write`) to the Chat, with **Plan-batch restraint**:
