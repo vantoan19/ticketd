@@ -142,7 +142,6 @@ import {
 import { useChat } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
-import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
 import { useBackLayer } from "@/lib/back-layers";
@@ -1708,18 +1707,14 @@ export function ChatDetail({
           actions={actionsOf}
           historyControl={historyControl}
           historyStart={snapshot.history_start ?? null}
-          tray={(focusConversation) => (
-            <SubAgentTray
-              view={view}
-              items={snapshot.items}
-              target={requestTarget}
-              onReview={(agent) => {
-                setRequestTarget(undefined);
-                setSteps(agent ? [{ agent, row: "needs-you" }] : []);
-              }}
-              focusConversation={focusConversation}
-            />
-          )}
+          tray={{
+            items: snapshot.items,
+            target: requestTarget,
+            onReview: (agent) => {
+              setRequestTarget(undefined);
+              setSteps(agent ? [{ agent, row: "needs-you" }] : []);
+            },
+          }}
         />
       )}
       {snapshot && !view && (

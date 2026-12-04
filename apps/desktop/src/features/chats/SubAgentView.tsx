@@ -1,7 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { GitBranch, Info, Square, Unplug } from "lucide-react";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { duration } from "@/features/chats/model";
+import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { InSubAgent } from "@/features/chats/sub-agent-context";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
@@ -119,7 +126,7 @@ export function SubAgentView({
   actions: TranscriptActions;
   historyControl?: ReactNode;
   historyStart: number | null;
-  tray: (focusConversation: () => void) => ReactNode;
+  tray: Omit<ComponentProps<typeof SubAgentTray>, "view" | "focusConversation">;
 }) {
   const { chat, agent } = view;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -195,7 +202,13 @@ export function SubAgentView({
           role="region"
           aria-label="Sub-agent status and actions"
         >
-          {tray(() => root.current?.focus({ preventScroll: true }))}
+          <SubAgentTray
+            {...tray}
+            view={view}
+            focusConversation={() =>
+              root.current?.focus({ preventScroll: true })
+            }
+          />
         </footer>
       </div>
     </OverlayBoundary>
