@@ -6203,37 +6203,63 @@ async fn a_harness_lost_with_a_permission_change_on_its_way_pauses_and_keeps_it(
     );
 }
 
-/// A pick made while no session runs is refused when it cannot be saved: the idle Chat
-/// keeps showing the mode it would reopen in, never one only memory holds.
-#[tokio::test(start_paused = true)]
-async fn an_idle_pick_that_cannot_be_saved_is_refused() {
-    let f = Fixture::new(FakeAdapter::codex());
+async fn chat_with_saved_full_access() -> Fixture {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(recorded("full")).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    f.fake.lose_process().await;
-    settle().await;
+    eventually(|| {
+        let saved = f.core().chat(&f.chat.id).unwrap();
+        saved.effective_settings.as_deref() == Some(r#"{"permission":"full"}"#)
+            && saved.active_turn.is_none()
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    f
+}
 
-    f.storage_up.store(false, Ordering::SeqCst);
+fn reject_settings_observations(workspace: &std::path::Path) {
+    rusqlite::Connection::open(workspace.with_extension("sqlite3.chat-journal.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_settings BEFORE INSERT ON chat_pending_observations
+         WHEN EXISTS (
+             SELECT 1 FROM json_each(CAST(NEW.payload AS TEXT), '$.observations')
+             WHERE json_extract(value, '$.observation') = 'effective_settings'
+         ) BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure recording settings');
+         END;",
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_pick_that_cannot_be_saved_is_refused() {
+    let f = chat_with_saved_full_access().await;
+    f.fake.lose_process().await;
+    eventually(|| !f.host.live()[&f.chat.id].running).await;
+
+    reject_settings_observations(&f.path);
     let picked = f
         .host
         .change_setting(&f.chat.id, SettingKey::Permission, "ask")
         .await
         .unwrap();
-    f.storage_up.store(true, Ordering::SeqCst);
 
     assert!(matches!(
         picked,
         SettingChangeState::Done(SettingOutcome::Refused { .. })
     ));
-    let shown = f
-        .live()
-        .await
-        .settings
-        .unwrap()
-        .reported
-        .permission
-        .unwrap();
+    let live = f.live().await;
+    assert!(matches!(
+        live.problem,
+        Some(ChatProblem::StorageFailed { detail })
+            if detail.contains("temporary journal failure recording settings")
+    ));
+    let shown = live.settings.unwrap().reported.permission.unwrap();
     assert_eq!(shown.current.as_deref(), Some("full"));
 }
 
@@ -6309,35 +6335,8 @@ async fn a_refused_request_keeps_a_change_on_its_way_holding_dispatch() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_permission_record_rejected_by_the_journal_is_not_shown_on_the_idle_chat() {
-    let mut f = Fixture::new(FakeAdapter::codex());
-    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
-    f.send("first").await;
-    f.wait_for_submissions(1).await;
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
-    f.emit(recorded("full")).await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    let full = r#"{"permission":"full"}"#;
-    eventually(|| {
-        let saved = f.core().chat(&f.chat.id).unwrap();
-        saved.effective_settings.as_deref() == Some(full)
-            && saved.active_turn.is_none()
-            && !f.host.live()[&f.chat.id].saving
-    })
-    .await;
-
-    let journal =
-        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
-    journal
-        .execute_batch(
-            "CREATE TRIGGER reject_settings BEFORE INSERT ON chat_pending_observations
-         WHEN EXISTS (
-             SELECT 1 FROM json_each(CAST(NEW.payload AS TEXT), '$.observations')
-             WHERE json_extract(value, '$.observation') = 'effective_settings'
-         ) BEGIN
-             SELECT RAISE(ABORT, 'temporary journal failure recording settings');
-         END;",
-        )
-        .unwrap();
+    let f = chat_with_saved_full_access().await;
+    reject_settings_observations(&f.path);
     f.emit(recorded("ask")).await;
     eventually(|| {
         let live = &f.host.live()[&f.chat.id];
@@ -6361,7 +6360,7 @@ async fn a_permission_record_rejected_by_the_journal_is_not_shown_on_the_idle_ch
             .unwrap()
             .effective_settings
             .as_deref(),
-        Some(full)
+        Some(r#"{"permission":"full"}"#)
     );
 }
 
