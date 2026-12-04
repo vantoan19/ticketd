@@ -402,7 +402,7 @@ pub(super) fn read_changes(
     // Legacy windows fall back to timestamps where a boundary was not recorded.
     // Untagged writes cannot use an earlier submission. A locally authored
     // Activity can use the observed heads even if its clock moved backward:
-    // its creation event shares the timestamp set by the INSERT. Require the
+    // its latest creation event shares the timestamp set by the INSERT. Require the
     // exact heads of other Turns to place this Activity outside their windows
     // before crediting it in spite of the timestamp.
     let mut statement = connection.prepare(
@@ -430,10 +430,13 @@ pub(super) fn read_changes(
              AND (at > :observed_start OR (at = :observed_start AND NOT :missing_start)
                 OR (:ordered_observed_start AND activity_id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM workspace_events e
-                    WHERE e.at = changes.reported_at AND e.id > :observed_event_start
-                      AND e.type = 'activity.created'
-                      AND e.ticket_id = changes.ticket_id AND json_extract(e.current, '$.id') = changes.activity_id
-                      AND e.actor IN ('person', 'automation')
+                    WHERE e.id = (
+                        SELECT created.id FROM workspace_events created
+                        WHERE created.id > :observed_event_start AND created.type = 'activity.created'
+                          AND created.ticket_id = changes.ticket_id
+                          AND json_extract(created.current, '$.id') = changes.activity_id
+                        ORDER BY created.id DESC LIMIT 1
+                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation')
                 ) AND NOT EXISTS (
                     SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                     WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND NOT EXISTS (
@@ -791,11 +794,19 @@ mod tests {
         let after = workspace
             .add_activity(&ticket.reference, "After the observed start", Some("codex"))
             .unwrap();
+        let replaced = workspace
+            .add_activity(
+                &ticket.reference,
+                "Locally created and then deleted",
+                Some("codex"),
+            )
+            .unwrap();
         // Wall-clock order disagrees with feed order on both sides of the start.
         const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
         for (id, time) in [
             (before.id, "2026-01-01T00:00:02.000Z"),
             (after.id, BACKDATED),
+            (replaced.id.clone(), BACKDATED),
         ] {
             workspace
                 .connection
@@ -814,23 +825,28 @@ mod tests {
                 .unwrap();
         }
 
+        workspace
+            .delete_activity(&ticket.reference, &replaced.id)
+            .unwrap();
         use crate::{SyncKind, SyncPart, SyncPartKind, SyncValue};
         let mut incoming = workspace
             .export_sync_record(SyncKind::Ticket, &ticket.id)
             .unwrap();
         let remote_id = uuid::Uuid::new_v4().to_string();
-        incoming.parts.push(SyncPart {
-            id: remote_id.clone(),
-            kind: SyncPartKind::Activity,
-            fields: [
-                ("body", "Earlier Activity from another device"),
-                ("reported_at", BACKDATED),
-                ("updated_at", BACKDATED),
-                ("agent", "codex"),
-            ]
-            .map(|(key, value)| (key.to_owned(), SyncValue::Text(value.into())))
-            .into(),
-        });
+        for id in [remote_id.clone(), replaced.id.clone()] {
+            incoming.parts.push(SyncPart {
+                id,
+                kind: SyncPartKind::Activity,
+                fields: [
+                    ("body", "Earlier Activity from another device"),
+                    ("reported_at", BACKDATED),
+                    ("updated_at", BACKDATED),
+                    ("agent", "codex"),
+                ]
+                .map(|(key, value)| (key.to_owned(), SyncValue::Text(value.into())))
+                .into(),
+            });
+        }
         workspace
             .applying_incoming(Some("Another device"), |workspace| {
                 workspace.apply_sync_record(&incoming)
@@ -841,8 +857,8 @@ mod tests {
             .connection
             .execute(
                 "UPDATE workspace_events SET at = ?1
-                 WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
-                params![BACKDATED, remote_id],
+                 WHERE type = 'activity.created' AND json_extract(current, '$.id') IN (?2, ?3)",
+                params![BACKDATED, remote_id, replaced.id],
             )
             .unwrap();
 
