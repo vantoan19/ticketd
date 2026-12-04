@@ -5,6 +5,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/components/ui/alert";
+import { FailureDetails } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
 import { RevealButton } from "@/components/ui/reveal-button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -192,7 +193,7 @@ function Replaced({
           <span className="sync-safety-path">
             <PathText path={safetyBackup} />
           </span>
-          {syncWarning && <p>{syncWarning}</p>}
+          {syncWarning && <p>The final save to disk could not be confirmed.</p>}
           {skipped > 0 && (
             <span>
               {skipped === 1
@@ -204,6 +205,7 @@ function Replaced({
         </AlertDescription>
         <AlertActions>
           <RevealButton path={safetyBackup} onFailure={setFailure} />
+          {syncWarning && <FailureDetails details={syncWarning} />}
         </AlertActions>
         <Failure>{failure}</Failure>
       </Alert>

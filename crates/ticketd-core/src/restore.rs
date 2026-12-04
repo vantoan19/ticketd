@@ -36,6 +36,21 @@ impl RestoreOutcome {
         })
     }
 
+    /// Keep the install outcome if the next open or read fails.
+    pub fn read_installed<T>(
+        self,
+        read: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<(T, Self), Error> {
+        match read() {
+            Ok(value) => Ok((value, self)),
+            Err(source) => Err(Error::InstalledWorkspaceUnavailable {
+                sync_warning: self.sync_warning(),
+                safety: self.safety_backup,
+                source: Box::new(source),
+            }),
+        }
+    }
+
     pub fn sync_warning(&self) -> Option<String> {
         self.sync_error
             .as_ref()

@@ -373,7 +373,7 @@ pub enum Error {
         source: Box<Error>,
     },
     #[error(
-        "The replacement Workspace was installed. Opening it failed ({source}). Safety backup at {}.{}",
+        "The replacement Workspace was installed. Accessing it failed ({source}). Safety backup at {}.{}",
         safety.display(),
         .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
     )]

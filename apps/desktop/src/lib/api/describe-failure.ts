@@ -19,6 +19,8 @@ export type FailureDescription = {
   action: "retry" | "reconnect" | "reload" | "choose_another" | null;
   /** The raw message, for Details and Copy details. Never shown in the flow. */
   details: string;
+  /** The prior Workspace saved before a replacement that could not be loaded. */
+  safetyBackup?: string;
 };
 
 // Prefixes the core and the host put in front of a message; Details keeps them.
@@ -80,7 +82,7 @@ function plainCause(
     case "workspace_unreadable":
       return "ticketd can't read the workspace file. Nothing changed.";
     case "installed_workspace_unavailable":
-      return message.trim();
+      return "This Workspace was replaced. Its safety backup is available.";
     case "not_found":
       // The S3 bucket check says which bucket is missing, in words for people.
       return readable && sentence(message)
@@ -205,11 +207,13 @@ export function describeFailure(
     code,
     title:
       code === "installed_workspace_unavailable"
-        ? "Couldn't open the replacement Workspace"
+        ? "Couldn't load the replacement Workspace"
         : `Couldn't ${action}`,
     sentence: plainCause(code, failure.message, readable),
     action: nextStep(code),
     details: failure.message,
+    ...(code === "installed_workspace_unavailable" &&
+      failure.safetyBackup && { safetyBackup: failure.safetyBackup }),
   };
 }
 

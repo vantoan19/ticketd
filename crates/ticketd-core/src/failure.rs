@@ -16,7 +16,7 @@ pub enum FailureKind {
     WorkspaceUnreadable,
     /// Another ticketd operation holds the workspace.
     WorkspaceLocked,
-    /// The replacement is installed, but opening the new Workspace failed.
+    /// Opening or reading the installed replacement failed.
     InstalledWorkspaceUnavailable,
     /// The disk holding the workspace or a remote storage is full.
     DiskFull,

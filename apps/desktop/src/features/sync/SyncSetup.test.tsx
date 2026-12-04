@@ -407,22 +407,31 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   );
   await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
   expect(
+    screen.getByText("The final save to disk could not be confirmed."),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText("The final Workspace directory sync failed."),
+  ).toBeNull();
+  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
+  await revealFailureDetails();
+  expect(
     screen.getByText("The final Workspace directory sync failed."),
   ).toBeTruthy();
-  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
   expect(api.downloadWorkspace).toHaveBeenCalledWith("folder-1");
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
 });
 
-test("a replacement that cannot reopen reports the installed Workspace and its safety backup", async () => {
+test("a replacement that cannot load offers its safety backup and keeps the underlying error in Details", async () => {
   api.status.mockResolvedValue(choosing());
   api.downloadWorkspace.mockImplementation(real.downloadWorkspace);
   const safetyBackup = "/ticketd/workspace.sqlite3.safety-1.sqlite3";
   vi.mocked(invoke).mockRejectedValue({
     code: "installed_workspace_unavailable",
     index: null,
-    message: `The replacement Workspace was installed. Opening it failed (disk error). Safety backup at ${safetyBackup}.`,
+    message: `The replacement Workspace was installed. Accessing it failed (disk error). Safety backup at ${safetyBackup}.`,
+    safety_backup: safetyBackup,
   });
+  vi.mocked(workspaceClient.reveal).mockResolvedValue(undefined);
   const onReplaced = vi.fn(async () => {});
   show(onReplaced);
 
@@ -436,11 +445,19 @@ test("a replacement that cannot reopen reports the installed Workspace and its s
 
   const failure = await screen.findByRole("alert");
   expect(failure.textContent).toContain(
-    "Couldn't open the replacement Workspace",
+    "Couldn't load the replacement Workspace",
   );
   expect(failure.textContent).toContain(
-    "The replacement Workspace was installed.",
+    "This Workspace was replaced. Its safety backup is available.",
   );
+  expect(failure.textContent).not.toContain("disk error");
+  expect(failure.textContent).not.toContain(safetyBackup);
+  fireEvent.click(
+    within(failure).getByRole("button", { name: /Show in .*: safety backup/ }),
+  );
+  expect(workspaceClient.reveal).toHaveBeenCalledWith(safetyBackup);
+  await revealFailureDetails(failure);
+  expect(failure.textContent).toContain("disk error");
   expect(failure.textContent).toContain(safetyBackup);
   expect(onReplaced).not.toHaveBeenCalled();
 });
