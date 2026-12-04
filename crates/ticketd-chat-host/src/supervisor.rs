@@ -4586,6 +4586,26 @@ impl Supervisor {
                     },
                 );
             }
+            EventKind::SubAgentInputEnded {
+                sub_agent,
+                submission,
+                run,
+                outcome,
+                detail,
+            } => {
+                self.clear_sub_agent_start(&sub_agent, &submission);
+                let (state, stopped_by) = sub_agent_ending(outcome);
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::AcceptedEnded {
+                        native_run_id: run.0,
+                        state,
+                        stopped_by,
+                        detail,
+                    },
+                );
+            }
             EventKind::SubAgentInputRejected {
                 sub_agent,
                 submission,
@@ -4687,17 +4707,7 @@ impl Supervisor {
                 if !late {
                     self.sub_agent_ended(&sub_agent.0, &outcome);
                 }
-                let (state, stopped_by) = match outcome {
-                    SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
-                    SubAgentOutcome::Failed => (ChatSubAgentState::Failed, None),
-                    SubAgentOutcome::Stopped(by) => (
-                        ChatSubAgentState::Stopped,
-                        Some(match by {
-                            SubAgentStopper::Person => ChatSubAgentStopper::Person,
-                            SubAgentStopper::MainAgent => ChatSubAgentStopper::MainAgent,
-                        }),
-                    ),
-                };
+                let (state, stopped_by) = sub_agent_ending(outcome);
                 // An earlier run's late end says nothing of what a resumed run asked.
                 let mut observations = if late {
                     Vec::new()
@@ -5438,6 +5448,20 @@ fn storage_error_detail(error: &Error) -> Option<String> {
             Some(error.to_string())
         }
         _ => None,
+    }
+}
+
+fn sub_agent_ending(outcome: SubAgentOutcome) -> (ChatSubAgentState, Option<ChatSubAgentStopper>) {
+    match outcome {
+        SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
+        SubAgentOutcome::Failed => (ChatSubAgentState::Failed, None),
+        SubAgentOutcome::Stopped(by) => (
+            ChatSubAgentState::Stopped,
+            Some(match by {
+                SubAgentStopper::Person => ChatSubAgentStopper::Person,
+                SubAgentStopper::MainAgent => ChatSubAgentStopper::MainAgent,
+            }),
+        ),
     }
 }
 

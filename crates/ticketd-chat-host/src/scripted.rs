@@ -370,6 +370,18 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 sub_agent.0, submission.0, run.0
             )
         }
+        EventKind::SubAgentInputEnded {
+            sub_agent,
+            submission,
+            run,
+            outcome,
+            detail,
+        } => {
+            format!(
+                "sub-agent-input-ended {} {} {} {outcome:?} {detail:?}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
         EventKind::SubAgentInputRejected {
             sub_agent,
             submission,

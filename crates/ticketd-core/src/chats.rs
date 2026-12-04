@@ -521,7 +521,16 @@ pub struct ChatMessage {
 
 /// Evidence for a message sent to a sub-agent, which never enters the Main Chat queue.
 pub enum ChatSubAgentInputOutcome {
-    Accepted { native_run_id: String },
+    Accepted {
+        native_run_id: String,
+    },
+    /// The harness reported this input's run only after it ended.
+    AcceptedEnded {
+        native_run_id: String,
+        state: ChatSubAgentState,
+        stopped_by: Option<ChatSubAgentStopper>,
+        detail: Option<String>,
+    },
     NotSent,
     Uncertain,
 }
@@ -3876,47 +3885,60 @@ impl Workspace {
         outcome: ChatSubAgentInputOutcome,
     ) -> Result<bool, Error> {
         self.chat_write(|connection| {
-            let Some((message_id, delivery)) = connection
+            let Some((message_id, delivery, acknowledged_run)) = connection
                 .query_row(
-                    "SELECT m.id, a.delivery FROM chat_submission_attempts a
+                    "SELECT m.id, a.delivery, m.native_sub_agent_run_id FROM chat_submission_attempts a
                      JOIN chat_messages m ON m.id = a.message_id
                      WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
                     params![attempt_id, chat_id, native_id],
-                    |row| Ok((row.get::<_, String>(0)?, named::<ChatDelivery>(row, 1)?)),
+                    |row| Ok((
+                        row.get::<_, String>(0)?,
+                        named::<ChatDelivery>(row, 1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    )),
                 )
                 .optional()?
             else {
                 return Ok(false);
             };
-            if delivery == ChatDelivery::Acknowledged {
-                // The RPC can settle before its run event reaches the supervisor.
-                // When the native evidence follows, project the saved message again.
-                if matches!(outcome, ChatSubAgentInputOutcome::Accepted { .. }) {
-                    log(connection, chat_id, "message", &message_id)?;
-                    trim(connection, chat_id)?;
+            let acknowledged = delivery == ChatDelivery::Acknowledged;
+            let (native_run_id, ending) = match outcome {
+                ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id, None),
+                ChatSubAgentInputOutcome::AcceptedEnded { native_run_id, state, stopped_by, detail } => {
+                    (native_run_id, Some((state, stopped_by, None, detail)))
                 }
-                return Ok(true);
-            }
-            match outcome {
-                ChatSubAgentInputOutcome::Accepted { native_run_id } => {
-                    connection.execute(
-                        "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
-                        params![message_id, native_run_id],
-                    )?;
-                    observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Acknowledged, None)?;
-                    trim(connection, chat_id)?;
-                    return Ok(true);
-                }
+                ChatSubAgentInputOutcome::NotSent | ChatSubAgentInputOutcome::Uncertain
+                    if acknowledged => return Ok(true),
                 ChatSubAgentInputOutcome::NotSent => {
                     delete_user_input(connection, &message_id)?;
                     log(connection, chat_id, "message", &message_id)?;
+                    trim(connection, chat_id)?;
+                    return Ok(false);
                 }
                 ChatSubAgentInputOutcome::Uncertain => {
                     observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Uncertain, None)?;
+                    trim(connection, chat_id)?;
+                    return Ok(false);
                 }
+            };
+            // Preserve the first acceptance if an echo and reply disagree. Save a
+            // matching terminal run before publishing or reprojecting its message.
+            if let Some(ending) = ending
+                && (!acknowledged || acknowledged_run.as_ref() == Some(&native_run_id))
+            {
+                sub_agents::record_terminal_input(connection, chat_id, native_id, &native_run_id, ending)?;
+            }
+            if acknowledged {
+                log(connection, chat_id, "message", &message_id)?;
+            } else {
+                connection.execute(
+                    "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
+                    params![message_id, native_run_id],
+                )?;
+                observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Acknowledged, None)?;
             }
             trim(connection, chat_id)?;
-            Ok(false)
+            Ok(true)
         })
     }
 

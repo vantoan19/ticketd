@@ -864,13 +864,16 @@ impl Tracker {
     }
 
     /// The run of `native_id` that a record at `position` of the Chat's history belongs
-    /// to: the latest run that began before it, or the first.
+    /// to: the latest run followed live that began before it, or the first.
     fn run_at(&self, native_id: &str, position: i64) -> Option<&ChatSubAgentRun> {
-        let runs = &self.sub_agent(native_id)?.runs;
-        runs.iter()
-            .rev()
-            .find(|run| run.position <= position)
-            .or_else(|| runs.first())
+        let mut runs = self
+            .sub_agent(native_id)?
+            .runs
+            .iter()
+            .filter(|run| !run.terminal_only);
+        runs.clone()
+            .rfind(|run| run.position <= position)
+            .or_else(|| runs.next())
     }
 
     /// Whether `tool` is the call that started a sub-agent, whose row tells it. A launch
@@ -1963,9 +1966,8 @@ pub fn item(
                         .runs
                         .iter()
                         .find(|run| run.native_run_id.as_ref() == Some(accepted));
-                    // A terminal frame can precede acknowledgment while another run
-                    // owns the live child. Keep the accepted input grouped by its
-                    // native run without promoting that run into the live history.
+                    // Older Workspaces may have acknowledged a run without recording
+                    // its outcome. Keep that input visible under its native run ID.
                     let turn_id = run.map_or_else(
                         || format!("{native_id}:native-run:{accepted}"),
                         |run| run_id(native_id, Some(run)),
@@ -2313,20 +2315,21 @@ fn stopper_word(stopper: ChatSubAgentStopper) -> &'static str {
 fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) -> Vec<Item> {
     let native = run.sub_agent.as_str();
     let this_run = run_id(native, Some(run));
-    // The row sits where the agent that started it works: a nested sub-agent's in its
-    // parent's run, a direct one's in the main agent's turn.
-    let parent = tracker
-        .sub_agent(native)
-        .and_then(|record| record.parent.as_deref());
-    let (owner, row_turn) = match parent {
-        Some(parent) => (
-            Some(parent.to_owned()),
-            Some(run_id(parent, tracker.run_at(parent, run.position))),
-        ),
-        None => (None, run.turn_id.clone()),
-    };
-    let mut items = vec![
-        Item::SubAgent {
+    let mut items = Vec::new();
+    if !run.terminal_only {
+        // The row sits where the agent that started it works: a nested sub-agent's in its
+        // parent's run, a direct one's in the main agent's turn.
+        let parent = tracker
+            .sub_agent(native)
+            .and_then(|record| record.parent.as_deref());
+        let (owner, row_turn) = match parent {
+            Some(parent) => (
+                Some(parent.to_owned()),
+                Some(run_id(parent, tracker.run_at(parent, run.position))),
+            ),
+            None => (None, run.turn_id.clone()),
+        };
+        items.push(Item::SubAgent {
             id: format!("{native}:row-{}", run.run),
             at: run.started_at.clone(),
             turn_id: row_turn,
@@ -2338,24 +2341,24 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             stop_reason: run.stop_reason.clone(),
             started_at: run.started_at.clone(),
             ended_at: run.ended_at.clone(),
+        });
+    }
+    items.push(Item::Turn {
+        id: format!("turn:{this_run}"),
+        at: run.started_at.clone(),
+        turn_id: this_run.clone(),
+        started_at: run.started_at.clone(),
+        ended_at: run.ended_at.clone(),
+        outcome: match run.state {
+            ChatSubAgentState::Running => "active",
+            ChatSubAgentState::Completed => "completed",
+            ChatSubAgentState::Failed => "failed",
+            ChatSubAgentState::Stopped => "stopped",
+            ChatSubAgentState::Lost => "lost",
         },
-        Item::Turn {
-            id: format!("turn:{this_run}"),
-            at: run.started_at.clone(),
-            turn_id: this_run.clone(),
-            started_at: run.started_at.clone(),
-            ended_at: run.ended_at.clone(),
-            outcome: match run.state {
-                ChatSubAgentState::Running => "active",
-                ChatSubAgentState::Completed => "completed",
-                ChatSubAgentState::Failed => "failed",
-                ChatSubAgentState::Stopped => "stopped",
-                ChatSubAgentState::Lost => "lost",
-            },
-            owner: Some(native.to_owned()),
-            origin: None,
-        },
-    ];
+        owner: Some(native.to_owned()),
+        origin: None,
+    });
     if run.state == ChatSubAgentState::Failed {
         let harness = harness_name(&chat.harness);
         items.push(Item::Marker {
@@ -4944,6 +4947,7 @@ mod tests {
             sub_agent: native.to_owned(),
             run,
             native_run_id: Some(format!("r{run}")),
+            terminal_only: false,
             turn_id: Some("turn".to_owned()),
             tool_id: None,
             state,
@@ -5644,6 +5648,164 @@ mod tests {
                 .capabilities
                 .direct_message
         );
+    }
+
+    #[test]
+    fn direct_input_history_shows_the_persisted_outcome_beside_the_live_run() {
+        use ticketd_core::{
+            ChatObservation, ChatSubAgentInputOutcome, ChatSubmissionIntent, NewChat, Workspace,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: "/work/chat".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let owner = super::owner_of("child");
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "child".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: Some("parent-run".into()),
+                    background: true,
+                    payload: "{}".into(),
+                }],
+            )
+            .unwrap();
+        for (attempt, run, text) in [
+            ("legacy", "legacy-run", "A message saved before the update"),
+            ("direct", "person-run", "Check again"),
+        ] {
+            workspace
+                .begin_chat_sub_agent_input(
+                    &chat.id,
+                    "child",
+                    attempt,
+                    text,
+                    ChatSubmissionIntent::NewTurn,
+                )
+                .unwrap();
+            workspace
+                .settle_chat_sub_agent_input(
+                    &chat.id,
+                    "child",
+                    attempt,
+                    ChatSubAgentInputOutcome::Accepted {
+                        native_run_id: run.into(),
+                    },
+                )
+                .unwrap();
+        }
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::InteractionRequested {
+                    interaction_id: "approve".into(),
+                    turn_id: None,
+                    owner: owner.clone(),
+                    kind: ChatInteractionKind::Approval,
+                    native_request_id: Some("90".into()),
+                    prompt: "ls".into(),
+                    reason: None,
+                    tool_id: Some("check".into()),
+                }],
+            )
+            .unwrap();
+        workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct",
+                ChatSubAgentInputOutcome::AcceptedEnded {
+                    native_run_id: "person-run".into(),
+                    state: ChatSubAgentState::Failed,
+                    stopped_by: None,
+                    detail: Some("The check failed".into()),
+                },
+            )
+            .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::Tool {
+                    tool_id: "check".into(),
+                    turn_id: None,
+                    owner,
+                    name: "ls".into(),
+                    input: r#"{"type":"commandExecution","command":"ls","status":"inProgress"}"#
+                        .into(),
+                    state: ChatToolState::Running,
+                    output: None,
+                }],
+            )
+            .unwrap();
+        drop(workspace);
+        let stored = Workspace::open(&path)
+            .unwrap()
+            .chat_snapshot(&chat.id, 100)
+            .unwrap();
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let live = ChatLive {
+            activity: Activity::WaitingForYou,
+            running: true,
+            sub_agents: 1,
+            interactions: vec![ticketd_chat_host::LiveInteraction {
+                interaction_id: "approve".into(),
+                kind: ticketd_chat_host::InteractionKind::Approval {
+                    description: "ls".into(),
+                    reason: None,
+                    decisions: vec![ApprovalDecision::Allow],
+                },
+            }],
+            ..ChatLive::idle()
+        };
+        assert_eq!(
+            tracker.sub_agent_views(&stored.chat, &live)[0].status,
+            "running"
+        );
+        let rows: Vec<_> = stored
+            .items
+            .iter()
+            .flat_map(|record| items(record, &stored.chat, &live, None, &tracker))
+            .map(|row| serde_json::to_value(row).unwrap())
+            .collect();
+        assert!(rows.iter().any(|row| row["kind"] == "user"
+            && row["text"] == "Check again"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-2"));
+        assert!(rows.iter().any(|row| row["kind"] == "turn"
+            && row["turn_id"] == "child:run-2"
+            && row["outcome"] == "failed"));
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row["kind"] == "sub_agent" && row["run"] == 2)
+        );
+        assert!(rows.iter().any(|row| row["kind"] == "user"
+            && row["text"] == "A message saved before the update"
+            && row["turn_id"] == "child:native-run:legacy-run"));
+        assert!(rows.iter().any(|row| row["kind"] == "request"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-1"
+            && row["state"] == "pending"));
+        assert!(rows.iter().any(|row| row["kind"] == "steps"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-1"
+            && row["steps"][0]["awaiting"] == true));
     }
 
     fn report_by(native: &str, id: &str, position: i64, name: &str, input: &str) -> ChatTool {

@@ -31,8 +31,18 @@ use crate::contract::{
 /// The multi-agent v1 tool that starts a child.
 const SPAWN: &str = "spawnAgent";
 
-/// Correlates late echoes for requests whose reply timed out or has yet to arrive.
+/// Bounds evidence kept for input acknowledgments and lifecycle frames arriving out of order.
 const MAX_REMEMBERED_INPUTS: usize = 64;
+
+/// One piece of evidence for a person-started run that was never current.
+#[derive(Debug)]
+enum DirectRun {
+    Accepted(SubmissionId),
+    Ended {
+        outcome: SubAgentOutcome,
+        detail: Option<String>,
+    },
+}
 
 /// A child thread of the Chat's thread.
 #[derive(Debug)]
@@ -47,6 +57,7 @@ pub(super) struct Child {
     /// The latest turn it began, running or over: the run a late announcement is about.
     run: Option<String>,
     seen_turns: HashSet<String>,
+    direct_runs: VecDeque<(String, DirectRun)>,
     /// A metadata reply from before the current load or metadata notification is stale.
     metadata_revision: u64,
     metadata_read_run: Option<String>,
@@ -75,6 +86,71 @@ impl Child {
         // Some items name the root turn. Only a turn this child previously ran can
         // establish that its output is older than its latest run.
         self.seen_turns.contains(turn) && self.run.as_deref() != Some(turn)
+    }
+
+    fn has_unconfirmed_input(&self) -> bool {
+        self.written_inputs
+            .iter()
+            .any(|(_, kind)| matches!(kind, SubmissionKind::StartTurn))
+    }
+
+    fn forget_unmatched_ends(&mut self) {
+        if !self.has_unconfirmed_input() {
+            self.direct_runs
+                .retain(|(_, run)| matches!(run, DirectRun::Accepted(_)));
+        }
+    }
+
+    fn take_direct_run(&mut self, turn: &str) -> Option<DirectRun> {
+        let index = self.direct_runs.iter().position(|(id, _)| id == turn)?;
+        self.direct_runs.remove(index).map(|(_, run)| run)
+    }
+
+    fn remember_direct_run(&mut self, turn: &str, run: DirectRun) {
+        if self.direct_runs.len() == MAX_REMEMBERED_INPUTS {
+            if let Some(oldest) = self
+                .direct_runs
+                .iter()
+                .position(|(_, evidence)| matches!(evidence, DirectRun::Ended { .. }))
+            {
+                self.direct_runs.remove(oldest);
+            } else if matches!(&run, DirectRun::Ended { .. }) {
+                return;
+            } else {
+                self.direct_runs.pop_front();
+            }
+        }
+        self.direct_runs.push_back((turn.to_owned(), run));
+    }
+
+    fn confirm_direct_run(&mut self, turn: &str, submission: &SubmissionId) -> Option<EventKind> {
+        if let Some(DirectRun::Ended { outcome, detail }) = self.take_direct_run(turn) {
+            return Some(self.ended_direct_input(turn, submission.clone(), outcome, detail));
+        }
+        if !self.seen_turns.contains(turn) {
+            self.remember_direct_run(turn, DirectRun::Accepted(submission.clone()));
+        }
+        None
+    }
+
+    fn ended_direct_input(
+        &mut self,
+        turn: &str,
+        submission: SubmissionId,
+        outcome: SubAgentOutcome,
+        detail: Option<String>,
+    ) -> EventKind {
+        if self.pending_start.as_ref() == Some(&submission) {
+            self.pending_start = None;
+            self.pending_start_run = None;
+        }
+        EventKind::SubAgentInputEnded {
+            sub_agent: NativeSubAgentId::new(&self.thread),
+            submission,
+            run: NativeTurnId::new(turn),
+            outcome,
+            detail,
+        }
     }
 }
 
@@ -198,6 +274,7 @@ impl Session {
             turn: None,
             run: None,
             seen_turns: HashSet::new(),
+            direct_runs: VecDeque::new(),
             metadata_revision: 0,
             metadata_read_run: None,
             metadata_reported: false,
@@ -237,6 +314,7 @@ impl Session {
             turn: turn.map(str::to_owned),
             run: turn.map(str::to_owned),
             seen_turns: turn.into_iter().map(str::to_owned).collect(),
+            direct_runs: VecDeque::new(),
             metadata_revision: 0,
             metadata_read_run: None,
             metadata_reported: false,
@@ -278,7 +356,7 @@ impl Session {
                 .unwrap_or_default(),
             "turn/completed" => params
                 .get("turn")
-                .map(|turn| self.child_turn_completed(thread, turn))
+                .map(|turn| self.child_turn_completed(thread, turn, true))
                 .unwrap_or_default(),
             "item/started" => self.child_item(thread, params, false),
             "item/completed" => self.child_item(thread, params, true),
@@ -441,6 +519,7 @@ impl Session {
         late: bool,
     ) -> Vec<EventKind> {
         let thread = &sub_agent.0;
+        let start_reply = matches!(kind, SubmissionKind::StartTurn);
         let pending_start = self
             .child(thread)
             .is_some_and(|child| child.pending_start.as_ref() == Some(submission));
@@ -453,6 +532,7 @@ impl Session {
                     child.pending_start = None;
                     child.pending_start_run = None;
                 }
+                child.forget_unmatched_ends();
             }
             return late
                 .then(|| EventKind::SubAgentInputRejected {
@@ -465,35 +545,46 @@ impl Session {
         let Some(turn) = child_input_acknowledged(kind, result) else {
             return Vec::new();
         };
+        let mut events = Vec::new();
+        if pending_start
+            && self.direct_input_threads.contains(thread)
+            && self
+                .child(thread)
+                .is_some_and(|child| child.turn.as_deref().is_none_or(|active| active == turn.0))
+        {
+            let root = text(result, &["turn", "rootTurnId"]);
+            events.extend(self.child_turn_started(thread, &turn.0, root));
+        }
+        let mut ended = None;
         if let Some(child) = self.child_mut(thread) {
+            if start_reply {
+                ended = child.confirm_direct_run(&turn.0, submission);
+            }
             child
                 .written_inputs
                 .retain(|(written, _)| written != submission);
-        }
-        let mut events = Vec::new();
-        if pending_start {
-            if self.direct_input_threads.contains(thread)
-                && self.child(thread).is_some_and(|child| {
-                    child.turn.as_deref().is_none_or(|active| active == turn.0)
-                })
-            {
-                let root = text(result, &["turn", "rootTurnId"]);
-                events.extend(self.child_turn_started(thread, &turn.0, root));
-                if let Some(native) = result.get("turn") {
-                    events.extend(self.child_turn_completed(thread, native));
-                }
-            }
-            if let Some(child) = self.child_mut(thread) {
+            child.forget_unmatched_ends();
+            if pending_start {
                 child.pending_start = None;
                 child.pending_start_run = None;
             }
         }
-        events.push(accepted_input(
-            sub_agent.clone(),
-            submission.clone(),
-            turn,
-            true,
-        ));
+        if start_reply
+            && ended.is_none()
+            && let Some(native) = result.get("turn")
+        {
+            // The reply already had its own chance to start the matched reservation.
+            // Its terminal evidence cannot claim another submission's reservation.
+            events.extend(self.child_turn_completed(thread, native, false));
+        }
+        if !events
+            .iter()
+            .any(|event| matches!(event, EventKind::SubAgentInputEnded { .. }))
+        {
+            events.push(ended.unwrap_or_else(|| {
+                accepted_input(sub_agent.clone(), submission.clone(), turn, true)
+            }));
+        }
         events
     }
 
@@ -510,13 +601,19 @@ impl Session {
         }) else {
             return Vec::new();
         };
-        child.written_inputs.remove(index);
-        if child
-            .pending_start
-            .as_ref()
-            .is_some_and(|id| id.0 == client)
+        let Some((submission, kind)) = child.written_inputs.remove(index) else {
+            return Vec::new();
+        };
+        if matches!(kind, SubmissionKind::StartTurn)
+            && let Some(ended) = child.confirm_direct_run(turn, &submission)
         {
-            if child.seen_turns.contains(turn) {
+            child.forget_unmatched_ends();
+            return vec![ended];
+        }
+        child.forget_unmatched_ends();
+        let launch_confirmed = child.seen_turns.contains(turn);
+        if child.pending_start.as_ref() == Some(&submission) {
+            if launch_confirmed {
                 child.pending_start = None;
                 child.pending_start_run = None;
             } else {
@@ -526,9 +623,9 @@ impl Session {
         }
         vec![accepted_input(
             NativeSubAgentId::new(thread),
-            SubmissionId::new(client),
+            submission,
             NativeTurnId::new(turn),
-            child.seen_turns.contains(turn),
+            launch_confirmed,
         )]
     }
 
@@ -578,12 +675,14 @@ impl Session {
         if !child.seen_turns.insert(turn.to_owned()) {
             return Vec::new();
         }
-        child.started_by_person = child.pending_start.is_some()
-            && child
-                .pending_start_run
-                .as_deref()
-                .is_none_or(|confirmed| confirmed == turn)
-            && root.is_none_or(|root| root == turn);
+        let accepted = matches!(child.take_direct_run(turn), Some(DirectRun::Accepted(_)));
+        child.started_by_person = root.is_none_or(|root| root == turn)
+            && (accepted
+                || (child.pending_start.is_some()
+                    && child
+                        .pending_start_run
+                        .as_deref()
+                        .is_none_or(|confirmed| confirmed == turn)));
         let echoed_start = if child.pending_start_run.as_deref() == Some(turn) {
             child.pending_start_run = None;
             child.pending_start.take()
@@ -606,7 +705,12 @@ impl Session {
         events
     }
 
-    fn child_turn_completed(&mut self, thread: &str, turn: &Value) -> Vec<EventKind> {
+    fn child_turn_completed(
+        &mut self,
+        thread: &str,
+        turn: &Value,
+        can_confirm_start: bool,
+    ) -> Vec<EventKind> {
         let Some(id) = text(turn, &["id"]) else {
             return Vec::new();
         };
@@ -617,7 +721,12 @@ impl Session {
             Some("completed") => (SubAgentOutcome::Completed, None),
             Some("failed") => (
                 SubAgentOutcome::Failed,
-                text(turn, &["error", "message"]).map(str::to_owned),
+                text(turn, &["error", "message"]).map(|words| {
+                    words
+                        .chars()
+                        .take(ticketd_core::CHAT_NOTICE_LIMIT)
+                        .collect()
+                }),
             ),
             // Interrupted: by ticketd when it asked, else by the main agent, the only
             // other thing that ends a child's turn.
@@ -634,16 +743,23 @@ impl Session {
         let mut events = Vec::new();
         // A terminal notification can arrive before the start reply. It still describes
         // this run, and the late reply cannot open it again.
-        if self.child(thread).is_some_and(|child| {
-            child.pending_start.is_some()
-                && child.turn.is_none()
-                && !child.seen_turns.contains(id)
-                && child
-                    .pending_start_run
-                    .as_deref()
-                    .is_none_or(|confirmed| confirmed == id)
-        }) {
-            let root = text(turn, &["rootTurnId"]);
+        let root = text(turn, &["rootTurnId"]);
+        if can_confirm_start
+            && self.child(thread).is_some_and(|child| {
+                child.pending_start.is_some()
+                    && child.turn.is_none()
+                    && !child.seen_turns.contains(id)
+                    && child.pending_start_run.as_deref().map_or_else(
+                        || root.is_none_or(|root| root == id),
+                        |confirmed| confirmed == id,
+                    )
+                    && !child.direct_runs.iter().any(|(turn, evidence)| {
+                        turn == id
+                            && matches!(evidence, DirectRun::Accepted(submission)
+                                if child.pending_start.as_ref() != Some(submission))
+                    })
+            })
+        {
             events.extend(self.child_turn_started(thread, id, root));
         }
         let Some(child) = self.child_mut(thread) else {
@@ -652,20 +768,23 @@ impl Session {
         if child.stopping.as_deref() == Some(id) {
             child.stopped = child.stopping.take();
         }
-        // The end of an older turn than the one it runs now is history: the commands and
-        // approvals of the current turn stay. Core ignores an older run's end the same way.
+        // A different run's end must never consume the current run's tools or approvals.
         if child.turn.as_deref().is_some_and(|current| current != id)
             || (child.turn.is_none() && child.run.is_some())
         {
-            // The terminal frame is still authoritative for this ID. A delayed
-            // start reply must not resurrect it or end the current turn's requests.
-            child.seen_turns.insert(id.to_owned());
+            if child.seen_turns.insert(id.to_owned()) {
+                if let Some(DirectRun::Accepted(submission)) = child.take_direct_run(id) {
+                    events.push(child.ended_direct_input(id, submission, outcome, detail));
+                } else if child.has_unconfirmed_input() {
+                    // An acknowledgment or echo may still identify the run of a pending
+                    // direct input. Keep the first terminal evidence until then.
+                    child.remember_direct_run(id, DirectRun::Ended { outcome, detail });
+                }
+            }
             return events;
         }
-        if child.turn.as_deref() == Some(id) {
-            child.turn = None;
-            child.stopping = None;
-        }
+        child.turn = None;
+        child.stopping = None;
         child.tools.clear();
         // What it asked and nobody answered goes with it, and with nothing else.
         let owner = NativeSubAgentId::new(thread);
