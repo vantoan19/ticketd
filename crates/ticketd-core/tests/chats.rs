@@ -4627,6 +4627,29 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
         )
         .unwrap();
 
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "agent-1",
+            "direct-1",
+            "Check again",
+            ticketd_core::ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    workspace
+        .settle_chat_sub_agent_input(
+            &chat.id,
+            "agent-1",
+            "direct-1",
+            ticketd_core::ChatSubAgentInputOutcome::AcceptedEnded {
+                native_run_id: "run-1c".into(),
+                state: ChatSubAgentState::Failed,
+                stopped_by: None,
+                detail: Some("The check failed".into()),
+            },
+        )
+        .unwrap();
+
     // What a person would see of them, before anything is copied.
     let saved = workspace.chat_snapshot(&chat.id, 500).unwrap();
     let find = |native_id: &str| {
@@ -4638,9 +4661,11 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
             .clone()
     };
     let first = find("agent-1");
-    assert_eq!(first.runs.len(), 2);
+    assert_eq!(first.runs.len(), 3);
     assert_eq!(first.runs[0].state, ChatSubAgentState::Completed);
-    assert_eq!(first.runs[1].state, ChatSubAgentState::Running);
+    assert_eq!(first.latest().unwrap().state, ChatSubAgentState::Running);
+    assert_eq!(first.runs[2].state, ChatSubAgentState::Failed);
+    assert!(first.runs[2].terminal_only);
     assert_eq!(first.said("model").as_deref(), Some("claude-haiku-5-5"));
     let second = find("agent-2");
     assert_eq!(second.parent.as_deref(), Some("agent-1"));
@@ -4658,7 +4683,15 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
     let export = workspace.export().unwrap();
     let rows = |table: &str| export[table].as_array().unwrap().clone();
     assert_eq!(rows("chat_sub_agents").len(), 2);
-    assert_eq!(rows("chat_sub_agent_runs").len(), 3);
+    assert_eq!(rows("chat_sub_agent_runs").len(), 4);
+    assert!(rows("chat_sub_agent_runs").iter().any(|row| {
+        row["native_run_id"] == "run-1c" && row["state"] == "failed" && row["terminal_only"] == 1
+    }));
+    assert!(
+        rows("chat_messages").iter().any(|row| {
+            row["text"] == "Check again" && row["native_sub_agent_run_id"] == "run-1c"
+        })
+    );
     assert!(
         rows("chat_sub_agents")
             .iter()

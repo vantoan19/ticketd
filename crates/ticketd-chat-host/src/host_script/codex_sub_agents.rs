@@ -785,6 +785,73 @@ async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_direct_input_that_ended_during_a_parent_run_keeps_its_outcome_and_the_live_approval() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_while_resumed"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    h.play_to("the sub-agent is idle").await;
+    let child = only_sub_agent(&h).native_id;
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    h.call("direct message", async move {
+        host.send_sub_agent(&chat, &child, "Check again").await
+    })
+    .await;
+    h.play_to("the direct turn ended before it was acknowledged")
+        .await;
+    assert_eq!(only_sub_agent(&h).runs.len(), 2);
+    h.play_to("the accepted input and its terminal run are saved")
+        .await;
+
+    let record = only_sub_agent(&h);
+    let current = record.latest().unwrap();
+    assert_eq!(current.native_run_id.as_deref(), Some("child-parent"));
+    assert_eq!(current.state, ChatSubAgentState::Running);
+    assert_eq!(record.runs.len(), 3);
+    let ended = record
+        .runs
+        .iter()
+        .find(|run| run.native_run_id.as_deref() == Some("child-direct"))
+        .expect("the accepted message's run");
+    assert_eq!(ended.state, ChatSubAgentState::Failed);
+    assert_eq!(ended.detail.as_deref(), Some("The check failed"));
+    assert!(ended.ended_at.is_some());
+    assert!(ended.turn_id.is_none());
+    let history = h.items();
+    assert!(history.iter().any(|item| matches!(
+        item,
+        ChatItem::Message(message) if message.text == "Check again"
+            && message.owner == ChatOwner::SubAgent { native_id: record.native_id.clone() }
+            && message.native_sub_agent_run_id.as_deref() == Some("child-direct")
+    )));
+    assert!(history.iter().any(|item| matches!(
+        item,
+        ChatItem::Interaction(approval) if approval.native_request_id.as_deref() == Some("90")
+            && approval.state == ChatInteractionState::Pending
+    )));
+    assert_eq!(h.live().await.interactions.len(), 1);
+    h.play_to("the Main Chat is idle while the child still runs")
+        .await;
+    assert_eq!(h.turns().len(), 1);
+    assert_eq!(h.live().await.interactions.len(), 1);
+    h.play_to("the current child run ended").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Completed);
+    assert!(h.live().await.interactions.is_empty());
+    h.play_all().await;
+    h.finish().await;
+    let turns = h.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(
+        turns[1].origin.as_ref().map(|origin| origin.by),
+        Some(ChatTurnStarter::Ticketd)
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_v2_child_with_failed_or_negative_metadata_stays_read_only() {
     let mut h = HostScript::codex()
         .process([

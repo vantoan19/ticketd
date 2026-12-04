@@ -449,74 +449,192 @@ async fn a_concurrent_parent_run_keeps_its_origin_and_does_not_release_a_direct_
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_late_start_reply_cannot_reopen_a_direct_run_that_completed_during_another_run() {
+async fn a_direct_run_that_ended_during_another_run_is_recorded_once_in_any_arrival_order() {
+    const END: &str = r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"person-run","status":"completed","rootTurnId":"person-run"}}}"#;
+    const ECHO: &str = r#"{"method":"item/completed","params":{"threadId":"child","turnId":"person-run","item":{"id":"echo","type":"userMessage","clientId":"direct-start"}}}"#;
+    const STARTED: &str = r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"person-run","rootTurnId":"person-run"}}}"#;
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [2, 0, 1],
+        [1, 0, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+    ] {
+        let (mut peer, runtime, mut events) = open().await;
+        peer.send(concat!(
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "
+",
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "
+",
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
+        )).await;
+        let _ = drain(&mut events).await;
+        let request = crate::SendSubAgentRequest {
+            generation: GENERATION,
+            sub_agent: crate::NativeSubAgentId::new("child"),
+            submission: SubmissionId::new("direct-start"),
+            kind: SubmissionKind::StartTurn,
+            text: "Check again".to_owned(),
+        };
+        let sending = runtime.clone();
+        let sent = tokio::spawn(async move { sending.send_sub_agent(request).await });
+        let start = peer.try_written().await.unwrap().expect("the start frame");
+        assert_eq!(start["method"], "turn/start");
+        peer.send(concat!(
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"parent-run","rootTurnId":"main"}}}"#, "
+",
+            r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"child","turnId":"parent-run","itemId":"exec","command":"ls"}}"#, "
+",
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"stale","status":"completed"}}}"#, "
+",
+        )).await;
+        let during = drain(&mut events).await;
+        assert!(during.iter().any(|event| matches!(
+            event, EventKind::InteractionRequested(request) if request.request.0 == "90"
+                && request.owner.as_ref().is_some_and(|owner| owner.0 == "child")
+        )));
+        assert!(!during.iter().any(|event| matches!(
+            event,
+            EventKind::InteractionResolved { .. }
+                | EventKind::SubAgentEnded { .. }
+                | EventKind::SubAgentInputEnded { .. }
+        )));
+        let reply = json!({
+            "id": start["id"],
+            "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
+        }).to_string();
+        let frames = [END, &reply, ECHO];
+        for frame in order {
+            peer.send(&format!("{}\n", frames[frame])).await;
+        }
+        assert_eq!(
+            sent.await.unwrap(),
+            DispatchOutcome::Acknowledged {
+                turn: NativeTurnId::new("person-run"),
+            }
+        );
+        peer.send(&format!("{STARTED}\n{END}\n{ECHO}\n")).await;
+        let after = drain(&mut events).await;
+        let ended: Vec<_> = after
+            .iter()
+            .filter_map(|event| match event {
+                EventKind::SubAgentInputEnded {
+                    submission,
+                    run,
+                    outcome,
+                    ..
+                } => Some((submission.0.as_str(), run.0.as_str(), *outcome)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [(
+                "direct-start",
+                "person-run",
+                crate::SubAgentOutcome::Completed
+            )],
+            "{order:?}"
+        );
+        assert!(
+            !after.iter().any(|event| matches!(
+                event,
+                EventKind::SubAgentStarted(_) | EventKind::InteractionResolved { .. }
+            )),
+            "{order:?}"
+        );
+        assert_eq!(
+            runtime
+                .respond(approve("90", ApprovalDecision::Allow))
+                .await,
+            RespondOutcome::Sent
+        );
+        let answered = peer
+            .try_written()
+            .await
+            .unwrap()
+            .expect("the approval answer");
+        assert_eq!(
+            answered,
+            json!({"id": 90, "result": {"decision": "accept"}})
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_terminal_direct_reply_cannot_claim_a_new_start_reservation() {
     let (mut peer, runtime, mut events) = open().await;
     peer.send(concat!(
-        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "\n",
-        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "\n",
-        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "\n",
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first"}}}"#, "
+",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "
+",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
     )).await;
     let _ = drain(&mut events).await;
     let request = crate::SendSubAgentRequest {
         generation: GENERATION,
         sub_agent: crate::NativeSubAgentId::new("child"),
-        submission: SubmissionId::new("direct-start"),
+        submission: SubmissionId::new("old"),
         kind: SubmissionKind::StartTurn,
         text: "Check again".to_owned(),
     };
-    let sending = runtime.clone();
-    let sent = tokio::spawn(async move { sending.send_sub_agent(request).await });
-    let start = peer.try_written().await.unwrap().expect("the start frame");
-    assert_eq!(start["method"], "turn/start");
+    let sender = runtime.clone();
+    let old = request.clone();
+    let sent_old = tokio::spawn(async move { sender.send_sub_agent(old).await });
+    let old = peer.try_written().await.unwrap().expect("the old request");
     peer.send(concat!(
-        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"parent-run","rootTurnId":"main"}}}"#, "\n",
-        r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"child","turnId":"parent-run","itemId":"exec","command":"ls"}}"#, "\n",
-        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"person-run","status":"completed","rootTurnId":"person-run"}}}"#, "\n",
+        r#"{"method":"thread/closed","params":{"threadId":"child"}}"#, "
+",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
     )).await;
-    let during = drain(&mut events).await;
-    assert!(during.iter().any(|event| matches!(
-        event, EventKind::InteractionRequested(request) if request.request.0 == "90"
-            && request.owner.as_ref().is_some_and(|owner| owner.0 == "child")
-    )));
-    assert!(!during.iter().any(|event| matches!(
-        event,
-        EventKind::InteractionResolved { .. } | EventKind::SubAgentEnded { .. }
-    )));
-    let reply = json!({
-        "id": start["id"],
-        "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
-    });
-    peer.send(&format!("{reply}\n")).await;
-    assert_eq!(
-        sent.await.unwrap(),
-        DispatchOutcome::Acknowledged {
-            turn: NativeTurnId::new("person-run"),
-        }
-    );
-    let after = drain(&mut events).await;
-    assert!(after.iter().any(|event| matches!(
-        event, EventKind::SubAgentInputAccepted { run, launch_confirmed: true, .. }
-            if run.0 == "person-run"
-    )));
-    assert!(!after.iter().any(|event| matches!(
-        event,
-        EventKind::SubAgentStarted(_) | EventKind::InteractionResolved { .. }
-    )));
-    assert_eq!(
+    let _ = drain(&mut events).await;
+
+    let sent_new = tokio::spawn(async move {
         runtime
-            .respond(approve("90", ApprovalDecision::Allow))
-            .await,
-        RespondOutcome::Sent
-    );
-    let answered = peer
-        .try_written()
-        .await
-        .unwrap()
-        .expect("the approval answer");
-    assert_eq!(
-        answered,
-        json!({"id": 90, "result": {"decision": "accept"}})
-    );
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("new"),
+                ..request
+            })
+            .await
+    });
+    let new = peer.try_written().await.unwrap().expect("the new request");
+    let old_reply = json!({
+        "id": old["id"],
+        "result": {"turn": {"id": "old-run", "rootTurnId": "old-run", "status": "completed"}}
+    });
+    peer.send(&format!("{old_reply}\n")).await;
+    assert!(matches!(
+        sent_old.await.unwrap(),
+        DispatchOutcome::Acknowledged { .. }
+    ));
+    let kinds = drain(&mut events).await;
+    assert!(kinds.iter().any(|event| matches!(event,
+        EventKind::SubAgentInputEnded { submission, run, .. }
+            if submission.0 == "old" && run.0 == "old-run"
+    )));
+    assert!(!kinds.iter().any(|event| matches!(
+        event,
+        EventKind::SubAgentStarted(_) | EventKind::SubAgentEnded { .. }
+    )));
+
+    let new_reply = json!({
+        "id": new["id"],
+        "result": {"turn": {"id": "new-run", "rootTurnId": "new-run", "status": "inProgress"}}
+    });
+    peer.send(&format!("{new_reply}\n")).await;
+    assert!(matches!(
+        sent_new.await.unwrap(),
+        DispatchOutcome::Acknowledged { .. }
+    ));
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start)
+            if start.started_by_person && start.run.as_deref() == Some("new-run")
+    )));
 }
 
 /// Runs everything until idle, then returns the events so far in short form.

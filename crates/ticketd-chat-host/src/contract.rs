@@ -601,6 +601,15 @@ pub enum EventKind {
         /// The adapter has processed the native start reply or seen the echoed run's lifecycle.
         launch_confirmed: bool,
     },
+    /// An accepted start's run was seen only after ending. No live run or
+    /// owned interaction changes as a result.
+    SubAgentInputEnded {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        run: NativeTurnId,
+        outcome: SubAgentOutcome,
+        detail: Option<String>,
+    },
     /// A reply refusing a direct message after the caller stopped waiting.
     SubAgentInputRejected {
         sub_agent: NativeSubAgentId,
