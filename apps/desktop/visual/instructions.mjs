@@ -870,6 +870,10 @@ async function projectInstructions(page, capture) {
   await button(page, "Undo").click();
   await text(guide, "Revised workflow").waitFor();
   await (await trashProjectGuide()).click();
+  await button(
+    page.getByRole("status").filter({ hasText: "Restored Revised workflow" }),
+    "Dismiss",
+  ).click();
   await change.click();
   await selected.waitFor();
   assert.equal(await selected.getAttribute("aria-checked"), "false");
@@ -898,6 +902,10 @@ async function projectInstructions(page, capture) {
   await capture("Project-Topic-editor");
   await button(topic, "Close").click();
   await topic.waitFor({ state: "hidden" });
+  await button(topicRows, "Edit instructions for updates")
+    .and(page.locator(":focus"))
+    .waitFor();
+  await text(topicRows, "No text yet").waitFor();
 
   if (narrow)
     await page.getByRole("button", { name: /, Settings sections/ }).click();
@@ -932,6 +940,12 @@ async function projectInstructions(page, capture) {
     "Checkout actions stay inside the Projects list",
   );
   await capture("Project-Active");
+  if (narrow) {
+    await instructions.evaluate((section) =>
+      section.scrollIntoView({ block: "start" }),
+    );
+    await capture("Project-Active-instructions");
+  }
 
   const open = button(projectTopics, editButton);
   assert.equal(await open.textContent(), "Edit");
@@ -969,6 +983,12 @@ async function projectInstructions(page, capture) {
   await capture("Project-Topic-trashed");
   await button(projectTopics, "Restore instructions for tickets").click();
   await open.waitFor();
+  await button(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Restored Instructions for tickets" }),
+    "Dismiss",
+  ).click();
 
   await button(instructions, "Add instructions for plans").click();
   const projectTopic = await editor(page, "Instructions");
@@ -994,15 +1014,41 @@ async function projectInstructions(page, capture) {
   await text(
     projectTopics,
     "5 other topics have no Project instructions.",
-  ).waitFor();
-  await button(projectTopics, "Open instructions for tickets").waitFor();
+  ).scrollIntoViewIfNeeded();
+  const openArchivedTopic = button(
+    projectTopics,
+    "Open instructions for tickets",
+  );
+  await openArchivedTopic.waitFor();
   await capture("Project-Archived");
 
-  await openNavigation(page);
-  await button(page, "Documents").click();
-  const archived = page.getByRole("button", { name: /^Finished work\s*1$/ });
-  await archived.click();
-  await text(page, "Legacy API (archived) · Replaces Workspace").waitFor();
+  await button(projectGuide, "Open").click();
+  const archivedGuide = named(page, "dialog", "Revised workflow");
+  await archivedGuide.waitFor();
+  assert.equal(
+    await button(archivedGuide, "Workflow guide actions").count(),
+    0,
+  );
+  await button(archivedGuide, "Close").click();
+  await archivedGuide.waitFor({ state: "hidden" });
+
+  await openArchivedTopic.click();
+  await heading(page, "Instructions for tickets").waitFor();
+  await page.getByText(/^Legacy API is archived/).waitFor();
+  assert.equal(await button(page, "Edit").count(), 0);
+  await capture("Project-Archived-topic");
+
+  if (narrow) await button(page, "Back to Documents").click();
+  const currentWork = named(page, "region", "Current work");
+  const archived = currentWork.getByRole("button", {
+    name: /^Finished work\s*1$/,
+  });
+  if ((await archived.getAttribute("aria-expanded")) !== "true")
+    await archived.click();
+  await text(
+    currentWork,
+    "Legacy API (archived) · Replaces Workspace",
+  ).waitFor();
   const billingTopic = page
     .locator("li")
     .filter({ has: text(page, "Billing · Adds to Workspace") })
@@ -1078,7 +1124,7 @@ async function planHeaders(page, capture) {
 
   await openTicketFromList(page);
   await capture("H-Plan-list-ticket");
-  if (width === 480) return stackedWayBack(page, "Header lanes");
+  if (narrow) return stackedWayBack(page, "Header lanes");
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -1124,7 +1170,7 @@ async function filteredList(page, capture) {
   await capture("H-Filtered");
   await openTicketFromList(page);
   await capture("H-Filtered-ticket");
-  if (width === 480) return stackedWayBack(page, "All tickets");
+  if (narrow) return stackedWayBack(page, "All tickets");
   await sameLine(
     header,
     page.locator("#detail .detail-header"),
@@ -1144,7 +1190,7 @@ async function flowWithTicket(page, capture) {
   await page.keyboard.press("Enter");
   await heading(page, "T-HL1").waitFor();
   await capture("H-Flow-ticket");
-  if (width === 480) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
+  if (narrow) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -1194,7 +1240,7 @@ async function planOverviewTicket(page, capture) {
   await page.locator('[data-overview-reference="T-HL1"]').first().click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Overview-ticket");
-  if (width === 480) return stackedWayBack(page, "Header lanes");
+  if (narrow) return stackedWayBack(page, "Header lanes");
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -1226,12 +1272,12 @@ async function planOverviewTicket(page, capture) {
 async function chatWithTicket(page, capture) {
   await openNavigation(page);
   await page.getByText("Chats", { exact: true }).click();
-  if (width === 480) await button(page, "New Chat").waitFor();
+  if (narrow) await button(page, "New Chat").waitFor();
   await page.getByRole("button", { name: /^Discuss the first ticket/ }).click();
   await button(page, "Open T-HL1 First").click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Chat-ticket");
-  if (width === 480) {
+  if (narrow) {
     assert.equal(
       await button(page, "Expand ticket")
         .isVisible()
