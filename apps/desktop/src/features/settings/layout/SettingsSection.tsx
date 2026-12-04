@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { cn } from "cn";
 import { SectionHeader } from "@/components/ui/section-header";
 
@@ -14,6 +14,7 @@ export function SettingsSection({
   headingDetails,
   actions,
   focusTarget,
+  headingRef,
   className,
   children,
   ...sectionProps
@@ -28,11 +29,12 @@ export function SettingsSection({
   headingDetails?: ReactNode;
   /** A step of a flow: when its button goes away, focus lands on this heading. */
   focusTarget?: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
   className?: string;
   children: ReactNode;
 } & Pick<
   React.ComponentProps<"section">,
-  "onDragOver" | "onDragLeave" | "onDrop" | "ref"
+  "onDragOver" | "onDragLeave" | "onDrop"
 >) {
   const titleId = useId();
   return (
@@ -47,6 +49,7 @@ export function SettingsSection({
         title={title}
         caption={caption}
         actions={actions}
+        headingRef={headingRef}
         {...(focusTarget && { focusTarget })}
       >
         {headingDetails}

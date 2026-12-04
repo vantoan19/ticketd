@@ -1,4 +1,5 @@
 import { ChevronDown, Plus, Replace } from "lucide-react";
+import type { Ref } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,6 +22,7 @@ export function ProjectTopicRow({
   readOnly,
   blocked,
   busy,
+  actionRef,
   onOpen,
   onRestore,
   onMode,
@@ -29,6 +31,7 @@ export function ProjectTopicRow({
   readOnly: boolean;
   blocked: boolean;
   busy: boolean;
+  actionRef: Ref<HTMLButtonElement>;
   onOpen: (button: HTMLButtonElement | null) => void;
   onRestore: (document: DocumentSummary) => void;
   onMode: (mode: InstructionMode) => void;
@@ -130,11 +133,13 @@ export function ProjectTopicRow({
         onOpen,
         openLabel: `${openText} instructions for ${topic}`,
         openText,
+        openButtonRef: actionRef,
       })}
       trailing={
         !canOpen &&
         !readOnly && (
           <Button
+            ref={actionRef}
             variant="ghost"
             size="sm"
             aria-label={`${trashed ? "Restore" : "Add"} instructions for ${topic}`}

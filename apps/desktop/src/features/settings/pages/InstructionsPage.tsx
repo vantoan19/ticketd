@@ -29,7 +29,7 @@ export function InstructionsPage({
   const projects = useProjectInstructionsSummaries(true);
   const activeProjects = projects.value?.filter(({ archived }) => !archived);
   const [selected, setSelected] = useState(initialProjectId);
-  const projectSection = useRef<HTMLElement>(null);
+  const projectHeading = useRef<HTMLHeadingElement>(null);
   const openers = useRef(new Map<string, HTMLButtonElement>());
   const returnProject = useRef<string | null>(null);
   const project = projects.value?.find(
@@ -38,8 +38,7 @@ export function InstructionsPage({
   useEffect(() => {
     if (project || returnProject.current === null) return;
     const target =
-      openers.current.get(returnProject.current) ??
-      projectSection.current?.querySelector<HTMLElement>("[data-focus-target]");
+      openers.current.get(returnProject.current) ?? projectHeading.current;
     returnProject.current = null;
     target?.focus();
   }, [project]);
@@ -80,9 +79,7 @@ export function InstructionsPage({
           variant="link"
           size="sm"
           onClick={() => {
-            const heading = projectSection.current?.querySelector<HTMLElement>(
-              "[data-focus-target]",
-            );
+            const heading = projectHeading.current;
             heading?.scrollIntoView({ block: "center" });
             heading?.focus({ preventScroll: true });
           }}
@@ -94,9 +91,8 @@ export function InstructionsPage({
       <WorkflowGuideSection instructions={instructions} />
       <TopicInstructionsSection instructions={instructions} />
       <SettingsSection
-        ref={projectSection}
         title="By Project"
-        focusTarget
+        headingRef={projectHeading}
         caption="Tailor the Workflow guide or specific topics for one Project. Archived Projects stay read-only on the Projects page."
       >
         {projects.failure && (

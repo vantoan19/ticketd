@@ -65,7 +65,8 @@ export function ProjectInstructionsEditor({
   const blocked = readOnly || !!blockedReason || !read.current;
   const running = useRef(false);
   const creating = useRef(new Map<InstructionTopic, string>());
-  const body = useRef<HTMLDivElement>(null);
+  const changeGuideButton = useRef<HTMLButtonElement>(null);
+  const topicActions = useRef(new Map<InstructionTopic, HTMLButtonElement>());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{
     failure: FailureDescription;
@@ -200,6 +201,7 @@ export function ProjectInstructionsEditor({
         busy === "guide" ||
         (pendingId !== null && pendingId === project.trashed_guide?.id)
       }
+      changeButtonRef={changeGuideButton}
       onOpen={openGuide}
       onChoose={chooseGuide}
       onRestore={(document) => void setTrashed(document, false)}
@@ -222,6 +224,10 @@ export function ProjectInstructionsEditor({
             busy === entry.topic ||
             (pendingId !== null && pendingId === entry.document?.id)
           }
+          actionRef={(button) => {
+            if (button) topicActions.current.set(entry.topic, button);
+            else topicActions.current.delete(entry.topic);
+          }}
           onOpen={(button) =>
             openTopic(entry.topic, button, entry.document?.id)
           }
@@ -248,7 +254,6 @@ export function ProjectInstructionsEditor({
     <div
       className="project-instructions-editor"
       data-inline={inline || undefined}
-      ref={body}
     >
       {read.failure && (
         <FailureAlert
@@ -329,15 +334,12 @@ export function ProjectInstructionsEditor({
           }
           newlyCreated={editor.newlyCreated ?? false}
           onClose={() => showEditor(null)}
-          resolveReturnFocus={() =>
-            editor.opener?.isConnected
-              ? editor.opener
-              : (body.current?.querySelector<HTMLButtonElement>(
-                  editor.topic
-                    ? `[aria-label="Edit instructions for ${editor.topic}"], [aria-label="Open instructions for ${editor.topic}"], [aria-label="Restore instructions for ${editor.topic}"]`
-                    : '[aria-label="Change Workflow guide"]',
-                ) ?? null)
-          }
+          resolveReturnFocus={() => {
+            if (editor.opener?.isConnected) return editor.opener;
+            return editor.topic
+              ? (topicActions.current.get(editor.topic) ?? null)
+              : changeGuideButton.current;
+          }}
           feedback={feedback}
           {...(editor.topic && {
             projectTopic: {

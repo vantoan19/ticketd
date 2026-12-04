@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { cn } from "cn";
 import { Count } from "@/components/ui/count";
 
@@ -20,6 +20,7 @@ export function SectionHeader({
   caption,
   bar = false,
   focusTarget = false,
+  headingRef,
   className,
 }: {
   title: ReactNode;
@@ -34,6 +35,8 @@ export function SectionHeader({
   bar?: boolean;
   /** The heading takes focus when the control that held it goes away (a step's heading). */
   focusTarget?: boolean;
+  /** Gives the caller a programmatically focusable heading. */
+  headingRef?: Ref<HTMLHeadingElement> | undefined;
   className?: string;
 }) {
   const Heading = `h${level}` as const;
@@ -46,7 +49,9 @@ export function SectionHeader({
       {/* The count is part of the heading, so the name stays “Evidence 2”. */}
       <Heading
         id={titleId}
-        {...(focusTarget && { tabIndex: -1, "data-focus-target": "" })}
+        ref={headingRef}
+        tabIndex={focusTarget || headingRef ? -1 : undefined}
+        data-focus-target={focusTarget ? "" : undefined}
       >
         {title}
         {count != null && (

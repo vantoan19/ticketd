@@ -428,6 +428,11 @@ test("restores a guide from its row without putting it back in use", async () =>
   await user.click(screen.getByRole("button", { name: "Restore" }));
 
   await screen.findByText("Restored Everyday workflow");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1, name: "Instructions" }),
+    ),
+  );
   expect(invoke).toHaveBeenCalledWith("set_document_trashed", {
     id: everydayGuide.id,
     trashed: false,
@@ -480,6 +485,20 @@ test("undoes moving an unused guide to Trash and keeps the current choice", asyn
       checked: false,
     }),
   ).toBeTruthy();
+});
+
+test("the By Project shortcut scrolls to and focuses the Project list", async () => {
+  renderInstructions();
+  await screen.findByText("No active Projects.");
+  const heading = screen.getByRole("heading", { name: "By Project" });
+  heading.scrollIntoView = vi.fn();
+
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "By Project" }));
+
+  expect(heading.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+  expect(document.activeElement).toBe(heading);
 });
 
 test.each(["Back", "Escape", "Back after archiving"])(
@@ -552,6 +571,7 @@ test.each(["Back", "Escape", "Back after archiving"])(
 );
 
 test("Project topic Capture starts empty and saves the selected mode for its Project", async () => {
+  const signal = fakeChangeSignal();
   const projectId = "billing";
   const topic = "tickets";
   const seed = {
@@ -638,6 +658,7 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
       }
       return undefined;
     },
+    signal,
   );
   const user = userEvent.setup();
   await user.click(
@@ -683,6 +704,10 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
   );
   await user.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(await screen.findByText("Link the public issue.")).toBeTruthy();
+  const open = screen.getByRole("button", {
+    name: "Edit instructions for tickets",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(open));
   await user.click(
     await screen.findByRole("button", {
       name: "How Tickets instructions apply: Replaces Workspace",
@@ -698,9 +723,6 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
   ).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 
-  const open = screen.getByRole("button", {
-    name: "Edit instructions for tickets",
-  });
   expect(open.textContent).toBe("Edit");
   open.focus();
   await user.keyboard("{Enter}");
@@ -715,6 +737,20 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
   const fromRow = await screen.findByRole("dialog", { name: "Instructions" });
   await user.click(within(fromRow).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(document.activeElement).toBe(open));
+
+  await user.click(open);
+  const beforeTrash = await screen.findByRole("dialog", {
+    name: "Instructions",
+  });
+  // A synced Trash change can replace the opener while Capture is still open.
+  projectTopic = { ...(projectTopic ?? seed), trashed: true };
+  act(() => signal.change());
+  await waitFor(() => expect(open.isConnected).toBe(false));
+  await user.click(within(beforeTrash).getByRole("button", { name: "Close" }));
+  const restore = await screen.findByRole("button", {
+    name: "Restore instructions for tickets",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restore));
 });
 
 test("trashing a Project’s guide offers plain Restore and Undo of the selection", async () => {

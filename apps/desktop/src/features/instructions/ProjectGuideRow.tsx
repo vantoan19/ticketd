@@ -1,4 +1,5 @@
 import { BookOpenText, ChevronDown, Layers, X } from "lucide-react";
+import type { Ref } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,6 +28,7 @@ export function ProjectGuideRow({
   readOnly,
   blocked,
   busy,
+  changeButtonRef,
   onOpen,
   onChoose,
   onRestore,
@@ -36,6 +38,7 @@ export function ProjectGuideRow({
   readOnly: boolean;
   blocked: boolean;
   busy: boolean;
+  changeButtonRef: Ref<HTMLButtonElement>;
   onOpen: (guide: DocumentSummary, button: HTMLButtonElement) => void;
   onChoose: (choice: ProjectWorkflowGuideChoice) => void;
   onRestore: (guide: DocumentSummary) => void;
@@ -92,6 +95,7 @@ export function ProjectGuideRow({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={changeButtonRef}
                     variant="outline"
                     data-open-fill="surface"
                     size="sm"
