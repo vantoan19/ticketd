@@ -45,18 +45,26 @@ impl RestoreOutcome {
 
 #[cfg(feature = "test-restore-sync")]
 thread_local! {
-    static FAIL_FINAL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_FINAL_SYNC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static FAIL_RECOVERY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Inject one failure after the next restore installs its database on this thread.
 #[cfg(feature = "test-restore-sync")]
 pub fn fail_final_restore_sync_for_test() {
-    FAIL_FINAL_SYNC.set(true);
+    FAIL_FINAL_SYNC.set(Some(false));
+}
+
+/// Also fail the directory sync when the next open tries to recover the installed restore.
+#[cfg(feature = "test-restore-sync")]
+pub fn fail_restore_sync_through_reopen_for_test() {
+    FAIL_FINAL_SYNC.set(Some(true));
 }
 
 fn sync_after_install(parent: &Path) -> Result<(), Error> {
     #[cfg(feature = "test-restore-sync")]
-    if FAIL_FINAL_SYNC.replace(false) {
+    if let Some(fail_recovery) = FAIL_FINAL_SYNC.take() {
+        FAIL_RECOVERY_SYNC.set(fail_recovery);
         return Err(std::io::Error::other("injected final restore sync failure").into());
     }
     backup_archive::sync_directory(parent)
@@ -153,6 +161,10 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    #[cfg(feature = "test-restore-sync")]
+    if FAIL_RECOVERY_SYNC.replace(false) {
+        return Err(std::io::Error::other("injected restore recovery sync failure").into());
+    }
     backup_archive::sync_directory(parent)?;
     fs::remove_file(marker)?;
     Ok(())

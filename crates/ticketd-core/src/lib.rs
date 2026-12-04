@@ -12,7 +12,7 @@ mod restore;
 pub use backup::BackupRecord;
 pub use restore::RestoreOutcome;
 #[cfg(feature = "test-restore-sync")]
-pub use restore::fail_final_restore_sync_for_test;
+pub use restore::{fail_final_restore_sync_for_test, fail_restore_sync_through_reopen_for_test};
 mod backup_review;
 mod restore_points;
 pub use backup_review::{
@@ -369,6 +369,17 @@ pub enum Error {
     #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
     RestoreInstalled {
         safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "The replacement Workspace was installed. Opening it failed ({source}). Safety backup at {}.{}",
+        safety.display(),
+        .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
+    )]
+    InstalledWorkspaceUnavailable {
+        safety: std::path::PathBuf,
+        sync_warning: Option<String>,
         #[source]
         source: Box<Error>,
     },

@@ -79,6 +79,8 @@ function plainCause(
       return "The disk is full, so nothing changed.";
     case "workspace_unreadable":
       return "ticketd can't read the workspace file. Nothing changed.";
+    case "installed_workspace_unavailable":
+      return message.trim();
     case "not_found":
       // The S3 bucket check says which bucket is missing, in words for people.
       return readable && sentence(message)
@@ -177,6 +179,7 @@ function nextStep(code: FailureCode): FailureDescription["action"] {
     case "project_archived":
     case "project_source_host_mismatch":
     case "workspace_unreadable":
+    case "installed_workspace_unavailable":
     case "publication_different_content":
     case "publication_candidates":
       return null;
@@ -200,7 +203,10 @@ export function describeFailure(
   const code = failure.kind;
   return {
     code,
-    title: `Couldn't ${action}`,
+    title:
+      code === "installed_workspace_unavailable"
+        ? "Couldn't open the replacement Workspace"
+        : `Couldn't ${action}`,
     sentence: plainCause(code, failure.message, readable),
     action: nextStep(code),
     details: failure.message,

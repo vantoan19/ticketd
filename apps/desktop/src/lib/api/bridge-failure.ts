@@ -16,6 +16,7 @@ export const failureCodes = [
   "workspace_read_only",
   "workspace_unreadable",
   "workspace_locked",
+  "installed_workspace_unavailable",
   "disk_full",
   "not_found",
   "cycle",

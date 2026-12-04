@@ -16,6 +16,8 @@ pub enum FailureKind {
     WorkspaceUnreadable,
     /// Another ticketd operation holds the workspace.
     WorkspaceLocked,
+    /// The replacement is installed, but opening the new Workspace failed.
+    InstalledWorkspaceUnavailable,
     /// The disk holding the workspace or a remote storage is full.
     DiskFull,
     /// The named record or file does not exist.
@@ -45,6 +47,7 @@ impl FailureKind {
             Self::WorkspaceReadOnly => "workspace_read_only",
             Self::WorkspaceUnreadable => "workspace_unreadable",
             Self::WorkspaceLocked => "workspace_locked",
+            Self::InstalledWorkspaceUnavailable => "installed_workspace_unavailable",
             Self::DiskFull => "disk_full",
             Self::NotFound => "not_found",
             Self::Cycle => "cycle",
@@ -90,6 +93,9 @@ impl Error {
                 _ => FailureKind::Failed,
             },
             Self::RestoreLock { .. } => FailureKind::WorkspaceLocked,
+            Self::InstalledWorkspaceUnavailable { .. } => {
+                FailureKind::InstalledWorkspaceUnavailable
+            }
             Self::Database(error) => database_kind(error),
             Self::Directory(error) => io_kind(error),
             Self::Drive(error) => match error.kind {

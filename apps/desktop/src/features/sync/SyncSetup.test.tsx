@@ -414,6 +414,37 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
 });
 
+test("a replacement that cannot reopen reports the installed Workspace and its safety backup", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.downloadWorkspace.mockImplementation(real.downloadWorkspace);
+  const safetyBackup = "/ticketd/workspace.sqlite3.safety-1.sqlite3";
+  vi.mocked(invoke).mockRejectedValue({
+    code: "installed_workspace_unavailable",
+    index: null,
+    message: `The replacement Workspace was installed. Opening it failed (disk error). Safety backup at ${safetyBackup}.`,
+  });
+  const onReplaced = vi.fn(async () => {});
+  show(onReplaced);
+
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain(
+    "Couldn't open the replacement Workspace",
+  );
+  expect(failure.textContent).toContain(
+    "The replacement Workspace was installed.",
+  );
+  expect(failure.textContent).toContain(safetyBackup);
+  expect(onReplaced).not.toHaveBeenCalled();
+});
+
 test("Start a separate Workspace is chosen on purpose and uploads this one without replacing it", async () => {
   api.status.mockResolvedValue(choosing());
   api.uploadWorkspace.mockResolvedValue(

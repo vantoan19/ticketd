@@ -1547,7 +1547,14 @@ impl Workspace {
         drop(self);
         let installation = Workspace::restore_from(&path, &replacement, true, cutoff);
         let outcome = RestoreOutcome::from_installation(installation)?;
-        Ok((Workspace::open(&path)?, outcome))
+        match Workspace::open_existing(&path) {
+            Ok(workspace) => Ok((workspace, outcome)),
+            Err(source) => Err(Error::InstalledWorkspaceUnavailable {
+                sync_warning: outcome.sync_warning(),
+                safety: outcome.safety_backup,
+                source: Box::new(source),
+            }),
+        }
     }
 
     /// One full sync run: join the device registry, send Attachment bytes, sync
