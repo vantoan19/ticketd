@@ -354,6 +354,7 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             sub_agent,
             submission,
             run,
+            ..
         } => {
             format!(
                 "sub-agent-input-accepted {} {} {}",

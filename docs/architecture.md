@@ -287,7 +287,9 @@ For a known Codex sub-agent, ticketd reads the loaded thread's metadata with
 runtime. A message to an idle sub-agent starts a new run; a steer names the active
 child turn. Both use the native child thread and bypass the Main Chat queue. ticketd
 keeps delivery evidence in the child lane and associates accepted input with the run
-that received it. A run started this way has no spawning Main Chat turn.
+that received it. A run started this way has no spawning Main Chat turn. If the person stops the
+whole Chat while a direct start is still unconfirmed, ticketd checks that the
+harness process exits, since it has no child turn to interrupt yet.
 
 A sub-agent's approval lives as long as the sub-agent that asked, not the turn it arrived
 in. Claude Code names the asker in `canUseTool`'s `agentID` (the task ID the bridge

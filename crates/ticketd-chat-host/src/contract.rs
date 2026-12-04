@@ -592,6 +592,8 @@ pub enum EventKind {
         sub_agent: NativeSubAgentId,
         submission: SubmissionId,
         run: NativeTurnId,
+        /// The adapter has processed the native start reply or seen the echoed run's lifecycle.
+        launch_confirmed: bool,
     },
     /// A reply refusing a direct message after the caller stopped waiting.
     SubAgentInputRejected {

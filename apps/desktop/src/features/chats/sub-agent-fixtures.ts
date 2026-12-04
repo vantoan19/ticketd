@@ -75,7 +75,15 @@ type Item = TranscriptItem;
 
 /** One sub-agent of a fixture Chat. */
 export type AgentSpec = {
-  record: Omit<SubAgent, "status" | "started_at" | "runs" | "capabilities"> & {
+  record: Omit<
+    SubAgent,
+    | "status"
+    | "started_at"
+    | "runs"
+    | "capabilities"
+    | "steps_count"
+    | "files_changed"
+  > & {
     capabilities?: Partial<SubAgent["capabilities"]>;
   };
   /** One entry per run, oldest first. */
@@ -370,6 +378,8 @@ export function chatWith(options: {
       started_at: ago(now, last.startedAgo),
       ended_at: last.endedAgo === undefined ? null : ago(now, last.endedAgo),
       runs: spec.runs.length,
+      steps_count: 0,
+      files_changed: 0,
       capabilities: { ...capabilitiesOf, ...spec.record.capabilities },
     });
     spec.runs.forEach((run, index) => {

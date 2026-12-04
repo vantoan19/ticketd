@@ -208,6 +208,8 @@ pub struct ChatLive {
     /// How many sub-agents run now (nested ones too). With no turn they hold the Chat
     /// working: `activity` is `Working` and the person's Stop stops them.
     pub sub_agents: usize,
+    /// A direct sub-agent start is on its way without a confirmed run yet.
+    pub sub_agent_starting: bool,
     /// Native IDs of the loaded sub-agents that explicitly accept direct input.
     pub sub_agent_direct_input: HashSet<String>,
     /// The last sub-agent just finished with no turn running, and the main agent is about to
@@ -247,6 +249,7 @@ impl ChatLive {
             activity: Activity::Idle,
             running: false,
             sub_agents: 0,
+            sub_agent_starting: false,
             sub_agent_direct_input: HashSet::new(),
             waking: false,
             opening: None,
