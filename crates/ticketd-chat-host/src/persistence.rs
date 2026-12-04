@@ -926,8 +926,8 @@ mod tests {
     async fn a_paused_drain_releases_the_journal_with_accepted_history_still_pending() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
         let session = WorkspaceSession::for_file(&path).unwrap();
-        let mut workspace = session.workspace().unwrap();
         let chat = workspace
             .create_chat(
                 None,
