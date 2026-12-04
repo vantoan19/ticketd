@@ -595,16 +595,17 @@ pub(crate) fn record_patch_auto_link(
         || patch.project_id.is_some()
         || has_activities;
     if has_ticket_field {
+        // Plan-batch restraint applies to creating Plan member Tickets, not qualifying edits to existing Tickets.
         crate::chats::auto_link::record_write(
             scope,
             crate::ChatLinkKind::Ticket,
             &ticket.id,
             Some(&ticket.reference),
-            plan_id.is_some(),
-            plan_id,
+            false,
+            None,
         )?;
-    } else if let Some(plan_id) = plan_id {
-        // Assigning an existing Ticket to a Plan (`plan add`) links the Plan only, not the Ticket.
+    }
+    if let Some(plan_id) = plan_id {
         crate::chats::auto_link::record_write(
             scope,
             crate::ChatLinkKind::Plan,

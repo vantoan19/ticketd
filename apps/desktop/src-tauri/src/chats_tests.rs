@@ -6457,3 +6457,56 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
         vec![t2.id.as_str(), t3.id.as_str(), t1.id.as_str()]
     );
 }
+
+#[tokio::test]
+async fn set_sub_agent_ticket_link_reports_committed_write_when_host_notification_fails() {
+    let f = Fixture::new().await;
+    let t1 = f
+        .core()
+        .create_ticket("Ticket kept linked on notify failure")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-notify-fail",
+        json!({ "description": "Sub-agent link survives host shutdown" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    // Turning off the host forces `host.notify_changed` to fail after SQLite commits.
+    let host = f.chats.started_host().expect("started host");
+    host.turn_off().await;
+
+    let unlinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, false)
+        .await
+        .expect("committed unlink must not fail on host notification error");
+    assert!(unlinked);
+    assert!(
+        f.core()
+            .ticket_linked_sub_agents(&t1.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    let relinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+        .await
+        .expect("committed relink must not fail on host notification error");
+    assert!(relinked);
+    assert_eq!(
+        f.core().ticket_linked_sub_agents(&t1.id).unwrap(),
+        vec![ticketd_core::TicketLinkedSubAgent {
+            chat_id,
+            sub_agent_id: "sa-notify-fail".to_owned(),
+        }]
+    );
+}

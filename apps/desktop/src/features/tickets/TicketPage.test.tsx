@@ -17,6 +17,7 @@ import { OpenTicket } from "./open-ticket";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { TicketPage } from "./TicketPage";
 import { ChatClientContext, type ChatSummary } from "@/features/chats/client";
+import { ChatProvider } from "@/features/chats/ChatProvider";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
@@ -190,6 +191,62 @@ test.each([true, false])(
       from: "T-KQ1",
       subAgent: "sa-pkce",
     });
+  },
+);
+
+test.each([true, false])(
+  "TicketPage shows failed Chats read error and Retry in rail=%s even when hideEmpty is set",
+  async (rail) => {
+    let shouldFail = true;
+    const baseClient = createMockChatClient({});
+    const linkedTo = vi.fn(async () => {
+      if (shouldFail) {
+        throw new Error("Chats lookup unavailable");
+      }
+      return [];
+    });
+    const client = {
+      ...baseClient,
+      linkedTo,
+    };
+    bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+      if (command === "show_ticket") return ticket;
+      if (command === "is_following") return false;
+      if (command === "reminder") return null;
+      return bridgeDefault(command, args as { reference?: string });
+    });
+    render(
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <TickingChanges>
+            <OpenTicket reference="T-KQ1">
+              <TicketPage
+                active
+                rail={rail}
+                projects={[]}
+                plans={[]}
+                select={vi.fn()}
+                noteTarget={null}
+                mention={null}
+                onMention={vi.fn()}
+              />
+            </OpenTicket>
+          </TickingChanges>
+        </ChatProvider>
+      </ChatClientContext>,
+    );
+
+    expect(await screen.findByText("Couldn't load Chats")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Chat about this ticket" }),
+    ).toBeNull();
+    shouldFail = false;
+    const callsBeforeRetry = linkedTo.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load Chats")).toBeNull(),
+    );
+    expect(linkedTo.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
   },
 );
 

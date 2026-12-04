@@ -245,7 +245,7 @@ export function TicketContextLine({
     : ticket.plan_id;
   const assignmentName = [projectName, planName].filter(Boolean).join(" / ");
   const projectFolder = project && !project.archived ? project.path : null;
-  const { list: linkedChats } = useLinkedChats({
+  const linkedChats = useLinkedChats({
     kind: "ticket",
     id: ticket.id,
   });
@@ -362,7 +362,7 @@ export function TicketContextLine({
       ),
     );
   }
-  if ((linkedChats?.chats.length ?? 0) > 0) {
+  if ((linkedChats.list?.chats.length ?? 0) > 0 || linkedChats.list?.error) {
     addRow(
       "Chats",
       <LinkedChats
@@ -376,6 +376,7 @@ export function TicketContextLine({
         folder={projectFolder}
         chip
         hideEmpty
+        linked={linkedChats}
       />,
     );
   }

@@ -49,15 +49,19 @@ export function LinkedChats({
   folder,
   chip = false,
   hideEmpty = false,
+  linked,
 }: {
   ticket: ChatTicket;
   /** The ticket's Project's folder, offered to a new Chat. */
   folder: string | null;
   chip?: boolean;
   hideEmpty?: boolean;
+  /** Optional shared `useLinkedChats` result from a parent that already tracks failures. */
+  linked?: ReturnType<typeof useLinkedChats>;
 }) {
   const { requestChat } = useChatFeature();
-  const { list, retry } = useLinkedChats({ kind: "ticket", id: ticket.id });
+  const own = useLinkedChats(linked ? null : { kind: "ticket", id: ticket.id });
+  const { list, retry } = linked ?? own;
   const chatAbout = useChatAboutTicket(ticket, folder);
   const chats = list?.chats ?? [];
   if (hideEmpty && (!list || (!list.error && chats.length === 0))) return null;

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  unavailableChatClient,
   useChatClient,
   type ChatOverview,
   type ChatSnapshot,
@@ -102,8 +103,14 @@ export function useLinkedChats(link: LinkRef | null) {
     chats: ChatSummary[];
     error: FailureDescription | null;
   } | null>(null);
-  // The link's Chats, read when the link changes (`key`).
-  const linkedChats = useEffectEvent(() => link && client.linkedTo(link));
+  // A view mounted without a Chat client (such as an isolated Ticket surface) resolves empty like `inbox-attention.tsx`.
+  const linkedChats = useEffectEvent(() =>
+    link
+      ? client === unavailableChatClient
+        ? Promise.resolve<ChatSummary[]>([])
+        : client.linkedTo(link)
+      : null,
+  );
   useEffect(() => {
     const asked = linkedChats();
     if (!asked) return;

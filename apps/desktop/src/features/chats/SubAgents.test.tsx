@@ -840,3 +840,77 @@ test("SubAgentView restores focus to the reappearing control when unlink or Undo
   });
   expect(document.activeElement).toBe(restoredUndo);
 });
+
+test("SubAgentView keeps Ticket chip visible and free of suppression notice when both unlink and Undo fail", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  let rejectUnlink!: (reason: unknown) => void;
+  let rejectUndo!: (reason: unknown) => void;
+  const unlinkPromise = new Promise<void>((_, reject) => {
+    rejectUnlink = reject;
+  });
+  const undoPromise = new Promise<void>((_, reject) => {
+    rejectUndo = reject;
+  });
+  let calls = 0;
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(async () => {
+    calls += 1;
+    if (calls === 1) return unlinkPromise;
+    return undoPromise;
+  });
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const group = screen.getByRole("group", { name: "Linked tickets" });
+
+  fireEvent.click(
+    within(group).getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  const undoButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+  fireEvent.click(undoButton);
+
+  await act(async () => {
+    rejectUnlink(new Error("Unlink failed"));
+    rejectUndo(new Error("Undo also failed"));
+    await Promise.allSettled([unlinkPromise, undoPromise]);
+  });
+
+  const restoredGroup = await screen.findByRole("group", {
+    name: "Linked tickets",
+  });
+  const restoredChip = within(restoredGroup).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback",
+  });
+  expect(document.activeElement).toBe(restoredChip);
+  expect(screen.queryByText(/Auto-relink suppressed/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Undo removing link to T-UB471" }),
+  ).toBeNull();
+  expect(await screen.findByText("Undo also failed")).toBeTruthy();
+});

@@ -1,5 +1,6 @@
 import {
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -148,10 +149,12 @@ function SubAgentLinkedTickets({
   const focusUndo = useRef(false);
   const writeChains = useRef(new Map<string, Promise<void>>());
   const writeSeq = useRef(new Map<string, number>());
+  const confirmedPresent = useRef(new Map<string, boolean>());
   const [prevTicketIds, setPrevTicketIds] = useState<string[]>(() =>
     tickets.map((ticket) => ticket.id),
   );
 
+  const keyFor = (ticketId: string) => `${chatId}:${agentId}:${ticketId}`;
   const currentIds = tickets.map((ticket) => ticket.id);
   const idsChanged =
     currentIds.length !== prevTicketIds.length ||
@@ -169,6 +172,24 @@ function SubAgentLinkedTickets({
       setUndone(null);
     }
   }
+
+  useEffect(() => {
+    const presentSet = new Set(tickets.map((ticket) => ticket.id));
+    const prefix = `${chatId}:${agentId}:`;
+    for (const id of presentSet) {
+      const key = `${prefix}${id}`;
+      if (!writeChains.current.has(key)) {
+        confirmedPresent.current.set(key, true);
+      }
+    }
+    for (const key of confirmedPresent.current.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const ticketId = key.slice(prefix.length);
+      if (!presentSet.has(ticketId) && !writeChains.current.has(key)) {
+        confirmedPresent.current.set(key, false);
+      }
+    }
+  }, [chatId, agentId, tickets]);
 
   const visibleTickets = (() => {
     const base = tickets.filter((ticket) => !hiddenIds.includes(ticket.id));
@@ -200,17 +221,27 @@ function SubAgentLinkedTickets({
   const enqueueLinkWrite = (
     ticketId: string,
     present: boolean,
-    onError: (reason: unknown) => void,
+    onError: (reason: unknown, confirmed: boolean) => void,
   ) => {
-    const key = `${chatId}:${agentId}:${ticketId}`;
+    const key = keyFor(ticketId);
+    if (!confirmedPresent.current.has(key)) {
+      confirmedPresent.current.set(
+        key,
+        tickets.some((item) => item.id === ticketId),
+      );
+    }
     const seq = (writeSeq.current.get(key) ?? 0) + 1;
     writeSeq.current.set(key, seq);
     const run = async () => {
       try {
         await client.setSubAgentTicketLink(chatId, agentId, ticketId, present);
+        confirmedPresent.current.set(key, present);
       } catch (reason) {
         if (writeSeq.current.get(key) === seq) {
-          onError(reason);
+          const confirmed =
+            confirmedPresent.current.get(key) ??
+            tickets.some((item) => item.id === ticketId);
+          onError(reason, confirmed);
         }
       }
     };
@@ -226,6 +257,30 @@ function SubAgentLinkedTickets({
     return next;
   };
 
+  const reconcileRollback = (
+    ticket: SubAgentLinkedTicket,
+    confirmed: boolean,
+    reason: unknown,
+    fallbackMessage: string,
+  ) => {
+    if (confirmed) {
+      focusUndo.current = false;
+      chipFocusId.current = ticket.id;
+      setHiddenIds((current) => current.filter((id) => id !== ticket.id));
+      setRestored(ticket);
+      setUndone((current) => (current?.id === ticket.id ? null : current));
+    } else {
+      chipFocusId.current = null;
+      setRestored((current) => (current?.id === ticket.id ? null : current));
+      setHiddenIds((current) =>
+        current.includes(ticket.id) ? current : [...current, ticket.id],
+      );
+      focusUndo.current = true;
+      setUndone(ticket);
+    }
+    setError(reason instanceof Error ? reason.message : fallbackMessage);
+  };
+
   const unlink = (ticket: SubAgentLinkedTicket) => {
     setError(null);
     setHiddenIds((current) =>
@@ -235,18 +290,14 @@ function SubAgentLinkedTickets({
     chipFocusId.current = null;
     focusUndo.current = true;
     setUndone(ticket);
-    return enqueueLinkWrite(ticket.id, false, (reason) => {
-      focusUndo.current = false;
-      chipFocusId.current = ticket.id;
-      setHiddenIds((current) => current.filter((id) => id !== ticket.id));
-      setRestored(ticket);
-      setUndone((current) => (current?.id === ticket.id ? null : current));
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : `Couldn't unlink ${ticket.reference}.`,
-      );
-    });
+    return enqueueLinkWrite(ticket.id, false, (reason, confirmed) =>
+      reconcileRollback(
+        ticket,
+        confirmed,
+        reason,
+        `Couldn't unlink ${ticket.reference}.`,
+      ),
+    );
   };
 
   const undo = (ticket: SubAgentLinkedTicket) => {
@@ -256,20 +307,14 @@ function SubAgentLinkedTickets({
     setUndone(null);
     focusUndo.current = false;
     chipFocusId.current = ticket.id;
-    return enqueueLinkWrite(ticket.id, true, (reason) => {
-      chipFocusId.current = null;
-      setRestored((current) => (current?.id === ticket.id ? null : current));
-      setHiddenIds((current) =>
-        current.includes(ticket.id) ? current : [...current, ticket.id],
-      );
-      focusUndo.current = true;
-      setUndone(ticket);
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : `Couldn't restore link to ${ticket.reference}.`,
-      );
-    });
+    return enqueueLinkWrite(ticket.id, true, (reason, confirmed) =>
+      reconcileRollback(
+        ticket,
+        confirmed,
+        reason,
+        `Couldn't restore link to ${ticket.reference}.`,
+      ),
+    );
   };
 
   return (

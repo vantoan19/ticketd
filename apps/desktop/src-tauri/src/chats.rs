@@ -3360,7 +3360,6 @@ impl Chats {
         ticket_id: &str,
         present: bool,
     ) -> Outcome<bool> {
-        let host = self.host()?;
         let changed = self.workspace()?.set_sub_agent_ticket_link(
             chat_id,
             sub_agent_id,
@@ -3369,7 +3368,14 @@ impl Chats {
         )?;
         if changed {
             self.resync(chat_id);
-            host.notify_changed(chat_id).await?;
+            if let Some(host) = self.started_host() {
+                log_failure(
+                    Some(chat_id),
+                    "publish sub-agent link change",
+                    host.notify_changed(chat_id).await.map_err(Into::into),
+                );
+            }
+            crate::wake::CHANGED.notify();
         }
         Ok(changed)
     }

@@ -511,3 +511,116 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         assert_eq!(survived, 1, "{table} must preserve retained Chat rows");
     }
 }
+
+#[test]
+fn chat_summaries_batches_pending_observation_resolution_in_constant_queries() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    fn count_summary_selects(
+        chat_count: usize,
+        unmaterialized_main_write: bool,
+    ) -> (usize, Vec<ChatSummary>, Vec<(String, String)>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut setup = Workspace::open(&path).unwrap();
+        let mut pairs = Vec::with_capacity(chat_count);
+        for index in 0..chat_count {
+            let ticket = setup
+                .create_ticket(&format!("Batch target {index}"))
+                .unwrap();
+            let chat = setup
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: Some(format!("Batch chat {index}")),
+                        harness: "codex".into(),
+                        execution_folder: "/work/app".into(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            if unmaterialized_main_write {
+                setup
+                    .connection
+                    .execute(
+                        "INSERT INTO chat_link_observations
+                             (chat_id, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id, source, resolved)
+                         VALUES (?1, NULL, 'auto_write', 'ticket', ?2, ?3, 0, NULL, 'cli', 0)",
+                        params![chat.id, ticket.id, ticket.reference],
+                    )
+                    .unwrap();
+            } else {
+                setup
+                    .record_chat_observations(
+                        &chat.id,
+                        vec![ChatObservation::Tool {
+                            tool_id: format!("running-tool-{index}"),
+                            turn_id: None,
+                            owner: ChatOwner::Main,
+                            name: "Bash".into(),
+                            input: String::new(),
+                            state: ChatToolState::Running,
+                            output: None,
+                        }],
+                    )
+                    .unwrap();
+                let mut cli = Workspace::open(&path).unwrap();
+                cli.act_for_chat_call(&chat.id, Some(&format!("pending-call-{index}")))
+                    .unwrap();
+                cli.add_activity(&ticket.reference, "Pending note", None)
+                    .unwrap();
+            }
+            pairs.push((chat.id, ticket.id));
+        }
+        drop(setup);
+
+        let reader = Workspace::open(&path).unwrap();
+        reader.connection.set_prepared_statement_cache_capacity(0);
+        let selects = Arc::new(AtomicUsize::new(0));
+        let selects_counter = Arc::clone(&selects);
+        reader
+            .connection
+            .authorizer(Some(move |context: AuthContext<'_>| {
+                if matches!(context.action, AuthAction::Select) {
+                    selects_counter.fetch_add(1, Ordering::SeqCst);
+                }
+                Authorization::Allow
+            }));
+        let summaries = reader.chat_summaries(ChatListFilter::Active).unwrap();
+        (selects.load(Ordering::SeqCst), summaries, pairs)
+    }
+
+    let (s1, pending_1, _) = count_summary_selects(1, false);
+    let (s4, pending_4, _) = count_summary_selects(4, false);
+    assert_eq!(pending_1.len(), 1);
+    assert_eq!(pending_4.len(), 4);
+    assert!(s1 > 0);
+    assert_eq!(
+        s1, s4,
+        "pending unresolved call observations must resolve in constant query count"
+    );
+
+    let (u1, resolved_1, pairs_1) = count_summary_selects(1, true);
+    let (u4, resolved_4, pairs_4) = count_summary_selects(4, true);
+    assert!(u1 > 0);
+    assert_eq!(
+        u1, u4,
+        "in-memory link materialization in chat_summaries must use constant query count"
+    );
+    for (summaries, pairs) in [(&resolved_1, &pairs_1), (&resolved_4, &pairs_4)] {
+        for (chat_id, ticket_id) in pairs {
+            let summary = summaries
+                .iter()
+                .find(|entry| entry.chat.id == *chat_id)
+                .unwrap();
+            assert!(
+                summary.chat.links.contains(&ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket_id.clone(),
+                }),
+                "missing in-memory resolved link for chat {chat_id}"
+            );
+        }
+    }
+}

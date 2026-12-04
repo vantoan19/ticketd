@@ -5988,10 +5988,12 @@ fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership
         Err(Error::Chat(_))
     ));
 
-    // 2. Patch with both title and plan_id links the Plan only, not the Ticket.
+    // 2. Qualifying patch with both title and plan_id links both the Ticket and the Plan,
+    //    whereas a plan_id-only patch links the Plan only.
     let chat_patch = host.create_chat(None, new_chat()).unwrap();
     let plan = host.create_plan("Combined Patch Plan").unwrap();
     let patched = host.create_ticket("Before retitling").unwrap();
+    let plan_only = host.create_ticket("Assigned to Plan only").unwrap();
     let mut cli_patch = Workspace::open(&path).unwrap();
     cli_patch.act_for_chat(&chat_patch.id).unwrap();
     cli_patch
@@ -6006,6 +6008,30 @@ fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership
         .unwrap();
     assert_eq!(
         host.chat(&chat_patch.id).unwrap().links,
+        vec![
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: patched.id.clone(),
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: plan.id.clone(),
+            },
+        ]
+    );
+    let chat_plan_only = host.create_chat(None, new_chat()).unwrap();
+    cli_patch.act_for_chat(&chat_plan_only.id).unwrap();
+    cli_patch
+        .change_ticket(
+            &plan_only.reference,
+            TicketPatch {
+                plan_id: Some(Some(plan.id.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        host.chat(&chat_plan_only.id).unwrap().links,
         vec![ChatLink {
             kind: ChatLinkKind::Plan,
             id: plan.id.clone(),
@@ -6056,7 +6082,26 @@ fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership
         .add_activity(&ticket_a.reference, "Pending update A", None)
         .unwrap();
 
-    // Still unresolved: deliver Tool records for both, and check batched chat_summaries + reverse lookup.
+    // Before Tool delivery, chat_summaries must list both Chats without prematurely linking pending calls.
+    let pending_summaries = host.chat_summaries(ChatListFilter::Active).unwrap();
+    let pending_a = pending_summaries
+        .iter()
+        .find(|s| s.chat.id == chat_a.id)
+        .unwrap();
+    let pending_b = pending_summaries
+        .iter()
+        .find(|s| s.chat.id == chat_b.id)
+        .unwrap();
+    assert!(!pending_a.chat.links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: ticket_a.id.clone(),
+    }));
+    assert!(!pending_b.chat.links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: ticket_b.id.clone(),
+    }));
+
+    // Now deliver Tool records for both, and check batched chat_summaries + reverse lookup.
     host.record_chat_observations(
         &chat_a.id,
         vec![ChatObservation::Tool {
