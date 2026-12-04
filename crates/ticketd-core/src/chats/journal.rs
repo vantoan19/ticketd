@@ -375,7 +375,14 @@ impl ChatJournalCutoff {
     }
 
     fn recover_workspace_rollback(&self) -> Result<(), Error> {
-        let _lock = crate::session::lock_exclusive(&self.path, Duration::ZERO)?;
+        let lock = backup::lock_file(&self.path)?;
+        FileExt::try_lock_shared(&lock).map_err(|source| {
+            if source.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+                Error::RestoreLock { source }
+            } else {
+                source.into()
+            }
+        })?;
         self.verify_file(&self.path)?;
         // Reading the schema with write access lets SQLite roll back the
         // interrupted transaction. Close the connection before reading the sidecar.
@@ -1083,10 +1090,14 @@ mod tests {
         assert!(rollback.is_file());
         drop(replacement);
 
+        let idle_holder = backup::lock_file(&path).unwrap();
+        FileExt::try_lock_shared(&idle_holder).unwrap();
         let cutoff = ChatJournalCutoff::capture(&path).unwrap();
         assert_eq!(cutoff.accepted(), position);
         assert!(cutoff.settled().unwrap());
         assert!(!rollback.exists());
+        drop(idle_holder);
+
         let destination = dir.path().join("backup.sqlite3");
         Workspace::backup_file(&path, &destination).unwrap();
         assert!(destination.is_file());
