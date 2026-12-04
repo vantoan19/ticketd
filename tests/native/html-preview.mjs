@@ -157,6 +157,7 @@ function seedFiles(localUrl) {
   const files = {
     "wrapper/index.html": `<!doctype html><meta charset="utf-8"><title>Native bundle</title>
 <link rel="stylesheet" href="assets/report.css">
+<style id="bundle-theme">:root { color-scheme: light; } head { color-scheme: light; }</style>
 <p id="bundle">Loading</p><script type="module" src="assets/report.mjs"></script>`,
     "wrapper/history.html": "<!doctype html><p>History destination</p>",
     "wrapper/assets/report.mjs": `document.querySelector("#bundle").textContent = "ZIP module loaded";`,
@@ -639,6 +640,39 @@ try {
         }),
       { timeout: 10000, timeoutMsg: "ZIP module and stylesheet did not load" },
     );
+    for (const scheme of ["light", "dark"]) {
+      await browser.execute((scheme) => {
+        document
+          .querySelector("#bundle-theme")
+          .sheet.cssRules[0].style.setProperty("color-scheme", scheme);
+      }, scheme);
+      await browser.switchFrame(null);
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            (frame, scheme) => {
+              const canvas = getComputedStyle(
+                frame.parentElement,
+              ).backgroundColor;
+              const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(canvas);
+              return rgb
+                ?.slice(1)
+                .every((channel) =>
+                  scheme === "dark"
+                    ? Number(channel) < 100
+                    : Number(channel) > 200,
+                );
+            },
+            iframe,
+            scheme,
+          ),
+        {
+          timeout: 10000,
+          timeoutMsg: `ZIP canvas did not follow its ${scheme} scheme`,
+        },
+      );
+      await browser.switchFrame(iframe);
+    }
     await browser.execute(() => history.replaceState({}, "", "history.html"));
   });
   await (
