@@ -71,7 +71,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       document.scrollingElement?.clientWidth ?? root.clientWidth;
     // The embedding stage uses this behind transparent pages. Sample the
     // browser's document color without changing the report's own scheme or paint.
-    if (!canvasSample.isConnected) document.head?.prepend(canvasSample);
+    if (!canvasSample.isConnected) document.head?.append(canvasSample);
     const canvasColor = getComputedStyle(canvasSample).color;
     const metrics = {
       width,

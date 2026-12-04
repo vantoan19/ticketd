@@ -1137,10 +1137,12 @@ Only HTML responses receive the preview bridge. Its window listeners survive
 authored replacement of the document root. The viewer checks the active iframe
 window, exact loopback origin, nonce and message shape. The frame checks the
 parent window, desktop origin and nonce. Messages carry layout dimensions,
-a known page location, Find requests and matched results, an unhandled Escape,
-or a request to open an external link. Find responses pair with the outstanding
-request, and page reports refer to a path in the authorized preview. The nonce
-identifies a session and is visible to the untrusted page. An external link
+a browser canvas color, a known page location, Find requests and matched
+results, an unhandled Escape, or a request to open an external link. A validated
+canvas color for the active document fills the background behind its iframe.
+Find responses pair with the outstanding request, and page reports refer to a
+path in the authorized preview. The nonce identifies a session and is visible
+to the untrusted page. An external link
 request displays the normalized destination in the trusted viewer stage.
 Only the viewer's **Open link** action calls `open_html_preview_link` with the
 displayed destination. The command requires a live token, rate-limits launches,

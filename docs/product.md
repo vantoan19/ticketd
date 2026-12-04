@@ -545,7 +545,8 @@ display name. The per-file limit is 100 MiB.
 - The Attachment viewer runs local UTF-8 HTML files up to 50 MiB in an isolated
   preview. JavaScript, embedded fonts and images, and online HTTPS resources work
   by default. The page keeps its authored appearance and supports its own
-  controls and navigation. Following an external HTTPS or mailto link shows its
+  controls and navigation. Transparent pages use the browser's default canvas
+  for their color scheme. Following an external HTTPS or mailto link shows its
   destination. Choose **Open link** to open it in the system's default handler.
   Details describes the interactive, online sandbox. For a report larger than
   50 MiB, the viewer explains the file is too large and offers **Export**.
