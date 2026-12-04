@@ -1,4 +1,4 @@
-import { BookOpenText, ChevronDown } from "lucide-react";
+import { BookOpenText, ChevronDown, Layers, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,7 +27,6 @@ export function ProjectGuideRow({
   readOnly,
   blocked,
   busy,
-  inline,
   onOpen,
   onChoose,
   onRestore,
@@ -37,7 +36,6 @@ export function ProjectGuideRow({
   readOnly: boolean;
   blocked: boolean;
   busy: boolean;
-  inline: boolean;
   onOpen: (guide: DocumentSummary, button: HTMLButtonElement) => void;
   onChoose: (choice: ProjectWorkflowGuideChoice) => void;
   onRestore: (guide: DocumentSummary) => void;
@@ -52,27 +50,32 @@ export function ProjectGuideRow({
   );
   const updated = guide?.updated_at ? listTime(guide.updated_at) : null;
   const source =
-    mode === "inherit" ? "Using Workspace default" : "Project override";
-  const detail = trashed
-    ? "Selected guide is in Trash."
-    : mode === "none"
-      ? defaultGuide
-        ? "Project override · Workspace default won’t be sent."
-        : source
-      : [source, updated && `Updated ${updated}`].filter(Boolean).join(" · ");
+    mode === "inherit"
+      ? "Uses Workspace default"
+      : mode === "none"
+        ? "Off for this Project"
+        : "Selected for this Project";
   return (
     <>
       <SettingsRow
         className="project-instructions-guide"
         leading={
-          !inline && (
-            <SettingsRowTile>
-              <BookOpenText aria-hidden />
-            </SettingsRowTile>
-          )
+          <SettingsRowTile>
+            <BookOpenText aria-hidden />
+          </SettingsRowTile>
         }
         title={guide?.heading ?? "No guide"}
-        description={inline ? `Workflow guide · ${detail}` : detail}
+        description={
+          <>
+            {source}
+            {updated && (
+              <>
+                {" "}
+                · Updated <time dateTime={guide?.updated_at}>{updated}</time>
+              </>
+            )}
+          </>
+        }
         trailing={
           <>
             {guide && (
@@ -102,7 +105,7 @@ export function ProjectGuideRow({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
-                  className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
+                  className="w-64 max-w-(--radix-dropdown-menu-content-available-width)"
                 >
                   <DropdownMenuRadioGroup
                     value={mode === "guide" ? (project.guide_id ?? "") : mode}
@@ -118,6 +121,7 @@ export function ProjectGuideRow({
                       value="inherit"
                       textValue="Use Workspace default"
                     >
+                      <Layers aria-hidden="true" />
                       <span className="flex min-w-0 flex-col">
                         <span>Use Workspace default</span>
                         <span className="truncate text-xs text-muted-foreground">
@@ -134,6 +138,7 @@ export function ProjectGuideRow({
                             value={saved.id}
                             textValue={saved.heading}
                           >
+                            <BookOpenText aria-hidden="true" />
                             <span className="truncate">{saved.heading}</span>
                           </DropdownMenuRadioItem>
                         ))}
@@ -141,6 +146,7 @@ export function ProjectGuideRow({
                     )}
                     <DropdownMenuSeparator />
                     <DropdownMenuRadioItem value="none" textValue="No guide">
+                      <X aria-hidden="true" />
                       <span className="flex min-w-0 flex-col">
                         <span>No guide</span>
                         <span className="text-xs text-muted-foreground">
@@ -161,7 +167,7 @@ export function ProjectGuideRow({
             !readOnly && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="compact"
                 disabled={blocked}
                 busy={busy}
                 onClick={() => onRestore(trashed)}

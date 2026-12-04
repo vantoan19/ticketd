@@ -268,6 +268,7 @@ const guides = empty ? [] : [everyday, revised];
 const topics = empty ? [] : [tickets, updates];
 let activeGuide: string | null = empty ? null : everyday.id;
 let trashedGuide: SeedDocument | null = null;
+let trashedProjectGuide: SeedDocument | null = null;
 let revision = 0;
 let projectChoice: ProjectWorkflowGuideChoice = {
   mode: "guide",
@@ -285,7 +286,7 @@ function scopes(project: typeof billing): ProjectInstructions {
     archived: project.archived,
     guide_mode: choice.mode,
     guide_id: guideId,
-    trashed_guide: null,
+    trashed_guide: project.archived ? null : trashedProjectGuide,
     effective_guide:
       guides.find((guide) => guide.id === effective && !guide.trashed) ?? null,
     topics: instructionTopicSchema.options.map((key) => {
@@ -352,6 +353,8 @@ mockIPC(
       projection?: string;
       reference?: string;
       trashed?: boolean;
+      wasActive?: boolean;
+      projectIds?: string[];
     };
     switch (command) {
       case "list_projects":
@@ -384,7 +387,10 @@ mockIPC(
       case "project_instructions":
         return scopes(args.projectId === legacy.id ? legacy : billing);
       case "choose_project_workflow_guide":
-        if (args.choice) projectChoice = args.choice;
+        if (args.choice) {
+          projectChoice = args.choice;
+          trashedProjectGuide = null;
+        }
         revision++;
         return null;
       case "create_project_topic_instructions": {
@@ -608,13 +614,37 @@ mockIPC(
           activeGuide = null;
           trashedGuide = guide;
         }
-        return { was_active: wasActive, project_ids: [] };
+        const chosenHere =
+          withProjects &&
+          projectChoice.mode === "guide" &&
+          projectChoice.guide_id === guide.id;
+        if (chosenHere) {
+          projectChoice = { mode: "none" };
+          trashedProjectGuide = guide;
+        }
+        return {
+          was_active: wasActive,
+          project_ids: chosenHere ? [billing.id] : [],
+        };
+      }
+      case "undo_trash_workflow_guide": {
+        const guide = find(args.id ?? undefined);
+        guide.trashed = false;
+        if (args.wasActive) chooseGuide(guide.id);
+        if (args.projectIds?.includes(billing.id)) {
+          projectChoice = { mode: "guide", guide_id: guide.id };
+          trashedProjectGuide = null;
+        }
+        revision++;
+        return null;
       }
       case "set_document_trashed": {
         const entry = find(args.id ?? undefined);
         entry.trashed = args.trashed === true;
         if (!entry.trashed && entry.id === trashedGuide?.id)
           trashedGuide = null;
+        if (!entry.trashed && entry.id === trashedProjectGuide?.id)
+          trashedProjectGuide = null;
         revision++;
         return entry;
       }

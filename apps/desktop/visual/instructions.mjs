@@ -761,38 +761,121 @@ async function assertInstructionActions(scope, description, actions) {
   }
 }
 
+async function assertProjectTopics(scope, preview, modeButton, editButton) {
+  assert.deepEqual(
+    await scope
+      .locator(
+        ".settings-list-row-title .project-topic-title > span:first-child",
+      )
+      .allTextContents(),
+    ["Tickets", "Updates", "Documents", "Files", "Evidence", "Plans"],
+    "Project topics keep their order",
+  );
+  const copy = await box(text(scope, preview));
+  const mode = await box(button(scope, modeButton));
+  const edit = await box(button(scope, editButton));
+  const name = await box(text(scope, "Tickets"));
+  pixels(copy.x, name.x, "The topic preview starts at the title");
+  pixels(
+    copy.x + copy.width,
+    edit.x + edit.width,
+    "The topic preview spans the row",
+  );
+  assert(
+    mode.x + mode.width <= edit.x &&
+      copy.y >= Math.max(mode.y + mode.height, edit.y + edit.height),
+    "The mode stays beside or below the topic name, with Edit on the right and the preview below both",
+  );
+}
+
 async function projectInstructions(page, capture) {
   const ticketPreview = "Link the public issue URL before starting.";
   const modeButton = "How Tickets instructions apply: Adds to Workspace";
-  const openButton = "Open instructions for tickets";
+  const editButton = "Edit instructions for tickets";
   await openNavigation(page);
   await page.getByRole("button", { name: /^Settings\b/ }).click();
   await settings(page, "Instructions");
   const byProject = named(page, "region", "By Project");
-  await text(byProject, "Billing").scrollIntoViewIfNeeded();
+  const listHeading = heading(byProject, "By Project");
+  const shortcut = button(page, "By Project");
+  assert((await box(shortcut)).y < 800, "The shortcut is visible at the top");
+  await capture("Project-Settings-shortcut");
+  await shortcut.click();
+  await listHeading.and(page.locator(":focus")).waitFor();
   await capture("Project-Settings-list");
-  await button(byProject, "Open instructions for Billing").click();
+  const billing = button(byProject, "Open instructions for Billing");
+  await billing.click();
   await heading(page, "Billing").waitFor();
+  await button(page, "Back to Instructions").click();
+  await billing.and(page.locator(":focus")).waitFor();
+  await billing.press("Enter");
+  await heading(page, "Billing").waitFor();
+  await page.keyboard.press("Escape");
+  await billing.and(page.locator(":focus")).waitFor();
+  await billing.press("Enter");
+
   const guide = named(page, "region", "Workflow guide");
-  await text(guide, "Revised workflow").waitFor();
-  const specificWork = named(page, "region", "For specific work");
+  const change = button(guide, "Change Workflow guide");
+  const topicRows = named(page, "region", "Topic instructions");
+  await guide.getByText(/^Selected for this Project/).waitFor();
+  await text(topicRows, ticketPreview).waitFor();
   await page.evaluate(() => document.fonts.ready);
-  await assertInstructionActions(guide, guide.getByText(/^Project override/), [
-    button(guide, "Open"),
-    button(guide, "Change Workflow guide"),
-  ]);
   await assertInstructionActions(
-    specificWork,
-    text(specificWork, ticketPreview),
-    [button(specificWork, modeButton), button(specificWork, openButton)],
+    guide,
+    guide.getByText(/^Selected for this Project/),
+    [button(guide, "Open"), change],
+  );
+  await assertProjectTopics(topicRows, ticketPreview, modeButton, editButton);
+  const panelBar = await box(
+    page.locator(".settings-shell:not([hidden]) .settings-panel-bar"),
+  );
+  assert(
+    (await box(heading(page, "Billing"))).y > panelBar.y + panelBar.height,
+    "The Project title stays in view after opening from the scrolled list",
   );
   await capture("Project-Settings-editor");
-  await button(guide, "Change Workflow guide").click();
+
+  await change.click();
   const menu = page.getByRole("menu");
-  await named(menu, "menuitemradio", "Revised workflow").waitFor();
+  const selected = named(menu, "menuitemradio", "Revised workflow");
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-checked"), "true");
+  const defaultChoice = menu.getByRole("menuitemradio", {
+    name: /^Use Workspace default/,
+  });
+  await text(defaultChoice, "Everyday workflow").waitFor();
   await capture("Project-Guide-picker");
-  await menu.getByRole("menuitemradio", { name: /^No guide/ }).click();
-  await text(guide, "No guide").waitFor();
+  await page.keyboard.press("Escape");
+  await change.and(page.locator(":focus")).waitFor();
+  await change.click();
+  await defaultChoice.click();
+  await guide.getByText(/^Uses Workspace default/).waitFor();
+  await text(guide, "Everyday workflow").waitFor();
+  await change.click();
+  await selected.click();
+  await text(guide, "Revised workflow").waitFor();
+
+  async function trashProjectGuide() {
+    await button(guide, "Open").click();
+    const capture = await editor(page, "Workflow guide");
+    await button(capture, "Workflow guide actions").click();
+    await named(menu, "menuitem", "Move to Trash").click();
+    await capture.waitFor({ state: "hidden" });
+    await text(guide, "Off for this Project").waitFor();
+    return button(guide, "Restore");
+  }
+
+  await (await trashProjectGuide()).waitFor();
+  await capture("Project-Guide-trashed");
+  await button(page, "Undo").click();
+  await text(guide, "Revised workflow").waitFor();
+  await (await trashProjectGuide()).click();
+  await change.click();
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-checked"), "false");
+  const noGuide = menu.getByRole("menuitemradio", { name: /^No guide/ });
+  assert.equal(await noGuide.getAttribute("aria-checked"), "true");
+  await page.keyboard.press("Escape");
 
   await button(page, "Add instructions for updates").click();
   const topic = await editor(page, "Instructions");
@@ -824,16 +907,20 @@ async function projectInstructions(page, capture) {
   const projects = named(page, "list", "Projects");
   await projects.getByRole("button", { name: /^Billing/ }).click();
   const instructions = named(page, "region", "Instructions");
-  await text(instructions, "No guide").waitFor();
+  const projectGuide = named(instructions, "region", "Workflow guide");
+  const projectTopics = named(instructions, "region", "Topic instructions");
+  await text(projectGuide, "Off for this Project").waitFor();
   await assertInstructionActions(
-    instructions,
-    instructions.getByText(/^Workflow guide · Project override/),
-    [button(instructions, "Change Workflow guide")],
+    projectGuide,
+    text(projectGuide, "Off for this Project"),
+    [button(projectGuide, "Change Workflow guide")],
   );
-  await assertInstructionActions(
-    instructions,
-    text(instructions, ticketPreview),
-    [button(instructions, modeButton), button(instructions, openButton)],
+  await text(projectTopics, ticketPreview).waitFor();
+  await assertProjectTopics(
+    projectTopics,
+    ticketPreview,
+    modeButton,
+    editButton,
   );
   const checkouts = named(page, "list", "Checkouts of Billing");
   await checkouts.getByRole("listitem").hover();
@@ -846,8 +933,8 @@ async function projectInstructions(page, capture) {
   );
   await capture("Project-Active");
 
-  const open = button(instructions, openButton);
-  assert.equal(await open.textContent(), "Open");
+  const open = button(projectTopics, editButton);
+  assert.equal(await open.textContent(), "Edit");
   await button(instructions, modeButton).click();
   const replace = menu.getByRole("menuitemradio", {
     name: /^Replace Workspace/,
@@ -870,6 +957,18 @@ async function projectInstructions(page, capture) {
   await button(existing, "Close").click();
   await existing.waitFor({ state: "hidden" });
   await open.and(page.locator(":focus")).waitFor();
+  await open.click();
+  const topicToTrash = await editor(page, "Instructions");
+  await button(topicToTrash, "Instructions actions").click();
+  await named(menu, "menuitem", "Move to Trash").click();
+  await topicToTrash.waitFor({ state: "hidden" });
+  await text(
+    projectTopics,
+    "In Trash · Uses Workspace until restored",
+  ).waitFor();
+  await capture("Project-Topic-trashed");
+  await button(projectTopics, "Restore instructions for tickets").click();
+  await open.waitFor();
 
   await button(instructions, "Add instructions for plans").click();
   const projectTopic = await editor(page, "Instructions");
@@ -891,6 +990,12 @@ async function projectInstructions(page, capture) {
     "The archived Project name fits beside or above its actions",
   );
   assert.equal(await button(instructions, "Change Workflow guide").count(), 0);
+  await text(projectTopics, "Replaces Workspace").waitFor();
+  await text(
+    projectTopics,
+    "5 other topics have no Project instructions.",
+  ).waitFor();
+  await button(projectTopics, "Open instructions for tickets").waitFor();
   await capture("Project-Archived");
 
   await openNavigation(page);

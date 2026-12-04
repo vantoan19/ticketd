@@ -9,6 +9,7 @@ import { SectionHeader } from "@/components/ui/section-header";
  */
 export function SettingsSection({
   title,
+  level = 2,
   caption,
   headingDetails,
   actions,
@@ -18,6 +19,8 @@ export function SettingsSection({
   ...sectionProps
 }: {
   title: ReactNode;
+  /** A group nested inside another section uses a level 3 heading. */
+  level?: 2 | 3;
   /** A muted line under the title, at most 520px wide. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */
@@ -29,7 +32,7 @@ export function SettingsSection({
   children: ReactNode;
 } & Pick<
   React.ComponentProps<"section">,
-  "onDragOver" | "onDragLeave" | "onDrop"
+  "onDragOver" | "onDragLeave" | "onDrop" | "ref"
 >) {
   const titleId = useId();
   return (
@@ -39,7 +42,7 @@ export function SettingsSection({
       aria-labelledby={titleId}
     >
       <SectionHeader
-        level={2}
+        level={level}
         titleId={titleId}
         title={title}
         caption={caption}

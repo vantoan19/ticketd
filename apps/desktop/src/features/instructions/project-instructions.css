@@ -1,28 +1,59 @@
 .project-instructions-editor {
   container: project-instructions / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
-.project-instructions-editor .settings-list-row-main,
-.project-instructions-editor .settings-list-footer-text {
+.project-instructions-editor[data-inline] {
+  gap: 16px;
+}
+.project-instructions-editor .settings-section {
+  margin-block-start: 0;
+}
+.settings-page-column > .project-instructions-editor {
+  margin-block-start: 32px;
+}
+.project-instructions-guide .settings-list-row-main,
+.project-instructions-editor .settings-list-footer-text,
+.project-instructions-topic .settings-list-row-description {
   overflow-wrap: anywhere;
+}
+.settings-list-row.project-instructions-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 56px;
+  padding-block: 10px;
+}
+.project-instructions-topic .settings-list-row-main {
+  display: contents;
+}
+.project-instructions-topic .settings-list-row-title {
+  grid-area: 1 / 1;
+}
+.project-instructions-topic .settings-list-row-trailing {
+  grid-area: 1 / 2;
+}
+.project-instructions-topic .settings-list-row-description {
+  grid-column: 1 / -1;
+}
+.project-topic-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
 }
 
 @container project-instructions (max-width: 440px) {
-  .project-instructions-editor .settings-list-row {
+  .settings-list-row.project-instructions-guide {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 6px 12px;
   }
-  .project-instructions-editor
-    :is(.project-instructions-guide, .settings-list-row[data-openable]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .project-instructions-editor
-    .project-instructions-guide:has(> [data-slot="icon-tile"]) {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .project-instructions-editor .settings-list-row-trailing {
+  .project-instructions-guide .settings-list-row-trailing {
     grid-column: 1 / -1;
     justify-content: flex-end;
     flex-wrap: wrap;
-    max-width: 100%;
   }
 }

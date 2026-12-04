@@ -482,47 +482,74 @@ test("undoes moving an unused guide to Trash and keeps the current choice", asyn
   ).toBeTruthy();
 });
 
-test("Project instructions drill in from Settings and return to By Project", async () => {
-  renderInstructions([everydayGuide], everydayGuide.id, vi.fn(), (command) => {
-    if (command === "project_instructions_summaries")
-      return [
-        {
-          project_id: "billing",
-          project_name: "Billing",
-          archived: false,
-          guide_mode: "inherit",
-          guide_id: null,
-          guide_title: null,
-          has_trashed_guide: false,
-          topic_count: 0,
-          trashed_topic_count: 0,
-        },
-      ];
-    if (command === "project_instructions")
-      return {
-        project_id: "billing",
-        project_name: "Billing",
-        archived: false,
-        guide_mode: "inherit",
-        guide_id: null,
-        trashed_guide: null,
-        effective_guide: everydayGuide,
-        topics: [],
-      };
-    return undefined;
-  });
+test.each(["Back", "Escape", "Back after archiving"])(
+  "%s returns focus to the Project list",
+  async (action) => {
+    const signal = fakeChangeSignal();
+    let archived = false;
+    renderInstructions(
+      [everydayGuide],
+      everydayGuide.id,
+      vi.fn(),
+      (command) => {
+        if (command === "project_instructions_summaries")
+          return [
+            {
+              project_id: "billing",
+              project_name: "Billing",
+              archived,
+              guide_mode: "inherit",
+              guide_id: null,
+              guide_title: null,
+              has_trashed_guide: false,
+              topic_count: 0,
+              trashed_topic_count: 0,
+            },
+          ];
+        if (command === "project_instructions")
+          return {
+            project_id: "billing",
+            project_name: "Billing",
+            archived,
+            guide_mode: "inherit",
+            guide_id: null,
+            trashed_guide: null,
+            effective_guide: everydayGuide,
+            topics: [],
+          };
+        return undefined;
+      },
+      signal,
+    );
 
-  const open = await screen.findByRole("button", {
-    name: "Open instructions for Billing",
-  });
-  fireEvent.click(open);
-  await screen.findByRole("heading", { level: 1, name: "Billing" });
-  await screen.findByText("Using Workspace default", { exact: false });
-  fireEvent.click(screen.getByRole("button", { name: "Back to Instructions" }));
-  expect(
-    await screen.findByRole("heading", { name: "By Project" }),
-  ).toBeTruthy();
-});
+    const user = userEvent.setup();
+    const opener = { name: "Open instructions for Billing" };
+    await user.click(await screen.findByRole("button", opener));
+    await screen.findByRole("heading", { level: 1, name: "Billing" });
+    await screen.findByRole("button", { name: "Change Workflow guide" });
+    if (action === "Back after archiving") {
+      archived = true;
+      act(() => signal.change());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Change Workflow guide" }),
+        ).toBeNull(),
+      );
+    }
+
+    if (action === "Escape") await user.keyboard("{Escape}");
+    else
+      await user.click(
+        screen.getByRole("button", { name: "Back to Instructions" }),
+      );
+
+    const target =
+      action === "Back after archiving"
+        ? await screen.findByRole("heading", { name: "By Project" })
+        : await screen.findByRole("button", opener);
+    expect(document.activeElement).toBe(target);
+  },
+);
 
 test("Project topic Capture starts empty and saves the selected mode for its Project", async () => {
   const projectId = "billing";
@@ -672,9 +699,9 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
   expect(screen.queryByRole("dialog")).toBeNull();
 
   const open = screen.getByRole("button", {
-    name: "Open instructions for tickets",
+    name: "Edit instructions for tickets",
   });
-  expect(open.textContent).toBe("Open");
+  expect(open.textContent).toBe("Edit");
   open.focus();
   await user.keyboard("{Enter}");
   const reopened = await screen.findByRole("dialog", { name: "Instructions" });

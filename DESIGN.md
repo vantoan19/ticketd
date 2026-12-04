@@ -703,9 +703,10 @@ available. The switch and New project wrap below the title and lede when narrow.
 
 A Project row's summary names its Workflow guide override and any topic
 instructions. Expanding the row shows Checkouts followed by Instructions, using
-the same editor as Settings › AI › Instructions. Archived Projects show the
-saved guide and topic Documents with their modes for inspection, with
-Reactivate in the row header. In narrow lists the header actions wrap to give
+the same Workflow guide and Topic instructions sections as Settings › AI ›
+Instructions. Archived Projects can open their saved guide and topic Documents
+for inspection. The topic list footer summarizes the topics without Project
+instructions. Reactivate stays in the row header. In narrow lists the header actions wrap to give
 the Project name room, and the expanded details use a smaller inset.
 
 Archived Projects leave the sidebar and rail menus. The scoped ticket list
@@ -954,24 +955,32 @@ The list lives in `settings-sections.ts`, with each page's one-line job (the led
   - **Guide picker:** Change or Choose opens a 220px menu with 32px radio rows and “No guide” after a separator. The menu aligns to the trigger’s trailing edge, with a 4px gap below it when there is room. The outline trigger keeps its resting surface while open with the pointer away. Hover, visible keyboard focus and the checked choice follow the shared controls.
   - **Guide in Trash:** the editor’s last menu item is Move to Trash, in the destructive variant below a separator. It closes Capture and shows “Moved {guide} to Trash” in the pane’s StatusLine with Undo for 10 seconds. Trashing the guide in use changes the row to “No guide” and “{guide} was moved to Trash.”, with ghost sm Restore and outline sm Choose. Choose stays available when the only guide is in Trash. Restore shows “Restored {guide}” and returns the guide to the picker. Undo also puts the guide back in use if it was in use when moved to Trash.
   - **For specific work** says “Agents read these right before that kind of work, so they always get the latest.” Its six rows are Tickets, Updates, Documents, Files, Evidence and Plans. A row that has instructions shows their first line and opens modal Capture. An unwritten row says when agents read it and offers ghost sm Add with a plus. A trashed row says “In Trash.” with ghost sm Restore. Add starts the topic’s three lines in Capture, under a fixed Document title and a line that says when agents read it. The editor menu offers Open in Documents and Move to Trash. Moving a topic to Trash and restoring it use the pane’s StatusLine, with Undo for 10 seconds after moving it.
-  - **By Project** lists active Projects with their icon and instruction overrides.
-    The row chevron opens the Project in place with an AI / Instructions / Project
-    breadcrumb. Back and Escape return to Instructions.
-  - **Project guide:** the row shows the effective guide, its source and when
-    it was updated. Change offers Use Workspace default (with its current guide
-    or No guide), the saved Workspace guides, and No guide. Open uses modal
-    Capture. Trashing a chosen guide turns the Project's choice into No guide
-    and shows a Restore footer. Restore returns the guide to the library. Undo
-    also reselects it for the Workspace and affected Projects that chose it.
-  - **Project topics:** the same six rows show a preview and whether each topic
-    uses Workspace instructions, adds to them, replaces them, or is in Trash.
-    A quiet mode menu shows the current choice beside each saved topic’s
-    labeled Open button. In narrow editors the guide and saved topic rows give
-    their text the width first and place the controls underneath. Capture starts
-    with an empty Markdown editor for a new Project topic and shows the Project name,
-    an Add to Workspace / Replace Workspace segmented control and the topic's
-    timing under the fixed title. It shares the Workspace topic's Open in
-    Documents, Trash, Restore and Undo behavior.
+  - **By Project** beside the Instructions title scrolls to and focuses the
+    By Project list heading. The list shows active Projects with their icon
+    and instruction overrides. Opening a row keeps Instructions selected and
+    adds the Project to the breadcrumb. Back and Escape return focus to the
+    originating row or to the list heading if the row is gone.
+  - **Project Workflow guide:** show the effective guide name and source
+    (“Uses Workspace default”, “Selected for this Project”, or “Off for this
+    Project”). Open uses modal Capture. Change opens a shared radio menu with
+    room for “Use Workspace default” and its current choice, followed by saved
+    Workspace guides, a separator and “No guide”. Guide controls wrap below the
+    text in a narrow pane. Trashing a chosen guide turns the Project's choice off
+    and shows the saved name with Restore in the transparent Settings list
+    footer. Restore returns the guide to the library. Undo also reselects it for
+    the Workspace and affected Projects that chose it.
+  - **Project Topic instructions:** Tickets, Updates, Documents, Files, Evidence
+    and Plans stay in that order. The effective state sits beside the name and
+    can wrap with it. Active Project topics show a shared compact caption mode
+    picker for Adds to Workspace or Replaces Workspace, with Edit at the
+    trailing edge. Inherited and empty topics offer Add. Trashed topics show
+    whether Workspace instructions apply and offer Restore. A preview uses the
+    full row width and falls back to “No text yet” for an empty saved topic.
+    Archived Projects show saved modes and Open for saved topics. Capture starts
+    with an empty Markdown editor for a new Project topic and shows the Project
+    name, the Add to Workspace / Replace Workspace control and the topic's timing
+    under the fixed title. It shares the Workspace topic's Open in Documents,
+    Trash, Restore and Undo behavior.
 - **About:** the wordmark header holds the version in mono with the "Desktop app and command line" badge, then one quiet line of promises ("No account · Works offline · No analytics"). The job line is not shown there; search uses it. Updates is one list with "Check for updates automatically" ("Once a day, from GitHub. Nothing about you or your Workspace is sent.") in the body and status and actions in its transparent hairline footer. Up to date reads "ticketd 0.1.0 is up to date" with when it last checked and an outline Check for updates. A ready update has the blue dot, What's new and a primary Restart to update. When the update raises the Workspace format, the footer says so, consequence first: "It upgrades your Workspace, and older versions can't open it after." and, only while Workspace sync is on, " Update your other computers too." That update never installs when ticketd quits (the app reads `format_version` from the release's `latest.json`; a manifest without it counts as raising the format, so the warning shows instead of a failed check). Help is one list of four link rows at the 16px row inset: Documentation, Report an issue ("Opens GitHub's bug form with your version filled in", through `openBugReport`), Privacy and Third-party notices. While About is open the floating update notice stays hidden, since the page already shows the update.
 - **Support ticketd (on About):** the last section of About, two cards side by side on the list surface. Each has an icon on a soft tinted tile derived from `--icon-caution` and one muted line above a transparent Edge-to-Edge Hairline footer. A compact outline button with a 14px external-link icon opens the browser from the right side of the footer: Star on GitHub ("Helps other people find ticketd.") and Buy me a coffee ("Helps one maintainer keep ticketd going."). There is no badge, reminder or counter, and nothing is tracked. Both addresses come from `lib/support-links.ts`, which the finished Set up ticketd page reuses; the Buy me a coffee link opens the maintainer's Ko-fi profile listed in `.github/FUNDING.yml`. When no profile is configured, About shows only the star card. A new site that a link opens needs an entry in the opener scope of `src-tauri/capabilities/default.json`.
 - **Search:** the nav's field supplies the query and keeps the focus; the page has its title and one flat list of results under a count heading ("4 settings match “github”", caption "Enter opens the first one."). Each result is a setting: the page's own icon, its title with the match marked (semibold with an underline, not color alone), the page as "Group › Page", and a chevron; no grouping by page and no descriptions. Ranking: the page's title (and the name it answers to, such as Files and Attachments for Storage), then the row's title, its description, its keywords, then words spread over them; equal ranks keep the sidebar's order of pages, then the registry's order of rows, so "files" and "attachments" list the Storage page before any row that only mentions them (#520). The first result has the nav's `--accent` fill (`aria-current`); Enter opens it and the arrows move the selection (stopping at both ends, the field names it by `aria-activedescendant`). Opening a result opens its page and marks that setting (`data-found`: the row, table row or section whose title matches) with the `--hover` fill for 3 seconds, scrolled to the middle; the fill fades over the last 30% and, with reduced motion, stays still until it goes. Escape or the clear button empties the field and returns to the page the search came from. GitHub and each connection are results on Ticket sources (their table rows). Repositories opens the GitHub page. Connection, Discovery and Sync open the corresponding connection’s page. With no query the page shows one line asking for a word; a query with no match shows the unboxed empty state "No settings match “proxy”" / "Try another word, such as theme, sync or backup." and no shortcuts. Results come from one registry beside the section list, with one entry per setting; a test keeps every entry pointing at a real section and every title findable as an element on its page (`settings-highlight.ts`). Keyboard shortcuts are not results.

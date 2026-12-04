@@ -798,8 +798,8 @@ test("archived Project instructions remain inspectable in the expanded row", asy
     screen.getByRole("button", { name: "Open instructions for tickets" }),
   );
   expect(openDocument).toHaveBeenCalledWith("project-tickets");
-  expect(screen.getByText("In Trash.")).toBeTruthy();
-  expect(screen.getByText("Adds to Workspace")).toBeTruthy();
+  expect(screen.getByText("In Trash")).toBeTruthy();
+  expect(screen.getByText("Adds to Workspace when restored")).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: "Open instructions for files" }),
   );
@@ -854,7 +854,7 @@ test("a Project topic draft stays open when its row leaves the Active list", asy
   expand();
   fireEvent.click(
     await screen.findByRole("button", {
-      name: "Open instructions for tickets",
+      name: "Edit instructions for tickets",
     }),
   );
   const editor = await screen.findByRole("textbox", { name: "Your thought" });

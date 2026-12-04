@@ -13,6 +13,7 @@ import {
 import { DocumentNavigation } from "@/features/documents/navigation";
 import {
   SettingsList,
+  SettingsListFooter,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -31,7 +32,6 @@ import {
 import { InstructionsEditor } from "./InstructionsEditor";
 import { ProjectGuideRow } from "./ProjectGuideRow";
 import { ProjectTopicRow } from "./ProjectTopicRow";
-import { topicCopy } from "./topic-copy";
 import { useInstructionTrash } from "./use-instruction-trash";
 import "./project-instructions.css";
 
@@ -200,7 +200,6 @@ export function ProjectInstructionsEditor({
         busy === "guide" ||
         (pendingId !== null && pendingId === project.trashed_guide?.id)
       }
-      inline={inline}
       onOpen={openGuide}
       onChoose={chooseGuide}
       onRestore={(document) => void setTrashed(document, false)}
@@ -209,9 +208,8 @@ export function ProjectInstructionsEditor({
   const visibleTopics =
     project?.topics.filter(({ document }) => !readOnly || document !== null) ??
     [];
-  const otherTopics = readOnly
-    ? project?.topics.filter((entry) => !visibleTopics.includes(entry))
-    : undefined;
+  const missingTopicCount =
+    (project?.topics.length ?? 0) - visibleTopics.length;
   const topics = (
     <>
       {visibleTopics.map((entry) => (
@@ -224,7 +222,6 @@ export function ProjectInstructionsEditor({
             busy === entry.topic ||
             (pendingId !== null && pendingId === entry.document?.id)
           }
-          inline={inline}
           onOpen={(button) =>
             openTopic(entry.topic, button, entry.document?.id)
           }
@@ -235,19 +232,24 @@ export function ProjectInstructionsEditor({
           }}
         />
       ))}
-      {!!otherTopics?.length && (
-        <SettingsRow
-          title={otherTopics
-            .map(({ topic }) => topicCopy[topic].label)
-            .join(", ")}
-          description="No active Project-specific instructions"
-        />
+      {missingTopicCount > 0 && (
+        <SettingsListFooter>
+          {visibleTopics.length === 0
+            ? "No Project topic instructions."
+            : missingTopicCount === 1
+              ? "1 other topic has no Project instructions."
+              : `${missingTopicCount} other topics have no Project instructions.`}
+        </SettingsListFooter>
       )}
     </>
   );
 
   return (
-    <div className="project-instructions-editor flex flex-col gap-4" ref={body}>
+    <div
+      className="project-instructions-editor"
+      data-inline={inline || undefined}
+      ref={body}
+    >
       {read.failure && (
         <FailureAlert
           size="compact"
@@ -268,28 +270,32 @@ export function ProjectInstructionsEditor({
           <SettingsRow title={<Skeleton className="h-4 w-36" />} />
         </SettingsList>
       )}
-      {project &&
-        (inline ? (
-          <SettingsList>
-            {guide}
-            {topics}
-          </SettingsList>
-        ) : (
-          <>
-            <SettingsSection
-              title="Workflow guide"
-              caption={`Sent when a Chat starts in ${project.project_name}. Choose from your Workspace’s saved guides.`}
-            >
-              <SettingsList>{guide}</SettingsList>
-            </SettingsSection>
-            <SettingsSection
-              title="For specific work"
-              caption={`Add rules on top of Workspace defaults, or replace a topic for ${project.project_name}. Project rules win on conflict.`}
-            >
-              <SettingsList>{topics}</SettingsList>
-            </SettingsSection>
-          </>
-        ))}
+      {project && (
+        <>
+          <SettingsSection
+            title="Workflow guide"
+            level={inline ? 3 : 2}
+            caption={
+              readOnly
+                ? undefined
+                : "Sent with the first message of each new Chat. Saved guides are shared."
+            }
+          >
+            <SettingsList>{guide}</SettingsList>
+          </SettingsSection>
+          <SettingsSection
+            title="Topic instructions"
+            level={inline ? 3 : 2}
+            caption={
+              readOnly
+                ? undefined
+                : "Agents read these before the related work. Project rules win on conflict."
+            }
+          >
+            <SettingsList>{topics}</SettingsList>
+          </SettingsSection>
+        </>
+      )}
       {editor?.readOnlyGuide && project && (
         <DialogShell
           open
@@ -328,7 +334,7 @@ export function ProjectInstructionsEditor({
               ? editor.opener
               : (body.current?.querySelector<HTMLButtonElement>(
                   editor.topic
-                    ? `[aria-label="Open instructions for ${editor.topic}"], [aria-label="Restore instructions for ${editor.topic}"]`
+                    ? `[aria-label="Edit instructions for ${editor.topic}"], [aria-label="Open instructions for ${editor.topic}"], [aria-label="Restore instructions for ${editor.topic}"]`
                     : '[aria-label="Change Workflow guide"]',
                 ) ?? null)
           }
