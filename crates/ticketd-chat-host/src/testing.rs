@@ -69,6 +69,7 @@ struct State {
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
+    child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
     close_holds: VecDeque<oneshot::Receiver<()>>,
     opens: Vec<OpenRequest>,
@@ -141,6 +142,7 @@ impl FakeAdapter {
                 submit_write_holds: VecDeque::new(),
                 prompt_refusal_holds: VecDeque::new(),
                 interrupt_outcomes: VecDeque::new(),
+                child_interrupt_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
                 close_holds: VecDeque::new(),
                 opens: Vec::new(),
@@ -307,6 +309,13 @@ impl FakeAdapter {
     pub fn hold_next_close(&self) -> oneshot::Sender<()> {
         let (sender, receiver) = oneshot::channel();
         self.state().close_holds.push_back(receiver);
+        sender
+    }
+
+    /// Holds the next batch of child interrupts until the sender releases it.
+    pub fn hold_next_child_interrupts(&self) -> oneshot::Sender<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.state().child_interrupt_holds.push_back(receiver);
         sender
     }
 
@@ -663,6 +672,13 @@ impl HarnessRuntime for FakeRuntime {
             .interrupt_outcomes
             .pop_front()
             .unwrap_or(InterruptOutcome::Acknowledged)
+    }
+
+    async fn interrupt_sub_agents(&self, _generation: RuntimeGeneration) {
+        let hold = self.fake.state().child_interrupt_holds.pop_front();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
     }
 
     /// The fake harness accepts every setting change that reaches it.
