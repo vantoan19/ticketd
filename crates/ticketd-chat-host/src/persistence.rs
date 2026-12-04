@@ -402,8 +402,9 @@ impl Persistence {
     }
 
     fn verify_workspace(&self, workspace: &Workspace, generation: u64) -> Result<(), Error> {
-        if self.lifecycle.workspace_generation() == generation
-            && self.state().store.matches_workspace(workspace)?
+        // A replacement advances the generation before installing its binding.
+        if self.state().store.matches_workspace(workspace)?
+            && self.lifecycle.workspace_generation() == generation
         {
             Ok(())
         } else {

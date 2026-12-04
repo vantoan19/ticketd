@@ -124,7 +124,9 @@ const reached = (
 
 /** The fake Workspace's runs, newest first, changed by the commands the page sends. */
 let runs: AutomationRunDetail[] = [];
+let runReadFailure: string | undefined;
 beforeEach(() => {
+  runReadFailure = undefined;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const { id } = (args ?? {}) as { id?: string };
     const found = runs.find((item) => item.id === id);
@@ -139,6 +141,7 @@ beforeEach(() => {
       case "automation_run_list":
         return runs;
       case "automation_run_get":
+        if (runReadFailure) throw new Error(runReadFailure);
         return found;
       case "automation_run_stop":
         runs = runs.map((item) =>
@@ -214,6 +217,21 @@ const cards = () =>
         .getAttribute("aria-label")
         ?.replace(/^(Notify me|Change ticket): [^,]*, /, "$1, "),
     );
+
+test("a successful running poll clears the earlier Workspace read error", async () => {
+  runs = [run({ steps: [reached("verify", "running")] })];
+  const view = await openRun();
+
+  const message = "Could not read the Workspace.";
+  runReadFailure = message;
+  view.rerender(page(1));
+  const error = await screen.findByText(`That did not work. ${message}`);
+
+  runReadFailure = undefined;
+  await waitFor(() => expect(document.body.contains(error)).toBe(false), {
+    timeout: 3_000,
+  });
+});
 
 test("a run that needs attention opens on the canvas with each step's status and why it failed, and can be run again", async () => {
   runs = [

@@ -4514,6 +4514,40 @@ async fn a_turn_that_ends_out_of_view_is_unread_until_the_chat_is_opened() {
     assert!(f.chats.in_view().is_empty());
 }
 
+#[tokio::test]
+async fn an_unseen_outcome_retries_after_a_writer_releases_only_while_in_view() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let core = f.core();
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (first, _) = f.open(&id).await;
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    f.chats.close(first.subscription);
+    writer.execute_batch("ROLLBACK").unwrap();
+    tokio::time::sleep(SEEN_RETRY_INTERVAL * 2).await;
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (_visible, _) = f.open(&id).await;
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    writer.execute_batch("ROLLBACK").unwrap();
+    wait_until("the open Chat marks the outcome seen", || {
+        core.chat(&id).unwrap().seen_through > 0
+    })
+    .await;
+}
+
 #[test]
 fn files_for_a_mention_are_found_by_name_in_the_folder_without_build_output_or_hidden_folders() {
     let dir = tempfile::tempdir().unwrap();
