@@ -1668,16 +1668,16 @@ export function createMockChatClient(
         );
       client.openedFiles.push(path);
     },
-    async saveAsDocument(id, responseId, title, responseText) {
-      const response = get(id).items.find((item) => item.id === responseId);
-      if (response?.kind !== "response" && response?.kind !== "plan")
-        throw new ChatError("failed", "That response no longer exists.");
+    async saveAsDocument(id, itemId, title, selection) {
+      const item = get(id).items.find((item) => item.id === itemId);
       if (
-        response.kind === "response" &&
-        (response.state !== "complete" || response.text !== responseText)
+        item?.kind !== selection.kind ||
+        (item.kind === "response" &&
+          selection.kind === "response" &&
+          (item.state !== "complete" || item.text !== selection.text))
       )
         throw new ChatError(
-          "response_not_saved",
+          "document_source_not_saved",
           "Wait for Chat history to save.",
         );
       client.savedDocuments.push(title);

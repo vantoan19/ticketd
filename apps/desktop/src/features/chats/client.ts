@@ -855,6 +855,7 @@ export const chatStateSchema = z.object({
   retention: retentionSchema,
   activity: activitySchema,
   problem: problemSchema.nullish(),
+  storage_problem: problemSchema.nullish(),
   /** What the harness is doing now, for the working line. */
   doing: z.object({ label: z.string(), since: z.string() }).nullish(),
   /** Working, but the harness session is still opening: resuming the Chat's native session, or starting one. */
@@ -1056,7 +1057,7 @@ export class ChatError extends Error {
       | "workspace_locked"
       | "project_archived"
       | "worktree_selection_required"
-      | "response_not_saved"
+      | "document_source_not_saved"
       | "contact_lost",
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
@@ -1064,6 +1065,10 @@ export class ChatError extends Error {
     super(message);
   }
 }
+
+export type DocumentSelection =
+  | Pick<ItemOf<"response">, "kind" | "text">
+  | Pick<ItemOf<"plan">, "kind" | "steps" | "explanation">;
 
 export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
@@ -1222,12 +1227,12 @@ export interface ChatClient {
   openFile(id: string, path: string): Promise<void>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
-  /** Save the selected response text once it is committed, or save a stored plan as a checklist. */
+  /** Save a response or checklist when its contents are committed. */
   saveAsDocument(
     id: string,
-    responseId: string,
+    itemId: string,
     title: string,
-    responseText?: string,
+    selection: DocumentSelection,
   ): Promise<string>;
   /**
    * New Chat's suggestions for a folder (null: one ticketd keeps), skipping the

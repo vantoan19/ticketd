@@ -2129,7 +2129,14 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
 
     let document = f
         .chats
-        .save_as_document(&id, response, "Release plan", Some("The plan is ready."))
+        .save_as_document(
+            &id,
+            response,
+            "Release plan",
+            DocumentSelection::Response {
+                text: "The plan is ready.".into(),
+            },
+        )
         .unwrap();
     assert_eq!(
         f.core().show_document(&document).unwrap().body,
@@ -2137,7 +2144,14 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
     );
     assert!(
         f.chats
-            .save_as_document(&id, &user, "Mine", Some("first"))
+            .save_as_document(
+                &id,
+                &user,
+                "Mine",
+                DocumentSelection::Response {
+                    text: "first".into()
+                },
+            )
             .is_err()
     );
 
@@ -2464,11 +2478,17 @@ async fn saving_a_response_waits_until_its_selected_text_is_committed() {
         .unwrap();
     let selected = "The plan is ready.";
     let save = || {
-        f.chats
-            .save_as_document(&id, &response.id, "Release plan", Some(selected))
+        f.chats.save_as_document(
+            &id,
+            &response.id,
+            "Release plan",
+            DocumentSelection::Response {
+                text: selected.into(),
+            },
+        )
     };
 
-    assert_eq!(save().unwrap_err().code, "response_not_saved");
+    assert_eq!(save().unwrap_err().code, "document_source_not_saved");
     assert!(
         core.search_documents("Release plan", None, 10, 0)
             .unwrap()
@@ -2491,6 +2511,137 @@ async fn saving_a_response_waits_until_its_selected_text_is_committed() {
 
     let document = save().unwrap();
     assert_eq!(core.show_document(&document).unwrap().body, selected);
+}
+
+#[tokio::test]
+async fn saving_a_plan_waits_until_the_selected_checklist_is_committed() {
+    use ticketd_chat_host::{Plan, PlanStep, PlanStepStatus, records::PlanRecord};
+
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let core = f.core();
+    let plan = |status| Plan {
+        steps: vec![PlanStep {
+            text: "Read the report".into(),
+            status,
+            active_label: None,
+        }],
+        explanation: Some("Verify the release.".into()),
+    };
+    let old = plan(PlanStepStatus::Pending);
+    let selected = plan(PlanStepStatus::Completed);
+    f.emit(EventKind::PlanUpdated {
+        turn: turn(),
+        plan: old.clone(),
+    })
+    .await;
+    let read_plan = |expected: &Plan| {
+        core.chat_snapshot(&id, 50)
+            .unwrap()
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool)
+                    if chat_reports::plan_record(&tool) == Some(PlanRecord::from(expected)) =>
+                {
+                    Some(tool.id)
+                }
+                _ => None,
+            })
+    };
+    wait_until("the earlier plan is saved", || read_plan(&old).is_some()).await;
+    let plan_id = read_plan(&old).unwrap();
+    let save = || {
+        f.chats.save_as_document(
+            &id,
+            &plan_id,
+            "Release plan",
+            DocumentSelection::Plan(PlanRecord::from(&selected)),
+        )
+    };
+    assert_eq!(save().unwrap_err().code, "document_source_not_saved");
+    assert!(
+        core.search_documents("Release plan", None, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+
+    f.emit(EventKind::PlanUpdated {
+        turn: turn(),
+        plan: selected.clone(),
+    })
+    .await;
+    wait_until("the selected plan is saved under the same ID", || {
+        read_plan(&selected).as_deref() == Some(plan_id.as_str())
+    })
+    .await;
+    let document = save().unwrap();
+    let saved = core.show_document(&document).unwrap();
+    assert!(saved.body.starts_with("From Chat “"));
+    assert!(
+        saved
+            .body
+            .ends_with("\n\nVerify the release.\n\n- [x] Read the report\n")
+    );
+}
+
+#[tokio::test]
+async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (_, seen) = f.open(&id).await;
+    f.storage_locked.store(true, Ordering::SeqCst);
+    let prefix = "Streamed before the checkpoint";
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("streaming"),
+        text: prefix.into(),
+    })
+    .await;
+    wait_until("the attached view is told history is saving", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true)
+    })
+    .await;
+    let response_id = |item: &Value| {
+        item["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(":streaming"))
+    };
+    let shown = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|update| update["kind"] == "item" && response_id(&update["item"]))
+        .map(|update| update["item"]["text"].clone())
+        .collect::<Vec<_>>();
+    assert!(!shown.is_empty());
+    assert!(shown.iter().all(|text| *text == prefix), "{shown:?}");
+
+    let final_text = "The full response.";
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("streaming"),
+        text: final_text.into(),
+    })
+    .await;
+    wait_until(
+        "the complete response replaces the streamed response",
+        || {
+            seen.lock().unwrap().iter().any(|update| {
+                update["kind"] == "item"
+                    && response_id(&update["item"])
+                    && update["item"]["state"] == "complete"
+                    && update["item"]["text"] == final_text
+            })
+        },
+    )
+    .await;
+    f.storage_locked.store(false, Ordering::SeqCst);
 }
 
 #[tokio::test]

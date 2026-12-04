@@ -163,6 +163,13 @@ impl From<HostError> for ChatFailure {
 
 pub(crate) type Outcome<T> = Result<T, ChatFailure>;
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DocumentSelection {
+    Response { text: String },
+    Plan(ticketd_chat_host::records::PlanRecord),
+}
+
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentInput {
@@ -2648,7 +2655,7 @@ impl Chats {
                 })) => {
                     // The view's text grows past what was last sent for it.
                     view.sent.remove(&message_id);
-                    let change = if view.tracker.streaming(&message_id, &turn_id) {
+                    let change = if view.tracker.stream_text(&message_id, &turn_id, &delta) {
                         let item = Item::Response {
                             id: message_id,
                             at: String::new(),
@@ -3520,44 +3527,45 @@ impl Chats {
             .await?)
     }
 
-    /// Saves one assistant response, or a turn's plan as a checklist, as a Document
-    /// through the ordinary core workflow.
+    /// Saves the selected response or plan only once its content is committed.
     pub fn save_as_document(
         &self,
         chat_id: &str,
-        response_id: &str,
+        item_id: &str,
         title: &str,
-        response_text: Option<&str>,
+        selection: DocumentSelection,
     ) -> Outcome<String> {
         self.host()?;
         let mut workspace = self.workspace()?;
-        let text = match (
-            workspace.chat_history_item(chat_id, response_id)?,
-            response_text,
-        ) {
-            (Some(ChatItem::Message(message)), Some(text))
-                if message.role == ChatRole::Assistant
-                    && message.complete
-                    && message.text == text =>
-            {
-                Some(message.text)
-            }
-            (None, Some(_))
-            | (
-                Some(ChatItem::Message(ChatMessage {
-                    role: ChatRole::Assistant,
-                    ..
-                })),
-                Some(_),
-            ) => {
-                // The live view can be ahead of the Workspace checkpoint for the same ID.
-                return Err(ChatFailure {
-                    code: "response_not_saved",
-                    message: "Wait for Chat history to save, then try again. If the response changed, reopen Save as Document.".to_owned(),
-                    prepared_worktree: None,
-                });
-            }
-            (Some(ChatItem::Tool(tool)), None) => {
+        // The live view can be ahead of the Workspace checkpoint for the same ID.
+        let not_saved = |what| ChatFailure {
+            code: "document_source_not_saved",
+            message: format!(
+                "Wait for Chat history to save, then try again. If the {what} changed, reopen Save as Document."
+            ),
+            prepared_worktree: None,
+        };
+        let item = workspace.chat_history_item(chat_id, item_id)?;
+        let text = match selection {
+            DocumentSelection::Response { text } => match item {
+                Some(ChatItem::Message(message))
+                    if message.role == ChatRole::Assistant
+                        && message.complete
+                        && message.text == text =>
+                {
+                    message.text
+                }
+                _ => return Err(not_saved("response")),
+            },
+            DocumentSelection::Plan(selected) => {
+                let Some(ChatItem::Tool(tool)) = item else {
+                    return Err(not_saved("plan"));
+                };
+                let plan = chat_reports::plan_record(&tool).ok_or_else(|| not_saved("plan"))?;
+                let checklist = chat_reports::plan_checklist(&plan);
+                if checklist != chat_reports::plan_checklist(&selected) {
+                    return Err(not_saved("plan"));
+                }
                 let turn = match &tool.turn_id {
                     Some(id) => workspace.chat_history_item(chat_id, id)?,
                     None => None,
@@ -3567,11 +3575,9 @@ impl Chats {
                     _ => String::new(),
                 };
                 let chat_title = chat_view::title(&workspace.chat(chat_id)?);
-                chat_reports::plan_document(&tool, &chat_title, &date)
+                format!("From Chat “{chat_title}”, {date}.\n\n{checklist}")
             }
-            _ => None,
         };
-        let text = text.ok_or_else(|| failed("that response is not in this Chat"))?;
         let title = Some(title.trim()).filter(|title| !title.is_empty());
         Ok(workspace.create_document(title, &text)?.id)
     }

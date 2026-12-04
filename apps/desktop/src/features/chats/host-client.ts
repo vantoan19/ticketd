@@ -104,7 +104,7 @@ const failureSchema = z.object({
     "workspace_locked",
     "project_archived",
     "worktree_selection_required",
-    "response_not_saved",
+    "document_source_not_saved",
     "contact_lost",
   ]),
   message: z.string(),
@@ -478,13 +478,20 @@ export function createHostChatClient(
         .nullable()
         .parse(await call("chat_step_output", { chatId: id, toolId })),
     openFolder: (id) => run("chat_open_folder", { chatId: id }),
-    saveAsDocument: async (id, responseId, title, responseText) =>
+    saveAsDocument: async (id, itemId, title, selection) =>
       z.string().parse(
         await call("chat_save_as_document", {
           chatId: id,
-          responseId,
+          itemId,
           title,
-          responseText,
+          selection:
+            selection.kind === "response"
+              ? { kind: selection.kind, text: selection.text }
+              : {
+                  kind: selection.kind,
+                  steps: selection.steps,
+                  explanation: selection.explanation,
+                },
         }),
       ),
     suggestions: async (folder, linked) =>

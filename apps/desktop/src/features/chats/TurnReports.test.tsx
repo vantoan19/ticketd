@@ -155,6 +155,7 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
     expect(screen.queryByRole("button", { name: /1 of 2 done/ })).toBeNull(),
   );
 
+  const save = vi.spyOn(client, "saveAsDocument");
   const saveButton = within(card).getByRole("button", {
     name: "Save as Document",
   });
@@ -167,6 +168,12 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   expect(dialog.textContent).toContain("only finished steps are checked");
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.savedDocuments).toHaveLength(1));
+  expect(save).toHaveBeenCalledWith(
+    "c1",
+    "plan-1",
+    "Plan: Read the handler",
+    expect.objectContaining({ kind: "plan", steps }),
+  );
 });
 
 test("a finished plan is one row in its turn", async () => {

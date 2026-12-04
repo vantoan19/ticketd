@@ -48,6 +48,7 @@ import {
   cutTitle,
   isDenyOption,
   recordNamer,
+  requestAskerTitle,
   requestLabel,
   ticketdParts,
   type PendingRequest,
@@ -81,11 +82,12 @@ function AskerName({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
-  if (!asker || !agent) return null;
-  const name = cutTitle(agent.title);
+  const title = requestAskerTitle(request, asker?.agents ?? []);
+  if (!title) return null;
+  const name = cutTitle(title);
   return (
     <>
-      {asker.open ? (
+      {agent && asker?.open ? (
         <RecordLink
           data-sub-agent={`request:${request.id}`}
           title={name === agent.title ? undefined : agent.title}

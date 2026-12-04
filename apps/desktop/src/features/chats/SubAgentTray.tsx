@@ -5,7 +5,12 @@ import { useChatClient, type TranscriptItem } from "@/features/chats/client";
 import { ActivityDock } from "@/features/chats/ActivityDock";
 import { DockSlot } from "@/features/chats/DockSlot";
 import { draftOf } from "@/features/chats/drafts";
-import { prioritizeRequest, type PendingRequest } from "@/features/chats/model";
+import {
+  askerOf,
+  prioritizeRequest,
+  requestAskerTitle,
+  type PendingRequest,
+} from "@/features/chats/model";
 import { SubAgentControl } from "@/features/chats/SubAgentView";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
 
@@ -51,8 +56,7 @@ export function SubAgentTray({
   const stoppable = agent.status === "running" && agent.capabilities.stop;
   if (!own.length && !other && !stoppable) return null;
   const who = other
-    ? (chat.sub_agents.find((one) => one.id === other.owner)?.title ??
-      chat.harness.name)
+    ? (requestAskerTitle(other, chat.sub_agents) ?? chat.harness.name)
     : "";
   return (
     <div className="chat-tray">
@@ -77,7 +81,9 @@ export function SubAgentTray({
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => onReview(other.owner ?? null)}
+                  onClick={() =>
+                    onReview(askerOf(other, chat.sub_agents)?.id ?? null)
+                  }
                 >
                   Review
                 </Button>

@@ -23,10 +23,10 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, FolderFile, HarnessStatus,
-    HistorySelection, LinkRef, NewChatInput, Opened, Overview, QueueEditSave, QueueEditStatus,
-    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
-    tray_tooltip,
+    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
+    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
+    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    UncertainDecision, close_action, quit_action, tray_tooltip,
 };
 use crate::ticket_agents::TicketAgentView;
 use ticketd_chat_host::attention::{Alert, Notifier, Row, badge_text};
@@ -954,13 +954,13 @@ pub async fn chat_resume(
 pub async fn chat_save_as_document(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
-    response_id: String,
+    item_id: String,
     title: String,
-    response_text: Option<String>,
+    selection: DocumentSelection,
 ) -> Outcome<String> {
     bridge
         .chats
-        .save_as_document(&chat_id, &response_id, &title, response_text.as_deref())
+        .save_as_document(&chat_id, &item_id, &title, selection)
 }
 
 #[tauri::command]
