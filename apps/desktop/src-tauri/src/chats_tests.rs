@@ -4319,31 +4319,43 @@ async fn linked_to_skips_unrelated_chat_snapshots() {
     let ticket = f.core().create_ticket("Linked lookup scope").unwrap();
     let other_ticket = f.core().create_ticket("Unlinked lookup scope").unwrap();
 
-    let unrelated_active = f
-        .chats
-        .create(f.input("Unrelated active"))
-        .await
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let harness = f.fake.harness().key.as_str().to_owned();
+    let mut workspace = f.core();
+    let unrelated_active = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated active".into()),
+                harness: harness.clone(),
+                execution_folder: folder.clone(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
         .unwrap()
-        .chat_id;
-    let unrelated_archived = f
-        .chats
-        .create(f.input("Unrelated archived"))
-        .await
+        .id;
+    let unrelated_archived = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated archived".into()),
+                harness,
+                execution_folder: folder,
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
         .unwrap()
-        .chat_id;
-    let parent_chat = f
-        .chats
-        .create(f.input("Parent with sub-agent"))
-        .await
-        .unwrap()
-        .chat_id;
-    settle().await;
+        .id;
+    drop(workspace);
     assert_ne!(unrelated_active, unrelated_archived);
 
     f.chats
         .set_retention(&unrelated_archived, Retention::Archive)
         .await
         .unwrap();
+    let parent_chat = f.chat().await;
     f.start_sub_agent("sa-linked", json!({ "description": "Inspect target" }))
         .await;
     f.core()
