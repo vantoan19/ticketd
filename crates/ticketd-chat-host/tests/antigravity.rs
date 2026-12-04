@@ -250,7 +250,8 @@ async fn permission_restart_refuses_an_unsupported_explicit_effort_before_the_qu
         Some(ChatProblem::OpenFailed { problem, native_resume: true })
             if problem.kind == ProblemKind::Other
     ));
-    assert!(failed.snapshot.chat.queue_paused);
+    let (saved, _) = host.attach(&chat.id).await.unwrap();
+    assert!(saved.snapshot.chat.queue_paused);
     assert!(host.quit().await.is_empty());
     let calls = fs::read_to_string(folder.join("agy.calls")).unwrap();
     assert_eq!(calls.lines().collect::<Vec<_>>(), restart_calls("quick"));
