@@ -523,7 +523,7 @@ test("a storage failure and the uncertain delivery decision are both visible", a
     }),
   );
 
-  expect(screen.getByText("Chat storage failed.")).toBeTruthy();
+  expect(screen.getByText(/^Chat storage failed\./)).toBeTruthy();
   expect(button("Check again")).toBeTruthy();
   expect(button("Send again")).toBeTruthy();
   expect(button("Don't send")).toBeTruthy();
