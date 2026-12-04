@@ -818,7 +818,7 @@ async function projectInstructions(page, capture) {
 
   if (narrow)
     await page.getByRole("button", { name: /, Settings sections/ }).click();
-  await button(page, "Back to tickets").click();
+  await button(page, "Back to All tickets").click();
   await openNavigation(page);
   await button(page, "Projects").click();
   const projects = named(page, "list", "Projects");
