@@ -23,6 +23,7 @@ const MAX_PENDING_BATCHES: usize = 4096;
 const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.";
 const WORKSPACE_REPLACED: &str =
     "The Workspace was replaced. Pending Chat history stays with the Workspace that accepted it.";
+const JOURNAL_REPLACED: &str = "The local Chat journal or its owner file was replaced. Pending Chat history stays with the original Workspace. Restart ticketd to open the replacement.";
 const WORKSPACE_APPEARED: &str = "The Workspace appeared while starting the backup. Retry the backup to include its accepted Chat history.";
 const LEGACY_STATE_TABLE: &str = "chat_pending_state";
 const STATE_TABLE: &str = "chat_pending_journals";
@@ -573,6 +574,8 @@ impl Workspace {
 pub struct ChatJournal {
     connection: Connection,
     _owner: File,
+    owner_file: FileIdentity,
+    sidecar_file: FileIdentity,
     workspace: JournalWorkspace,
     key: String,
     max_bytes: usize,
@@ -587,12 +590,13 @@ impl ChatJournal {
         let workspace = JournalWorkspace::from_workspace(workspace)?;
         let key =
             JournalKey::for_workspace(&workspace.path, &workspace.file, &workspace.generation)?;
+        let owner_path = owner_path(&workspace.path);
         let owner = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(owner_path(&workspace.path))?;
+            .open(&owner_path)?;
         FileExt::try_lock_exclusive(&owner).map_err(|error| {
             if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
                 journal_error("Another ticketd process owns this Workspace's Chat journal. Close it and retry.")
@@ -600,6 +604,12 @@ impl ChatJournal {
                 error.into()
             }
         })?;
+        let owner_file =
+            file_identity(&owner_path)?.ok_or_else(|| journal_error(JOURNAL_REPLACED))?;
+        #[cfg(unix)]
+        if FileIdentity::from_unix_metadata(&owner.metadata()?) != owner_file {
+            return Err(journal_error(JOURNAL_REPLACED));
+        }
         let path = journal_path(&workspace.path);
         if !path.try_exists()? {
             let parent = path
@@ -614,6 +624,7 @@ impl ChatJournal {
                 Err(error) => return Err(error.error.into()),
             }
         }
+        let sidecar_file = file_identity(&path)?.ok_or_else(|| journal_error(JOURNAL_REPLACED))?;
         let mut connection = open_sqlite(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         connection
             .pragma_update_and_check(None, "journal_mode", "DELETE", |row| {
@@ -629,13 +640,17 @@ impl ChatJournal {
         connection.pragma_update(None, "synchronous", "EXTRA")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         Self::prepare_schema(&mut connection, &key)?;
-        Ok(Self {
+        let journal = Self {
             connection,
             _owner: owner,
+            owner_file,
+            sidecar_file,
             workspace,
             key: key.value,
             max_bytes,
-        })
+        };
+        journal.verify_files_at_path()?;
+        Ok(journal)
     }
 
     fn prepare_schema(connection: &mut Connection, key: &JournalKey) -> Result<(), Error> {
@@ -695,6 +710,16 @@ impl ChatJournal {
         self.workspace.still_at_path()
     }
 
+    fn verify_files_at_path(&self) -> Result<(), Error> {
+        if file_identity(&owner_path(&self.workspace.path))?.as_ref() != Some(&self.owner_file)
+            || file_identity(&journal_path(&self.workspace.path))?.as_ref()
+                != Some(&self.sidecar_file)
+        {
+            return Err(journal_error(JOURNAL_REPLACED));
+        }
+        Ok(())
+    }
+
     /// Associates this owner with a replacement at the same path. Existing pending data
     /// remains addressable only by the original generation.
     pub fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
@@ -702,6 +727,9 @@ impl ChatJournal {
         if next.path != self.workspace.path {
             return Err(journal_error(WORKSPACE_REPLACED));
         }
+        // An external directory exchange may replace the sidecar and owner
+        // along with the Workspace, while this owner still holds the old files.
+        self.verify_files_at_path()?;
         let key = JournalKey::for_workspace(&next.path, &next.file, &next.generation)?;
         key.verify_legacy(&self.connection, STATE_TABLE)?;
         self.key = key.value;
@@ -1164,6 +1192,39 @@ mod tests {
             read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
             Err(Error::ChatJournal(detail)) if detail == UPGRADED_LEGACY_BTRFS_TAIL
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rebind_rejects_a_journal_from_a_replaced_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let staged = dir.path().join("staged");
+        let retired = dir.path().join("retired");
+        std::fs::create_dir(&live).unwrap();
+        std::fs::create_dir(&staged).unwrap();
+        let path = live.join("workspace.sqlite3");
+        let (workspace, chat) = workspace_with_chat(&path);
+        let mut owner = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let position = owner.accept(notice_batch(chat)).unwrap();
+        drop(workspace);
+
+        let replacement = Workspace::open(staged.join("workspace.sqlite3")).unwrap();
+        ChatJournal::open(&replacement, 1024 * 1024).unwrap();
+        drop(replacement);
+        std::fs::rename(&live, &retired).unwrap();
+        std::fs::rename(&staged, &live).unwrap();
+
+        let replacement = Workspace::open(&path).unwrap();
+        assert!(!owner.workspace_still_at_path().unwrap());
+        assert!(matches!(
+            owner.rebind(&replacement),
+            Err(Error::ChatJournal(detail)) if detail == JOURNAL_REPLACED
+        ));
+        assert_eq!(owner.first().unwrap().unwrap().position(), position);
+        assert_eq!(ChatJournalCutoff::capture(&path).unwrap().accepted(), 0);
+        let replacement_owner = ChatJournal::open(&replacement, 1024 * 1024).unwrap();
+        assert!(replacement_owner.first().unwrap().is_none());
     }
 
     #[test]
