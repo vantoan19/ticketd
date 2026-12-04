@@ -10,10 +10,8 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
-import {
-  openHtmlFindShortcut,
-  type HtmlStageCommands,
-} from "@/features/attachments/HtmlStage";
+import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
+import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
