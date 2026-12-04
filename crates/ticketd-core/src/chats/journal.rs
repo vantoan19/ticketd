@@ -228,28 +228,47 @@ fn needs_rollback(error: &Error) -> bool {
     )
 }
 
-fn read_cutoff(
+fn read_backup_journal<T>(
     journal: &Path,
-    flags: OpenFlags,
-    key: &JournalKey,
-) -> Result<Option<(String, u64)>, Error> {
-    let mut connection = open_sqlite(journal, flags)?;
-    let snapshot = connection.transaction()?;
-    // Version and schema are published together, before any admission.
-    let state = if let Some(table) = state_table(&snapshot)? {
-        key.verify_legacy(&snapshot, table)?;
-        snapshot
+    read: impl Fn(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let read_snapshot = |flags| {
+        let mut connection = open_sqlite(journal, flags)?;
+        let snapshot = connection.transaction()?;
+        let result = read(&snapshot)?;
+        snapshot.commit()?;
+        Ok(result)
+    };
+    match read_snapshot(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(error) if needs_rollback(&error) => {
+            // Only SQLite's rollback needs a writable sidecar. Retry the same
+            // read in a fresh snapshot without creating a database.
+            read_snapshot(OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|source| match source {
+                Error::ChatJournal(_) => source,
+                source => Error::ChatJournalBackupRecovery {
+                    source: Box::new(source),
+                },
+            })
+        }
+        result => result,
+    }
+}
+
+fn read_cutoff(journal: &Path, key: &JournalKey) -> Result<Option<(String, u64)>, Error> {
+    read_backup_journal(journal, |snapshot| {
+        // Version and schema are published together, before any admission.
+        let Some(table) = state_table(snapshot)? else {
+            return Ok(None);
+        };
+        key.verify_legacy(snapshot, table)?;
+        Ok(snapshot
             .query_row(
                 &format!("SELECT journal_id, accepted FROM {table} WHERE generation = ?1"),
                 [&key.value],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?
-    } else {
-        None
-    };
-    snapshot.commit()?;
-    Ok(state)
+            .optional()?)
+    })
 }
 
 /// The accepted position at one complete backup or replacement request.
@@ -331,22 +350,7 @@ impl ChatJournalCutoff {
             }
             let generation = workspace_generation(&database)?;
             let key = JournalKey::for_workspace(&cutoff.path, file, &generation)?;
-            let state = match read_cutoff(&journal, OpenFlags::SQLITE_OPEN_READ_ONLY, &key) {
-                Err(error) if needs_rollback(&error) => {
-                    // Only SQLite's rollback needs a writable sidecar. Read the
-                    // restored cutoff in a fresh snapshot, without creating files.
-                    read_cutoff(&journal, OpenFlags::SQLITE_OPEN_READ_WRITE, &key).map_err(
-                        |source| match source {
-                            Error::ChatJournal(_) => source,
-                            source => Error::ChatJournalBackupRecovery {
-                                source: Box::new(source),
-                            },
-                        },
-                    )?
-                }
-                result => result?,
-            };
-            if let Some((id, accepted)) = state {
+            if let Some((id, accepted)) = read_cutoff(&journal, &key)? {
                 cutoff.journal = Some(id);
                 cutoff.accepted = accepted;
             }
@@ -443,17 +447,15 @@ impl ChatJournalCutoff {
         let Some(journal) = &self.journal else {
             return Ok(true);
         };
-        let mut connection =
-            open_sqlite(&journal_path(&self.path), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let snapshot = connection.transaction()?;
-        let table = state_table(&snapshot)?.ok_or_else(|| journal_error(WORKSPACE_REPLACED))?;
-        let settled: u64 = snapshot.query_row(
-            &format!("SELECT settled FROM {table} WHERE journal_id = ?1"),
-            [journal],
-            |row| row.get(0),
-        )?;
-        snapshot.commit()?;
-        Ok(settled >= self.accepted)
+        read_backup_journal(&journal_path(&self.path), |snapshot| {
+            let table = state_table(snapshot)?.ok_or_else(|| journal_error(WORKSPACE_REPLACED))?;
+            let settled: u64 = snapshot.query_row(
+                &format!("SELECT settled FROM {table} WHERE journal_id = ?1"),
+                [journal],
+                |row| row.get(0),
+            )?;
+            Ok(settled >= self.accepted)
+        })
     }
 
     /// Checks the captured Workspace against the opened snapshot source.
@@ -981,6 +983,44 @@ mod tests {
         assert!(!destination.exists());
     }
 
+    fn leave_hot_rollback(sidecar: &Path, interrupted_write: &str) -> PathBuf {
+        let rollback = sibling(sidecar, "-journal");
+        let mut connection = Connection::open(sidecar).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA cache_size = 2;
+                 CREATE TABLE write_probe (bytes BLOB);
+                 WITH RECURSIVE pages(n) AS (
+                     VALUES (1) UNION ALL SELECT n + 1 FROM pages WHERE n < 32
+                 )
+                 INSERT INTO write_probe SELECT zeroblob(4096) FROM pages;",
+            )
+            .unwrap();
+        let transaction = connection.transaction().unwrap();
+        transaction.execute(interrupted_write, []).unwrap();
+        transaction
+            .execute("UPDATE write_probe SET bytes = randomblob(4096)", [])
+            .unwrap();
+        // Copy the files after dirty pages spill. Restoring these copies after
+        // closing the connection leaves the same hot journal as an abrupt exit.
+        let interrupted_database = std::fs::read(sidecar).unwrap();
+        let interrupted_rollback = std::fs::read(&rollback).unwrap();
+        drop(transaction);
+        drop(connection);
+        std::fs::write(sidecar, interrupted_database).unwrap();
+        std::fs::write(&rollback, interrupted_rollback).unwrap();
+        let reader =
+            Connection::open_with_flags(sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let error: Error = reader
+            .query_row("SELECT accepted FROM chat_pending_journals", [], |row| {
+                row.get::<_, u64>(0)
+            })
+            .unwrap_err()
+            .into();
+        assert!(needs_rollback(&error));
+        rollback
+    }
+
     #[test]
     fn backup_recovers_a_hot_rollback_before_reading_the_accepted_prefix() {
         let dir = tempfile::tempdir().unwrap();
@@ -994,49 +1034,10 @@ mod tests {
         journal.confirm(position).unwrap();
         drop(journal);
         drop(workspace);
-
-        let sidecar = journal_path(&path);
-        let rollback = sibling(&sidecar, "-journal");
-        let mut connection = Connection::open(&sidecar).unwrap();
-        connection
-            .execute_batch(
-                "PRAGMA cache_size = 2;
-                 CREATE TABLE write_probe (bytes BLOB);
-                 WITH RECURSIVE pages(n) AS (
-                     VALUES (1) UNION ALL SELECT n + 1 FROM pages WHERE n < 32
-                 )
-                 INSERT INTO write_probe SELECT zeroblob(4096) FROM pages;",
-            )
-            .unwrap();
-        let transaction = connection.transaction().unwrap();
-        transaction
-            .execute(
-                "UPDATE chat_pending_journals SET accepted = accepted + 1",
-                [],
-            )
-            .unwrap();
-        transaction
-            .execute("UPDATE write_probe SET bytes = randomblob(4096)", [])
-            .unwrap();
-        // Copy the files after dirty pages spill. Restoring these copies after
-        // closing the connection leaves the same hot journal as an abrupt exit.
-        let interrupted_database = std::fs::read(&sidecar).unwrap();
-        let interrupted_rollback = std::fs::read(&rollback).unwrap();
-        drop(transaction);
-        drop(connection);
-        std::fs::write(&sidecar, interrupted_database).unwrap();
-        std::fs::write(&rollback, interrupted_rollback).unwrap();
-        let reader =
-            Connection::open_with_flags(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let error: Error = reader
-            .query_row("SELECT accepted FROM chat_pending_journals", [], |row| {
-                row.get::<_, u64>(0)
-            })
-            .unwrap_err()
-            .into();
-        assert!(needs_rollback(&error));
-        drop(reader);
-
+        let rollback = leave_hot_rollback(
+            &journal_path(&path),
+            "UPDATE chat_pending_journals SET accepted = accepted + 1",
+        );
         let cutoff = ChatJournalCutoff::capture(&path).unwrap();
         assert_eq!(cutoff.accepted(), position);
         assert!(cutoff.settled().unwrap());
@@ -1044,6 +1045,37 @@ mod tests {
         let destination = dir.path().join("backup.sqlite3");
         Workspace::backup_file(&path, &destination).unwrap();
         assert!(destination.is_file());
+    }
+
+    #[test]
+    fn a_hot_rollback_during_backup_keeps_the_original_settlement_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut workspace, chat) = workspace_with_chat(&path);
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let batch = notice_batch(chat);
+        let position = journal.accept(batch.clone()).unwrap();
+        workspace
+            .apply_journaled_chat_batch(&journal.first().unwrap().unwrap())
+            .unwrap();
+        journal.confirm(position).unwrap();
+        let original = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(original.accepted(), position);
+
+        let pending = journal.accept(batch).unwrap();
+        let later = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(later.accepted(), pending);
+        drop(journal);
+        let rollback = leave_hot_rollback(
+            &journal_path(&path),
+            "UPDATE chat_pending_journals SET settled = accepted",
+        );
+
+        let mut waiting = false;
+        original.wait_for_settlement(|| waiting = true).unwrap();
+        assert!(!waiting);
+        assert!(!rollback.exists());
+        assert!(!later.settled().unwrap());
     }
 
     #[test]
@@ -1142,7 +1174,7 @@ mod tests {
         ));
         assert_eq!(state_table(&connection).unwrap(), Some(LEGACY_STATE_TABLE));
         assert!(matches!(
-            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
+            read_cutoff(&sidecar, &key),
             Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
         ));
 
@@ -1189,7 +1221,7 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(
-            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
+            read_cutoff(&sidecar, &key),
             Err(Error::ChatJournal(detail)) if detail == UPGRADED_LEGACY_BTRFS_TAIL
         ));
     }
