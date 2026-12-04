@@ -1705,27 +1705,21 @@ export function ChatDetail({
         <SubAgentView
           key={`${id}/${view.agent.id}`}
           view={view}
-          items={snapshot.items}
           actions={actionsOf}
           historyControl={historyControl}
           historyStart={snapshot.history_start ?? null}
-          tray={
+          tray={(focusConversation) => (
             <SubAgentTray
               view={view}
               items={snapshot.items}
               target={requestTarget}
-              onStop={() =>
-                retain(`stop ${view.agent.title}`, () =>
-                  client.stopSubAgent(id, view.agent.id),
-                )
-              }
               onReview={(agent) => {
                 setRequestTarget(undefined);
                 setSteps(agent ? [{ agent, row: "needs-you" }] : []);
               }}
-              onLeave={() => document.getElementById("chat-heading")?.focus()}
+              focusConversation={focusConversation}
             />
-          }
+          )}
         />
       )}
       {snapshot && !view && (

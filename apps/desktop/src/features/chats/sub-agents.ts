@@ -18,7 +18,7 @@ export type Ending =
   | { kind: "stopped"; by: SubAgent["stopped_by"]; reason: string | null }
   | { kind: "lost"; resumable: boolean };
 
-/** Everything a sub-agent's read-only view shows, from the Chat's records and items. */
+/** What the sub-agent's view derives from its Chat and transcript. */
 export type SubAgentViewData = {
   agent: SubAgent;
   /** The sub-agents above it, outermost first: the crumbs between the Chat and it. */
@@ -123,7 +123,9 @@ export function subAgentView(
       parts.push({
         kind: "divider",
         key: `run:${run[0]?.id ?? index}`,
-        label: "Resumed by the main agent",
+        label: run.some((item) => item.kind === "user" && !item.steer)
+          ? "Resumed by you"
+          : "Resumed by the main agent",
       });
     parts.push(...turns(run, viewChat, now, words));
   });
@@ -143,7 +145,9 @@ export function subAgentView(
     items: own,
     parts,
     brief: {
-      source: [asked, agent.type, agent.model].filter(Boolean).join(" · "),
+      source: [asked, agent.type, agent.model ?? chat.harness.name]
+        .filter(Boolean)
+        .join(" · "),
       text:
         text ??
         (reported

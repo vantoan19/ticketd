@@ -1,18 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Info, Square, Unplug } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { GitBranch, Info, Square, Unplug } from "lucide-react";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import type { TranscriptItem } from "@/features/chats/client";
-import {
-  duration,
-  requestLabel,
-  turnStatus,
-  type PendingRequest,
-} from "@/features/chats/model";
-import { useNow } from "@/features/chats/use-now";
+import { duration } from "@/features/chats/model";
 import { InSubAgent } from "@/features/chats/sub-agent-context";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
+import { useNow } from "@/features/chats/use-now";
 import {
   JumpToLatest,
   Transcript,
@@ -22,6 +15,7 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
+import { noun, plural } from "@/lib/format";
 
 /** The brief the main agent gave the sub-agent, where a message would be. */
 function Brief({ view }: { view: SubAgentViewData }) {
@@ -70,79 +64,72 @@ function Brief({ view }: { view: SubAgentViewData }) {
   );
 }
 
-/** "Working · 2m 10s" with Stop, for a sub-agent the harness can stop alone. */
-export function SubAgentControl({
-  view,
-  onStop,
-}: {
-  view: SubAgentViewData;
-  onStop: () => void;
-}) {
-  const { agent } = view;
-  const now = useNow(agent.status === "running");
-  const started = Date.parse(agent.started_at);
-  const elapsed = now - started;
+function SubAgentTelemetry({ view }: { view: SubAgentViewData }) {
+  const { agent, ancestors } = view;
+  const running = agent.status === "running";
+  const now = useNow(running);
+  const elapsed =
+    (running ? now : Date.parse(agent.ended_at ?? "")) -
+    Date.parse(agent.started_at);
+  const depth = ancestors.length + 1;
+  const tokens = agent.usage?.total_tokens;
   return (
-    <div className="chat-subagent-foot" role="status" aria-live="polite">
-      <span className="chat-subagent-foot-words">
-        {view.items.some((item) => item.kind !== "turn")
-          ? "Working"
-          : "Starting"}
-        {/* The live region says the state; the clock ticks without being read. */}
-        {elapsed >= 1000 && (
-          <span aria-hidden="true"> · {duration(elapsed)}</span>
+    <div className="chat-subagent-meta">
+      <ul aria-label="Sub-agent details" className="chat-subagent-telemetry">
+        <li className="flex items-center gap-1 text-foreground">
+          <GitBranch size={12} aria-hidden />
+          <span className="sr-only">Depth {depth}</span>
+          <span aria-hidden>L{depth}</span>
+        </li>
+        {agent.capabilities.model && agent.model && (
+          <li className="font-medium text-foreground">{agent.model}</li>
         )}
-      </span>
-      <span className="chat-spacer" />
-      <Button
-        variant="ghost"
-        size="compact"
-        aria-label={`Stop ${agent.title}`}
-        onClick={onStop}
-      >
-        <Square className="chat-stop-mark" fill="currentColor" aria-hidden />
-        Stop
-      </Button>
+        {Number.isFinite(elapsed) && (
+          <li>
+            <span className="sr-only">Duration </span>
+            {duration(elapsed)}
+          </li>
+        )}
+        <li>{plural(agent.steps_count, "step")}</li>
+        {agent.files_changed > 0 && (
+          <li>{plural(agent.files_changed, "file")} changed</li>
+        )}
+        {tokens !== undefined && (
+          <li>
+            {tokens.toLocaleString()} {noun(tokens, "token")}
+          </li>
+        )}
+      </ul>
     </div>
   );
 }
 
 /**
- * A sub-agent's read-only view, in the Chat's pane: its brief, then its work in
- * the turn's own parts, then how it ended. It has no composer. Its tray holds
- * only what there is to act on (requests, another agent that needs you, Stop),
- * which later slices fill; with none there is no tray. Back (the crumb, Cmd+[ or
- * Esc when nothing else has the key) never stops anything.
+ * A sub-agent's transcript, in the Chat's pane: its brief, its work and how it
+ * ended. Its tray stays in view as the transcript scrolls.
  */
 export function SubAgentView({
   view,
-  items,
   actions,
   historyControl,
   historyStart,
   tray,
 }: {
   view: SubAgentViewData;
-  items: TranscriptItem[];
   actions: TranscriptActions;
   historyControl?: ReactNode;
   historyStart: number | null;
-  tray?: ReactNode;
+  tray: (focusConversation: () => void) => ReactNode;
 }) {
   const { chat, agent } = view;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(`${chat.id}/${agent.id}`, { historyStart });
-  const ownRequest = items.find(
-    (item): item is PendingRequest =>
-      item.kind === "request" &&
-      item.state === "pending" &&
-      item.owner === agent.id,
-  );
   const ending = view.ending && endingWords(view.ending, chat.harness.name);
   return (
     <OverlayBoundary element={body}>
       <div ref={setBody} className="chat-body">
+        <SubAgentTelemetry view={view} />
         <div className="chat-reading">
           <ReadingContext value={reading}>
             <div
@@ -203,17 +190,13 @@ export function SubAgentView({
           </ReadingContext>
           <JumpToLatest shown={!following} onJump={() => follow()} />
         </div>
-        <div className="chat-dock">
-          <div className="sr-only" aria-live="polite">
-            {ownRequest
-              ? requestLabel(ownRequest, undefined, agent.title)
-              : turnStatus(
-                  chat,
-                  items.filter((item) => item.owner === agent.id),
-                )}
-          </div>
-          {tray}
-        </div>
+        <footer
+          className="chat-dock"
+          role="region"
+          aria-label="Sub-agent status and actions"
+        >
+          {tray(() => root.current?.focus({ preventScroll: true }))}
+        </footer>
       </div>
     </OverlayBoundary>
   );
