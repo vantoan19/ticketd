@@ -21,7 +21,7 @@ use ticketd_chat_host::{
     DELIVERY_CONFIRMATION_TIMEOUT, DeliveryEvidence, EventKind, HarnessAdapter, HostError,
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
-    NoticeKind, Problem, ProblemKind, ProviderDetail, QuestionAnswer, ResumeMode,
+    NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer, ResumeMode,
     SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState, Submission,
     SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL,
     ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended, UnconfirmedCleanup, WorkspaceOpener,
@@ -1635,6 +1635,87 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
         item,
         ChatItem::Interaction(stored) if stored.id == *id && stored.state == ChatInteractionState::Answered
     )))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_busy() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, _) = checkout_gate(&mut f);
+    f.send("first").await;
+    let request = NativeRequestId::new("question-1");
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: request.clone(),
+        turn: Some(turn_1()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![Question {
+                id: "choice".to_owned(),
+                prompt: "Proceed?".to_owned(),
+                options: Vec::new(),
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(
+                item,
+                ChatItem::Interaction(stored) if stored.state == ChatInteractionState::Pending
+            )
+        }) && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    let (view, mut updates) = f.host.attach(&f.chat.id).await.unwrap();
+    let id = &view.live.interactions[0].interaction_id;
+    locked.store(true, Ordering::SeqCst);
+
+    let answer = InteractionAnswer::Answers(vec![QuestionAnswer {
+        question_id: "choice".to_owned(),
+        values: vec!["yes".to_owned()],
+    }]);
+    f.host
+        .respond(&f.chat.id, id, answer.clone())
+        .await
+        .unwrap();
+    let preview = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(update) = updates.next().await {
+            if let ChatUpdate::Preview(items) = update
+                && let Some(answered) = items.into_iter().find_map(|item| match item {
+                    ChatItem::Interaction(stored) if stored.id == *id => Some(stored),
+                    _ => None,
+                })
+            {
+                return Some(answered);
+            }
+        }
+        None
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(preview.state, ChatInteractionState::Answered);
+    assert_eq!(preview.response.as_deref(), Some("yes"));
+    assert!(f.fake.written().iter().any(|command| matches!(
+        command, Written::Respond(response) if response.request == request && response.answer == answer
+    )));
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Interaction(stored) if stored.id == *id
+            && stored.state == ChatInteractionState::Pending
+    )));
+    locked.store(false, Ordering::SeqCst);
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(
+                item, ChatItem::Interaction(stored) if stored.id == *id
+                    && stored.state == ChatInteractionState::Answered
+            )
+        })
+    })
     .await;
 }
 
@@ -4772,6 +4853,75 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     assert_eq!(f.submits()[1].text, "Queued before loss");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn storage_recovery_retries_a_turn_ending_the_local_journal_rejected() {
+    use ticketd_core::ChatAgentChange;
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let ticket = f.core().create_ticket("Reset email").unwrap();
+    f.send("Update the ticket").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    let mut writer = f.core();
+    writer.act_for_chat(&f.chat.id).unwrap();
+    writer
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+
+    let journal =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER reject_observed_end BEFORE INSERT ON chat_pending_observations
+         WHEN json_type(CAST(NEW.payload AS TEXT), '$.turn_end') = 'object' BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure');
+         END;",
+        )
+        .unwrap();
+    f.emit(text_delta("Final response")).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        matches!(live.problem, Some(ChatProblem::StorageFailed { .. })) && !live.running
+    })
+    .await;
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    writer
+        .add_activity(&ticket.reference, "After the ending", Some("codex"))
+        .unwrap();
+    journal
+        .execute_batch("DROP TRIGGER reject_observed_end")
+        .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+
+    assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Final response" && message.complete
+    )));
+    let receipt = f
+        .core()
+        .chat_latest_tool_input(&f.chat.id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ChatAgentChange>>(&receipt).unwrap(),
+        [ChatAgentChange::Update {
+            reference: ticket.reference,
+            excerpt: "Before the ending".to_owned(),
+        }]
+    );
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn storage_recovery_keeps_the_observed_turn_ending_and_its_receipt() {
     use ticketd_core::{ChatAgentChange, Status, TicketPatch};
@@ -5765,6 +5915,76 @@ async fn an_accepted_permission_change_is_recorded_at_once() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_choice_follows_pending_harness_settings() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.emit(recorded("full")).await;
+    f.emit(EventKind::SettingsState(settings("full"))).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Completed)
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+
+    let answered = f.fake.hold_next_setting();
+    assert_eq!(
+        f.host
+            .change_setting(&f.chat.id, SettingKey::Permission, "ask")
+            .await
+            .unwrap(),
+        SettingChangeState::Sent
+    );
+    locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::Notice {
+        turn: None,
+        kind: NoticeKind::EffectiveSettings,
+        message: r#"{"permission":"full","model":"new-model"}"#.to_owned(),
+        detail: None,
+    })
+    .await;
+    eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
+    answered.send(SettingOutcome::Applied).unwrap();
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        live.settings.as_ref().is_some_and(|settings| {
+            settings
+                .changes
+                .iter()
+                .any(|change| change.state == SettingChangeState::Done(SettingOutcome::Applied))
+        })
+    })
+    .await;
+    assert!(f.host.live()[&f.chat.id].running);
+    assert_eq!(f.host.live()[&f.chat.id].problem, None);
+    assert_eq!(
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref(),
+        Some(r#"{"permission":"full"}"#)
+    );
+
+    locked.store(false, Ordering::SeqCst);
+    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            &f.core()
+                .chat(&f.chat.id)
+                .unwrap()
+                .effective_settings
+                .unwrap()
+        )
+        .unwrap(),
+        serde_json::json!({"permission": "ask", "model": "new-model"})
+    );
+}
+
 fn written_kinds(f: &Fixture) -> Vec<&'static str> {
     f.fake
         .written()
@@ -5999,6 +6219,47 @@ async fn an_unsaved_record_is_not_shown_on_the_idle_chat() {
     assert_eq!(
         shown.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn trash_returns_the_cleanup_outcome_when_the_trash_has_already_committed() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    f.fake
+        .script_interrupt(ticketd_chat_host::InterruptOutcome::Unconfirmed);
+    let reason = "the harness did not exit".to_owned();
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: reason.clone(),
+    });
+    let database = rusqlite::Connection::open(&f.path).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER reject_trash_cleanup BEFORE UPDATE OF ended_at ON chat_turns
+         WHEN OLD.ended_at IS NULL BEGIN
+             SELECT RAISE(ABORT, 'temporary failure recording cleanup');
+         END;",
+        )
+        .unwrap();
+
+    let cleanup = f.host.trash(&f.chat.id).await;
+
+    assert_eq!(cleanup.unwrap().as_deref(), Some(reason.as_str()));
+    assert!(f.core().chat(&f.chat.id).unwrap().trashed);
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+    database
+        .execute_batch("DROP TRIGGER reject_trash_cleanup")
+        .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    assert_eq!(
+        f.first_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::Trashed))
     );
 }
 
