@@ -35,7 +35,7 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { TicketNavigation } from "@/features/tickets/navigation";
+import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 
 /** The brief the main agent gave the sub-agent, where a message would be. */
@@ -139,6 +139,7 @@ function SubAgentLinkedTickets({
 }) {
   const client = useChatClient();
   const openTicket = useContext(TicketNavigation);
+  const beside = useContext(BesideTicket);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [restored, setRestored] = useState<SubAgentLinkedTicket | null>(null);
   const [undone, setUndone] = useState<SubAgentLinkedTicket | null>(null);
@@ -345,6 +346,9 @@ function SubAgentLinkedTickets({
                     }}
                     type="button"
                     aria-label={`Open ${name}`}
+                    aria-current={
+                      ticket.reference === beside ? "true" : undefined
+                    }
                     onKeyDown={(event) => {
                       if (event.key === "Delete") {
                         event.preventDefault();

@@ -52,7 +52,14 @@ async function open(
       <ChatClientContext value={client}>
         <ChatProvider>
           <TestReads>
-            <ChatsView />
+            <ChatsView
+              {...(onOpenTicket && {
+                beside: null,
+                onBeside: (reference: string | null, how: "open" | "close") => {
+                  if (how === "open" && reference) onOpenTicket(reference);
+                },
+              })}
+            />
           </TestReads>
         </ChatProvider>
       </ChatClientContext>
@@ -913,4 +920,73 @@ test("SubAgentView keeps Ticket chip visible and free of suppression notice when
     screen.queryByRole("button", { name: "Undo removing link to T-UB471" }),
   ).toBeNull();
   expect(await screen.findByText("Undo also failed")).toBeTruthy();
+});
+
+test("SubAgentView marks the Ticket chip open beside the Chat with aria-current", async () => {
+  const base = subAgentFixtures().running;
+  const linked = [
+    {
+      id: "t-1",
+      reference: "T-UB471",
+      title: "Add OAuth PKCE callback",
+      status: "In progress",
+      trashed: false,
+    },
+    {
+      id: "t-2",
+      reference: "T-UB472",
+      title: "Old trashed ticket",
+      status: "Todo",
+      trashed: true,
+    },
+  ];
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0 ? { ...agent, linked_tickets: linked } : agent,
+      ),
+    },
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  const renderView = (beside: string | null) => (
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView
+            active={false}
+            beside={beside}
+            besideChat={chat.chat.id}
+            onBeside={() => {}}
+          />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>
+  );
+
+  const { rerender } = render(renderView(null));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  rerender(renderView("T-UB471"));
+  const group = screen.getByRole("group", { name: "Linked tickets" });
+  expect(
+    within(group)
+      .getByRole("button", { name: "Open T-UB471 Add OAuth PKCE callback" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    within(group)
+      .getByRole("button", {
+        name: "Open T-UB472 Old trashed ticket (in Trash)",
+      })
+      .getAttribute("aria-current"),
+  ).toBeNull();
 });
