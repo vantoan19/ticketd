@@ -6463,7 +6463,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn set_sub_agent_ticket_link_reports_committed_write_when_host_notification_fails() {
     let f = Fixture::new().await;
     let t1 = f
