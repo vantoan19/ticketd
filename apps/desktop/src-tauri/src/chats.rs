@@ -133,7 +133,8 @@ impl From<ticketd_core::Error> for ChatFailure {
             error,
             ticketd_core::Error::ProjectArchived(_)
                 | ticketd_core::Error::WorktreeSelectionRequired
-        ) {
+        ) || error.kind() == ticketd_core::FailureKind::WorkspaceLocked
+        {
             return Self {
                 code: error.kind().code(),
                 message: error.to_string(),
@@ -315,15 +316,8 @@ pub struct Restored {
     pub warning: Option<String>,
 }
 
-/// What a restore reports. `restored` is the safety copy, or why nothing was replaced:
-/// only that is a failure. An unconfirmed stop or a failed check of the restored Chats
-/// happened around a restore that did take place, so they are warnings on a success.
-fn restore_outcome(
-    restored: Result<PathBuf, String>,
-    reconciled: Outcome<()>,
-    unconfirmed: usize,
-) -> Result<Restored, String> {
-    let safety = restored?;
+/// A successful replacement can still have an unconfirmed Stop or Chat check.
+fn restore_outcome(safety: PathBuf, reconciled: Outcome<()>, unconfirmed: usize) -> Restored {
     let unchecked = reconciled.err().map(|failure| {
         format!(
             "Its Chats could not be checked ({}); restart ticketd before using Chat.",
@@ -336,10 +330,10 @@ fn restore_outcome(
         )
     });
     let warnings: Vec<String> = unchecked.into_iter().chain(unstopped).collect();
-    Ok(Restored {
+    Restored {
         safety_path: safety.display().to_string(),
         warning: Some(warnings.join(" ")).filter(|warning| !warning.is_empty()),
-    })
+    }
 }
 
 /// Why `backup` cannot replace the workspace, in the words the restore review uses.
@@ -861,41 +855,46 @@ fn surroundings(
         project: chat_project(chat, &workspace.list_projects()?),
         branch: None,
         links,
-        // Input the host holds to send is being sent, not in the person's queue.
-        queue: workspace
-            .chat_queue(&chat.id)?
-            .into_iter()
-            .filter(|message| {
-                message.standing_while(live.sending.contains(&message.id))
-                    == ChatInputStanding::Queued
-            })
-            .map(|message| Queued {
-                refused_steer: message
-                    .attempts
-                    .last()
-                    .filter(|attempt| {
-                        attempt.intent == ChatSubmissionIntent::Steer
-                            && matches!(
-                                attempt.delivery,
-                                ChatDelivery::Rejected | ChatDelivery::NotDelivered
-                            )
-                    })
-                    .map(|attempt| {
-                        attempt
-                            .detail
-                            .clone()
-                            .unwrap_or("the harness did not take it".to_owned())
-                    }),
-                id: message.id,
-                text: message.text,
-                editing: message.editing,
-                attachments: message.attachments,
-            })
-            .collect(),
+        queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
     })
 }
 
-/// The Project whose folder (any checkout) holds `folder`, else the first linked one.
+/// Input the host holds to send is being sent, so it is hidden from the queue.
+fn visible_queue(
+    messages: impl IntoIterator<Item = ticketd_core::ChatMessage>,
+    live: &ChatLive,
+) -> Vec<Queued> {
+    messages
+        .into_iter()
+        .filter(|message| {
+            message.standing_while(live.sending.contains(&message.id)) == ChatInputStanding::Queued
+        })
+        .map(|message| Queued {
+            refused_steer: message
+                .attempts
+                .last()
+                .filter(|attempt| {
+                    attempt.intent == ChatSubmissionIntent::Steer
+                        && matches!(
+                            attempt.delivery,
+                            ChatDelivery::Rejected | ChatDelivery::NotDelivered
+                        )
+                })
+                .map(|attempt| {
+                    attempt
+                        .detail
+                        .clone()
+                        .unwrap_or("the harness did not take it".to_owned())
+                }),
+            id: message.id,
+            text: message.text,
+            editing: message.editing,
+            attachments: message.attachments,
+        })
+        .collect()
+}
+
+/// The Project whose folder holds the Chat's folder, or its first linked Project.
 fn chat_project(chat: &Chat, projects: &[Project]) -> Option<ProjectRef> {
     Project::for_folder(projects, Path::new(&chat.execution_folder))
         .or_else(|| {
@@ -1234,7 +1233,7 @@ impl Chats {
         lock(&self.host).clone()
     }
 
-    fn live(&self, chat_id: &str) -> ChatLive {
+    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
         self.started_host()
             .and_then(|host| host.live().remove(chat_id))
             .unwrap_or_else(ChatLive::idle)
@@ -1342,10 +1341,9 @@ impl Chats {
             lock(&chats.restore_state).generation += 1;
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await
-                .map_err(|error| error.to_string())
-                .and_then(|restored| restored);
+                .map_err(|error| error.to_string())??;
             let reconciled = chats.reconcile_restored_workspace();
-            restore_outcome(restored, reconciled, unconfirmed.len())
+            Ok(restore_outcome(restored, reconciled, unconfirmed.len()))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -2255,6 +2253,15 @@ impl Chats {
         })
     }
 
+    fn live_surroundings(&self, chat: &Chat) -> Surroundings {
+        Surroundings {
+            checked_turn: self.checked(&chat.id),
+            folder_missing: !Path::new(&chat.execution_folder).is_dir(),
+            project: chat_project(chat, &self.projects.borrow()),
+            ..Surroundings::default()
+        }
+    }
+
     fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> Outcome<ChatState> {
         let around = match view.around.take() {
             Some(around) => around,
@@ -2301,19 +2308,42 @@ impl Chats {
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
-        let workspace = self.workspace()?;
         let tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
         let chat = attached.snapshot.chat;
-        let mut around = surroundings(
-            &workspace,
-            &chat,
-            &folder_users(&workspace)?,
-            self.checked(chat_id),
-            &attached.live,
-            &self.missing_folders,
-        )?;
-        around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
+        let workspace = match self.workspace() {
+            Ok(workspace) => Some(workspace),
+            Err(failure)
+                if failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
+                    && (attached.live.running || attached.live.saving) =>
+            {
+                None
+            }
+            Err(failure) => return Err(failure),
+        };
+        let around = if let Some(workspace) = &workspace {
+            let mut around = surroundings(
+                workspace,
+                &chat,
+                &folder_users(workspace)?,
+                self.checked(chat_id),
+                &attached.live,
+                &self.missing_folders,
+            )?;
+            around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
+            around
+        } else {
+            let messages = attached.snapshot.items.iter().filter_map(|item| {
+                let ChatItem::Message(message) = item else {
+                    return None;
+                };
+                Some(message.clone())
+            });
+            Surroundings {
+                queue: visible_queue(messages, &attached.live),
+                ..self.live_surroundings(&chat)
+            }
+        };
         let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
         let fresh = self.fresh(chat_id);
         let items: Vec<Item> = attached
@@ -2321,7 +2351,10 @@ impl Chats {
             .items
             .iter()
             .flat_map(|item| chat_view::items(item, &chat, &attached.live, fresh, &tracker))
-            .map(|item| with_gone(&workspace, item))
+            .map(|item| match &workspace {
+                Some(workspace) => with_gone(workspace, item),
+                None => item,
+            })
             .collect();
         let sent = items
             .iter()

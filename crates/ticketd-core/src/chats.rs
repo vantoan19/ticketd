@@ -2219,14 +2219,7 @@ fn observe(
             origin,
         } => record_session(connection, chat_id, &native_session_id, origin),
         ChatObservation::EffectiveSettings { settings } => {
-            let settings: String = settings
-                .chars()
-                .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
-                .collect();
-            connection.execute(
-                "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
-                params![chat_id, settings],
-            )?;
+            set_effective_settings(connection, chat_id, &settings)?;
             log(connection, chat_id, "chat", chat_id)?;
             Ok(())
         }
@@ -2696,6 +2689,15 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
 }
 
 impl Workspace {
+    /// A live Chat command can be retried without waiting through the normal
+    /// Workspace busy timeout and delaying Harness events.
+    pub fn try_chat_write<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, operation)
+    }
+
     pub(crate) fn with_chat_busy_timeout<T>(
         &mut self,
         timeout: std::time::Duration,

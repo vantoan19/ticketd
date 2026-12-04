@@ -348,6 +348,25 @@ test("a run in progress follows the Workspace as it goes, and Stop ends it needi
   expect(invoke).toHaveBeenCalledWith("automation_run_stop", { id: "run-1" });
 });
 
+test("a running Automation shows that its Chat history is waiting to save", async () => {
+  runs = [
+    run({
+      status: "running",
+      steps: [reached("verify", "running")],
+      chat_save: { kind: "waiting" },
+    }),
+  ];
+  await openRun();
+  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+
+  runs = [run({ status: "running", steps: [reached("verify", "running")] })];
+  await waitFor(
+    () => expect(screen.queryByText("Saving Chat history")).toBeNull(),
+    { timeout: 2_500 },
+  );
+});
+
 test("a running step says once, where a screen reader hears it, that it finished or failed", async () => {
   runs = [run({ steps: [reached("verify", "running")] })];
   const view = await openRun();

@@ -62,11 +62,11 @@ impl PendingObservation {
 }
 
 pub(crate) trait PendingStore: Send {
-    fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, String>;
-    fn first(&self) -> Result<Option<PendingObservation>, String>;
-    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String>;
+    fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, Error>;
+    fn first(&self) -> Result<Option<PendingObservation>, Error>;
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error>;
 
-    fn check_writable(&mut self) -> Result<(), String> {
+    fn check_writable(&mut self) -> Result<(), Error> {
         Ok(())
     }
 
@@ -104,32 +104,25 @@ impl DurableStore {
 }
 
 impl PendingStore for DurableStore {
-    fn accept(&mut self, _generation: u64, batch: ChatObservationBatch) -> Result<u64, String> {
-        self.journal
-            .accept(batch)
-            .map_err(|error| error.to_string())
+    fn accept(&mut self, _generation: u64, batch: ChatObservationBatch) -> Result<u64, Error> {
+        self.journal.accept(batch)
     }
 
-    fn first(&self) -> Result<Option<PendingObservation>, String> {
+    fn first(&self) -> Result<Option<PendingObservation>, Error> {
         self.journal
             .first()
             .map(|pending| pending.map(|entry| PendingObservation::Durable(Arc::new(entry))))
-            .map_err(|error| error.to_string())
     }
 
-    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String> {
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
         if let Some(before_cleanup) = &self.before_cleanup {
             before_cleanup(entry.batch());
         }
-        self.journal
-            .confirm(entry.position())
-            .map_err(|error| error.to_string())
+        self.journal.confirm(entry.position())
     }
 
-    fn check_writable(&mut self) -> Result<(), String> {
-        self.journal
-            .check_writable()
-            .map_err(|error| error.to_string())
+    fn check_writable(&mut self) -> Result<(), Error> {
+        self.journal.check_writable()
     }
 
     fn workspace_still_at_path(&self) -> Result<bool, Error> {
@@ -151,7 +144,7 @@ pub(crate) fn replay_before_reconciliation(
     lifecycle: &HostLifecycle,
 ) -> Result<(), Error> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while let Some(entry) = store.first().map_err(Error::ChatJournal)? {
+    while let Some(entry) = store.first()? {
         loop {
             match entry.apply(workspace, lifecycle) {
                 Err(error)
@@ -163,9 +156,9 @@ pub(crate) fn replay_before_reconciliation(
                 result => break result?,
             }
         }
-        store.committed(&entry).map_err(Error::ChatJournal)?;
+        store.committed(&entry)?;
     }
-    store.check_writable().map_err(Error::ChatJournal)?;
+    store.check_writable()?;
     let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
     workspace.mark_chat_contact_lost(
         None,
@@ -200,12 +193,14 @@ impl MemoryStore {
 }
 
 impl PendingStore for MemoryStore {
-    fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, String> {
+    fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, Error> {
         let bytes = serde_json::to_vec(&batch)
-            .map_err(|error| format!("Chat history could not be encoded: {error}"))?
+            .map_err(|error| {
+                Error::ChatJournal(format!("Chat history could not be encoded: {error}"))
+            })?
             .len();
         if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
-            return Err("Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.".into());
+            return Err(Error::ChatJournal("Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.".into()));
         }
         self.latest += 1;
         self.bytes += bytes;
@@ -220,16 +215,18 @@ impl PendingStore for MemoryStore {
         Ok(self.latest)
     }
 
-    fn first(&self) -> Result<Option<PendingObservation>, String> {
+    fn first(&self) -> Result<Option<PendingObservation>, Error> {
         Ok(self.pending.front().map(|(entry, _)| entry.clone()))
     }
 
-    fn committed(&mut self, entry: &PendingObservation) -> Result<(), String> {
+    fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
         let Some((_, bytes)) = self
             .pending
             .pop_front_if(|(first, _)| first.position() == entry.position())
         else {
-            return Err("Chat history was confirmed out of order.".into());
+            return Err(Error::ChatJournal(
+                "Chat history was confirmed out of order.".into(),
+            ));
         };
         self.bytes -= bytes;
         Ok(())
@@ -248,6 +245,7 @@ struct State {
     draining: bool,
     epoch: u64,
     recovering: bool,
+    accepted: u64,
 }
 
 pub(crate) struct Persistence {
@@ -271,6 +269,7 @@ impl Persistence {
                 draining: false,
                 epoch: 0,
                 recovering: false,
+                accepted: 0,
             }),
             confirmation: watch::channel(Confirmation::default()).0,
             open,
@@ -302,10 +301,19 @@ impl Persistence {
         if let Some(error) = &self.confirmation.borrow().admission_failure {
             return Err(error.clone());
         }
-        let position = state.store.accept(generation, batch).inspect_err(|error| {
+        let chat_id = batch.chat_id.clone();
+        let position = state.store.accept(generation, batch).map_err(|error| {
+            tracing::error!(
+                chat_id,
+                error_kind = error.kind().code(),
+                "chat observation was not accepted"
+            );
+            let detail = error.to_string();
             self.confirmation
-                .send_modify(|report| report.admission_failure = Some(error.clone()));
+                .send_modify(|report| report.admission_failure = Some(detail.clone()));
+            detail
         })?;
+        state.accepted = position;
         self.start(&mut state);
         Ok(position)
     }
@@ -320,7 +328,10 @@ impl Persistence {
     pub(crate) fn retry_admission(&self) -> Result<(), String> {
         let mut state = self.state();
         if self.confirmation.borrow().admission_failure.is_some() {
-            state.store.check_writable()?;
+            state
+                .store
+                .check_writable()
+                .map_err(|error| error.to_string())?;
             self.confirmation
                 .send_modify(|report| report.admission_failure = None);
         }
@@ -356,7 +367,11 @@ impl Persistence {
                         return;
                     }
                     Err(error) => {
-                        self.fail(&mut state, error);
+                        tracing::error!(
+                            error_kind = error.kind().code(),
+                            "chat backlog could not be read"
+                        );
+                        self.fail(&mut state, error.to_string());
                         return;
                     }
                 }
@@ -436,6 +451,8 @@ impl Persistence {
                             tracing::warn!(
                                 operation,
                                 error_kind = error.kind().code(),
+                                pending_batches =
+                                    self.state().accepted.saturating_sub(entry.position()) + 1,
                                 "chat save is waiting for workspace"
                             )
                         });
@@ -470,6 +487,7 @@ impl Persistence {
             span.in_scope(|| {
                 tracing::info!(
                     wait_ms = started.elapsed().as_millis(),
+                    pending_batches = self.state().accepted.saturating_sub(entry.position()),
                     "chat save caught up"
                 )
             });
@@ -479,7 +497,13 @@ impl Persistence {
             return false;
         }
         if let Err(error) = state.store.committed(&entry) {
-            self.fail(&mut state, error);
+            span.in_scope(|| {
+                tracing::error!(
+                    error_kind = error.kind().code(),
+                    "chat journal could not confirm the saved batch"
+                )
+            });
+            self.fail(&mut state, error.to_string());
             return false;
         }
         self.confirmation.send_modify(|report| {

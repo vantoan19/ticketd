@@ -2236,7 +2236,7 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
     let saving = tokio::task::spawn_blocking({
         let path = path.clone();
         move || {
-            crate::restore_points::save_manual(
+            Workspace::save_manual_restore_point_for(
                 &path,
                 || WorkspaceSession::for_file(&path)?.workspace(),
                 || waiting.send(()).unwrap(),
@@ -2343,6 +2343,162 @@ async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing()
     );
     assert_eq!(opened.snapshot.chat.queue.len(), 1);
     assert_eq!(f.fake.opens().len(), 1, "opening the view started nothing");
+}
+
+#[tokio::test]
+async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f
+            .core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (initial, _) = f.open(&id).await;
+    f.chats.close(initial.subscription);
+    f.storage_locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("streaming"),
+        text: "Progress while checkout is busy".into(),
+    })
+    .await;
+    let (reopened, seen) = f.open(&id).await;
+    assert!(reopened.snapshot.chat.saving_history);
+    assert_eq!(reopened.snapshot.chat.activity, "working");
+    assert!(reopened.snapshot.items.iter().any(|item| matches!(item,
+        Item::Response { text, .. } if text == "Progress while checkout is busy"
+    )));
+
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("streaming"),
+        text: " and after reattaching".into(),
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "text" && update["text"] == " and after reattaching")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    f.storage_locked.store(false, Ordering::SeqCst);
+}
+
+#[tokio::test]
+async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
+    use ticketd_core::{ChatItem, ChatJournalCutoff, WorkspaceSession};
+
+    let f = Fixture::new().await;
+    let path = f.dir.path().join("workspace.sqlite3");
+    let desktop = std::thread::current().id();
+    let opener = {
+        let path = path.clone();
+        let locked = f.storage_locked.clone();
+        Arc::new(move || {
+            // Hold the journal drain on its blocking worker. The desktop command can
+            // still read the original Workspace when its replacement reports failure.
+            if locked.load(Ordering::SeqCst) && std::thread::current().id() != desktop {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        })
+    };
+    let f = Fixture {
+        chats: Chats::new(opener, vec![Arc::new(f.fake.clone())], Vec::new(), None),
+        ..f
+    };
+    let id = f.chat().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f
+            .core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    f.core().backup(&backup).unwrap();
+    let before = ChatJournalCutoff::capture(&path).unwrap().accepted();
+
+    f.storage_locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("final"),
+        text: "This belongs to the original Workspace.".into(),
+    })
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    let host = f.chats.automation_host().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !host
+            .live()
+            .get(&id)
+            .is_some_and(|live| live.activity == Activity::Idle && live.saving)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+    assert!(cutoff.accepted() > before);
+    assert!(!cutoff.settled().unwrap());
+
+    let failed = f
+        .chats
+        .restore(backup, |_| Err("The safety copy couldn't settle.".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(failed, "The safety copy couldn't settle.");
+    assert!(
+        f.core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .unwrap()
+            .ending
+            .is_none(),
+        "the original Turn is still awaiting its accepted ending"
+    );
+
+    f.storage_locked.store(false, Ordering::SeqCst);
+    tokio::task::spawn_blocking(move || cutoff.wait_for_settlement(|| {}))
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = f.core().chat_snapshot(&id, 50).unwrap();
+    assert!(stored.items.iter().any(|item| matches!(item,
+        ChatItem::Turn(turn) if turn.ending.as_deref() == Some(TurnEnding::Completed.key().as_str())
+    )));
+    assert!(stored.items.iter().any(|item| matches!(item,
+        ChatItem::Message(message) if message.text == "This belongs to the original Workspace."
+    )));
 }
 
 #[tokio::test(start_paused = true)]
@@ -3801,23 +3957,19 @@ fn an_incomplete_backup_is_refused_listing_what_it_lacks_without_calling_it_tabl
 
 #[test]
 fn a_restore_that_replaced_the_data_is_a_success_whatever_followed_it() {
-    let safety = || Ok(PathBuf::from("/backups/safety.sqlite3"));
-    let clean = restore_outcome(safety(), Ok(()), 0).unwrap();
+    let safety = || PathBuf::from("/backups/safety.sqlite3");
+    let clean = restore_outcome(safety(), Ok(()), 0);
     assert_eq!(clean.safety_path, "/backups/safety.sqlite3");
     assert_eq!(clean.warning, None);
 
-    let unstopped = restore_outcome(safety(), Ok(()), 2).unwrap();
+    let unstopped = restore_outcome(safety(), Ok(()), 2);
     assert_eq!(unstopped.safety_path, "/backups/safety.sqlite3");
     assert!(unstopped.warning.unwrap().contains("2 Chat"));
 
-    let unchecked = restore_outcome(safety(), Err(failed("disk")), 1).unwrap();
+    let unchecked = restore_outcome(safety(), Err(failed("disk")), 1);
     assert_eq!(unchecked.safety_path, "/backups/safety.sqlite3");
     let warning = unchecked.warning.unwrap();
     assert!(warning.contains("disk") && warning.contains("1 Chat"));
-
-    // Only a restore that did not happen is a failure.
-    let refused = restore_outcome(Err("not a ticketd backup".to_owned()), Ok(()), 3);
-    assert_eq!(refused.unwrap_err(), "not a ticketd backup");
 }
 
 fn responses<'a>(changes: &'a [Value], item: &str) -> Vec<&'a str> {

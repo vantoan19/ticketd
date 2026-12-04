@@ -2564,6 +2564,100 @@ async fn a_reply_waiting_to_take_over_holds_a_finishing_runs_next_step() {
 }
 
 #[tokio::test]
+async fn delayed_chat_takeover_cannot_change_a_replaced_workspace() {
+    for stop in [false, true] {
+        let f = Fixture::new();
+        f.agent_working().await;
+        let chat = f.chat();
+        let run_id = f.runs()[0].id.clone();
+        eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+        let backup = f._dir.path().join("copy.ticketd-backup");
+        f.core().backup(&backup).unwrap();
+        let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+        let cutoff = tokio::task::spawn_blocking(move || cutoff.wait_for_settlement(|| {}))
+            .await
+            .unwrap()
+            .unwrap();
+        let (attempted, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+        *f.as_the_host_looks.lock().unwrap() = Some(Box::new(move |_| {
+            let _ = attempted.send(());
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                None,
+            )
+            .into())
+        }));
+
+        let taking_over = tokio::spawn({
+            let host = f.host.clone();
+            let chat = chat.clone();
+            async move {
+                if stop {
+                    host.stop(&chat).await
+                } else {
+                    host.send(
+                        &chat,
+                        Some("stale"),
+                        "This is only for the old run",
+                        SendMode::Queue,
+                    )
+                    .await
+                    .map(drop)
+                }
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(5), attempts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        Workspace::restore_at_cutoff(&f.path, &backup, &cutoff).unwrap();
+        let replaced = f.core().automation_run(&run_id).unwrap();
+        *f.as_the_host_looks.lock().unwrap() = None;
+        assert!(taking_over.await.unwrap().is_err());
+        assert_eq!(f.core().automation_run(&run_id).unwrap(), replaced);
+        assert!(f.core().chat_queue(&chat).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn stopping_an_automation_run_interrupts_before_the_stop_can_save() {
+    let f = Fixture::new();
+    add_notification_step(&f);
+    f.agent_working().await;
+    let run = f.runs().remove(0);
+    let chat = f.chat();
+    eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+    let writer = hold_workspace_writer(&f);
+    let stop = tokio::task::spawn_blocking({
+        let runner = f.runner.clone();
+        move || tokio::runtime::Handle::current().block_on(runner.stop_run(&run.id))
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !interrupted(&f) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Stop reaches the Harness while the Workspace is locked");
+    f.end_turn(TurnOutcome::Interrupted).await;
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+    assert!(!stop.is_finished());
+
+    writer.execute_batch("COMMIT").unwrap();
+    let stopped = stop.await.unwrap().unwrap();
+    assert_eq!(stopped.status, AutomationRunStatus::NeedsAttention);
+    assert_eq!(stopped.reason.as_deref(), Some("You stopped this run."));
+    assert_eq!(
+        f.first_turn_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::RunEnded))
+    );
+    assert_eq!(f.runs()[0].steps.len(), 1);
+    assert!(f.notifications.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn stopping_a_live_automation_chat_interrupts_before_ownership_can_commit() {
     let f = Fixture::new();
     add_notification_step(&f);
