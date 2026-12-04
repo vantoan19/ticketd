@@ -127,6 +127,12 @@ test("a Plan row shows progress and nonzero status words instead of its purpose"
     name: "Open Plan Launch",
     description: /Needs attention.*1 in review · 1 ready/i,
   });
+  expect(row.textContent?.trim()).toBe("Open plan");
+  const footer = row.closest('[data-slot="card-footer"]');
+  expect(footer?.querySelector("time")).toMatchObject({
+    dateTime: memberChangedAt,
+    tabIndex: 0,
+  });
   fireEvent.click(row);
   expect(open).toHaveBeenCalledWith(launch.id);
 });
@@ -161,7 +167,8 @@ test("reactivating an archived Plan says so and offers Undo", async () => {
       };
     return null;
   });
-  list(true, [{ ...launch, archived: true }]);
+  const onOpen = vi.fn();
+  list(true, [{ ...launch, archived: true }], { onOpen });
   const archived = await screen.findByRole("list", { name: "Archived Plans" });
   expect(within(archived).getByText("2 left open")).toBeTruthy();
   const open = within(archived).getByRole("button", {
@@ -171,6 +178,7 @@ test("reactivating an archived Plan says so and offers Undo", async () => {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Reactivate Launch" }));
   });
+  expect(onOpen).not.toHaveBeenCalled();
   expect(screen.getByRole("status").textContent).toContain(
     "Reactivated Launch",
   );

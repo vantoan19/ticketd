@@ -722,7 +722,16 @@ function PermissionPicker({
                 key={option.id}
                 value={option.id}
                 disabled={!option.allowed}
+                className="items-start"
               >
+                {option.permission === "full_access" ? (
+                  <ShieldOff
+                    aria-hidden="true"
+                    className="mt-0.5 text-icon-caution"
+                  />
+                ) : (
+                  <Shield aria-hidden="true" className="mt-0.5" />
+                )}
                 <OptionLine
                   option={before ? { ...option, is_default: false } : option}
                 />

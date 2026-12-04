@@ -7,6 +7,7 @@ import {
   ListFilter,
   Tag,
   Tags,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
@@ -21,6 +22,7 @@ import {
 import {
   Popover,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
@@ -51,9 +53,13 @@ export function LibraryTagDisplayOptions({
         onValueChange={(value) => onChange(value === "tag")}
       >
         <DropdownMenuRadioItem value="default">
+          <Layers aria-hidden="true" />
           {defaultLabel}
         </DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="tag">Group by tag</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="tag">
+          <Tags aria-hidden="true" />
+          Group by tag
+        </DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>
     </>
   );
@@ -76,7 +82,7 @@ function toggled(values: string[] | undefined, value: string) {
 
 const emptyLabel = (name: string) => `No ${name.toLowerCase()}`;
 const tagIcon = (tag: TicketTagVocabulary["tags"][number]) => (
-  <TagChoiceIcon color={tag.color} icon={tag.icon} size="small" />
+  <TagChoiceIcon color={tag.color} icon={tag.icon} size="picker" />
 );
 
 type FileTypes = {
@@ -176,18 +182,20 @@ export function LibraryTagFilterMenu({
   }
 
   const nextArrow = <ChevronRight className="size-3.5" aria-hidden="true" />;
+  const clearOption: Choice | undefined = group
+    ? {
+        value: empty,
+        label: emptyLabel(group.name),
+        icon: <X aria-hidden="true" />,
+      }
+    : undefined;
   const options: Choice[] =
     group || ordinary
-      ? [
-          ...dimensionTags.map((tag) => ({
-            value: tag.id,
-            label: tag.name,
-            icon: tagIcon(tag),
-          })),
-          ...(group
-            ? [{ value: empty, label: emptyLabel(group.name), icon: <Tag /> }]
-            : []),
-        ]
+      ? dimensionTags.map((tag) => ({
+          value: tag.id,
+          label: tag.name,
+          icon: tagIcon(tag),
+        }))
       : types
         ? (fileTypes?.options ?? [])
         : [
@@ -196,7 +204,7 @@ export function LibraryTagFilterMenu({
                   {
                     value: "types",
                     label: "File type",
-                    icon: <File />,
+                    icon: <File aria-hidden="true" />,
                     meta: nextArrow,
                   },
                 ]
@@ -204,16 +212,20 @@ export function LibraryTagFilterMenu({
             ...groups.map((entry) => ({
               value: entry.id,
               label: entry.name,
-              icon: <Layers />,
+              icon: <Layers aria-hidden="true" />,
               meta: nextArrow,
             })),
             {
               value: "ordinary",
               label: "Other tags",
-              icon: <Tags />,
+              icon: <Tags aria-hidden="true" />,
               meta: nextArrow,
             },
-            { value: "untagged", label: "Untagged", icon: <Tag /> },
+            {
+              value: "untagged",
+              label: "Untagged",
+              icon: <Tag aria-hidden="true" />,
+            },
           ];
   const dimensionLabel = group?.name ?? (ordinary ? "Other tags" : "File type");
   const selected = types
@@ -244,7 +256,7 @@ export function LibraryTagFilterMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        variant="list"
+        variant="form-footer"
         aria-label="Filters"
         data-library-overlay
         onOpenAutoFocus={(event) => {
@@ -252,7 +264,7 @@ export function LibraryTagFilterMenu({
           root.current?.querySelector<HTMLElement>("[cmdk-root]")?.focus();
         }}
       >
-        <div ref={root}>
+        <div ref={root} className="p-1">
           {dimension ? (
             <Button
               variant="ghost"
@@ -268,7 +280,7 @@ export function LibraryTagFilterMenu({
                 });
               }}
             >
-              <ArrowLeft /> {dimensionLabel}
+              <ArrowLeft aria-hidden="true" /> {dimensionLabel}
             </Button>
           ) : (
             <div className="px-2 py-1 text-xs text-muted-foreground">
@@ -279,6 +291,7 @@ export function LibraryTagFilterMenu({
             key={dimension ?? "all"}
             label={dimension ? `${dimensionLabel} choices` : "Filter by"}
             groups={options}
+            {...(clearOption && { clear: clearOption })}
             selected={selected}
             onSelect={choose}
             autoFocus={!dimension}
@@ -303,25 +316,30 @@ export function LibraryTagFilterMenu({
             />
           )}
         </div>
-        <div className="flex items-center justify-between border-t p-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={
-              !libraryTagFilterActive(filter) &&
-              (!fileTypes || fileTypes.selected === "all")
-            }
-            onClick={() => {
-              fileTypes?.onClear();
-              onChange(undefined);
-            }}
-          >
-            Clear all
-          </Button>
-          <Button size="sm" onClick={() => setOpen(false)}>
-            Done
-          </Button>
-        </div>
+        <PopoverFooter
+          leading={
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={
+                !libraryTagFilterActive(filter) &&
+                (!fileTypes || fileTypes.selected === "all")
+              }
+              onClick={() => {
+                fileTypes?.onClear();
+                onChange(undefined);
+              }}
+            >
+              Clear all
+            </Button>
+          }
+          trailing={
+            <Button type="button" size="compact" onClick={() => setOpen(false)}>
+              Done
+            </Button>
+          }
+        />
       </PopoverContent>
     </Popover>
   );

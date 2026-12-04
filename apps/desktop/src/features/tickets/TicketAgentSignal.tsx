@@ -5,6 +5,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -163,6 +164,9 @@ export function TicketAgentPicker({
               onSelect={() => open(request.agent, request.id)}
             />
           ))}
+          {requests.length > 0 && others.length > 0 && (
+            <DropdownMenuSeparator />
+          )}
           {others.map((agent) => (
             <TicketAgentChoice
               key={agent.id}

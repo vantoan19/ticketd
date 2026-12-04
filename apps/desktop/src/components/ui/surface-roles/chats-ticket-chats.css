@@ -1,0 +1,12 @@
+.add-to-chat-hint,
+.add-to-chat-bar {
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+
+.add-to-chat-hint {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

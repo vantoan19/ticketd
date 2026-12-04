@@ -227,6 +227,10 @@
   --status-blocked: #ff990a;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
+  /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
+     Raw --status-blocked stays strictly for StatusDot fills. */
+  --icon-positive: #18794e;
+  --icon-caution: #a15200;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -550,6 +554,8 @@
   --status-blocked: #ff990a;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
+  --icon-positive: #5cd675;
+  --icon-caution: #f5b14c;
   --violet: #bf89ec;
   --teal: #45dec5;
   --pink: #ea3e83;
@@ -587,6 +593,8 @@
   --color-status-blocked: var(--status-blocked);
   --color-status-unread: var(--status-unread);
   --color-status-neutral: var(--status-neutral);
+  --color-icon-positive: var(--icon-positive);
+  --color-icon-caution: var(--icon-caution);
   --color-violet: var(--violet);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -782,6 +790,13 @@
 .ui-button-ghost-foreground {
   color: var(--foreground);
 }
+.ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--destructive);
+}
+.ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]):hover {
+  color: var(--destructive);
+  background: var(--error-surface);
+}
 .ui-button-link {
   color: var(--link-foreground);
   background: transparent;
@@ -831,6 +846,36 @@
 .ui-button[data-readonly]:disabled,
 .ui-select[data-readonly]:disabled {
   opacity: 1;
+}
+/* Subtle inline monospace shortcut hint inside action buttons (DESIGN.md sections 3 & 11). */
+.ui-button-key-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.ui-button-key-hint svg {
+  width: 12px;
+  height: 12px;
+}
+.ui-button-primary .ui-button-key-hint {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+.ui-button-destructive .ui-button-key-hint,
+.ui-button-ghost-destructive .ui-button-key-hint {
+  color: inherit;
+}
+.ui-button:is(:disabled, [aria-disabled="true"]) .ui-button-key-hint {
+  color: inherit;
 }
 .ui-input,
 .ui-select {
@@ -1017,6 +1062,18 @@
 .ui-sheet[data-size="nav"] {
   width: min(280px, calc(100vw - 32px));
 }
+/* Transparent F2 Edge-to-Edge Hairline footer for editor sheets (DESIGN section 11). */
+.ui-sheet-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 20px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
 .ui-overlay {
   background: color-mix(in srgb, var(--background) 80%, transparent);
 }
@@ -1190,7 +1247,7 @@ body:has([data-slot="dialog-overlay"])
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
 }
-/* A choice list's search row (P3): 32px, a hairline under it. */
+/* A choice list's search row (P3): 36px, a hairline under it. */
 /* The row highlight's Glide sits under the rows, inside the list, and fills
    with the highlight colour (row-highlight.tsx). */
 [data-slot="command-list"] {
@@ -1199,14 +1256,66 @@ body:has([data-slot="dialog-overlay"])
 :is(.ui-menu, .ui-popover, [data-slot="command-list"]) [data-slot="glide"] {
   background: var(--accent);
 }
+/* Paper & Dot menu container, full-bleed 1px hairlines, and destructive hover. */
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"] {
+  --menu-inset: 5px;
+  padding: var(--menu-inset);
+}
+[data-slot="dropdown-menu-separator"] {
+  margin-inline: calc(-1 * var(--menu-inset));
+  background: var(--group-hairline);
+}
+.ui-menu
+  [data-slot="dropdown-menu-item"][data-variant="destructive"]
+  :is([data-slot="glide"], [data-slot="highlight"]) {
+  background: var(--error-surface);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  > svg {
+  color: var(--destructive);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  [data-slot="dropdown-menu-shortcut"] {
+  color: var(--destructive);
+}
+:is(
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"]
+)[data-disabled],
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"],
+    [data-slot="dropdown-menu-radio-item"],
+    [data-slot="dropdown-menu-sub-trigger"]
+  )[data-disabled]
+  > svg {
+  color: var(--disabled-foreground);
+}
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"]
+  ).items-start
+  > svg:first-child,
+[data-slot="dropdown-menu-checkbox-item"].items-start
+  > [data-slot="dropdown-menu-check"] {
+  margin-top: 3px;
+}
 [data-slot="command-input-wrapper"] {
-  height: 32px;
+  flex-shrink: 0;
+  height: 36px;
   padding-inline: 8px;
   border: 0;
   box-shadow: 0 1px var(--group-hairline);
 }
 [data-slot="command-input"] {
-  height: 32px;
+  height: 36px;
   background: transparent;
   box-shadow: none;
 }
@@ -1225,7 +1334,7 @@ body:has([data-slot="dialog-overlay"])
   box-shadow: inset 0 0 0 1px var(--control-boundary);
 }
 /* A disabled menu row's reason: a readable line under the label, aligned
-   with the label when the row has an icon (P3). */
+   with the label when the row has an icon (14px icon + 8px gap = 22px). */
 [data-slot="dropdown-menu-item"][data-reason] {
   flex-wrap: wrap;
   row-gap: 0;
@@ -1238,7 +1347,7 @@ body:has([data-slot="dialog-overlay"])
 }
 [data-slot="dropdown-menu-item"]:has(> svg:first-child)
   > [data-slot="dropdown-menu-item-reason"] {
-  padding-left: 24px;
+  padding-left: 22px;
 }
 /* A popover holding a choice list or picker (P3). */
 .ui-popover[data-variant="list"],
@@ -1280,6 +1389,10 @@ body:has([data-slot="dialog-overlay"])
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.ui-notice-card {
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
 .ui-notice-title {
   display: flex;
   align-items: center;
@@ -1294,6 +1407,57 @@ body:has([data-slot="dialog-overlay"])
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+/* Quiet Footer Flow (F2 Edge-to-Edge Hairline) for wide actionable notices. */
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  ):has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  overflow: hidden;
+  gap: 8px;
+  padding: 16px 20px 0;
+  border-radius: var(--radius-card);
+}
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  ):has(> [data-slot="alert-actions"][data-layout="footer"])
+  > .ui-notice-description {
+  max-width: 64ch;
+}
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  )
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  margin-inline: -20px;
+  padding: 11px 20px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.ui-notice-flat:has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  padding-bottom: 0;
+}
+.ui-notice-flat > [data-slot="alert-actions"][data-layout="footer"] {
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 4px;
+  margin-inline: -16px;
+  padding: 10px 16px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .ui-notice-callout {
   border-radius: var(--radius-panel);
@@ -1538,12 +1702,17 @@ body:has([data-slot="dialog-overlay"])
   line-height: var(--text-caption-line);
 }
 
-/* Card: surface, header band, body and recessed footer. */
+/* Card: surface, header band, body and transparent hairline footer. */
 .ui-card {
   overflow: hidden;
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
+}
+.ui-card-summary {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .ui-card-composer {
   border-radius: var(--radius-card);
@@ -1589,12 +1758,37 @@ body:has([data-slot="dialog-overlay"])
   line-height: var(--text-ui-line);
 }
 .ui-card-footer {
-  padding: 12px 16px;
-  background: var(--recessed);
-  box-shadow: inset 0 1px 0 0 var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.ui-card-footer[data-size="wide"] {
+  padding: 11px 20px;
+}
+
+/* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
+.ui-footer-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ui-footer-trailing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 
 /* Timeline: one 2px line behind the badges and cards of an activity list. */
@@ -2617,6 +2811,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: var(--surface);
   color: var(--muted-foreground);
 }
+.ui-sheet .detail-header {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
 /* Nothing selected: no band over the empty pane, only the hint below. */
 .detail-header[data-empty] {
   box-shadow: none;
@@ -2706,12 +2903,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: balance;
-}
-.reminder-popover {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(360px, calc(100vw - 32px));
 }
 .split-handle {
   cursor: col-resize;
@@ -3201,12 +3392,28 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   max-width: 100%;
   height: auto;
 }
-/* The viewer size is taller than the diagram needs: keep its rows together. */
+/* The viewer fills the flush viewer dialog: 48px hairline header above the stage. */
 .mermaid-expanded {
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.mermaid-expanded-header {
+  background: var(--surface);
+}
+.mermaid-header-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 4px;
+  background: var(--group-hairline);
 }
 .mermaid-expanded .mermaid-viewer {
-  max-height: 70vh;
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 0;
 }
 .mermaid-source {
   max-height: 320px;
@@ -3539,12 +3746,41 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   min-height: 0;
   overflow-y: auto;
 }
-/* The footer band: recessed under a hairline, one note slot beside Cancel
+.ui-dialog[data-size="sm"] {
+  & [data-slot="dialog-shell-header"] {
+    padding-block-start: 16px;
+    padding-inline-start: 20px;
+  }
+  & [data-slot="dialog-title"] {
+    font-size: var(--text-reading);
+    line-height: var(--text-doc-line);
+    letter-spacing: normal;
+  }
+  & [data-slot="dialog-description"] {
+    font-size: var(--text-meta);
+    line-height: var(--text-meta-line);
+  }
+  & .dialog-shell-body {
+    padding: 12px 20px 16px;
+  }
+}
+/* Transparent F2 Edge-to-Edge Hairline footer: one note slot beside Cancel
    and the primary. */
 .dialog-shell-footer {
   min-height: 56px;
-  background: var(--footer-band);
+  padding: 11px 20px;
+  background: transparent;
   box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.ui-dialog [data-slot="dialog-title"][data-has-lead] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-dialog [data-slot="dialog-title-icon"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 .dialog-shell-note {
   color: var(--muted-foreground);
@@ -3734,15 +3970,16 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: auto;
 }
 [data-variant="palette"] [data-slot="command-input-wrapper"] {
-  height: 56px;
-  padding: 0 16px;
-  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  gap: 8px;
   flex-shrink: 0;
 }
 [data-variant="palette"] [data-slot="command-input"] {
-  height: 56px;
-  font-size: var(--text-reading);
-  line-height: 24px;
+  height: 44px;
+  padding-block: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-variant="palette"] [data-slot="command-list"] {
   flex: 1 1 auto;
@@ -3758,10 +3995,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   padding: 6px 10px;
 }
 [data-variant="palette"] [data-slot="command-item"] {
-  min-height: 38px;
+  min-height: 36px;
   padding: 0 10px;
-  gap: 12px;
-  border-radius: var(--radius-card);
+  gap: 10px;
+  border-radius: var(--radius);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 .ui-command-match {
   color: inherit;
@@ -3775,10 +4014,11 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 40px;
-  padding: 0 16px;
-  background: var(--footer-band);
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
@@ -3794,7 +4034,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 
 [data-variant="palette"] [data-slot="command-shortcut"] {
+  font-family: var(--font-mono);
   letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
 }
 
 .ui-palette-scope {
@@ -3961,7 +4203,18 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   min-width: 0;
   overflow-x: auto;
   padding-inline: 4px;
-  border-inline: 1px solid var(--border);
+  border-inline: 1px solid var(--group-hairline);
+}
+.floating-edit-bar [data-slot="button"][data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
+}
+.floating-edit-bar [data-slot="button"][data-size="sm"] {
+  height: 28px;
+}
+.floating-edit-bar [data-slot="button"] > svg {
+  width: 14px;
+  height: 14px;
 }
 .description-reading:focus-visible {
   outline: 2px solid var(--input-focus);
@@ -4034,39 +4287,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--accent);
 }
 
-/* A record summary shares the Card surface, with content roles rather than a band. */
-.ui-card-summary {
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-}
-.ui-card-summary:has([data-slot="card-open"]:hover) {
-  background: var(--hover);
-}
-[data-slot="card-open"] {
-  border-radius: inherit;
-}
-[data-slot="card-open"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.ui-card-title {
-  font-size: var(--text-reading);
-  line-height: var(--text-doc-line);
-  font-weight: 600;
-}
-.ui-card-caption {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-description {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-card-summary[data-archived] [data-slot="card-title"] {
-  color: var(--muted-foreground);
-}
 .ui-progress-key {
   display: inline-flex;
   align-items: center;
@@ -4091,15 +4311,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-progress-key [data-segment="progress"] {
   background: var(--seg-progress);
-}
-
-.ui-card-footer-summary {
-  border-top: 1px solid var(--group-hairline);
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
-  font-size: inherit;
-  line-height: inherit;
 }
 
 .ui-popover[data-variant="constrained-list"] {
@@ -4371,10 +4582,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .document-details dt {
   color: var(--muted-foreground);
 }
-.document-trash-notice > [data-slot="alert"] {
-  height: 32px;
-  padding: 0 8px;
-}
 
 .ui-input-title {
   padding: 0;
@@ -4546,10 +4753,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .linked-work-document .reference-row:hover {
   background: var(--hover);
 }
-.linked-work-confirm [data-slot="popover-description"] {
-  max-width: none;
-  text-wrap: wrap;
-}
 .ui-comment-row-meta time:focus-visible {
   outline-offset: -2px;
 }
@@ -4571,9 +4774,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 /* Triage shares the Card surface; its reading hierarchy sits above a Ticket. */
 .ui-card-triage {
-  background: var(--well);
+  background: var(--card);
   border-radius: var(--radius-card);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }
@@ -4607,16 +4810,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   line-height: inherit;
 }
 
-.ui-card-value {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.ui-card-caption time {
-  font-variant-numeric: tabular-nums;
-}
-
 /* S06 and S09 share the shell while retaining their own fixed bands. */
 .ui-dialog[data-surface="create"],
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
@@ -4633,6 +4826,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 :where(.ui-dialog[data-surface="create"]) {
   /* Excluding size properties cancels the glide; theme colors still win. */
   transition-property: none;
+}
+.ui-dialog[data-surface="create"] {
+  width: min(560px, calc(100vw - 32px));
 }
 .ui-dialog[data-surface="create"][data-resizing] {
   /* Expand and collapse glide, and only then: a window resize must not (the
@@ -4655,6 +4851,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   display: flex;
   align-items: center;
   padding: 0 96px 0 20px;
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .dialog-shell-compact-header [data-slot="dialog-title"] {
   font-size: var(--text-ui);
@@ -4671,15 +4868,13 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   gap: 4px;
 }
 .ui-dialog[data-surface="create"] .dialog-shell-body {
-  padding-top: 4px;
-  padding-bottom: 16px;
-}
-.ui-dialog[data-surface="create"] .dialog-shell-footer {
-  min-height: 56px;
-  padding: 8px 12px 8px 20px;
+  padding: 16px 20px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
+}
+.ui-dialog[data-surface="create"] .dialog-shell-note {
+  min-width: 0;
 }
 /* The focus ring is the field's outline: it takes 8px of inset on each side,
    cancelled by a negative margin, so the text stays on the dialog's edge and
@@ -4707,7 +4902,30 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-input[data-variant="capture-title"] {
   height: 26px;
 }
-.create-description .markdown-editor,
+.create-form [data-slot="field-label"] {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.create-description {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: inset var(--shadow-border-base);
+}
+.create-description:focus-within {
+  outline: 1px solid var(--input-focus);
+}
+.create-description .markdown-editor {
+  --text-editor: var(--text-meta);
+  --text-editor-line: var(--text-meta-line);
+  background: transparent;
+  box-shadow: none;
+}
+.create-description .rich-document {
+  min-height: 32px;
+  padding: 8px 10px 0;
+}
 .ui-dialog[data-surface="capture"] .markdown-editor,
 .ui-dialog[data-surface="modal-capture"] .markdown-editor {
   --text-editor: var(--text-doc);
@@ -4715,7 +4933,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   box-shadow: none;
   background: transparent;
 }
-.create-description .rich-document,
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .rich-document {
   padding: 0;
@@ -4732,12 +4949,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-body {
-  padding: 2px 20px 18px;
+  padding: 12px 20px 18px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-footer {
   min-height: 48px;
-  padding: 8px 12px 8px 16px;
+  padding: 10px 16px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .document-main {
@@ -4796,12 +5013,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   font-size: var(--text-caption);
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  [data-slot="dialog-title"]
-  svg {
-  width: 14px;
-  height: 14px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-note {
   display: flex;
   justify-content: flex-end;
@@ -4827,7 +5038,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: 28px;
 }
 .ui-button-attention svg {
-  color: var(--status-blocked);
+  color: var(--icon-caution);
 }
 /* The slot opens by height (Expand). The 40px is held by a block inside the
    Expand body, not by the body's own min-height, which would start the track
@@ -4848,16 +5059,26 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     filter: blur(var(--motion-blur-in));
   }
 }
+.ui-popover[data-variant="workspace"]:not(:has([data-slot="workspace-band"])) {
+  padding: 16px;
+}
 .ui-popover[data-variant="workspace"] .workspace-band {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   height: auto;
-  flex-wrap: wrap;
   padding: 0;
   background: transparent;
   box-shadow: none;
 }
 .ui-popover[data-variant="workspace"] .workspace-band-message {
-  flex-basis: 100%;
   align-items: flex-start;
+}
+.ui-popover[data-variant="workspace"]
+  .workspace-band-message
+  > [data-slot="status-dot"] {
+  margin-top: 5px;
 }
 .ui-popover[data-variant="workspace"]
   .workspace-band-message

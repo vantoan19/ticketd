@@ -1,5 +1,4 @@
 import {
-  createContext,
   use,
   useCallback,
   useEffect,
@@ -21,6 +20,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { enterTransition, exitTransition } from "@/lib/motion-tokens";
 import {
   STATUS_LINE_TIMINGS,
+  StatusLineClearanceContext,
   StatusLineContext,
   type StatusLineAction,
   type StatusLineMessage,
@@ -29,33 +29,15 @@ import "./patterns.css";
 
 type Shown = StatusLineMessage & { id: number };
 
-type Spot = { claims: number; claim: () => () => void };
-
-const StatusLineSpotContext = createContext<Spot | null>(null);
-
-function useSpot(): Spot {
-  const [claims, setClaims] = useState(0);
-  const claim = useCallback(() => {
-    setClaims((count) => count + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      setClaims((count) => count - 1);
-    };
-  }, []);
-  return useMemo(() => ({ claims, claim }), [claims, claim]);
-}
-
-/**
- * Status-line regions whose lines land in the same place (sibling panes in
- * one window) take turns: an outcome in any of them hides every region's
- * persistent notice until it closes. A region with no spot above it is its
- * own spot for the regions nested inside it.
- */
-export function StatusLineSpot({ children }: { children: ReactNode }) {
-  const spot = useSpot();
-  return <StatusLineSpotContext value={spot}>{children}</StatusLineSpotContext>;
+/** Shares the prompt's position with the panes in this window. */
+export function StatusLineBoundary({ children }: { children: ReactNode }) {
+  const [prompt, setPrompt] = useState<HTMLElement | null>(null);
+  const clearance = useMemo(() => ({ prompt, setPrompt }), [prompt]);
+  return (
+    <StatusLineClearanceContext value={clearance}>
+      {children}
+    </StatusLineClearanceContext>
+  );
 }
 
 /**
@@ -68,32 +50,15 @@ export function StatusLineSpot({ children }: { children: ReactNode }) {
 export function StatusLineRegion({
   children,
   host,
-  notice,
   inside = false,
 }: {
   children: ReactNode;
   /** The pane element, when it is not the region's parent (the region wraps it). */
   host?: React.RefObject<HTMLElement | null>;
-  /** A persistent announcement that returns after a transient outcome closes. */
-  notice?: StatusLineMessage | undefined;
   /** Keep actions within a modal pane's focus trap. Its parent positions the line. */
   inside?: boolean;
 }) {
-  const [outcome, setShown] = useState<Shown | null>(null);
-  // Every region under one spot shares the bottom-centre position: while any
-  // of them shows an outcome, a persistent notice waits (DESIGN.md section 12,
-  // a transient outcome replaces the notice), then returns.
-  const above = use(StatusLineSpotContext);
-  const own = useSpot();
-  const spot = above ?? own;
-  const { claim } = spot;
-  const showingOutcome = outcome !== null;
-  useEffect(
-    () => (showingOutcome ? claim() : undefined),
-    [claim, showingOutcome],
-  );
-  const shown =
-    outcome ?? (notice && spot.claims === 0 ? { ...notice, id: 0 } : null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
@@ -120,11 +85,7 @@ export function StatusLineRegion({
   );
   return (
     <StatusLineContext value={region}>
-      {above ? (
-        children
-      ) : (
-        <StatusLineSpotContext value={own}>{children}</StatusLineSpotContext>
-      )}
+      {children}
       <span ref={anchor} hidden data-slot="status-line-anchor" />
       <Presence>
         {shown && (
@@ -176,27 +137,40 @@ function LineSlot({
 }: LineProps & { inset: number; clear: HTMLElement | null; inside: boolean }) {
   const { shown, anchor, host: hostRef } = props;
   const present = useIsPresent();
+  const prompt = use(StatusLineClearanceContext)?.prompt;
+  const slotRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{
     left: number;
     bottom: number;
     width: number;
-    above: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     if (inside) return;
     const host = hostRef?.current ?? hostOf(anchor.current);
-    if (!host) return;
+    const slot = slotRef.current;
+    if (!host || !slot) return;
     const measure = () => {
-      const rect = host.getBoundingClientRect();
       // Over an element the line clears (a Chat's tray) it sits on that
       // element's top edge and centre; else on the pane's bottom edge.
-      const over = clear?.getBoundingClientRect();
-      setBox({
-        left: (over ?? rect).left + (over ?? rect).width / 2,
-        bottom: window.innerHeight - (over ? over.top - 8 : rect.bottom),
-        width: (over ?? rect).width,
-        above: Boolean(over),
-      });
+      const rect = (clear ?? host).getBoundingClientRect();
+      const left = rect.left + rect.width / 2;
+      const width = Math.min(480, Math.max(0, rect.width - 16));
+      let bottom = (clear ? rect.top : rect.bottom - inset) - 8;
+      if (prompt) {
+        const obstacle = prompt.getBoundingClientRect();
+        const line = slot.getBoundingClientRect();
+        const halfWidth = Math.min(width, line.width) / 2;
+        // Keep the pane's centre and lift only an intersecting outcome.
+        if (
+          left + halfWidth > obstacle.left - 8 &&
+          left - halfWidth < obstacle.right + 8 &&
+          bottom > obstacle.top - 8 &&
+          bottom - line.height < obstacle.bottom + 8
+        ) {
+          bottom = obstacle.top - 8;
+        }
+      }
+      setBox({ left, bottom: window.innerHeight - bottom, width });
     };
     measure();
     const observer =
@@ -205,14 +179,19 @@ function LineSlot({
         : new ResizeObserver(measure);
     observer?.observe(host);
     if (clear) observer?.observe(clear);
+    if (prompt) {
+      observer?.observe(prompt);
+      observer?.observe(slot);
+    }
     window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [anchor, hostRef, clear, inside]);
+  }, [anchor, hostRef, clear, inset, inside, prompt]);
   const line = (
     <div
+      ref={slotRef}
       className="ui-status-line-slot"
       data-inside={inside || undefined}
       inert={!present}
@@ -222,8 +201,8 @@ function LineSlot({
           : box
             ? {
                 left: box.left,
-                bottom: box.bottom + (box.above ? 0 : 8 + inset),
-                maxWidth: `min(480px, ${Math.max(0, box.width - 16)}px)`,
+                bottom: box.bottom,
+                maxWidth: box.width,
               }
             : { visibility: "hidden" }
       }
@@ -254,13 +233,11 @@ function FloatingLine({
   const action: StatusLineAction | undefined = shown.undo
     ? { label: "Undo", run: shown.undo }
     : shown.action;
-  const persistent = id === 0;
-  const lifetime =
-    error || persistent
-      ? null
-      : shown.undo || action?.label === "Undo"
-        ? STATUS_LINE_TIMINGS.undo
-        : STATUS_LINE_TIMINGS.plain;
+  const lifetime = error
+    ? null
+    : shown.undo || action?.label === "Undo"
+      ? STATUS_LINE_TIMINGS.undo
+      : STATUS_LINE_TIMINGS.plain;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [running, setRunning] = useState(false);
@@ -325,7 +302,7 @@ function FloatingLine({
     setRunning(true);
     try {
       await action.run();
-      if (!persistent) close();
+      close();
     } catch (reason) {
       // Plain words (P8): "Couldn't undo. The workspace is read-only, so
       // nothing changed." Retry only when retrying can succeed.
@@ -375,11 +352,11 @@ function FloatingLine({
         }
       }}
     >
-      {(shown.icon || error) && (
-        <span aria-hidden="true" className="ui-status-line-icon">
-          {shown.icon ?? <StatusDot tone="attention" size={10} />}
-        </span>
-      )}
+      <span aria-hidden="true" className="ui-status-line-icon">
+        {shown.icon ?? (
+          <StatusDot tone={error ? "attention" : "neutral"} size={10} />
+        )}
+      </span>
       <span className="ui-status-line-message">{shown.message}</span>
       {shown.details && (
         <FailureDetails details={shown.details} variant="popover" />

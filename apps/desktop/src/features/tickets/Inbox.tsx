@@ -17,7 +17,6 @@ import {
   shortcutLabel,
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
-import { Kbd } from "@/components/ui/kbd";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   useContext,
@@ -40,7 +39,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { Pager } from "@/components/ui/pager";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
   DropdownMenu,
@@ -128,23 +127,31 @@ function EntryIcon({ entry }: { entry: Entry }) {
 
 function SnoozeButton({
   label,
+  disabledReason,
   ...props
-}: React.ComponentProps<typeof Button> & { label: string }) {
+}: React.ComponentProps<typeof Button> & {
+  label: string;
+  disabledReason?: string | null | undefined;
+}) {
   return (
     <Tooltip
       content={
-        label === "Snooze" ? "Snooze this reminder" : "Remind me on this Ticket"
+        disabledReason ??
+        (label === "Snooze"
+          ? "Snooze this reminder"
+          : "Remind me on this Ticket")
       }
       shortcut={shortcutLabel("inbox-remind")}
     >
       <Button
-        variant="ghost"
+        variant="outline"
         size="compact"
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
+        <Clock className="text-icon-caution" aria-hidden="true" />
         {label}
-        <Kbd>{shortcutLabel("inbox-remind")}</Kbd>
+        <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>
     </Tooltip>
   );
@@ -157,10 +164,12 @@ export function Snooze({
   openRequest,
   label,
   disabled = false,
+  disabledReason,
 }: {
   entry: Pick<Entry, "reference">;
   label?: string;
   disabled?: boolean;
+  disabledReason?: string | null | undefined;
   snooze: (choice: SnoozeChoice) => Promise<void>;
   /** Bumped by H on the row, to open the menu from the keyboard. */
   openRequest: number;
@@ -176,7 +185,11 @@ export function Snooze({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         {label ? (
-          <SnoozeButton label={label} disabled={disabled} />
+          <SnoozeButton
+            label={label}
+            disabled={disabled}
+            disabledReason={disabledReason}
+          />
         ) : (
           <IconButton
             disabled={disabled}

@@ -1,4 +1,4 @@
-/** The choices of the request in `root`, in order: what ↑/↓ and 1–9 move through. */
+/** The request choices in keyboard and numbered-shortcut order. */
 export const requestChoices = (root: HTMLElement) => [
   ...root.querySelectorAll<HTMLButtonElement>("[data-choice]"),
 ];

@@ -21,6 +21,7 @@ import {
   Rows3,
   Search,
   LoaderCircle,
+  X,
 } from "lucide-react";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -49,6 +50,7 @@ import {
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
+import { SheetClose } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
@@ -408,6 +410,13 @@ export function WorkspaceSidebar({
               <SquarePen aria-hidden="true" />
             </Button>
           </Tooltip>
+          {isMobile && (
+            <SheetClose asChild>
+              <IconButton label="Close navigation" tooltipSide="bottom">
+                <X aria-hidden="true" />
+              </IconButton>
+            </SheetClose>
+          )}
         </div>
         <div className="sidebar-nav sidebar-jump">
           <Tooltip

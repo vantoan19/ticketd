@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -125,10 +126,12 @@ it("closes a capture after a failed save and keeps the draft for next time", asy
   vi.mocked(documents.save).mockRejectedValue("disk full");
   const close = vi.fn();
   renderEditor(<DocumentEditor initial={null} onClose={close} />);
-  fireEvent.change(await screen.findByLabelText("Your thought"), {
-    target: { value: "A thought" },
+  const thought = await screen.findByLabelText("Your thought");
+  // Close in the same turn so it starts the save before the autosave timer.
+  act(() => {
+    fireEvent.change(thought, { target: { value: "A thought" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
   });
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await screen.findByText(/Your draft stays on this device if you close/);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());

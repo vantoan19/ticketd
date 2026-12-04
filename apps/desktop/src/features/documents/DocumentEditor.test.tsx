@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -842,7 +843,93 @@ it("shows readable linked context and opens a Document referenced in its passage
     screen.queryByRole("textbox", { name: "New ticket title" }),
   ).toBeNull();
   await choose("Create ticket from this");
-  expect(await screen.findByLabelText("New ticket title")).toBeTruthy();
+  const titleInput = await screen.findByLabelText("New ticket title");
+  expect(titleInput).toBeTruthy();
+  const popover = screen.getByRole("dialog", {
+    name: "Create ticket from this",
+  });
+  const footer = popover.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-trailing"]')
+      ?.contains(
+        within(popover).getByRole("button", { name: "Create ticket" }),
+      ),
+  ).toBe(true);
+  fireEvent.change(titleInput, { target: { value: "Follow up" } });
+  const clear = within(popover).getByRole("button", { name: "Clear" });
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-leading"]')
+      ?.contains(clear),
+  ).toBe(true);
+  clear.focus();
+  fireEvent.click(clear);
+  expect((titleInput as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(titleInput);
+});
+
+it("keeps the ticket title focused while creation is pending and retries the same request", async () => {
+  const user = userEvent.setup();
+  const initial = {
+    id: "d1",
+    title: "Report",
+    body: "Body",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  let rejectCreation: (reason: Error) => void = () => {};
+  const first = new Promise<never>((_, reject) => {
+    rejectCreation = reject;
+  });
+  vi.mocked(documents.createTicket)
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce({ reference: "T-KQ1" });
+  const openTicket = vi.fn();
+  renderEditor(
+    <DocumentEditor
+      initial={initial}
+      onClose={vi.fn()}
+      onOpenTicket={openTicket}
+    />,
+  );
+  await choose("Create ticket from this");
+  const popover = screen.getByRole("dialog", {
+    name: "Create ticket from this",
+  });
+  const title = within(popover).getByRole("textbox", {
+    name: "New ticket title",
+  });
+  const clear = within(popover).getByRole("button", { name: "Clear" });
+  const submit = within(popover).getByRole("button", { name: "Create ticket" });
+  fireEvent.change(title, { target: { value: "Follow up" } });
+  expect(document.activeElement).toBe(title);
+  await user.keyboard("{Enter}");
+  expect(clear).toHaveProperty("disabled", true);
+  expect(title).toHaveProperty("disabled", false);
+  expect(title).toHaveProperty("readOnly", true);
+  expect(document.activeElement).toBe(title);
+  expect(submit.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(clear);
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Create ticket from this" })).toBe(
+    popover,
+  );
+  expect(title).toHaveProperty("value", "Follow up");
+  expect(openTicket).not.toHaveBeenCalled();
+
+  await act(async () => rejectCreation(new Error("bridge disconnected")));
+  expect(within(popover).getByRole("alert")).toBeTruthy();
+  expect(clear).toHaveProperty("disabled", false);
+  expect(title).toHaveProperty("readOnly", false);
+  expect(document.activeElement).toBe(title);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(openTicket).toHaveBeenCalledWith("T-KQ1"));
+  const calls = vi.mocked(documents.createTicket).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(calls[1]);
 });
 
 it("lists each connected item once, and keeps a Plan with no passage out of the mentions", async () => {

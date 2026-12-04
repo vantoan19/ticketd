@@ -221,14 +221,14 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
     fireEvent.click(within(card).getByRole("button", { name: "Copy link" }));
-    const more = screen.getByRole("button", { name: "More actions" });
+    const rename = screen.getByRole("button", { name: "Rename…" });
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
         "<ticketd://attachment/workspace/file-1>",
       ),
     );
-    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    fireEvent.click(rename);
     const name = await screen.findByRole("textbox", { name: "Display name" });
     fireEvent.change(name, { target: { value: "Renamed screenshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -949,11 +949,8 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   ).toBeTruthy();
   expect(screen.queryByText("Plan ticket")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open ticket" })).toBeNull();
-  const otherMenu = await openActions();
-  expect(
-    within(otherMenu).queryByRole("menuitem", { name: "Replace…" }),
-  ).toBeNull();
-  expect(within(otherMenu).queryByText("Opening reference action")).toBeNull();
+  expect(screen.getByRole("button", { name: "Rename…" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
 test("the viewer returns from a home sheet to the PDF's reading position and breadcrumb", async () => {
@@ -1837,9 +1834,10 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   const close = vi.fn();
   render(<AttachmentPreview target={{ id: pdfFile.id }} onClose={close} />);
   await screen.findByRole("textbox", { name: "Page" });
-  const more = screen.getByRole("button", { name: "More actions" });
-  fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  const rename = screen.getByRole("button", { name: "Rename…" });
+  expect(rename.getAttribute("aria-keyshortcuts")).toBe(".");
+  rename.focus();
+  fireEvent.keyDown(rename, { key: "." });
   const name = await screen.findByRole("textbox", { name: "Display name" });
   expect(
     screen.getByRole("dialog", { name: pdfFile.display_name }),
@@ -1854,7 +1852,7 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   expect(close).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "More actions" }),
+      screen.getByRole("button", { name: "Rename…" }),
     ),
   );
   // A second Esc, now outside the field, closes the viewer.

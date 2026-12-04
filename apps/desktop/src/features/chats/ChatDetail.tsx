@@ -115,6 +115,7 @@ import {
   unseenFrom,
   asStarting,
   askerOf,
+  isDenyOption,
   isLive,
   runningAgents,
   stopWords,
@@ -224,6 +225,22 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const leadingActions = notice.actions.filter(
+    (action): action is "help" | "copy-command" | "discard" =>
+      action === "copy-command" ||
+      action === "discard" ||
+      (action === "help" && Boolean(problem.help_url)),
+  );
+  const trailingActions = notice.actions.filter(
+    (
+      action,
+    ): action is Exclude<
+      (typeof notice.actions)[number],
+      "help" | "copy-command" | "discard"
+    > => action !== "help" && action !== "copy-command" && action !== "discard",
+  );
+  const hasFooter =
+    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -233,47 +250,77 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
-      <AlertActions>
-        {notice.actions.map((action) =>
-          action === "help" ? (
-            problem.help_url && (
-              <Button
-                key={action}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void workspaceClient
-                    .openLink(problem.help_url ?? "")
-                    .catch(() => {})
-                }
-              >
-                {notice.help} <ArrowUpRight aria-hidden />
-              </Button>
-            )
-          ) : action === "copy-command" ? (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => void copy("Command", problem.command ?? "")}
-            >
-              {copied ? "Copied" : ACTION_LABEL[action]}
-            </Button>
-          ) : action === "pick-folder" ? (
-            <Fragment key={action}>{folderPicker}</Fragment>
-          ) : (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {ACTION_LABEL[action]}
-            </Button>
-          ),
-        )}
-        {error && <span className="chat-fine">{error}</span>}
-      </AlertActions>
+      {hasFooter && (
+        <AlertActions
+          leading={
+            leadingActions.length > 0 || error ? (
+              <>
+                {leadingActions.map((action) =>
+                  action === "help" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void workspaceClient
+                          .openLink(problem.help_url ?? "")
+                          .catch(() => {})
+                      }
+                    >
+                      {notice.help} <ArrowUpRight aria-hidden />
+                    </Button>
+                  ) : action === "copy-command" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void copy("Command", problem.command ?? "")
+                      }
+                    >
+                      {copied ? "Copied" : ACTION_LABEL[action]}
+                    </Button>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+                {error && <span className="chat-fine">{error}</span>}
+              </>
+            ) : undefined
+          }
+          trailing={
+            trailingActions.length > 0 ? (
+              <>
+                {trailingActions.map((action, index) =>
+                  action === "pick-folder" ? (
+                    <Fragment key={action}>{folderPicker}</Fragment>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant={
+                        index === trailingActions.length - 1
+                          ? "default"
+                          : "outline"
+                      }
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
     </Alert>
   );
 }
@@ -598,30 +645,32 @@ function Conversation({
     origin: Element | null;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
-  useEffect(() => {
-    if (
-      !answered ||
-      answered === handledAnswer.current ||
-      !all.some(
-        (item) =>
-          item.id === answered.id &&
-          item.kind === "request" &&
-          item.state === "answered",
-      )
-    )
-      return;
+  const answeredRequestGone =
+    answered !== null && !pending.some((item) => item.id === answered.id);
+  const claimAnswerFocus = useCallback(() => {
+    if (!answered || answered === handledAnswer.current) return false;
     handledAnswer.current = answered;
-    // Only an answer made here returns to triage. Host updates alone never
-    // take focus, and moving elsewhere while the answer is sent keeps it there.
-    if (
-      document.activeElement !== answered.origin &&
-      document.activeElement !== document.body
-    )
-      return;
-    if (pending.length) {
-      dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
-    } else onRequestsAnswered?.();
-  }, [answered, all, pending.length, onRequestsAnswered]);
+    const active = document.activeElement;
+    return (
+      active === answered.origin ||
+      active === document.body ||
+      Boolean(answered.origin?.closest("[data-request]")?.contains(active))
+    );
+  }, [answered]);
+  useLayoutEffect(() => {
+    // The reply and the host update can arrive in either order. When the old
+    // request leaves pending, hand off to triage or let the next card take
+    // focus on mount, after the old card's exit.
+    if (!answeredRequestGone || (onRequestsAnswered && pending.length)) return;
+    if (!claimAnswerFocus()) return;
+    if (onRequestsAnswered) onRequestsAnswered();
+    else messageBox.current?.focus();
+  }, [
+    answeredRequestGone,
+    claimAnswerFocus,
+    onRequestsAnswered,
+    pending.length,
+  ]);
   // Opened from a notification: the request waiting then takes focus, once.
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
@@ -709,15 +758,24 @@ function Conversation({
   const [denied, setDenied] = useState(false);
   // The turn the Deny was in has ended: the next one starts from a plain box.
   if (denied && !isLive(chat)) setDenied(false);
+  const deniedChoice = (requestId: string, response: RequestAnswer) => {
+    if (!("option_id" in response)) return false;
+    const request = pending.find((item) => item.id === requestId);
+    return (
+      request?.request === "approval" &&
+      request.options.some(
+        (option) => option.id === response.option_id && isDenyOption(option),
+      )
+    );
+  };
   const answer = (requestId: string, response: RequestAnswer) =>
     client.answer(id, requestId, response).then(
       () => {
         setFailure(null);
-        if ("option_id" in response && response.option_id === "deny")
-          setDenied(true);
+        if (deniedChoice(requestId, response)) setDenied(true);
       },
       (reason: unknown) => {
-        // The request left the dock; say why the pick did nothing.
+        // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
           setFailure({
             failure: {
@@ -730,6 +788,7 @@ function Conversation({
           });
         else throw reason;
         if (onRequestsAnswered) throw reason;
+        return false as const;
       },
     );
   const finishEdit = (result: boolean | undefined) => {
@@ -1116,7 +1175,11 @@ function Conversation({
                     requestTarget && pending[0]?.id === requestTarget.id
                       ? requestTarget.n
                       : notifiedRequest !== undefined &&
-                        pending[0]?.id === notifiedRequest
+                          pending[0]?.id === notifiedRequest
+                        ? true
+                        : onRequestsAnswered && answeredRequestGone
+                          ? claimAnswerFocus
+                          : false
                   }
                   requests={pending}
                   {...(plan && { plan: <PlanPill item={plan} /> })}
@@ -1155,10 +1218,9 @@ function Conversation({
                   composerQuestion={answering ? question?.id : undefined}
                   answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
                   questionDrafts={questionDrafts}
-                  {...(onRequestsAnswered && {
-                    onAnswered: (requestId: string, origin: Element | null) =>
-                      setAnswered({ id: requestId, origin }),
-                  })}
+                  onAnswered={(requestId, origin) =>
+                    setAnswered({ id: requestId, origin })
+                  }
                   onLeave={() => messageBox.current?.focus()}
                   onSendNow={(queuedId) =>
                     run(

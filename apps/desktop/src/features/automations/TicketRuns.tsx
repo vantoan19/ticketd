@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import { ArrowUpRight, RotateCw } from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -109,44 +110,51 @@ export function RunNotices({
                 .join(" ")}
             </AlertDescription>
           )}
-          <AlertActions>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => openRun?.(run.id)}
-            >
-              Open run
-            </Button>
-            {!run.automation_deleted && (
+          <AlertActions
+            leading={
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                disabled={busy || needsCheck}
+                disabled={busy}
                 onClick={() =>
                   act(
-                    () => automationsClient.runAgain(run.id),
-                    "run this Automation again",
-                    false,
+                    () => automationsClient.dismissRun(run.id),
+                    "dismiss this run",
                   )
                 }
               >
-                Run again
+                Dismiss
               </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                act(
-                  () => automationsClient.dismissRun(run.id),
-                  "dismiss this run",
-                )
-              }
-            >
-              Dismiss
-            </Button>
-          </AlertActions>
+            }
+            trailing={
+              <>
+                <Button
+                  variant={run.automation_deleted ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => openRun?.(run.id)}
+                >
+                  <ArrowUpRight aria-hidden="true" />
+                  Open run
+                </Button>
+                {!run.automation_deleted && (
+                  <Button
+                    size="sm"
+                    disabled={busy || needsCheck}
+                    onClick={() =>
+                      act(
+                        () => automationsClient.runAgain(run.id),
+                        "run this Automation again",
+                        false,
+                      )
+                    }
+                  >
+                    <RotateCw aria-hidden="true" />
+                    Run again
+                  </Button>
+                )}
+              </>
+            }
+          />
         </Alert>
       ))}
       {folded > 0 && (

@@ -154,10 +154,23 @@ test("the unavailable notice says what failed, since when, that nothing was lost
     "and nothing in ticketd was deleted or completed.",
   );
   expect(notice.querySelector("code")?.textContent).toBe("acme/api#98");
+  const actions = notice.querySelector('[data-slot="alert-actions"]');
+  expect(actions?.getAttribute("data-layout")).toBe("footer");
+  const leading = actions?.querySelector<HTMLElement>(
+    '[data-slot="alert-actions-leading"]',
+  );
+  const trailing = actions?.querySelector<HTMLElement>(
+    '[data-slot="alert-actions-trailing"]',
+  );
   expect(
-    within(notice).getByRole("button", { name: /Take ownership/ }),
+    within(leading!).getByRole("link", { name: "Open on GitHub" }),
   ).toBeTruthy();
-  fireEvent.click(within(notice).getByRole("button", { name: "Retry now" }));
+  expect(
+    within(trailing!)
+      .getAllByRole("button")
+      .map((btn) => btn.textContent),
+  ).toEqual(["Take ownership…", "Retry now"]);
+  fireEvent.click(within(trailing!).getByRole("button", { name: "Retry now" }));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect(bridge.invoke).toHaveBeenCalledWith("refresh_sources", {
     ticket: "T-KQ1",

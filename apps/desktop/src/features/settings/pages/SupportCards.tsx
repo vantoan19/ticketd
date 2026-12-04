@@ -6,6 +6,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
+import { CardFooter } from "@/components/ui/card";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -35,37 +36,45 @@ export function SupportCards({
     <SettingsSection title="Support ticketd">
       <div className="support-cards">
         <div className="settings-list support-card" data-kind="star">
-          <IconTile>
-            <Star size={24} />
-          </IconTile>
-          <div className="support-card-body">
+          <div className="support-card-main">
+            <IconTile>
+              <Star size={24} aria-hidden="true" />
+            </IconTile>
             <p>Helps other people find ticketd.</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => open(REPOSITORY_URL, "the repository")}
-            >
-              Star on GitHub
-              <ExternalLink aria-hidden="true" />
-            </Button>
           </div>
+          <CardFooter
+            trailing={
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={() => open(REPOSITORY_URL, "the repository")}
+              >
+                Star on GitHub
+                <ExternalLink aria-hidden="true" />
+              </Button>
+            }
+          />
         </div>
         {coffeeUrl ? (
           <div className="settings-list support-card" data-kind="coffee">
-            <IconTile>
-              <Coffee size={24} />
-            </IconTile>
-            <div className="support-card-body">
+            <div className="support-card-main">
+              <IconTile>
+                <Coffee size={24} aria-hidden="true" />
+              </IconTile>
               <p>Helps one maintainer keep ticketd going.</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => open(coffeeUrl, "the Buy me a coffee page")}
-              >
-                Buy me a coffee
-                <ExternalLink aria-hidden="true" />
-              </Button>
             </div>
+            <CardFooter
+              trailing={
+                <Button
+                  variant="outline"
+                  size="compact"
+                  onClick={() => open(coffeeUrl, "the Buy me a coffee page")}
+                >
+                  Buy me a coffee
+                  <ExternalLink aria-hidden="true" />
+                </Button>
+              }
+            />
           </div>
         ) : null}
       </div>
