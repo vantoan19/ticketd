@@ -3749,7 +3749,10 @@ impl Supervisor {
         };
         // Told with this message, whether or not it gets through: a resend carries the
         // stored note again.
-        self.write(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        // On failure the caller records that the submission never went out before
+        // marking storage failed, which stops accepting observations.
+        self.core(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        self.unpublished = true;
         Ok(Some(note))
     }
 
