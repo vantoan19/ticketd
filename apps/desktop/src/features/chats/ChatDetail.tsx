@@ -1782,8 +1782,7 @@ export function ChatDetail({
             items: snapshot.items,
             target: requestTarget,
             onReview: (agent, requestId) => {
-              if (agent)
-                openers.current.set(agent, { from, row: "needs-you" });
+              if (agent) openers.current.set(agent, { from, row: "needs-you" });
               if (!agent) returning.current = "";
               setSelected(agent);
               setRequestTarget((previous) => ({

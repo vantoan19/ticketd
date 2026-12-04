@@ -285,9 +285,10 @@ test("in another sub-agent's view a line says who needs you, and Review goes the
   expect(
     await screen.findByRole("heading", { name: "Check limiter test coverage" }),
   ).toBeTruthy();
-  expect(
-    await screen.findByRole("group", { name: /wants to run/ }),
-  ).toBeTruthy();
+  const request = await screen.findByRole("group", { name: /wants to run/ });
+  expect(document.activeElement).toBe(
+    within(request).getByRole("heading", { name: /wants to run/ }),
+  );
 });
 
 test("a long sub-agent title is cut at about 40 characters in a request", () => {
@@ -648,7 +649,9 @@ test("a sub-agent row previews the current step and its view shows reported tele
               files_changed: 2,
               usage: { total_tokens: 12480 },
             }
-          : agent,
+          : agent.status === "completed"
+            ? { ...agent, steps_count: 2, files_changed: 1 }
+            : agent,
       ),
     },
   });
@@ -657,6 +660,10 @@ test("a sub-agent row previews the current step and its view shows reported tele
   });
   expect(within(row).getByText("Reading src/api/limit.ts")).toBeTruthy();
   expect(within(row).getByText("Claude Haiku 5.5")).toBeTruthy();
+  const finished = screen.getByRole("button", {
+    name: /^Sub-agent Proofread the API docs/,
+  });
+  expect(within(finished).getByText("2 steps · 1 file changed")).toBeTruthy();
   fireEvent.click(row);
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   const telemetry = within(
@@ -727,6 +734,12 @@ test("a confirmed Codex sub-agent receives a steer and shows the host's user mes
     ),
   ).toBeTruthy();
   await waitFor(() => expect(field.value).toBe(""));
+  field.focus();
+  const footer = within(
+    screen.getByRole("region", { name: "Sub-agent status and actions" }),
+  );
+  const status = footer.getByRole("status");
+  expect(status.textContent).toBe("Working");
   act(() =>
     client.patch(fixture.chat.id, {
       sub_agents: fixture.chat.sub_agents.map((agent) =>
@@ -740,6 +753,9 @@ test("a confirmed Codex sub-agent receives a steer and shows the host's user mes
       ),
     }),
   );
+  expect(footer.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Completed");
+  expect(document.activeElement).toBe(field);
   expect(
     screen
       .getByRole("button", { name: "Send Update the refund calls" })
@@ -748,10 +764,8 @@ test("a confirmed Codex sub-agent receives a steer and shows the host's user mes
   expect(
     screen.queryByRole("button", { name: "Steer Update the refund calls" }),
   ).toBeNull();
-  fireEvent.keyDown(
-    screen.getByRole("heading", { name: "Update the refund calls" }),
-    { key: "Escape" },
-  );
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
   expect(
     within(screen.getByLabelText("Conversation")).queryByText(
       "Check partial refunds",
@@ -772,6 +786,7 @@ test("a refused direct draft belongs to its Codex sub-agent through a capability
     name: "Message Update the refund calls",
   })) as HTMLTextAreaElement;
   fireEvent.change(field, { target: { value: "Try refunds after a timeout" } });
+  field.focus();
   fireEvent.keyDown(field, { key: "Enter" });
   expect(await screen.findByText(/Codex refused the steer/)).toBeTruthy();
   expect(field.value).toBe("Try refunds after a timeout");
@@ -785,6 +800,7 @@ test("a refused direct draft belongs to its Codex sub-agent through a capability
   );
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByText(/Codex refused the steer/)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText("Conversation"));
   act(() =>
     client.patch(fixture.chat.id, { sub_agents: fixture.chat.sub_agents }),
   );

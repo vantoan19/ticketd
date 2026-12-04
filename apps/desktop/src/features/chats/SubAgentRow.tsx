@@ -35,8 +35,8 @@ export const SubAgentRow = memo(function SubAgentRow({
   onOpen:
     ((item: ItemOf<"sub_agent">, origin: HTMLElement) => void) | undefined;
 }) {
-  const records = useContext(SubAgentsContext);
-  const record = records.find((one) => one.id === item.sub_agent);
+  const branch = useContext(SubAgentsContext)(item.sub_agent);
+  const record = branch?.agent;
   const detailId = useId();
   // A running sub-agent spins whether or not its parent turn has ended.
   const running = item.status === "running";
@@ -44,7 +44,7 @@ export const SubAgentRow = memo(function SubAgentRow({
   const title = record?.title ?? "Sub-agent";
   const suffix = subAgentSuffix(item, record, now);
   const model = record?.capabilities.model ? record.model : undefined;
-  const nested = records.filter((one) => one.parent === item.sub_agent).length;
+  const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
   const detail =
     !record || !latest

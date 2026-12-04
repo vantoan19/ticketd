@@ -150,6 +150,7 @@ export type AgentBranch = {
   agent: SubAgent;
   depth: number;
   children: AgentBranch[];
+  descendantCount: number;
   approval: boolean;
   needsApproval: boolean;
   live: boolean;
@@ -180,27 +181,35 @@ export function agentBranches(
     children.push(agent);
     childrenOf.set(parent, children);
   }
-  const visited = new Map<string, { agent: SubAgent; parent: string | null }>();
+  const visited = new Map<
+    string,
+    { branch: AgentBranch; parent: string | null }
+  >();
   function makeBranch(
     agent: SubAgent,
     depth: number,
     parent: string | null,
   ): AgentBranch {
-    visited.set(agent.id, { agent, parent });
-    const children: AgentBranch[] = [];
-    for (const child of childrenOf.get(agent.id) ?? []) {
-      if (!visited.has(child.id))
-        children.push(makeBranch(child, depth + 1, agent.id));
-    }
     const approval = owners.has(agent.id);
-    return {
+    const branch: AgentBranch = {
       agent,
       depth,
-      children,
+      children: [],
+      descendantCount: 0,
       approval,
-      needsApproval: approval || children.some((child) => child.needsApproval),
-      live: agent.status === "running" || children.some((child) => child.live),
+      needsApproval: approval,
+      live: agent.status === "running",
     };
+    visited.set(agent.id, { branch, parent });
+    for (const child of childrenOf.get(agent.id) ?? []) {
+      if (visited.has(child.id)) continue;
+      const next = makeBranch(child, depth + 1, agent.id);
+      branch.children.push(next);
+      branch.descendantCount += 1 + next.descendantCount;
+      branch.needsApproval ||= next.needsApproval;
+      branch.live ||= next.live;
+    }
+    return branch;
   }
   const branches: AgentBranch[] = [];
   // If a report gives us a loop, show the agents once with a usable path.
@@ -214,8 +223,9 @@ export function agentBranches(
       node;
       node = node.parent ? visited.get(node.parent) : undefined
     )
-      path.push(node.agent);
+      path.push(node.branch.agent);
     return path.reverse();
   }
-  return { branches, approvalCount: approvals.length, pathTo };
+  const branchOf = (id: string) => visited.get(id)?.branch;
+  return { branches, approvalCount: approvals.length, pathTo, branchOf };
 }

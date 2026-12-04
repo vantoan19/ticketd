@@ -144,11 +144,28 @@ test("Antigravity's sub-agent ends with the turn", async () => {
   ).toMatch(/Scan the session routes.* · Ended with the turn/);
 });
 
-test("only direct sub-agents are rows in the Chat", async () => {
-  await open(codexChat());
-  expect(
-    screen.getByRole("button", { name: /^Sub-agent Update the refund calls/ }),
-  ).toBeTruthy();
+test("only direct sub-agents are rows in Main Chat and their count includes every descendant", async () => {
+  const fixture = codexChat();
+  const nested = fixture.chat.sub_agents.find(
+    (agent) => agent.id === "sa-pay-tests",
+  )!;
+  await open({
+    ...fixture,
+    chat: {
+      ...fixture.chat,
+      sub_agents: [
+        ...fixture.chat.sub_agents,
+        {
+          ...nested,
+          id: "sa-fixtures",
+          parent: nested.id,
+          title: "Check refund fixtures",
+        },
+      ],
+    },
+  });
+  const refunds = row(/^Sub-agent Update the refund calls/);
+  expect(within(refunds).getByText("2 nested")).toBeTruthy();
   expect(
     within(
       screen.getByRole("region", { name: "Upgrade the payment client" }),

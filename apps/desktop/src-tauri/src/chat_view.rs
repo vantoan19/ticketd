@@ -973,6 +973,7 @@ impl Tracker {
         let normalized = |file: &str| {
             std::path::Path::new(&shown_path(file, folder, None))
                 .components()
+                .filter(|component| *component != std::path::Component::CurDir)
                 .collect::<std::path::PathBuf>()
         };
         let mut files = HashSet::new();
@@ -1030,6 +1031,7 @@ impl Tracker {
             } else if tool.state == ChatToolState::Running
                 && active.is_some_and(|run| tool.position >= run.position)
                 && current.is_none_or(|last| last.position < tool.position)
+                && !self.awaits(&tool.id)
             {
                 current = Some(tool);
             }
@@ -3010,7 +3012,6 @@ fn cut_title(title: &str) -> String {
 /// The requests a sub-agent asked that wait for the person, with who asked and the card's
 /// title: what the Chats list and a notification say.
 fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec<Asking> {
-    let agents = tracker.sub_agent_views(chat, live);
     live.interactions
         .iter()
         .filter_map(|waiting| {
@@ -3018,7 +3019,8 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             let ChatOwner::SubAgent { native_id } = &request.owner else {
                 return None;
             };
-            let agent = agents.iter().find(|agent| &agent.id == native_id)?;
+            let agent = tracker.sub_agent(native_id)?;
+            agent.latest()?;
             let rows = request
                 .tool_id
                 .as_deref()
@@ -3029,7 +3031,7 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             else {
                 return None;
             };
-            let asker = cut_title(&agent.title);
+            let asker = cut_title(&agent.title());
             let card = [
                 Some(asker.as_str()),
                 Some(title.as_str()),
@@ -5816,20 +5818,22 @@ mod tests {
             r#"{"file_path":"/work/limiter/note.txt"}"#,
         );
         let second = report_by("a", "e2", 12, "Edit", r#"{"file_path":"note.txt"}"#);
+        let third = report_by("a", "e3", 13, "Edit", r#"{"file_path":"./note.txt"}"#);
         let current = ChatTool {
             state: ChatToolState::Running,
-            ..report_by("a", "r1", 13, "Read", r#"{"file_path":"src/limit.rs"}"#)
+            ..report_by("a", "r1", 14, "Read", r#"{"file_path":"src/limit.rs"}"#)
         };
         let pending_file = report_by(
             "a",
             "pending",
-            14,
+            15,
             ticketd_chat_host::records::FILES_RECORD_NAME,
             r#"{"files":[{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
         );
         let mut tracker = Tracker::from_snapshot(
             &[
                 ChatItem::Tool(second),
+                ChatItem::Tool(third),
                 ChatItem::Tool(current),
                 ChatItem::Tool(pending_file),
             ],
@@ -5842,7 +5846,7 @@ mod tests {
         };
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
-        assert_eq!(agent.steps_count, 3);
+        assert_eq!(agent.steps_count, 4);
         assert_eq!(agent.files_changed, 1);
         assert_eq!(
             serde_json::to_value(agent.usage.as_ref()).unwrap(),
@@ -6547,6 +6551,29 @@ mod tests {
             ..ChatLive::idle()
         };
         (stored, live, request)
+    }
+
+    #[test]
+    fn a_sub_agents_telemetry_reports_a_running_step_only_after_approval() {
+        let (stored, mut live, mut request) = pending_approval("codex");
+        let mut tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let current_step = |tracker: &Tracker, live: &ChatLive| {
+            tracker
+                .sub_agent_views(&stored.chat, live)
+                .into_iter()
+                .find(|agent| agent.id == "thr_a")
+                .expect("the sub-agent that requested approval")
+                .current_step
+        };
+        assert_eq!(current_step(&tracker, &live), None);
+
+        request.state = ChatInteractionState::Answered;
+        tracker.note(&ChatItem::Interaction(request));
+        live.interactions.clear();
+        assert_eq!(
+            current_step(&tracker, &live).as_deref(),
+            Some("Running touch notes.txt"),
+        );
     }
 
     #[test]
