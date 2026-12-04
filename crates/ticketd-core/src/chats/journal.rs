@@ -125,9 +125,15 @@ impl JournalKey {
     fn for_workspace(_path: &Path, file: &FileIdentity, generation: &str) -> Result<Self, Error> {
         #[cfg(target_os = "linux")]
         {
+            use rustix::fs::{Mode, OFlags};
             use std::os::unix::fs::MetadataExt;
 
-            let handle = File::open(_path)?;
+            // Closing an ordinary descriptor can drop this process's SQLite
+            // POSIX locks. A path descriptor is only used to read metadata.
+            let handle = File::from(
+                rustix::fs::open(_path, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
+                    .map_err(std::io::Error::from)?,
+            );
             let metadata = handle.metadata()?;
             if FileIdentity::from_unix_metadata(&metadata) != *file {
                 return Err(journal_error(WORKSPACE_REPLACED));
@@ -595,14 +601,19 @@ impl ChatJournal {
             }
         })?;
         let path = journal_path(&workspace.path);
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        if !path.try_exists()? {
+            let parent = path
+                .parent()
+                .ok_or_else(|| journal_error(WORKSPACE_REPLACED))?;
+            // Publish the private empty file after closing its raw descriptor.
+            // Once visible, a concurrent backup can take an SQLite read lock.
+            let staged = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+            match staged.persist_noclobber(&path) {
+                Ok(()) => {}
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.error.into()),
+            }
         }
-        options.open(&path)?;
         let mut connection = open_sqlite(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         connection
             .pragma_update_and_check(None, "journal_mode", "DELETE", |row| {
@@ -872,6 +883,45 @@ mod tests {
                  PRAGMA user_version = 1;",
             )
             .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reading_the_journal_key_preserves_the_workspace_sqlite_lock() {
+        const LOCKED_WORKSPACE: &str = "TICKETD_TEST_JOURNAL_KEY_LOCKED_WORKSPACE";
+        if let Some(path) = std::env::var_os(LOCKED_WORKSPACE) {
+            let contender = Connection::open(path).unwrap();
+            contender.busy_timeout(Duration::ZERO).unwrap();
+            assert!(matches!(
+                contender.execute_batch("BEGIN IMMEDIATE"),
+                Err(rusqlite::Error::SqliteFailure(failure, _))
+                    if failure.code == rusqlite::ErrorCode::DatabaseBusy
+            ));
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let identity = JournalWorkspace::from_workspace(&workspace).unwrap();
+        workspace
+            .connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+        JournalKey::for_workspace(&identity.path, &identity.file, &identity.generation).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "chats::journal::tests::reading_the_journal_key_preserves_the_workspace_sqlite_lock",
+            ])
+            .env(LOCKED_WORKSPACE, &path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
     }
 
     #[test]
