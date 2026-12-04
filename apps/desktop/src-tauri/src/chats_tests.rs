@@ -2103,6 +2103,7 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
 async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::MessageCompleted {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -2441,6 +2442,7 @@ async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing()
 async fn saving_a_response_waits_until_its_selected_text_is_committed() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let core = f.core();
     f.emit(EventKind::TextDelta {
         turn: turn(),
