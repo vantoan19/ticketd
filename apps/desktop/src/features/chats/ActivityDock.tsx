@@ -595,7 +595,7 @@ function QueueCard({
     <Space as="li" className="chat-queue-card">
       <Rise
         ref={row}
-        className="flex min-h-8 w-full items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-h-8 w-full items-center"
         role="group"
         aria-labelledby={textId}
         tabIndex={0}
