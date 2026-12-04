@@ -22,7 +22,7 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
     NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer, ResumeMode,
-    SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState, Submission,
+    SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState, Submission,
     SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL,
     ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended, UnconfirmedCleanup, WorkspaceOpener,
     problem_kind,
@@ -33,11 +33,11 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition, Chat,
-    ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision, ChatInteractionState, ChatItem,
-    ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin,
-    ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step,
-    StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
+    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
+    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
+    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
+    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 
 #[path = "../../ticketd-core/tests/support/worktree_git.rs"]
@@ -1920,50 +1920,51 @@ async fn a_view_that_falls_behind_is_told_to_resync_while_work_continues() {
     f.send("first").await;
     f.wait_for_submissions(1).await;
     let (_, mut slow) = f.host.attach(&f.chat.id).await.unwrap();
-    let mut changed = f.host.changed();
+    let (_, mut following) = f.host.attach(&f.chat.id).await.unwrap();
 
-    for tool in 0..=SUBSCRIBER_BACKLOG_ITEMS {
+    // The same feed can overflow by bytes with far fewer Workspace commits
+    // than by item count. Following each save leaves only the slow view behind.
+    let tool_count = SUBSCRIBER_BACKLOG_BYTES / CHAT_TOOL_OUTPUT_LIMIT + 1;
+    for tool in 0..tool_count {
+        let item = format!("tool-{tool}");
         let update = EventKind::ToolUpdated {
             turn: turn_1(),
-            item: NativeItemId::new(format!("tool-{tool}")),
+            item: NativeItemId::new(item.clone()),
             title: "cargo test".to_owned(),
             status: ToolStatus::Succeeded,
-            output: None,
+            output: Some("x".repeat(CHAT_TOOL_OUTPUT_LIMIT)),
             detail: None,
         };
         assert!(f.fake.emit(update).await);
-    }
-
-    let last_tool = format!(":tool-{SUBSCRIBER_BACKLOG_ITEMS}");
-    let workspace = f.core();
-    let (view, _fresh) = tokio::time::timeout(Duration::from_secs(90), async {
-        loop {
-            if !f.host.live()[&f.chat.id].saving
-                && workspace
-                    .chat_snapshot(&f.chat.id, 1)
-                    .unwrap()
-                    .items
-                    .iter()
-                    .any(|item| matches!(item, ChatItem::Tool(tool) if tool.id.ends_with(&last_tool)))
-            {
-                // Attaching a new view publishes committed changes to the old one first.
-                break f.host.attach(&f.chat.id).await.unwrap();
+        let suffix = format!(":{item}");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ChatUpdate::Changes(changes) = following.next().await.unwrap()
+                    && changes.iter().any(|change| {
+                        matches!(
+                            &change.record, ChatRecord::Item(ChatItem::Tool(tool))
+                                if tool.id.ends_with(&suffix)
+                        )
+                    })
+                {
+                    return;
+                }
             }
-            changed.changed().await.unwrap();
-        }
-    })
-    .await
-    .expect("the last Step is saved and the views catch up");
+        })
+        .await
+        .expect("the following view receives the saved Step");
+    }
 
     assert_eq!(slow.next().await, Some(ChatUpdate::Resync));
     assert_eq!(slow.next().await, None);
-    assert!(view.snapshot.earlier);
+    let (view, _fresh) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(view.live.running);
-    let tools = f
-        .items()
-        .into_iter()
+    let tools = view
+        .snapshot
+        .items
+        .iter()
         .filter(|item| matches!(item, ChatItem::Tool(_)));
-    assert_eq!(tools.count(), SUBSCRIBER_BACKLOG_ITEMS + 1);
+    assert_eq!(tools.count(), tool_count);
 }
 
 #[tokio::test(start_paused = true)]
