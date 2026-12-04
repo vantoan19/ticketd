@@ -101,6 +101,7 @@ const failureSchema = z.object({
     "stale",
     "gone",
     "failed",
+    "workspace_locked",
     "project_archived",
     "worktree_selection_required",
     "contact_lost",

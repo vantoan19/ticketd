@@ -1053,6 +1053,7 @@ export class ChatError extends Error {
       | "stale"
       | "gone"
       | "failed"
+      | "workspace_locked"
       | "project_archived"
       | "worktree_selection_required"
       | "contact_lost",
