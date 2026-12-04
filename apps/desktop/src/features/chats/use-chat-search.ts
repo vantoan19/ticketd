@@ -24,11 +24,14 @@ export const ChatSearchContext = createContext<ChatSearch | null>(null);
 export function useChatSearch(
   parts: TranscriptPart[],
   chat: ChatState | undefined,
+  enabled: boolean,
 ) {
   const [query, setQuery] = useState<string | null>(null);
   const [chosen, setChosen] = useState<ChatSearchMatch>();
   const input = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // Returning from a file preview leaves focus to that layer's opener.
+  const pendingFocus = useRef(false);
   const matches = useMemo(
     () =>
       query && chat
@@ -56,6 +59,7 @@ export function useChatSearch(
   );
   const open = () => {
     if (query === null) {
+      pendingFocus.current = true;
       returnFocus.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
@@ -67,6 +71,7 @@ export function useChatSearch(
     }
   };
   const close = (fallback: HTMLElement | null) => {
+    pendingFocus.current = false;
     setQuery(null);
     setChosen(undefined);
     const target = returnFocus.current;
@@ -80,8 +85,10 @@ export function useChatSearch(
   };
   const opened = query !== null;
   useLayoutEffect(() => {
-    if (opened) input.current?.focus({ preventScroll: true });
-  }, [opened]);
+    if (!enabled || !opened || !pendingFocus.current) return;
+    pendingFocus.current = false;
+    input.current?.focus({ preventScroll: true });
+  }, [enabled, opened]);
   return {
     search,
     input,

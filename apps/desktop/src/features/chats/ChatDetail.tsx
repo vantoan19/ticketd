@@ -43,7 +43,11 @@ import {
   useChatSearch,
 } from "@/features/chats/use-chat-search";
 import { useChatFileDrop } from "@/features/chats/use-chat-file-drop";
-import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+} from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -487,6 +491,7 @@ function Conversation({
   openSubAgent,
   showSubAgent,
   openPreview,
+  searchClosedAt,
 }: {
   snapshot: ChatSnapshot;
   historyControl: ReactNode;
@@ -497,6 +502,7 @@ function Conversation({
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
   showSubAgent: ShowSubAgent;
   openPreview: OpenChatFile;
+  searchClosedAt: Readonly<{ current: number }>;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -771,7 +777,12 @@ function Conversation({
       return;
     const target = event.target as Element;
     if (target.closest(LAYER) || document.querySelector(LAYER)) return;
-    if (performance.now() - layerClosedAt.current < ESC_AFTER_LAYER_MS) return;
+    if (
+      performance.now() -
+        Math.max(layerClosedAt.current, searchClosedAt.current) <
+      ESC_AFTER_LAYER_MS
+    )
+      return;
     if (target.closest(".chat-activity")) return;
     if ((messageBox.current?.value ?? "").trim() !== "" || hasAttachments)
       return;
@@ -917,7 +928,7 @@ function Conversation({
       },
     });
   const readingPane = useRef<HTMLDivElement>(null);
-  const narrowOutline = useNarrowPane(readingPane, 520);
+  const narrowOutline = useNarrowPane(readingPane, 580);
   const outline = picked ? [] : turnOutline(parts, items, chat.sub_agents);
   const [currentOutlineTurn, setCurrentOutlineTurn] = useState<string>();
   const outlineAnchor = (id: string) =>
@@ -1661,20 +1672,26 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
-  const center = useRef<HTMLElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const mainParts = useMemo(() => {
     if (!chat || !items) return [];
     const loaded = mainItems(items);
     return turns(loaded, asStarting(chat, loaded));
   }, [chat, items]);
-  const find = useChatSearch(view?.parts ?? mainParts, chat);
+  const canFind = visible && !drawerOpen && !previewActive && Boolean(snapshot);
+  const find = useChatSearch(view?.parts ?? mainParts, chat, canFind);
+  const searchClosedAt = useRef(-Infinity);
+  const closeFind = () => {
+    searchClosedAt.current = performance.now();
+    find.close(searchButton.current);
+  };
   const drop = useChatFileDrop(
-    center,
+    layout,
     Boolean(
       visible &&
       !view &&
       !drawerOpen &&
+      !previewActive &&
       chat?.has_composer &&
       chat.retention !== "trashed",
     ),
@@ -1683,12 +1700,12 @@ export function ChatDetail({
   );
   const searchKey = (event: KeyboardEvent<HTMLElement>) => {
     if (
-      !visible ||
-      !snapshot ||
-      drawerOpen ||
+      !canFind ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      !center.current?.contains(event.target as Node) ||
+      event.keyCode === 229 ||
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target) ||
       document.querySelector(LAYER)
     )
       return;
@@ -1699,7 +1716,7 @@ export function ChatDetail({
     } else if (event.key === "Escape" && find.search) {
       event.preventDefault();
       event.stopPropagation();
-      find.close(searchButton.current);
+      closeFind();
     }
   };
   const openers = useRef(
@@ -1790,13 +1807,9 @@ export function ChatDetail({
     );
   const pane = (
     <section
-      ref={center}
       className="ticket-detail chat-pane relative"
-      data-chat-search-surface=""
       aria-labelledby="chat-heading"
       data-expanded={expanded ? "" : undefined}
-      onKeyDownCapture={searchKey}
-      {...drop.props}
     >
       <div className="detail-header">
         <div className="detail-title-group">
@@ -1843,8 +1856,10 @@ export function ChatDetail({
             <IconButton
               ref={searchButton}
               label="Find in Chat"
+              shortcut={shortcutLabel("chat-find")}
               aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
-              aria-expanded={find.search !== null}
+              aria-expanded={canFind && find.search !== null}
+              disabled={!canFind}
               onClick={find.open}
             >
               <Search aria-hidden />
@@ -1948,17 +1963,6 @@ export function ChatDetail({
           />
         )}
       </div>
-      {find.search && (
-        <ChatSearchBar
-          inputRef={find.input}
-          query={find.search.query}
-          count={find.count}
-          index={find.index}
-          onQuery={find.write}
-          onMove={find.move}
-          onClose={() => find.close(searchButton.current)}
-        />
-      )}
       {drop.failure && (
         <p className="px-3 py-2 text-sm text-muted-foreground" role="alert">
           {drop.failure}
@@ -1977,6 +1981,20 @@ export function ChatDetail({
           conversation={view?.agent.title ?? "Main Chat"}
           store={tabs}
           onReturn={restoreFileFocus}
+          belowTabs={
+            canFind &&
+            find.search && (
+              <ChatSearchBar
+                inputRef={find.input}
+                query={find.search.query}
+                count={find.count}
+                index={find.index}
+                onQuery={find.write}
+                onMove={find.move}
+                onClose={closeFind}
+              />
+            )
+          }
         >
           {view && (
             <SubAgentView
@@ -2025,6 +2043,7 @@ export function ChatDetail({
               openSubAgent={openSubAgent}
               showSubAgent={showSubAgent}
               openPreview={openPreview}
+              searchClosedAt={searchClosedAt}
             />
           )}
         </ChatFileTabs>
@@ -2043,6 +2062,8 @@ export function ChatDetail({
     <div
       className="chat-layout"
       ref={connectLayout}
+      {...drop.props}
+      onKeyDownCapture={searchKey}
       onKeyDown={
         (view || previewActive) && !beside && !drawerOpen
           ? (event) =>
@@ -2053,7 +2074,7 @@ export function ChatDetail({
           : undefined
       }
     >
-      <ChatSearchContext value={visible && !drawerOpen ? find.search : null}>
+      <ChatSearchContext value={canFind ? find.search : null}>
         {pane}
       </ChatSearchContext>
       {snapshot && (
