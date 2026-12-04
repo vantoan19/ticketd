@@ -31,7 +31,7 @@ import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
-import type { HtmlFindCommands } from "./HtmlStage";
+import type { HtmlStageCommands } from "./HtmlStage";
 import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
@@ -80,7 +80,7 @@ function useCompact(): boolean {
 
 function openHtmlFindShortcut(
   event: React.KeyboardEvent,
-  commands: HtmlFindCommands | null,
+  commands: HtmlStageCommands | null,
 ) {
   if (
     commands &&
@@ -93,7 +93,7 @@ function openHtmlFindShortcut(
     matchesShortcut(event, "attachments-html-find")
   ) {
     event.preventDefault();
-    commands.open();
+    commands.openFind();
     return true;
   }
   return false;
@@ -290,7 +290,7 @@ export function AttachmentPreview({
   const compact = useCompact();
   const details = usePreviewDetails(showDetailsOnOpen);
   const stage = useRef<HTMLDivElement>(null);
-  const htmlFindCommands = useRef<HtmlFindCommands>(null);
+  const htmlStageCommands = useRef<HtmlStageCommands>(null);
   const homeCrumb = useRef<HTMLButtonElement>(null);
   const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
   const [savedPdfPosition, setSavedPdfPosition] = useState<{
@@ -459,7 +459,7 @@ export function AttachmentPreview({
             setRenaming(false);
             return;
           }
-          if (htmlFindCommands.current?.close()) {
+          if (htmlStageCommands.current?.handleEscape()) {
             event.preventDefault();
             return;
           }
@@ -485,7 +485,7 @@ export function AttachmentPreview({
         }}
         onKeyDown={(event) => {
           if (sheet || event.defaultPrevented) return;
-          if (openHtmlFindShortcut(event, htmlFindCommands.current)) return;
+          if (openHtmlFindShortcut(event, htmlStageCommands.current)) return;
           if (
             event.target instanceof HTMLElement &&
             event.target.closest(
@@ -588,7 +588,7 @@ export function AttachmentPreview({
                   renaming={renaming}
                   onNavigate={close}
                   onHtmlEscape={close}
-                  htmlFindCommands={htmlFindCommands}
+                  htmlStageCommands={htmlStageCommands}
                   notice={fromOpeningReference ? notice : undefined}
                   stageRef={stage}
                   capturePdfPosition={capturePdfPosition}
@@ -725,7 +725,7 @@ export function AttachmentPreviewPane({
   const titleId = `attachment-preview-${initial.id}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const htmlFindCommands = useRef<HtmlFindCommands>(null);
+  const htmlStageCommands = useRef<HtmlStageCommands>(null);
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
     browse && at >= 0
@@ -761,8 +761,11 @@ export function AttachmentPreviewPane({
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
-        if (openHtmlFindShortcut(event, htmlFindCommands.current)) return;
-        if (event.key === "Escape" && htmlFindCommands.current?.close()) {
+        if (openHtmlFindShortcut(event, htmlStageCommands.current)) return;
+        if (
+          event.key === "Escape" &&
+          htmlStageCommands.current?.handleEscape()
+        ) {
           event.preventDefault();
           return;
         }
@@ -849,7 +852,7 @@ export function AttachmentPreviewPane({
         stageRef={stage}
         notice={notice}
         onHtmlEscape={onClose}
-        htmlFindCommands={htmlFindCommands}
+        htmlStageCommands={htmlStageCommands}
         strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}
         onReplace={undefined}
         onRestoreBackup={

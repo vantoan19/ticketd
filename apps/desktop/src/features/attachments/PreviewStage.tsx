@@ -15,7 +15,7 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
-import { HtmlStage, type HtmlFindCommands } from "./HtmlStage";
+import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
 import {
   PdfStage,
@@ -96,7 +96,7 @@ export function PreviewStage({
   capturePdfPosition,
   pdfReadingPosition,
   onHtmlEscape,
-  htmlFindCommands,
+  htmlStageCommands,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -112,7 +112,7 @@ export function PreviewStage({
   onChanged: (() => void) | undefined;
   onNavigate?: (() => void) | undefined;
   onHtmlEscape?: (() => void) | undefined;
-  htmlFindCommands?: React.Ref<HtmlFindCommands> | undefined;
+  htmlStageCommands?: React.Ref<HtmlStageCommands> | undefined;
   renaming: boolean;
 }) {
   const { file, info, busy, error, external, awaited, failed } = preview;
@@ -411,7 +411,7 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onEscape={onHtmlEscape}
-        findCommands={htmlFindCommands}
+        commands={htmlStageCommands}
       />
     );
   } else if (

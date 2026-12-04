@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -49,9 +50,9 @@ const HTML_BRIDGE_TIMEOUT = 1_500;
 const FIT_REMEASURE_INTERVAL = 250;
 const PAGE_INSET = 16;
 
-export type HtmlFindCommands = {
-  open: () => void;
-  close: () => boolean;
+export type HtmlStageCommands = {
+  openFind: () => void;
+  handleEscape: () => boolean;
 };
 
 function previewPageBase(session: HtmlPreviewSession) {
@@ -103,10 +104,16 @@ type ReportProps = {
   file: Attachment;
   onRetry: () => void;
   onEscape?: (() => void) | undefined;
-  findCommands?: Ref<HtmlFindCommands> | undefined;
+  commands?: Ref<HtmlStageCommands> | undefined;
 };
 
 type RequestedPage = { revision: number; path: string };
+
+type ExternalLinkRequest = {
+  token: string;
+  url: string;
+  lifetime: AbortController;
+};
 
 /** A live HTML report, served from its own loopback origin. */
 export function HtmlStage({
@@ -126,7 +133,7 @@ function HtmlReport({
   file,
   onRetry,
   onEscape,
-  findCommands,
+  commands,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -204,6 +211,24 @@ function HtmlReport({
     Boolean(leaseFailure) ||
     Boolean(timedOut) ||
     currentLocation?.status === "unavailable";
+  const [externalLink, setExternalLink] = useState<ExternalLinkRequest | null>(
+    null,
+  );
+  const externalLinkTitle = useId();
+  const cancelLinkButton = useRef<HTMLButtonElement>(null);
+  const linkWasShown = useRef(false);
+  useLayoutEffect(() => {
+    if (externalLink) {
+      linkWasShown.current = true;
+      cancelLinkButton.current?.focus({ preventScroll: true });
+      return () => externalLink.lifetime.abort();
+    }
+    if (!linkWasShown.current) return;
+    linkWasShown.current = false;
+    if (document.activeElement === document.body)
+      (frame.current ?? viewport.current)?.focus({ preventScroll: true });
+  }, [externalLink]);
+
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<HtmlPreviewFindResult | null>(null);
@@ -211,6 +236,7 @@ function HtmlReport({
     if (!session || failed || (ready && !unconfirmedLoad)) return;
     const timer = window.setTimeout(
       () => {
+        setExternalLink(null);
         setTimeoutPage({
           revision: request.revision,
           path: unconfirmedLoad?.path ?? activePath,
@@ -291,7 +317,7 @@ function HtmlReport({
   const returnFocus = useRef<HTMLElement | null>(null);
   const bridge = useHtmlPreviewBridge(session, frame, {
     onEscape: () => {
-      if (!closeFind()) onEscape?.();
+      if (!handleEscape()) onEscape?.();
     },
     onOpenFind: () => openFind(frame.current),
     onFindResult: (result) => {
@@ -370,24 +396,54 @@ function HtmlReport({
       setFrameLoad(null);
       showPage(path ?? activePath, documentId, true);
     },
-    onNavigate: (path) => {
-      navigationHint.current = {
-        revision: request.revision,
-        path,
-        at: performance.now(),
-      };
-    },
+    onNavigate: noteNavigation,
     onPageFailure: (path) => {
+      dismissExternalLink();
       setMatches(null);
       setLocation({ revision: request.revision, path, status: "unavailable" });
     },
-    onOpenExternal: (url) => {
-      if (!session) return;
-      void attachments.openHtmlPreviewLink(session.token, url).catch(() => {
-        show({ tone: "error", message: "Couldn't open the preview link." });
-      });
+    onRequestExternalLink: (url) => {
+      if (!session || failed || externalLink) return;
+      const link = {
+        token: session.token,
+        url,
+        lifetime: new AbortController(),
+      };
+      setExternalLink((current) => current ?? link);
     },
   });
+
+  function dismissExternalLink() {
+    // Consume the decision immediately, before React removes the controls.
+    externalLink?.lifetime.abort();
+    setExternalLink(null);
+    return externalLink !== null;
+  }
+
+  function openExternalLink(button: HTMLButtonElement) {
+    if (
+      !externalLink ||
+      externalLink.lifetime.signal.aborted ||
+      externalLink.token !== session?.token ||
+      button.closest("[inert]")
+    )
+      return;
+    dismissExternalLink();
+    void attachments
+      .openHtmlPreviewLink(externalLink.token, externalLink.url)
+      .catch(() => {
+        show({ tone: "error", message: "Couldn't open the preview link." });
+      });
+  }
+
+  function noteNavigation(path: string) {
+    dismissExternalLink();
+    navigationHint.current = {
+      revision: request.revision,
+      path,
+      at: performance.now(),
+    };
+  }
 
   function showPage(path: string, documentId: string, loaded = false) {
     const changed =
@@ -395,6 +451,7 @@ function HtmlReport({
       (currentLocation?.status === "ready" &&
         currentLocation.documentId !== documentId);
     if (changed) {
+      dismissExternalLink();
       resetPageWidth();
       setMatches(null);
     }
@@ -411,6 +468,7 @@ function HtmlReport({
   }
 
   function confirmFrameLoad() {
+    dismissExternalLink();
     // WindowProxy identity survives ordinary links. A fresh reply confirms
     // that this load still has a bridge, even if the previous page was ready.
     const hint = navigationHint.current;
@@ -432,6 +490,7 @@ function HtmlReport({
     lastRemeasure.current = -Infinity;
   }
   function selectPage(path: string, renewSession = false) {
+    dismissExternalLink();
     if (path !== activePath || renewSession) resetPageWidth();
     setMatches(null);
     setRequest((previous) => ({
@@ -462,9 +521,12 @@ function HtmlReport({
     setFinding(false);
     return true;
   }
-  useImperativeHandle(findCommands, () => ({
-    open: () => openFind(),
-    close: closeFind,
+  function handleEscape() {
+    return dismissExternalLink() || closeFind();
+  }
+  useImperativeHandle(commands, () => ({
+    openFind: () => openFind(),
+    handleEscape,
   }));
   useLayoutEffect(() => {
     if (finding) {
@@ -565,7 +627,12 @@ function HtmlReport({
         </div>
       )}
       <div
-        className="attachment-report-viewport"
+        className={
+          externalLink
+            ? "attachment-report-viewport invisible"
+            : "attachment-report-viewport"
+        }
+        inert={externalLink !== null || undefined}
         ref={viewport}
         data-page-failed={failed || undefined}
         role="region"
@@ -622,6 +689,59 @@ function HtmlReport({
           <PreviewLoading />
         )}
       </div>
+      {externalLink && (
+        <section
+          aria-labelledby={externalLinkTitle}
+          className="col-start-1 row-start-2 flex overflow-auto p-4"
+          onKeyDown={(event) => {
+            if (event.defaultPrevented) return;
+            event.stopPropagation();
+            if (event.key === "Escape") {
+              event.preventDefault();
+              dismissExternalLink();
+            } else if (
+              event.repeat &&
+              (event.key === "Enter" || event.key === " ")
+            ) {
+              event.preventDefault();
+            }
+          }}
+        >
+          <div className="m-auto flex w-full max-w-md min-w-0 flex-col gap-4 rounded-(--radius-panel) bg-(--surface) p-4 sm:p-6">
+            <h3
+              id={externalLinkTitle}
+              className="text-(length:--text-title) leading-(--text-title-line) font-semibold"
+            >
+              Open external link?
+            </h3>
+            <p
+              dir="ltr"
+              tabIndex={0}
+              className="max-h-56 overflow-auto rounded-(--radius-card) bg-(--recessed) px-3 py-2 font-mono text-(length:--text-code) wrap-anywhere select-text"
+            >
+              {externalLink.url}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                ref={cancelLinkButton}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={dismissExternalLink}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={(event) => openExternalLink(event.currentTarget)}
+              >
+                Open link
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
       <div className="attachment-report-dock">
         <ViewBar label="View">
           <OverlayBoundary element={boundary}>

@@ -22,7 +22,7 @@ type FindCommand =
   | { type: "find-clear" };
 
 export type HtmlPreviewBridgeCallbacks = {
-  onOpenExternal?: ((url: string) => void) | undefined;
+  onRequestExternalLink?: ((url: string) => void) | undefined;
   onOpenFind?: (() => void) | undefined;
   onFindResult?: ((result: HtmlPreviewFindResult) => void) | undefined;
   onEscape?: (() => void) | undefined;
@@ -34,6 +34,7 @@ export type HtmlPreviewBridgeCallbacks = {
   onPageFailure?: ((path: string) => void) | undefined;
 };
 
+const MAX_EXTERNAL_URL_LENGTH = 8192;
 const nonce = z.string();
 const pagePath = z.string().min(1).max(8192);
 const documentId = z.string().regex(/^[0-9a-f]{32}$/);
@@ -45,7 +46,7 @@ const previewMessage = z.discriminatedUnion("type", [
     nonce,
     url: z
       .string()
-      .max(8192)
+      .max(MAX_EXTERNAL_URL_LENGTH)
       .regex(/^(?:https:\/\/|mailto:)/i),
   }),
   z.strictObject({ type: z.literal("open-find"), nonce }),
@@ -104,6 +105,30 @@ const previewMessage = z.discriminatedUnion("type", [
 // Activation can stay active across several messages from one gesture.
 const EXTERNAL_LINK_INTERVAL = 1000;
 
+function externalLinkDestination(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const { href, protocol, hostname, username, password, pathname, search } =
+    url;
+  if (
+    new TextEncoder().encode(href).length > MAX_EXTERNAL_URL_LENGTH ||
+    /[\\\p{Cc}\p{White_Space}]|%(?![0-9a-f]{2})/iu.test(href)
+  )
+    return null;
+  if (protocol === "https:" && hostname && !username && !password) return href;
+  if (
+    protocol === "mailto:" &&
+    !href.startsWith("mailto:/") &&
+    (pathname || search)
+  )
+    return href;
+  return null;
+}
+
 function knownPage(session: HtmlPreviewSession, path: string) {
   return session.pages.length
     ? session.pages.includes(path)
@@ -141,17 +166,20 @@ export function useHtmlPreviewBridge(
       document.activeElement === frame && document.hasFocus();
     switch (data.type) {
       case "open-external": {
-        // A preview script can see its nonce. The embedding document verifies
-        // focus and browser activation before trusting a request to use the OS.
+        // Focus and activation limit which requests can show a confirmation.
+        // A script in the attachment can still issue its own link requests.
         const now = performance.now();
         if (
           !focused() ||
+          frame.closest("[inert]") ||
           !navigator.userActivation?.isActive ||
           now - lastExternal.current < EXTERNAL_LINK_INTERVAL
         )
           return;
+        const url = externalLinkDestination(data.url);
+        if (!url) return;
         lastExternal.current = now;
-        callbacks.onOpenExternal?.(data.url);
+        callbacks.onRequestExternalLink?.(url);
         break;
       }
       case "open-find":

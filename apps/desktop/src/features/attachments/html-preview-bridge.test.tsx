@@ -67,9 +67,11 @@ function previewFrame() {
   };
 }
 
-test("a preview opens an external link only from its active, user-activated frame", () => {
-  const openExternal = vi.fn();
-  const view = render(<Viewer callbacks={{ onOpenExternal: openExternal }} />);
+test("an external link prompt requires an eligible request from the active preview", () => {
+  const requestExternalLink = vi.fn();
+  const view = render(
+    <Viewer callbacks={{ onRequestExternalLink: requestExternalLink }} />,
+  );
   const { frame, send } = previewFrame();
   const url = "https://example.test/preview-reference";
   const message = { type: "open-external", url };
@@ -94,11 +96,18 @@ test("a preview opens an external link only from its active, user-activated fram
     send(message, { origin: "https://example.test" });
     send(message, { data: { ...message, nonce: "c".repeat(64) } });
     send({ ...message, url: "file:///synthetic" });
-    expect(openExternal).not.toHaveBeenCalled();
+    send({ ...message, url: "https://reader:secret@example.test/" });
+    send({ ...message, url: "https://example.test/%not-escaped" });
+    send({ ...message, url: "mailto://example.test/" });
+    send({ ...message, url: "mailto:" });
+    frame.setAttribute("inert", "");
+    send(message);
+    frame.removeAttribute("inert");
+    expect(requestExternalLink).not.toHaveBeenCalled();
 
     send(message);
     send(message);
-    expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+    expect(requestExternalLink).toHaveBeenCalledExactlyOnceWith(url);
   } finally {
     view.unmount();
     focus.mockRestore();
