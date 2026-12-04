@@ -779,6 +779,7 @@ impl Supervisor {
                         }
                         self.board.report(&self.chat_id, self.number, None);
                         self.commands.close();
+                        drop(self);
                         let _ = reply.send(unconfirmed);
                         return;
                     }
