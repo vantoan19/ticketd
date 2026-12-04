@@ -7,6 +7,32 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
 
+const htmlPreviewSessionSchema = lazySchema(() =>
+  z
+    .object({
+      url: z.url(),
+      origin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
+      token: z.string().regex(/^[0-9a-f]{64}$/),
+      nonce: z.string().regex(/^[0-9a-f]{64}$/),
+      linkNonce: z.string().regex(/^[0-9a-f]{64}$/),
+      pages: z.array(z.string()),
+    })
+    .refine(({ url, origin, token }) => {
+      const prefix = `/p/${token}/`;
+      if (!url.startsWith(origin + prefix)) return false;
+      try {
+        const { pathname } = new URL(url);
+        return (
+          pathname.startsWith(prefix) &&
+          decodeURIComponent(pathname.slice(prefix.length)).length > 0
+        );
+      } catch {
+        return false;
+      }
+    }, "Invalid HTML preview session URL"),
+);
+export type HtmlPreviewSession = z.infer<typeof htmlPreviewSessionSchema>;
+
 export const attachmentSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -189,6 +215,8 @@ const previewSchema = lazySchema(() =>
       "incomplete",
       "unavailable",
       "too_large",
+      "invalid_html",
+      "invalid_archive",
     ]),
     media_type: z
       .enum([
@@ -214,8 +242,15 @@ const previewSchema = lazySchema(() =>
       .object({ text: z.string(), truncated: z.boolean() })
       .nullable()
       .optional(),
-    /** A UTF-8 HTML report the viewer renders read-only; its text comes from `html()`. */
+    /** A UTF-8 report eligible for the interactive HTML viewer. */
     html: z.boolean().optional(),
+    html_bundle: z
+      .object({
+        default_entry: z.string().min(1),
+        pages: z.array(z.string().min(1)).min(1),
+      })
+      .refine(({ default_entry, pages }) => pages.includes(default_entry))
+      .nullish(),
     /** A stored PDF the viewer renders page by page; its bytes come from `pdf()`. */
     pdf: z.boolean().optional(),
     /** A plain-text file the viewer reads with `text()`: whole, or only its end when long. */
@@ -524,14 +559,29 @@ export const attachments = {
       })
       .parse(await invoke("check_drive_upload", { requestId }));
   },
-  async preview(workspace: string, id: string) {
+  async preview(workspace: string, id: string, staticOnly?: true) {
     return previewSchema.parse(
-      await invoke("attachment_preview", { workspace, id }),
+      await invoke("attachment_preview", {
+        workspace,
+        id,
+        ...(staticOnly && { staticOnly }),
+      }),
     );
   },
-  /** The whole text of a stored HTML report, for the isolated read-only frame. */
+  /** The whole text of a small HTML report, for a static file-card still. */
   async html(workspace: string, id: string) {
     return z.string().parse(await invoke("attachment_html", { workspace, id }));
+  },
+  async openHtmlPreview(workspace: string, id: string) {
+    return htmlPreviewSessionSchema.parse(
+      await invoke("open_html_preview", { workspace, id }),
+    );
+  },
+  async closeHtmlPreview(token: string) {
+    await invoke("close_html_preview", { token });
+  },
+  async openHtmlPreviewLink(token: string, url: string) {
+    await invoke("open_html_preview_link", { token, url });
   },
   /** The bytes of a stored PDF, for the viewer to render. One raw binary response. */
   async pdf(workspace: string, id: string): Promise<Uint8Array> {

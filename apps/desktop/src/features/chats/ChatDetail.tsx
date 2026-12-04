@@ -1989,6 +1989,7 @@ export function ChatDetail({
           conversation={view?.agent.title ?? "Main Chat"}
           store={tabs}
           onReturn={restoreFileFocus}
+          visible={visible}
           belowTabs={
             canFind &&
             find.search && (

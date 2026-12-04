@@ -204,6 +204,11 @@ function Library({
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
   const [walkFile, setWalkFile] = useState<Attachment | null>(null);
+  const [viewer, setViewer] = useState<{
+    file: Attachment;
+    files: Attachment[] | null;
+    opener: HTMLButtonElement;
+  } | null>(null);
   function selectFile(
     file: Attachment,
     rename = false,
@@ -266,9 +271,7 @@ function Library({
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
   const openedContactSet = selection?.contactSet;
   const currentSet = useAttachmentHomeSet(
-    expanded && !openedContactSet && !groupedByTag
-      ? (chosenFile?.anchor ?? null)
-      : null,
+    !openedContactSet && !groupedByTag ? (chosenFile?.anchor ?? null) : null,
   );
   const addTrigger = useRef<HTMLButtonElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -679,6 +682,17 @@ function Library({
   const setMember = previewSet?.find(
     ({ attachment }) => attachment.id === selected?.id,
   );
+  function browseFilesFor(file: Attachment) {
+    return setMember && previewSet
+      ? previewSet.map(({ attachment }) =>
+          attachment.id === file.id ? file : attachment,
+        )
+      : [file];
+  }
+  // The modal opens immediately. Capture its independent browse set once a
+  // pending home read resolves for the file that opened it.
+  if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
+    setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -1310,7 +1324,10 @@ function Library({
           listShown &&
           !(
             event.target instanceof HTMLElement &&
-            event.target.closest("[role='dialog'], [role='menu']")
+            (event.target.closest("[role='dialog'], [role='menu']") ||
+              event.target
+                .closest(".attachment-preview")
+                ?.querySelector(".attachment-report-find"))
           )
         ) {
           event.preventDefault();
@@ -1362,6 +1379,7 @@ function Library({
         ref={listPane}
         className="attachment-list-pane"
         aria-label="Files"
+        tabIndex={-1}
         hidden={!listShown}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
@@ -1481,6 +1499,13 @@ function Library({
               initialHome={
                 setMember && "home" in setMember ? setMember.home : undefined
               }
+              onOpenViewer={(file, opener) =>
+                setViewer({
+                  file,
+                  files: previewSet ? browseFilesFor(file) : null,
+                  opener,
+                })
+              }
               onOpenHome={(home) => openHome(home, selected)}
               onOpenPlan={onOpenPlan}
               notice={
@@ -1497,13 +1522,7 @@ function Library({
                 previewSet &&
                 (!currentSet.failure || setMember)
                   ? {
-                      files: setMember
-                        ? previewSet.map(({ attachment }) =>
-                            attachment.id === selected.id
-                              ? selected
-                              : attachment,
-                          )
-                        : [selected],
+                      files: browseFilesFor(selected),
                       onSelect: (file) =>
                         setSelection((previous) =>
                           previous?.kind === "file"
@@ -1536,6 +1555,24 @@ function Library({
             )
           )}
         </section>
+      )}
+      {viewer && (
+        <AttachmentPreview
+          target={{ id: viewer.file.id, initial: viewer.file }}
+          opener={viewer.opener}
+          fallbackFocus={() =>
+            listShown
+              ? (list.current?.querySelector<HTMLElement>(
+                  "[data-slot='attachment-row'][aria-current='true']",
+                ) ?? listPane.current)
+              : null
+          }
+          browse={{
+            files: viewer.files ?? [viewer.file],
+            onSelect: (file) => setViewer({ ...viewer, file }),
+          }}
+          onClose={() => setViewer(null)}
+        />
       )}
       {sheet && walkFile && !walkFileExcluded && (
         <AttachmentPreview

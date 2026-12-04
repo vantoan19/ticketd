@@ -5,7 +5,19 @@ import {
 } from "@/features/chats/composer-attachments";
 
 const imageEvent = "ticketd-clipboard-image";
-const imagePickerType = "application/x-ticketd-clipboard-image-";
+
+declare global {
+  interface Window {
+    __TICKETD_LINUX_CLIPBOARD__?: unknown;
+  }
+}
+
+export function linuxClipboardPickerType() {
+  const key = window.__TICKETD_LINUX_CLIPBOARD__;
+  if (typeof key === "string" && /^[a-f0-9]{32}$/.test(key)) {
+    return `application/x-ticketd-clipboard-${key}`;
+  }
+}
 const reply = z.object({
   id: z.string(),
   attachment: z.object({ name: z.string(), dataUrl: z.string() }).optional(),
@@ -23,7 +35,9 @@ export function redactedLinuxPaste(clipboard: DataTransfer) {
 }
 
 /** The app-scoped native chooser sends bytes only for this trusted paste. */
-export function readLinuxClipboardImage(picker: HTMLInputElement) {
+export async function readLinuxClipboardImage(picker: HTMLInputElement) {
+  const pickerType = linuxClipboardPickerType();
+  if (!pickerType) return null;
   return new Promise<ChatAttachmentInput | null>((resolve, reject) => {
     const id = crypto.randomUUID();
     const receive = (event: Event) => {
@@ -43,7 +57,7 @@ export function readLinuxClipboardImage(picker: HTMLInputElement) {
       resolve(null);
     }, 10_000);
     window.addEventListener(imageEvent, receive);
-    picker.accept = imagePickerType + id;
+    picker.accept = `${pickerType}-image-${id}`;
     try {
       picker.showPicker();
     } catch {

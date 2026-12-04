@@ -3911,7 +3911,8 @@ impl Workspace {
                     if acknowledged => return Ok(true),
                 ChatSubAgentInputOutcome::NotSent => {
                     delete_user_input(connection, &message_id)?;
-                    log(connection, chat_id, "message", &message_id)?;
+                    let position = log(connection, chat_id, "message", &message_id)?;
+                    advance_change_floor(connection, chat_id, position)?;
                     trim(connection, chat_id)?;
                     return Ok(false);
                 }

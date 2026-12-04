@@ -27,6 +27,7 @@ export function ChatFileTabs({
   conversation,
   store,
   onReturn,
+  visible = true,
   belowTabs,
   children,
 }: {
@@ -34,6 +35,7 @@ export function ChatFileTabs({
   conversation: string;
   store: ChatFileTabStore;
   onReturn: () => void;
+  visible?: boolean;
   belowTabs?: ReactNode;
   children: ReactNode;
 }) {
@@ -149,7 +151,11 @@ export function ChatFileTabs({
             inert={active !== tab.key}
             className="col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col aria-hidden:invisible"
           >
-            <ChatFileStage chatId={chatId} tab={tab} />
+            <ChatFileStage
+              chatId={chatId}
+              tab={tab}
+              active={visible && active === tab.key}
+            />
           </Tabs.Content>
         ))}
       </div>
