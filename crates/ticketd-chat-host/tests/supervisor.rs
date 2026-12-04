@@ -4856,6 +4856,20 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     assert_eq!(f.submits()[1].text, "Queued before loss");
 }
 
+fn reject_turn_ending(path: &std::path::Path) -> rusqlite::Connection {
+    let journal =
+        rusqlite::Connection::open(path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER reject_observed_end BEFORE INSERT ON chat_pending_observations
+         WHEN json_type(CAST(NEW.payload AS TEXT), '$.turn_end') = 'object' BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure');
+         END;",
+        )
+        .unwrap();
+    journal
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn storage_recovery_retries_a_turn_ending_the_local_journal_rejected() {
     use ticketd_core::ChatAgentChange;
@@ -4878,16 +4892,7 @@ async fn storage_recovery_retries_a_turn_ending_the_local_journal_rejected() {
         .add_activity(&ticket.reference, "Before the ending", Some("codex"))
         .unwrap();
 
-    let journal =
-        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
-    journal
-        .execute_batch(
-            "CREATE TRIGGER reject_observed_end BEFORE INSERT ON chat_pending_observations
-         WHEN json_type(CAST(NEW.payload AS TEXT), '$.turn_end') = 'object' BEGIN
-             SELECT RAISE(ABORT, 'temporary journal failure');
-         END;",
-        )
-        .unwrap();
+    let journal = reject_turn_ending(&f.path);
     f.emit(text_delta("Final response")).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     eventually(|| {
@@ -4922,6 +4927,88 @@ async fn storage_recovery_retries_a_turn_ending_the_local_journal_rejected() {
         }]
     );
     assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automation_chat_can_retry_its_observed_ending_after_the_agent_stops() {
+    use ticketd_core::{AutomationRunStatus, ChatAgentChange};
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (chat_id, unattended) = f.automation_chat();
+    let run_id = unattended.run_id.clone();
+    let run = tokio::spawn({
+        let host = f.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(
+                &chat_id,
+                "Update linked records",
+                unattended,
+                Duration::from_secs(60),
+            )
+            .await
+        }
+    });
+    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.core().chat(&chat_id).unwrap().active_turn.is_some()
+            && f.host.live().get(&chat_id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let mut writer = f.core();
+    let ticket = writer.create_ticket("Reset email").unwrap();
+    writer.act_for_chat(&chat_id).unwrap();
+    writer
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+    let journal = reject_turn_ending(&f.path);
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .unwrap()
+        .unwrap();
+    let Err(HostError::StorageFailed(detail)) = result else {
+        panic!("expected the run to report the storage failure, got {result:?}");
+    };
+    // The runner ends the failed run before the person retries its Chat storage.
+    assert!(writer.fail_automation_run(&run_id, &detail).unwrap());
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)))
+    );
+    writer
+        .add_activity(&ticket.reference, "After the ending", Some("codex"))
+        .unwrap();
+    journal
+        .execute_batch("DROP TRIGGER reject_observed_end")
+        .unwrap();
+
+    f.host.recover_storage(&chat_id).await.unwrap();
+
+    let items = writer.chat_snapshot(&chat_id, 500).unwrap().items;
+    assert!(items.iter().any(|item| matches!(
+        item, ChatItem::Turn(turn) if TurnEnding::of(turn) == Some(TurnEnding::Completed)
+    )));
+    let receipt = writer
+        .chat_latest_tool_input(&chat_id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ChatAgentChange>>(&receipt).unwrap(),
+        [ChatAgentChange::Update {
+            reference: ticket.reference,
+            excerpt: "Before the ending".to_owned(),
+        }]
+    );
+    assert_eq!(
+        writer.automation_run(&run_id).unwrap().status,
+        AutomationRunStatus::NeedsAttention
+    );
     assert_eq!(f.submits().len(), 1);
 }
 

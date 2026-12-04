@@ -251,17 +251,15 @@ impl ChatHost {
         }
     }
 
-    /// Stops the Chat's supervisor and its harness process with bounded cleanup.
-    /// Returns why the shutdown could not be confirmed, if it could not.
+    /// Shuts down the Chat's unattended harness with bounded cleanup.
+    /// A reply carries the reason the harness exit could not be confirmed, if any.
     pub(crate) async fn close_unattended(
-        commands: mpsc::Sender<Command>,
+        commands: &mpsc::Sender<Command>,
         why: StopReason,
-    ) -> Option<String> {
+    ) -> Option<Option<String>> {
         let (reply, done) = oneshot::channel();
-        if commands.send(Command::Shutdown(why, reply)).await.is_ok() {
-            return done.await.ok().flatten();
-        }
-        None
+        commands.send(Command::Shutdown(why, reply)).await.ok()?;
+        done.await.ok()
     }
 }
 
