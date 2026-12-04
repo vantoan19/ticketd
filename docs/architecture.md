@@ -273,10 +273,11 @@ message said it.
 
 For Codex a sub-agent is a child thread of the Chat's thread, announced by a
 `subAgentActivity` item (multi-agent v2) or a `spawnAgent` call (v1). The adapter routes
-every notification by its `threadId`: a child's `turn/started` starts a run of its record
-(a later one is the next run), its `turn/completed` ends it as completed, failed or
-stopped, and none of it is a turn of the Chat or touches the thread's active turn. Codex
-children run on when their parent's turn ends or is interrupted, so they are background
+every notification by its `threadId`. A child's run opens with `turn/started` and its
+matching `turn/completed` reports the outcome. If the next start arrives first, the
+current run keeps its Steps and approvals through its end. The Main Chat follows its
+own turn lifecycle. Codex children run on when their parent's turn ends or is
+interrupted, so they are background
 sub-agents and Stop interrupts the Chat's turn and then each child's live turn through
 `HarnessRuntime::interrupt_sub_agents`, also when no turn runs. The sub-agent owns its replies and any input sent directly
 to it. Codex reports no brief.

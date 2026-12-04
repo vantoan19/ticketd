@@ -57,6 +57,11 @@ pub(super) struct Child {
     /// The latest turn it began, running or over: the run a late announcement is about.
     run: Option<String>,
     seen_turns: HashSet<String>,
+    /// Starts reported while this child still had another current turn.
+    overlapping_starts: VecDeque<(String, Option<String>)>,
+    /// Another turn has started since the current run began. Thread-wide cleanup
+    /// could affect the other turn's commands even if that turn has since ended.
+    overlapping_start_seen: bool,
     direct_runs: VecDeque<(String, DirectRun)>,
     /// A metadata reply from before the current load or metadata notification is stale.
     metadata_revision: u64,
@@ -82,10 +87,15 @@ pub(super) struct Child {
 }
 
 impl Child {
-    fn is_earlier_turn(&self, turn: &str) -> bool {
-        // Some items name the root turn. Only a turn this child previously ran can
-        // establish that its output is older than its latest run.
-        self.seen_turns.contains(turn) && self.run.as_deref() != Some(turn)
+    fn is_other_known_turn(&self, turn: &str) -> bool {
+        // Some items name the root turn. Only a recognized child turn can show that
+        // this frame belongs to a different run.
+        self.run.as_deref() != Some(turn)
+            && (self.seen_turns.contains(turn) || self.has_overlapping_start(turn))
+    }
+
+    fn has_overlapping_start(&self, turn: &str) -> bool {
+        self.overlapping_starts.iter().any(|(id, _)| id == turn)
     }
 
     fn has_unconfirmed_input(&self) -> bool {
@@ -274,6 +284,8 @@ impl Session {
             turn: None,
             run: None,
             seen_turns: HashSet::new(),
+            overlapping_starts: VecDeque::new(),
+            overlapping_start_seen: false,
             direct_runs: VecDeque::new(),
             metadata_revision: 0,
             metadata_read_run: None,
@@ -314,6 +326,8 @@ impl Session {
             turn: turn.map(str::to_owned),
             run: turn.map(str::to_owned),
             seen_turns: turn.into_iter().map(str::to_owned).collect(),
+            overlapping_starts: VecDeque::new(),
+            overlapping_start_seen: false,
             direct_runs: VecDeque::new(),
             metadata_revision: 0,
             metadata_read_run: None,
@@ -672,6 +686,15 @@ impl Session {
         let Some(child) = self.child_mut(thread) else {
             return Vec::new();
         };
+        if child.turn.is_some() {
+            if !child.seen_turns.contains(turn) && !child.has_overlapping_start(turn) {
+                child
+                    .overlapping_starts
+                    .push_back((turn.to_owned(), root.map(str::to_owned)));
+                child.overlapping_start_seen = true;
+            }
+            return Vec::new();
+        }
         if !child.seen_turns.insert(turn.to_owned()) {
             return Vec::new();
         }
@@ -690,6 +713,7 @@ impl Session {
             None
         };
         child.unloaded = false;
+        child.overlapping_start_seen = !child.overlapping_starts.is_empty();
         child.turn = Some(turn.to_owned());
         child.run = Some(turn.to_owned());
         child.stopping = None;
@@ -765,6 +789,7 @@ impl Session {
         let Some(child) = self.child_mut(thread) else {
             return events;
         };
+        child.overlapping_starts.retain(|(turn, _)| turn != id);
         if child.stopping.as_deref() == Some(id) {
             child.stopped = child.stopping.take();
         }
@@ -786,6 +811,7 @@ impl Session {
         child.turn = None;
         child.stopping = None;
         child.tools.clear();
+        let next = child.overlapping_starts.pop_front();
         // What it asked and nobody answered goes with it, and with nothing else.
         let owner = NativeSubAgentId::new(thread);
         events.extend(self.runtime.withdraw_owned(&owner));
@@ -795,7 +821,15 @@ impl Session {
             outcome,
             detail,
         });
+        if let Some((turn, root)) = next {
+            events.extend(self.child_turn_started(thread, &turn, root.as_deref()));
+        }
         events
+    }
+
+    pub(super) fn is_other_known_child_turn(&self, thread: &str, turn: &str) -> bool {
+        self.child(thread)
+            .is_some_and(|child| child.is_other_known_turn(turn))
     }
 
     fn child_item(&mut self, thread: &str, params: &Value, completed: bool) -> Vec<EventKind> {
@@ -808,9 +842,7 @@ impl Session {
         let turn = text(params, &["turnId"]);
         let mut events = self.known(thread, turn, json!({}));
         if kind != "userMessage"
-            && self
-                .child(thread)
-                .is_some_and(|child| turn.is_some_and(|turn| child.is_earlier_turn(turn)))
+            && turn.is_some_and(|turn| self.is_other_known_child_turn(thread, turn))
         {
             return events;
         }
@@ -888,7 +920,7 @@ impl Session {
         let Some(child) = self.child_mut(thread) else {
             return events;
         };
-        if child.is_earlier_turn(&turn.0) {
+        if child.is_other_known_turn(&turn.0) {
             return events;
         }
         let (title, output, input) = progress_output(&mut child.tools, &item.0, words);
@@ -985,10 +1017,13 @@ impl Session {
     /// reaches the whole thread, so it is refused once the child began another turn, running
     /// or already over.
     pub(crate) fn child_cleanup_asked(&self, thread: &str, turn: &str) -> Result<(), Refusal> {
-        match self.child(thread).and_then(|child| child.run.as_deref()) {
-            Some(latest) if latest != turn => Err(Refusal::TurnMismatch { active: None }),
-            _ => Ok(()),
+        if self.child(thread).is_some_and(|child| {
+            child.overlapping_start_seen
+                || child.run.as_deref().is_some_and(|latest| latest != turn)
+        }) {
+            return Err(Refusal::TurnMismatch { active: None });
         }
+        Ok(())
     }
 
     /// ticketd is about to ask Codex to interrupt a child's turn. Refused when that turn
