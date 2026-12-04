@@ -1411,7 +1411,7 @@
   display: flex;
   max-width: none;
 }
-.chat-linked-all .chat-chip > button:last-child {
+.chat-linked-all .chat-chip > button[data-chat-link-remove] {
   position: static;
 }
 .chat-chip {
@@ -1432,7 +1432,7 @@
   padding: 0 8px;
 }
 /* Remove shows on hover or focus, over the chip's end. */
-.chat-chip > button:last-child {
+.chat-chip > button[data-chat-link-remove] {
   position: absolute;
   top: 0;
   right: 0;
@@ -2059,6 +2059,10 @@
   display: grid;
   gap: 4px;
   padding: 8px 12px 4px;
+}
+
+.chat-tree-header [data-slot="segmented-control"] > button {
+  padding-inline: 6px;
 }
 
 .chat-tree-scroll {

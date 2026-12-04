@@ -144,6 +144,7 @@ export function RecordChip({
         <button
           type="button"
           aria-label={`Remove the link to ${name}`}
+          data-chat-link-remove=""
           onClick={onRemove}
         >
           <X size={14} aria-hidden />
