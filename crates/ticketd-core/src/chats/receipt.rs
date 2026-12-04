@@ -1045,6 +1045,7 @@ mod tests {
             decode_boundary(end.feed_heads.as_deref())
                 .unwrap()
                 .unwrap()
+                .feeds
                 .activities
         };
         assert_eq!(activities(first.chat_receipt_reader()), 0);
