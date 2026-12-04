@@ -1,6 +1,7 @@
 //! The independent, device-local store for accepted Chat observations.
 
 use std::{
+    borrow::Borrow,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -619,6 +620,17 @@ impl ChatJournal {
         Self::open_for(workspace, max_bytes).map_err(unavailable)
     }
 
+    /// Reports SQLite contention immediately after opening, so the Chat host can
+    /// retry without holding the journal connection during the wait.
+    pub fn open_without_busy_wait(workspace: &Workspace, max_bytes: usize) -> Result<Self, Error> {
+        let journal = Self::open(workspace, max_bytes)?;
+        journal
+            .connection
+            .busy_timeout(Duration::ZERO)
+            .map_err(|error| unavailable(error.into()))?;
+        Ok(journal)
+    }
+
     fn open_for(workspace: &Workspace, max_bytes: usize) -> Result<Self, Error> {
         let workspace = JournalWorkspace::from_workspace(workspace)?;
         let key =
@@ -794,12 +806,12 @@ impl ChatJournal {
         Ok(())
     }
 
-    pub fn accept(&mut self, batch: ChatObservationBatch) -> Result<u64, Error> {
-        self.append(batch).map_err(unavailable)
+    pub fn accept(&mut self, batch: impl Borrow<ChatObservationBatch>) -> Result<u64, Error> {
+        self.append(batch.borrow()).map_err(unavailable)
     }
 
-    fn append(&mut self, batch: ChatObservationBatch) -> Result<u64, Error> {
-        let payload = serde_json::to_vec(&batch)?;
+    fn append(&mut self, batch: &ChatObservationBatch) -> Result<u64, Error> {
+        let payload = serde_json::to_vec(batch)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

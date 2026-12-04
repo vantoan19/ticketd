@@ -2368,7 +2368,7 @@ mod tests {
             fn accept(
                 &mut self,
                 _generation: u64,
-                _batch: ticketd_core::ChatObservationBatch,
+                _batch: &ticketd_core::ChatObservationBatch,
             ) -> Result<u64, Error> {
                 unreachable!()
             }
