@@ -10,6 +10,9 @@ mod backup;
 mod backup_archive;
 mod restore;
 pub use backup::BackupRecord;
+pub use restore::RestoreOutcome;
+#[cfg(feature = "test-restore-sync")]
+pub use restore::fail_final_restore_sync_for_test;
 mod backup_review;
 mod restore_points;
 pub use backup_review::{

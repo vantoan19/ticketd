@@ -15,6 +15,53 @@ use crate::{
     backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
+/// The installed Workspace's safety copy and any warning about the final directory sync.
+pub struct RestoreOutcome {
+    pub safety_backup: PathBuf,
+    pub(crate) sync_error: Option<Box<Error>>,
+}
+
+impl RestoreOutcome {
+    /// Convert the restore result for callers that can report a successful install
+    /// together with its warning.
+    pub fn from_installation(installation: Result<PathBuf, Error>) -> Result<Self, Error> {
+        let (safety_backup, sync_error) = match installation {
+            Ok(safety) => (safety, None),
+            Err(Error::RestoreInstalled { safety, source }) => (safety, Some(source)),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            safety_backup,
+            sync_error,
+        })
+    }
+
+    pub fn sync_warning(&self) -> Option<String> {
+        self.sync_error
+            .as_ref()
+            .map(|source| format!("The final Workspace directory sync failed ({source})."))
+    }
+}
+
+#[cfg(feature = "test-restore-sync")]
+thread_local! {
+    static FAIL_FINAL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Inject one failure after the next restore installs its database on this thread.
+#[cfg(feature = "test-restore-sync")]
+pub fn fail_final_restore_sync_for_test() {
+    FAIL_FINAL_SYNC.set(true);
+}
+
+fn sync_after_install(parent: &Path) -> Result<(), Error> {
+    #[cfg(feature = "test-restore-sync")]
+    if FAIL_FINAL_SYNC.replace(false) {
+        return Err(std::io::Error::other("injected final restore sync failure").into());
+    }
+    backup_archive::sync_directory(parent)
+}
+
 #[derive(Serialize, Deserialize)]
 struct RestoreJournal {
     token: Uuid,
@@ -374,7 +421,7 @@ impl Workspace {
         }
         // The database is installed. Retain the marker for recovery on the next
         // open if the directory sync fails, and report the installed state.
-        if let Err(source) = backup_archive::sync_directory(parent) {
+        if let Err(source) = sync_after_install(parent) {
             return Err(Error::RestoreInstalled {
                 safety,
                 source: Box::new(source),

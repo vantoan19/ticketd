@@ -338,8 +338,7 @@ export function Choose({
   status: SyncStatus;
   /** What step 1 said; unknown when the app was reopened here. */
   intent: SetupIntent | null;
-  /** Told where the safety backup of the replaced Workspace is. */
-  onDownloaded: (safetyBackup: string) => void;
+  onDownloaded: (safetyBackup: string, syncWarning?: string) => void;
   onReplaced: () => Promise<void>;
 }) {
   const now = useNow();
@@ -637,7 +636,7 @@ export function Choose({
               const replaced = await syncApi.downloadWorkspace(
                 download.folder_id,
               );
-              onDownloaded(replaced.safety_backup);
+              onDownloaded(replaced.safety_backup, replaced.sync_warning);
               void onReplaced();
               return replaced;
             }, "replace this Workspace");

@@ -1,11 +1,16 @@
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
-    TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
+    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
 mod instructions;
@@ -1874,23 +1879,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             .as_ref()
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("TICKETD_TEST_WORKSPACE").map(std::path::PathBuf::from));
-        let restored = match &destination {
-            Some(workspace) => ticketd_core::workspace_file(workspace)?,
-            None => ticketd_core::default_workspace_file()?,
-        };
-        let safety = match destination {
-            Some(workspace) => Workspace::restore(workspace, path)?,
-            None => Workspace::restore_default(path)?,
-        };
-        writeln!(
+        return restore_workspace(
+            destination.as_deref(),
+            Path::new(path),
             output,
-            "{}",
-            serde_json::to_string(&output::Restored {
-                restored: restored.path,
-                safety_backup: safety,
-            })?
-        )?;
-        return Ok(());
+            &mut std::io::stderr(),
+        );
     }
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
@@ -3327,6 +3321,92 @@ fn source_settings(
             .map_err(SourceError::InvalidConfiguration)?,
     );
     Ok(values)
+}
+
+fn restore_workspace(
+    destination: Option<&Path>,
+    backup: &Path,
+    output: &mut impl Write,
+    warnings: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let restored = match destination {
+        Some(workspace) => ticketd_core::workspace_file(workspace)?,
+        None => ticketd_core::default_workspace_file()?,
+    };
+    let installation = match destination {
+        Some(workspace) => Workspace::restore(workspace, backup),
+        None => Workspace::restore_default(backup),
+    };
+    let outcome = RestoreOutcome::from_installation(installation)?;
+    let sync_warning = outcome.sync_warning();
+    let safety_backup = outcome.safety_backup;
+    if let Some(warning) = &sync_warning {
+        let _ = writeln!(
+            warnings,
+            "warning: The Workspace was restored to {}. {warning} Safety backup at {}.",
+            restored.path.display(),
+            safety_backup.display(),
+        );
+    }
+    writeln!(
+        output,
+        "{}",
+        serde_json::to_string(&output::Restored {
+            restored: restored.path,
+            safety_backup,
+            sync_warning,
+        })?
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod restore_tests {
+    #![allow(clippy::unwrap_used)] // A failed restore fixture must fail the test.
+
+    use super::*;
+
+    #[test]
+    fn restore_reports_the_installed_workspace_and_safety_copy_when_final_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let mut current = Workspace::open(&workspace).unwrap();
+        let recovered = current.create_ticket("In the backup").unwrap();
+        current.backup(&backup).unwrap();
+        let original = current.create_ticket("In the safety copy").unwrap();
+        drop(current);
+
+        ticketd_core::fail_final_restore_sync_for_test();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
+
+        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        let restored = PathBuf::from(reported["restored"].as_str().unwrap());
+        let safety = PathBuf::from(reported["safety_backup"].as_str().unwrap());
+        let sync_warning = reported["sync_warning"].as_str().unwrap();
+        assert_eq!(restored, workspace.canonicalize().unwrap());
+        assert!(sync_warning.contains("The final Workspace directory sync failed"));
+        assert!(sync_warning.contains("injected final restore sync failure"));
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("The Workspace was restored"));
+        assert!(stderr.contains(sync_warning));
+        assert!(stderr.contains(&safety.display().to_string()));
+
+        assert!(dir.path().join("workspace.sqlite3.restore.json").is_file());
+        let installed = Workspace::open(restored).unwrap();
+        assert_eq!(installed.list_tickets().unwrap().len(), 1);
+        assert_eq!(
+            installed.show_ticket(&recovered.reference).unwrap().title,
+            recovered.title,
+        );
+        let saved = Workspace::open(safety).unwrap();
+        assert_eq!(
+            saved.show_ticket(&original.reference).unwrap().title,
+            original.title,
+        );
+    }
 }
 
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {

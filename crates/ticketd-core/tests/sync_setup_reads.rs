@@ -8,7 +8,7 @@ use ticketd_core::Workspace;
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::{RemoteOp, RemoteStorage};
-use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncConnection};
+use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncConnection, SyncDirection};
 
 #[path = "support/drive_sim.rs"]
 mod drive_sim;
@@ -119,6 +119,46 @@ fn writes(requests: &[(String, String)]) -> Vec<&(String, String)> {
         .iter()
         .filter(|(method, url)| method != "GET" && !url.contains("oauth2.googleapis.com"))
         .collect()
+}
+
+#[test]
+fn setup_continues_the_download_when_the_replacement_was_installed_with_a_sync_warning() {
+    let desks = desks();
+    let (_a, reference, _) = desks.uploaded("Desk A");
+    let mut b = desks.desk("Desk B");
+    let original = b.create_ticket("Made here first").unwrap();
+    let folder = desks.folder();
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(desks.directory.path().join("Desk B"))
+        .unwrap()
+        .wait_for_settlement(|| {})
+        .unwrap();
+
+    ticketd_core::fail_final_restore_sync_for_test();
+    let (mut joined, outcome) = b
+        .sync_download_workspace_at_cutoff(&desks.remote, &folder, &cutoff)
+        .unwrap();
+
+    assert!(
+        outcome
+            .sync_warning()
+            .unwrap()
+            .contains("injected final restore sync failure")
+    );
+    let saved = Workspace::open(outcome.safety_backup).unwrap();
+    assert_eq!(
+        saved.show_ticket(&original.reference).unwrap().title,
+        original.title
+    );
+    let status = joined.sync_status().unwrap();
+    assert_eq!(status.folder.unwrap().id, folder);
+    assert_eq!(
+        status.first_sync.unwrap().direction,
+        SyncDirection::Download
+    );
+    assert!(joined.list_tickets().unwrap().is_empty());
+
+    assert!(joined.sync_now(&desks.remote).unwrap().first_sync.is_none());
+    assert_eq!(joined.show_ticket(&reference).unwrap().title, "Login");
 }
 
 #[test]

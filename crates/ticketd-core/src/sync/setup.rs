@@ -25,7 +25,7 @@ use super::{
     ticket_tags::applicable_conflict,
 };
 use crate::{
-    Error, SettledChatJournalCutoff, SyncKind, Workspace,
+    Error, RestoreOutcome, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},
     sync_files::MAX_FILE_BYTES,
 };
@@ -1464,7 +1464,15 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder_id: &str,
     ) -> Result<(Workspace, PathBuf), Error> {
-        self.sync_download_with_safety_copy(remote, folder_id, None)
+        let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
+        if let Some(error) = outcome.sync_error {
+            tracing::warn!(
+                error_kind = error.kind().code(),
+                %error,
+                "workspace replacement directory sync failed"
+            );
+        }
+        Ok((workspace, outcome.safety_backup))
     }
 
     /// Downloads over a Workspace after settling the safety-copy cutoff outside the
@@ -1474,7 +1482,7 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder_id: &str,
         cutoff: &SettledChatJournalCutoff,
-    ) -> Result<(Workspace, PathBuf), Error> {
+    ) -> Result<(Workspace, RestoreOutcome), Error> {
         cutoff.verify_workspace(&self)?;
         self.sync_download_with_safety_copy(remote, folder_id, Some(cutoff))
     }
@@ -1484,7 +1492,7 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder_id: &str,
         cutoff: Option<&SettledChatJournalCutoff>,
-    ) -> Result<(Workspace, PathBuf), Error> {
+    ) -> Result<(Workspace, RestoreOutcome), Error> {
         remote.check_usable()?;
         let folder = remote
             .folders()?
@@ -1537,8 +1545,9 @@ impl Workspace {
             empty.backup(&replacement)?;
         }
         drop(self);
-        let safety = Workspace::restore_from(&path, &replacement, true, cutoff)?;
-        Ok((Workspace::open(&path)?, safety))
+        let installation = Workspace::restore_from(&path, &replacement, true, cutoff);
+        let outcome = RestoreOutcome::from_installation(installation)?;
+        Ok((Workspace::open(&path)?, outcome))
     }
 
     /// One full sync run: join the device registry, send Attachment bytes, sync

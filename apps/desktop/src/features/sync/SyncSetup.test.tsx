@@ -368,13 +368,14 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   expect(api.reconnect).not.toHaveBeenCalled();
 });
 
-test("a download that replaces the Workspace asks once first and tells the app after it finished", async () => {
+test("a download that replaces the Workspace asks once and reports any replacement warning during first sync", async () => {
   api.status.mockResolvedValue(choosing());
   api.downloadWorkspace.mockResolvedValue({
     ...syncStatus({
       first_sync: { direction: "download", done: 0, total: 245 },
     }),
     safety_backup: "/ticketd/workspace.sqlite3.safety-1.sqlite3",
+    sync_warning: "The final Workspace directory sync failed.",
   });
   const onReplaced = vi.fn(async () => {});
   show(onReplaced);
@@ -405,6 +406,10 @@ test("a download that replaces the Workspace asks once first and tells the app a
     within(dialog).getByRole("button", { name: "Replace Workspace" }),
   );
   await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
+  expect(
+    screen.getByText("The final Workspace directory sync failed."),
+  ).toBeTruthy();
+  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
   expect(api.downloadWorkspace).toHaveBeenCalledWith("folder-1");
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
 });

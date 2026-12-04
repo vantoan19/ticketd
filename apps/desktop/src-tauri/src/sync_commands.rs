@@ -1321,6 +1321,8 @@ pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
     safety_backup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync_warning: Option<String>,
 }
 
 /// Replaces the Workspace file, like restoring a backup: sync is held off
@@ -1336,10 +1338,10 @@ pub fn sync_download_workspace(
     let remote = signed_in(&*open_workspace()?)?;
     let cutoff = cutoff.wait_for_settlement(|| {})?;
     let no_run = host.scheduler.hold();
-    let (status, safety_backup) = workspace_session()?.exclusive(|path| {
-        let (replaced, safety_backup) = Workspace::open_existing(path)?
+    let (status, outcome) = workspace_session()?.exclusive(|path| {
+        let (replaced, outcome) = Workspace::open_existing(path)?
             .sync_download_workspace_at_cutoff(remote.as_ref(), &folder_id, &cutoff)?;
-        Ok((replaced.sync_status()?, safety_backup))
+        Ok((replaced.sync_status()?, outcome))
     })?;
     // Let go first, so the run this wakes is not turned away by the hold.
     drop(no_run);
@@ -1348,7 +1350,8 @@ pub fn sync_download_workspace(
     follow_uploads_after_replace(open_workspace);
     woken(Ok(Downloaded {
         status,
-        safety_backup: safety_backup.display().to_string(),
+        safety_backup: outcome.safety_backup.display().to_string(),
+        sync_warning: outcome.sync_warning(),
     }))
 }
 

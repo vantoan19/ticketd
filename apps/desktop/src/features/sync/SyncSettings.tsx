@@ -87,8 +87,10 @@ export function SyncSettings({
   onReplaced: () => Promise<void>;
 }) {
   const { status } = useSyncStatus();
-  // Where the Workspace a download replaced was kept, while this page is open.
-  const [safetyBackup, setSafetyBackup] = useState("");
+  const [downloaded, setDownloaded] = useState<{
+    safetyBackup: string;
+    syncWarning: string | undefined;
+  }>();
   // What step 1 of setup said, kept while the person signs in and chooses.
   const [intent, setIntent] = useState<SetupIntent | null>(null);
   // Setup is over once this Workspace is connected: a later setup (after Disconnect) asks
@@ -102,9 +104,12 @@ export function SyncSettings({
   return (
     <div className="settings-sync">
       <Track status={status} />
-      {/* While the first sync runs, its own footer says where the old Workspace is kept. */}
-      {safetyBackup && !status?.first_sync && (
-        <Replaced safetyBackup={plainPath(safetyBackup)} />
+      {/* A warning about the replacement is visible even during the first sync. */}
+      {downloaded && (downloaded.syncWarning || !status?.first_sync) && (
+        <Replaced
+          safetyBackup={plainPath(downloaded.safetyBackup)}
+          syncWarning={downloaded.syncWarning}
+        />
       )}
       {!status && <StatusSkeleton />}
       {status &&
@@ -121,7 +126,9 @@ export function SyncSettings({
             key={`${status.provider}:${status.account}`}
             status={status}
             intent={intent}
-            onDownloaded={setSafetyBackup}
+            onDownloaded={(safetyBackup, syncWarning) =>
+              setDownloaded({ safetyBackup, syncWarning })
+            }
             onReplaced={onReplaced}
           />
         ) : // What stopped a first sync is shown with its action, not as progress standing still.
@@ -139,7 +146,13 @@ const plainPath = (path: string) =>
   path.replace(/^\\\\\?\\(UNC\\)?/, (_, unc?: string) => (unc ? "\\\\" : ""));
 
 /** Says where the Workspace a download replaced was kept: its file's name, and a way to it. */
-function Replaced({ safetyBackup }: { safetyBackup: string }) {
+function Replaced({
+  safetyBackup,
+  syncWarning,
+}: {
+  safetyBackup: string;
+  syncWarning: string | undefined;
+}) {
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const { status } = useSyncStatus();
   const place = placeOf(status?.provider ?? "google_drive");
@@ -172,13 +185,14 @@ function Replaced({ safetyBackup }: { safetyBackup: string }) {
   }, [downloading, syncedAt]);
   return (
     <div className="sync-block">
-      <Alert role="status">
+      <Alert role="status" tone={syncWarning ? "attention" : "neutral"}>
         <AlertTitle>This Workspace was replaced</AlertTitle>
         <AlertDescription>
           A safety backup of the Workspace this computer had before is kept.
           <span className="sync-safety-path">
             <PathText path={safetyBackup} />
           </span>
+          {syncWarning && <p>{syncWarning}</p>}
           {skipped > 0 && (
             <span>
               {skipped === 1
