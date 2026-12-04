@@ -1315,6 +1315,10 @@ impl Supervisor {
         }) else {
             return Ok(());
         };
+        // A permission restart can retry after its choice was already accepted.
+        if self.recorded_settings.as_deref() == Some(updated.as_str()) {
+            return Ok(());
+        }
         self.record_effective_settings(updated)
             .map_err(HostError::StorageFailed)
     }
