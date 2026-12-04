@@ -254,7 +254,8 @@ export function useHtmlPreviewBridge(
         );
         break;
       case "navigate":
-        if (session.pages.includes(data.path)) callbacks.onNavigate?.(data.path);
+        if (session.pages.includes(data.path))
+          callbacks.onNavigate?.(data.path);
         break;
       case "page-failed":
         if (session.pages.includes(data.path))
