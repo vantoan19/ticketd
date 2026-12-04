@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,10 +15,10 @@ import {
 } from "react";
 import {
   ArrowUpRight,
-  Bot,
   ChevronDown,
   Maximize2,
   Minimize2,
+  PanelRight,
   Trash2,
   X,
 } from "lucide-react";
@@ -31,6 +32,8 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { StatusDot } from "@/components/ui/status-dot";
+import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -70,6 +73,7 @@ import {
   type SubAgent,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import { ChatContext, ContextCount } from "@/features/chats/ChatContext";
@@ -147,13 +151,12 @@ import { backKey } from "@/features/chats/sub-agent-words";
 import { useBackLayer } from "@/lib/back-layers";
 import {
   STRIP_OPENER,
+  agentBranches,
   subAgentView,
-  targetSteps,
-  viewPath,
-  type ViewStep,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
 import { BesideTicket } from "@/features/tickets/navigation";
+import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 
 /**
  * Sets `code spans` of a notice's sentence in mono. A span that is `path` reads
@@ -481,6 +484,7 @@ function Conversation({
   showSubAgent: ShowSubAgent;
 }) {
   const client = useChatClient();
+  const beside = useContext(BesideTicket) !== null;
   const { chat: reported, items: all } = snapshot;
   // The transcript is the main agent's; a sub-agent's work is in its own view.
   const items = useMemo(() => mainItems(all), [all]);
@@ -742,6 +746,9 @@ function Conversation({
    */
   const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    // A beside ticket owns Escape except from the message box itself, where
+    // the same empty-box shortcut can still stop the running Main Chat turn.
+    if (beside && event.target !== messageBox.current) return;
     // With only sub-agents running Esc does nothing: stopping them takes Stop.
     if (event.defaultPrevented || !stoppable || !turnRuns(chat) || picked)
       return;
@@ -1482,64 +1489,119 @@ export function ChatDetail({
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
   const chat = snapshot?.chat;
-  // The sub-agent views open on top of the Chat, outermost first, each with the
-  // row that opened it so going back returns focus there.
-  const [steps, setSteps] = useState<ViewStep[]>([]);
+  const agents = chat?.sub_agents;
+  const items = snapshot?.items;
+  const { branches, approvalCount, pathTo } = useMemo(
+    () => agentBranches(agents ?? [], items ?? []),
+    [agents, items],
+  );
+  const sidebarId = useId();
+  const layout = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLElement | null>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const [drawerHost, setDrawerHost] = useState<HTMLDivElement | null>(null);
+  const connectLayout = useCallback((element: HTMLDivElement | null) => {
+    layout.current = element;
+    workspace.current =
+      element?.closest<HTMLElement>(".plan-workspace") ?? element;
+    setDrawerHost(element);
+  }, []);
+  // The workspace width includes the Chats list. The reader itself is
+  // narrower, especially after the pinned 288px rail takes its place.
+  const compactWorkspace = useNarrowPane(workspace, 960);
+  // Dragging the Chats list wide can also leave too little of the reader
+  // for both its 400px conversation and the 288px rail.
+  const compactChat = useNarrowPane(layout, 688);
+  const compact = compactWorkspace || compactChat;
+  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
+  if (!knownAgents && agents)
+    setKnownAgents(new Set(agents.map((agent) => agent.id)));
+  const startedHere = agents?.some(
+    (agent) => knownAgents && !knownAgents.has(agent.id),
+  );
+  // Opening an existing Chat on a narrow pane leaves the transcript visible.
+  // A sub-agent started while the Chat is open can surface the drawer.
+  const autoOpen = compact ? startedHere : branches.length > 0;
+  const sidebarOpen =
+    !beside && visible && Boolean(sidebarPreference ?? autoOpen);
+  const drawerOpen = compact && sidebarOpen;
+  function closeSidebar() {
+    setSidebarPreference(false);
+    if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
+  }
+  const [selected, setSelected] = useState<string | null>(null);
   const [requestTarget, setRequestTarget] = useState<{
     id: string;
     n: number;
   }>();
-  // An ask from outside is taken once, as soon as the Chat is read: its views
-  // open outermost first, with no row to return focus to.
   const [taken, setTaken] = useState(0);
   if (target && chat && taken !== target.n) {
     setTaken(target.n);
-    setSteps(target.agent ? targetSteps(chat, target.agent) : []);
+    setSelected(target.agent);
     setRequestTarget(
       target.requestId ? { id: target.requestId, n: target.n } : undefined,
     );
   }
-  const path = chat ? viewPath(chat, steps) : [];
-  const open = path.at(-1);
+  const path = selected ? pathTo(selected) : [];
+  const current = path.at(-1);
   const view =
-    chat && snapshot && open
-      ? subAgentView(chat, snapshot.items, open.agent)
+    chat && snapshot && current
+      ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
+  const openers = useRef(
+    new Map<string, { from: string | null; row: string }>(),
+  );
   const returning = useRef<string | null>(null);
-  /** Opens a sub-agent from the part that names it; from another view it replaces that one. */
-  const showSubAgent = useCallback<ShowSubAgent>((agent, row) => {
-    setRequestTarget(undefined);
-    setSteps((current) => [...current, { agent, row }]);
-  }, []);
+  const from = current?.id ?? null;
+  const showSubAgent = useCallback<ShowSubAgent>(
+    (agent, row) => {
+      if (agent === selected) return;
+      setRequestTarget(undefined);
+      openers.current.set(agent, { from: selected, row });
+      setSelected(agent);
+    },
+    [selected],
+  );
   const openSubAgent = useCallback(
     (item: ItemOf<"sub_agent">) => showSubAgent(item.sub_agent, item.id),
     [showSubAgent],
   );
-  /** Goes back to the view (or Chat) at depth `to`; focus returns to the row that opened what was left. */
-  const back = (to: number) => {
+  function goToAncestor(agent: string | null) {
+    if (!current) return;
+    const next = path[path.findIndex((part) => part.id === agent) + 1];
+    const opener = [
+      openers.current.get(current.id),
+      next && openers.current.get(next.id),
+    ].find((entry) => entry?.from === agent);
+    returning.current = opener?.row ?? "";
     setRequestTarget(undefined);
-    returning.current = path[to]?.row ?? null;
-    setSteps(path.slice(0, to));
-  };
-  const depth = path.length;
-  // The window's Back closes a sub-agent's view before it leaves the Chat, but not
-  // while a ticket is beside the Chat: that step closes first, and stacked, the
-  // Chat is not on screen.
-  useBackLayer(visible && !beside && depth > 0, () => back(depth - 1));
+    setSelected(agent);
+  }
+  const parent = path.at(-2)?.id ?? null;
+  // A ticket beside the Chat has its own Back step and closes first.
+  useBackLayer(drawerOpen || (visible && !beside && Boolean(current)), () => {
+    if (drawerOpen) closeSidebar();
+    else goToAncestor(parent);
+  });
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
-    if (row) {
-      const opener = [
-        ...document.querySelectorAll<HTMLElement>("[data-sub-agent]"),
-      ].find((one) => one.dataset.subAgent === row);
-      // The part that opened it may be gone (a sub-agent that finished leaves the strip).
-      if (opener) opener.focus({ preventScroll: true });
-      else document.getElementById("chat-heading")?.focus();
-      // A view opened from outside has no row: going back lands on the heading.
-    } else if (depth > 0 || row === "")
-      document.getElementById("chat-heading")?.focus();
-  }, [depth, open?.agent]);
+    if (row === null && !from) return;
+    const region = layout.current;
+    const opener =
+      row &&
+      [
+        ...(region?.querySelectorAll<HTMLElement>("[data-sub-agent]") ?? []),
+      ].find(
+        (one) =>
+          one.dataset.subAgent === row &&
+          !one.closest('[hidden], [inert], [aria-hidden="true"]'),
+      );
+    (opener || region?.querySelector<HTMLElement>("#chat-heading"))?.focus({
+      preventScroll: true,
+    });
+  }, [from]);
   const actionsOf = useMemo<TranscriptActions>(
     () => ({
       saveAsDocument: () => {},
@@ -1557,40 +1619,20 @@ export function ChatDetail({
       (reason: unknown) =>
         setFailure(chatFailure(reason, name, () => retain(name, action))),
     );
-  return (
+  const pane = (
     <section
       className="ticket-detail chat-pane"
       aria-labelledby="chat-heading"
       data-expanded={expanded ? "" : undefined}
-      onKeyDown={
-        view ? (event) => backKey(event, () => back(depth - 1)) : undefined
-      }
     >
       <div className="detail-header">
         <div className="detail-title-group">
-          {view && chat ? (
-            // A sub-agent's view: the path back through the Chat and any parent,
-            // then its own mark and name. No folder, links or Chat actions.
-            <>
-              {[chat.title, ...view.ancestors.map((one) => one.title)].map(
-                (origin, index) => (
-                  <ReturnCrumb
-                    key={index}
-                    origin={origin}
-                    arrow={index === 0}
-                    onReturn={() => back(index)}
-                  />
-                ),
-              )}
-              <span className="chat-subagent-mark" aria-hidden="true">
-                <Bot size={16} />
-              </span>
-              <Tooltip content={view.agent.title} overflowOnly>
-                <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-                  {view.agent.title}
-                </h2>
-              </Tooltip>
-            </>
+          {view ? (
+            <ChatBreadcrumbs
+              ancestors={view.ancestors}
+              agent={view.agent}
+              onSelect={goToAncestor}
+            />
           ) : (
             <>
               {crumb}
@@ -1625,7 +1667,7 @@ export function ChatDetail({
         </div>
         <div className="detail-actions">
           {/* Bringing a Chat back is the pane's one primary, archived or
-              trashed alike (CH-07). */}
+            trashed alike (CH-07). */}
           {!view && chat?.retention === "archived" && (
             <Button
               size="sm"
@@ -1666,6 +1708,35 @@ export function ChatDetail({
                 }
               />
             </>
+          )}
+          {!beside && snapshot && (
+            <Tooltip
+              content={sidebarOpen ? "Hide Chat details" : "Show Chat details"}
+            >
+              <Button
+                ref={sidebarToggle}
+                variant={sidebarOpen || !agents?.length ? "ghost" : "outline"}
+                size={sidebarOpen || !agents?.length ? "icon-sm" : "compact"}
+                aria-label={
+                  sidebarOpen
+                    ? "Hide Chat details"
+                    : `Show Chat details${approvalCount ? ", approval needed" : ""}`
+                }
+                aria-controls={sidebarOpen ? sidebarId : undefined}
+                aria-expanded={sidebarOpen}
+                onClick={() => setSidebarPreference(!sidebarOpen)}
+              >
+                {!sidebarOpen && approvalCount > 0 && (
+                  <StatusDot tone="attention" size={6} />
+                )}
+                <PanelRight aria-hidden />
+                {!sidebarOpen && !!agents?.length && (
+                  <span className="text-xs tabular-nums" aria-hidden>
+                    {agents.length}
+                  </span>
+                )}
+              </Button>
+            </Tooltip>
           )}
           {!beside &&
             (expanded ? (
@@ -1710,9 +1781,15 @@ export function ChatDetail({
           tray={{
             items: snapshot.items,
             target: requestTarget,
-            onReview: (agent) => {
-              setRequestTarget(undefined);
-              setSteps(agent ? [{ agent, row: "needs-you" }] : []);
+            onReview: (agent, requestId) => {
+              if (agent)
+                openers.current.set(agent, { from, row: "needs-you" });
+              if (!agent) returning.current = "";
+              setSelected(agent);
+              setRequestTarget((previous) => ({
+                id: requestId,
+                n: (previous?.n ?? 0) + 1,
+              }));
             },
           }}
         />
@@ -1731,5 +1808,41 @@ export function ChatDetail({
         />
       )}
     </section>
+  );
+  return (
+    <div
+      className="chat-layout"
+      ref={connectLayout}
+      onKeyDown={
+        view && !beside && !drawerOpen
+          ? (event) =>
+              backKey(event, () =>
+                goToAncestor(event.key === "Escape" ? null : parent),
+              )
+          : undefined
+      }
+    >
+      {pane}
+      {snapshot && (
+        <RightChatSidebar
+          id={sidebarId}
+          snapshot={snapshot}
+          onOpenFile={actionsOf.openFile}
+          onOpenAttachment={actionsOf.exportAttachment}
+          branches={branches}
+          selected={from}
+          select={(agent) => {
+            if (agent === null) goToAncestor(null);
+            else showSubAgent(agent, `tree:${agent}`);
+            if (compact) closeSidebar();
+          }}
+          open={sidebarOpen}
+          beside={beside}
+          drawerHost={compact ? drawerHost : null}
+          returnFocus={sidebarToggle}
+          close={closeSidebar}
+        />
+      )}
+    </div>
   );
 }

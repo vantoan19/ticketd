@@ -68,7 +68,7 @@ export function SubAgentTray({
   /** Every item of the Chat. */
   items: TranscriptItem[];
   /** Goes to the agent that needs the person: a sub-agent's id, or null for the main agent (the Chat). */
-  onReview: (agent: string | null) => void;
+  onReview: (agent: string | null, requestId: string) => void;
   focusConversation: () => void;
   target?: { id: string; n: number } | undefined;
 }) {
@@ -286,7 +286,8 @@ export function SubAgentTray({
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => onReview(other.owner ?? null)}
+                  data-sub-agent="needs-you"
+                  onClick={() => onReview(other.owner ?? null, other.id)}
                 >
                   Review
                 </Button>

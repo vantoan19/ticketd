@@ -150,7 +150,9 @@ test("only direct sub-agents are rows in the Chat", async () => {
     screen.getByRole("button", { name: /^Sub-agent Update the refund calls/ }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: /Run the payment tests/ }),
+    within(
+      screen.getByRole("region", { name: "Upgrade the payment client" }),
+    ).queryByRole("button", { name: /Run the payment tests/ }),
   ).toBeNull();
 });
 
@@ -162,7 +164,7 @@ test("Enter opens a sub-agent's view: the path back, the brief, its own work and
   });
   await waitFor(() => expect(document.activeElement).toBe(heading));
   expect(
-    screen.getByRole("button", { name: "Back to Review the rate limiter" }),
+    screen.getByRole("button", { name: "Back to Main Chat" }),
   ).toBeTruthy();
   expect(
     screen.getByText("Asked by the main agent · Explore · Claude Haiku 5.5"),
@@ -206,7 +208,7 @@ test("Back, Esc and Cmd+[ return to the Chat with the row focused, and Esc stops
   for (const leave of [
     () =>
       fireEvent.click(
-        screen.getByRole("button", { name: "Back to Review the rate limiter" }),
+        screen.getByRole("button", { name: "Back to Main Chat" }),
       ),
     () =>
       fireEvent.keyDown(document.activeElement ?? document.body, {
@@ -304,7 +306,7 @@ test("a nested sub-agent opens from its parent's view with the whole path back, 
     name: "Run the payment tests",
   });
   expect(
-    screen.getByRole("button", { name: "Back to Upgrade the payment client" }),
+    screen.getByRole("button", { name: "Back to Main Chat" }),
   ).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Back to Update the refund calls" }),

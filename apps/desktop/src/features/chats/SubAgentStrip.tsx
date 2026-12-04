@@ -2,6 +2,7 @@ import {
   useCallback,
   useLayoutEffect,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type RefObject,
 } from "react";
@@ -175,7 +176,12 @@ export function SubAgentStrip({
             <li
               key={agent.id}
               ref={noteLeaving}
-              {...(depth > 0 && { "data-depth": depth })}
+              data-depth={depth || undefined}
+              style={
+                {
+                  "--strip-indent": `${8 + Math.min(depth, 4) * 16}px`,
+                } as CSSProperties
+              }
             >
               <button
                 type="button"
