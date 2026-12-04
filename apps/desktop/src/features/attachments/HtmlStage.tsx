@@ -265,6 +265,7 @@ function HtmlReport({
     fromNaturalWidthProbe: boolean;
   } | null>(null);
   const lastRemeasure = useRef(-Infinity);
+  const followedUpAfterProbe = useRef(false);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
   const [remeasurePending, setRemeasurePending] = useState(false);
@@ -399,12 +400,13 @@ function HtmlReport({
         canRemeasure &&
         overflow === 0 &&
         previous &&
-        !previous.fromNaturalWidthProbe &&
+        (!previous.fromNaturalWidthProbe || !followedUpAfterProbe.current) &&
         previous.shrinkRevision !== shrinkRevision
       ) {
-        // The first measurement after widening can already reflect a collapse.
-        // Restoring a probed width can itself trigger the report's resize
-        // handlers, so establish a fresh baseline after each probe.
+        // A report can collapse while the frame widens or restores its width.
+        // Give a change during restoration one follow-up measurement so
+        // resize handlers cannot start an endless chain of width probes.
+        followedUpAfterProbe.current = previous.fromNaturalWidthProbe;
         if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
           startRemeasure();
         else setRemeasurePending(true);
@@ -518,6 +520,7 @@ function HtmlReport({
     setMeasuringNaturalWidth(false);
     lastWidth.current = null;
     lastRemeasure.current = -Infinity;
+    followedUpAfterProbe.current = false;
   }
   function selectPage(path: string, renewSession = false) {
     dismissExternalLink();

@@ -1292,18 +1292,22 @@ test.each([
 );
 
 test.each([
-  { scenario: "remeasures after the cooldown" },
+  { scenario: "waits for the cooldown" },
   {
-    scenario: "clears a pending remeasurement when the page changes",
+    scenario: "is discarded when the page changes",
     changePage: true,
   },
   {
-    scenario: "keeps its width after a probe triggers a resize handler",
-    mutatesOnRestore: true,
+    scenario: "catches a collapse while restoring the width",
+    restoreChange: "collapse",
+  },
+  {
+    scenario: "settles when restoring the width triggers a resize handler",
+    restoreChange: "resize handler",
   },
 ])(
-  "HTML Fit $scenario",
-  async ({ changePage = false, mutatesOnRestore = false }) => {
+  "HTML Fit remeasurement of a wide report $scenario",
+  async ({ changePage = false, restoreChange }) => {
     const next = "second.html";
     const session = { ...reportSession, pages: ["index.html", next] };
     serveReport(() => session);
@@ -1343,12 +1347,24 @@ test.each([
       metrics(1680, 1680, 1);
       expect(frame.style.width).toBe("1168px");
       metrics(1680, 1168, 1);
-      metrics(1680, 1680, mutatesOnRestore ? 2 : 1);
+      metrics(1680, 1680, restoreChange ? 2 : 1);
 
-      if (mutatesOnRestore) {
+      if (restoreChange) {
+        await act(() => vi.advanceTimersByTimeAsync(250));
+        expect(frame.style.width).toBe("1168px");
+        if (restoreChange === "collapse") {
+          metrics(1168, 1168, 2);
+          expect(
+            screen.getByRole("button", { name: "Actual size (100%)" })
+              .textContent,
+          ).toBe("100%");
+          return;
+        }
+        metrics(1680, 1168, 2);
+        metrics(1680, 1680, 3);
         await act(() => vi.advanceTimersByTimeAsync(250));
         expect(frame.style.width).toBe("1680px");
-        metrics(1680, 1680, 3);
+        metrics(1680, 1680, 4);
         expect(frame.style.width).toBe("1168px");
         return;
       }
