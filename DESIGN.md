@@ -960,7 +960,7 @@ The list lives in `settings-sections.ts`, with each page's one-line job (the led
     and instruction overrides. Opening a row keeps Instructions selected and
     adds the Project to the breadcrumb. Back and Escape return focus to the
     originating row or to the list heading if the row is gone.
-  - **Project Workflow guide:** show the effective guide name and source
+  - The **Project Workflow guide** row shows the effective guide name and source
     (“Uses Workspace default”, “Selected for this Project”, or “Off for this
     Project”). Open uses modal Capture. Change opens a shared radio menu with
     room for “Use Workspace default” and its current choice, followed by saved
@@ -969,8 +969,8 @@ The list lives in `settings-sections.ts`, with each page's one-line job (the led
     and shows the saved name with Restore in the transparent Settings list
     footer. Restore returns the guide to the library. Undo also reselects it for
     the Workspace and affected Projects that chose it.
-  - **Project Topic instructions:** Tickets, Updates, Documents, Files, Evidence
-    and Plans stay in that order. The effective state sits beside the name and
+  - **Project Topic instructions** keep Tickets, Updates, Documents, Files,
+    Evidence and Plans in that order. The effective state sits beside the name and
     can wrap with it. Active Project topics show a shared compact caption mode
     picker for Adds to Workspace or Replaces Workspace, with Edit at the
     trailing edge. Inherited and empty topics offer Add. Trashed topics show
