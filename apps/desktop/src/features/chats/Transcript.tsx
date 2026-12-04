@@ -814,7 +814,10 @@ export const StepRow = memo(function StepRow({
       {words.suffix ? (
         // The dot and the outcome stay together when a crowded row wraps.
         <span className="chat-step-suffix">
-          <span aria-hidden data-chat-search-text> · </span>
+          <span aria-hidden data-chat-search-text>
+            {" "}
+            ·{" "}
+          </span>
           <span
             data-outcome={words.suffix.outcome ? "" : undefined}
             className={words.suffix.diffstat ? "chat-file-counts" : undefined}
