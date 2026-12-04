@@ -1141,9 +1141,12 @@ a browser canvas color, a known page location, Find requests and matched
 results, an unhandled Escape, or a request to open an external link. A validated
 canvas color for the active document fills the background behind its iframe.
 Find responses pair with the outstanding request, and page reports refer to a
-path in the authorized preview. The nonce identifies a session and is visible
-to the untrusted page. An external link
-request displays the normalized destination in the trusted viewer stage.
+path in the authorized preview. The page sees the session nonce for ordinary
+viewer messages. The iframe navigation response supplies a separate link proof
+to the injected bootstrap, which removes its script element before authored
+scripts run. The bridge sends that proof for a trusted link activation. The
+viewer checks the proof, active frame and transient activation before displaying
+the normalized destination in the trusted viewer stage.
 Only the viewer's **Open link** action calls `open_html_preview_link` with the
 displayed destination. The command requires a live token, rate-limits launches,
 and verifies that the destination is a canonical HTTPS or mailto URL before
