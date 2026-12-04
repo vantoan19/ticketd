@@ -2056,10 +2056,8 @@
 }
 
 .chat-tree-header {
-  display: flex;
+  display: grid;
   gap: 4px;
-  justify-content: space-between;
-  align-items: center;
   padding: 8px 12px 4px;
 }
 
@@ -2113,19 +2111,6 @@
   width: auto;
 }
 
-.chat-tree-depth {
-  margin-inline-start: auto;
-}
-
-.chat-tree-header [data-slot="segmented-control"] {
-  grid-auto-columns: auto;
-  min-width: 0;
-}
-
-.chat-tree-header [data-slot="segmented-control"] > button {
-  padding-inline: 6px;
-}
-
 .chat-crumb-path {
   display: flex;
   flex: 1 1 0;
@@ -2157,10 +2142,6 @@
   .chat-crumb-path
   > [data-slot="return-crumb"]:first-child
   .ui-return-crumb-origin {
-  display: none;
-}
-
-[data-chat-sidebar][hidden] {
   display: none;
 }
 

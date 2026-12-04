@@ -746,8 +746,10 @@ function Conversation({
    * never just after it closed a menu or popover, or from a request in the dock.
    */
   const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (beside || event.key !== "Escape" || event.nativeEvent.isComposing)
-      return;
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    // A beside ticket owns Escape except from the message box itself, where
+    // the same empty-box shortcut can still stop the running Main Chat turn.
+    if (beside && event.target !== messageBox.current) return;
     // With only sub-agents running Esc does nothing: stopping them takes Stop.
     if (event.defaultPrevented || !stoppable || !turnRuns(chat) || picked)
       return;
@@ -1592,7 +1594,11 @@ export function ChatDetail({
       row &&
       [
         ...(region?.querySelectorAll<HTMLElement>("[data-sub-agent]") ?? []),
-      ].find((one) => one.dataset.subAgent === row);
+      ].find(
+        (one) =>
+          one.dataset.subAgent === row &&
+          !one.closest('[hidden], [inert], [aria-hidden="true"]'),
+      );
     (opener || region?.querySelector<HTMLElement>("#chat-heading"))?.focus({
       preventScroll: true,
     });
@@ -1619,14 +1625,6 @@ export function ChatDetail({
       className="ticket-detail chat-pane"
       aria-labelledby="chat-heading"
       data-expanded={expanded ? "" : undefined}
-      onKeyDown={
-        view && !beside && !drawerOpen
-          ? (event) =>
-              backKey(event, () =>
-                goToAncestor(event.key === "Escape" ? null : parent),
-              )
-          : undefined
-      }
     >
       <div className="detail-header">
         <div className="detail-title-group">
@@ -1823,7 +1821,18 @@ export function ChatDetail({
     </section>
   );
   return (
-    <div className="chat-layout" ref={connectLayout}>
+    <div
+      className="chat-layout"
+      ref={connectLayout}
+      onKeyDown={
+        view && !beside && !drawerOpen
+          ? (event) =>
+              backKey(event, () =>
+                goToAncestor(event.key === "Escape" ? null : parent),
+              )
+          : undefined
+      }
+    >
       {pane}
       {snapshot && (
         <RightChatSidebar
@@ -1839,6 +1848,7 @@ export function ChatDetail({
             if (compact) closeSidebar();
           }}
           open={sidebarOpen}
+          beside={beside}
           drawerHost={compact ? drawerHost : null}
           returnFocus={sidebarToggle}
           close={closeSidebar}

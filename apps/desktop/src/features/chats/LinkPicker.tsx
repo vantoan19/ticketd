@@ -74,6 +74,7 @@ export function RecordChip({
   backLabel,
   chatTitle,
   onRemove,
+  beforeOpenTicket,
 }: {
   record: LinkedRecord;
   /** Names where a Document reader returns to. */
@@ -81,6 +82,7 @@ export function RecordChip({
   /** The Chat's title, which a ticket of the same title does not repeat. */
   chatTitle?: string;
   onRemove?: () => void;
+  beforeOpenTicket?: (reference: string) => void;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
@@ -106,6 +108,9 @@ export function RecordChip({
         <button
           type="button"
           aria-label={`Open ${name}`}
+          data-chat-ticket-link={
+            record.kind === "ticket" ? record.reference : undefined
+          }
           aria-current={
             record.kind === "ticket" && record.reference === beside
               ? "true"
@@ -120,6 +125,7 @@ export function RecordChip({
           onClick={() => {
             switch (record.kind) {
               case "ticket":
+                if (openTicket) beforeOpenTicket?.(record.reference);
                 return openTicket?.(record.reference);
               case "project":
                 return openProject?.(record.id);

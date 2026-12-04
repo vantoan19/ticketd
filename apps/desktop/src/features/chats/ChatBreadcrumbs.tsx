@@ -55,6 +55,9 @@ export function ChatBreadcrumbs({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => onSelect(null)}>
+                Main Chat
+              </DropdownMenuItem>
               {ancestors.map((each) => (
                 <DropdownMenuItem
                   key={each.id}

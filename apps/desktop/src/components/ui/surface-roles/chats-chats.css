@@ -1005,7 +1005,7 @@ button.chat-steps:hover .chat-step-command {
 }
 
 .chat-tree-header,
-.chat-tree-depth,
+.chat-tree-meta,
 .chat-tree-row-detail {
   color: var(--muted-foreground);
   font-size: var(--text-caption);

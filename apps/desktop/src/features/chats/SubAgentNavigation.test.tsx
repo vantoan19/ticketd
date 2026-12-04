@@ -390,6 +390,9 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
   const overflow = crumbs.getByRole("button", { name: "Show 4 ancestors" });
   fireEvent.keyDown(overflow, { key: "Enter" });
   const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem")[0]?.textContent).toBe(
+    "Main Chat",
+  );
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
   expect(heading.isConnected).toBe(true);
@@ -508,4 +511,22 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
   expect(
     screen.queryByRole("complementary", { name: "Chat details" }),
   ).toBeNull();
+});
+
+test("returning from a child with Chat details hidden focuses the Main Chat heading", async () => {
+  const chat = deepApprovalChat();
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(
+    sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
+  );
+  await screen.findByRole("heading", { name: "Check edge-case clock skew" });
+  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Main Chat" }));
+  expect(document.activeElement).toBe(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  );
 });

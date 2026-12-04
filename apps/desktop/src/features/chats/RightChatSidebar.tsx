@@ -1,4 +1,10 @@
-import { useState, type RefObject } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { X } from "lucide-react";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
@@ -42,6 +48,7 @@ export function RightChatSidebar({
   select,
   close,
   open,
+  beside,
   drawerHost,
   returnFocus,
   onOpenFile,
@@ -54,6 +61,7 @@ export function RightChatSidebar({
   select: (id: string | null) => void;
   close: () => void;
   open: boolean;
+  beside: boolean;
   drawerHost: HTMLDivElement | null;
   returnFocus: RefObject<HTMLButtonElement | null>;
   onOpenFile: (path: string) => Promise<void>;
@@ -75,11 +83,52 @@ export function RightChatSidebar({
   );
   const changeDock = (section: DockSection) => (next: boolean) =>
     setDock(next ? section : null);
+  const contextLinks = useRef<HTMLDivElement>(null);
+  const drawerTitle = useRef<HTMLHeadingElement>(null);
+  const ticketOpener = useRef<{ reference: string; beside: boolean } | null>(
+    null,
+  );
+  const restoreTicketLink = useCallback(() => {
+    const opener = ticketOpener.current;
+    ticketOpener.current = null;
+    if (!opener?.beside) return false;
+    const chip = [
+      ...(contextLinks.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-chat-ticket-link]",
+      ) ?? []),
+    ].find((element) => element.dataset.chatTicketLink === opener.reference);
+    if (!chip || chip.closest('[hidden], [inert], [aria-hidden="true"]'))
+      return false;
+    chip.focus({ preventScroll: true });
+    return true;
+  }, []);
+  useLayoutEffect(() => {
+    const opener = ticketOpener.current;
+    if (!opener) return;
+    if (beside) {
+      opener.beside = true;
+      return;
+    }
+    if (!opener.beside || !open) return;
+    if (drawerHost) return; // The remounted dialog restores focus in onOpenAutoFocus.
+    // The ticket changes the Chat width. Wait for the restored rail to take
+    // its place after the workspace restores its own focus.
+    const frame = window.requestAnimationFrame(() => {
+      if (!ticketOpener.current?.beside || restoreTicketLink()) return;
+      returnFocus.current
+        ?.closest(".chat-layout")
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [beside, drawerHost, open, restoreTicketLink, returnFocus]);
   const content = (
     <>
       <div className="detail-header">
         {drawerHost ? (
-          <SheetTitle>Chat details</SheetTitle>
+          <SheetTitle ref={drawerTitle} tabIndex={-1}>
+            Chat details
+          </SheetTitle>
         ) : (
           <h2 className="font-semibold">Chat details</h2>
         )}
@@ -148,6 +197,7 @@ export function RightChatSidebar({
                 <FolderGroup chat={chat} />
                 {!!chat.links.length && (
                   <div
+                    ref={contextLinks}
                     role="group"
                     aria-label="Linked records"
                     className="chat-details-links"
@@ -158,6 +208,9 @@ export function RightChatSidebar({
                         record={record}
                         chatTitle={chat.title}
                         backLabel={`Back to ${chat.title}`}
+                        beforeOpenTicket={(reference) => {
+                          ticketOpener.current = { reference, beside: false };
+                        }}
                       />
                     ))}
                   </div>
@@ -183,19 +236,19 @@ export function RightChatSidebar({
         data-chat-sidebar="drawer"
         showCloseButton={false}
         returnFocus={returnFocus}
+        onOpenAutoFocus={(event) => {
+          if (!ticketOpener.current?.beside) return;
+          event.preventDefault();
+          if (!restoreTicketLink()) drawerTitle.current?.focus();
+        }}
         aria-describedby={undefined}
       >
         {content}
       </SheetContent>
     </Sheet>
-  ) : (
-    <aside
-      id={id}
-      data-chat-sidebar="rail"
-      aria-label="Chat details"
-      hidden={!open}
-    >
+  ) : open ? (
+    <aside id={id} data-chat-sidebar="rail" aria-label="Chat details">
       {content}
     </aside>
-  );
+  ) : null;
 }

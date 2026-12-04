@@ -105,7 +105,7 @@ function Branch({
               </span>
             )}
           </span>
-          {depth >= 5 && <span className="chat-tree-depth">L{depth}</span>}
+          {depth >= 5 && <span className="chat-tree-meta">L{depth}</span>}
         </Button>
       </div>
       {visible.length > 0 && open && (
