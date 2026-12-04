@@ -137,7 +137,7 @@ function StepGlyph({
   );
 }
 
-function PlanSteps({
+export function PlanSteps({
   steps,
   open,
 }: {
@@ -280,7 +280,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
   );
 }
 
-function FileRow({
+export function FileRow({
   file,
   onOpen,
 }: {

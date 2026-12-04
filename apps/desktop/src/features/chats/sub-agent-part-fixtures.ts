@@ -330,3 +330,41 @@ export function subAgentPartFixtures(now = Date.now()) {
     }),
   };
 }
+
+/** A pending approval at L5, reached through completed parents. */
+export function deepApprovalChat(now = Date.now()): MockChat {
+  const base = subAgentPartFixtures(now).approval;
+  const [agent] = base.chat.sub_agents;
+  if (!agent) throw new Error("The approval fixture needs a sub-agent");
+  const titles = [
+    "Review request scheduling",
+    "Verify Retry-After headers",
+    "Inspect fetch wrapper retries",
+    "Patch retry jitter bounds",
+    "Check edge-case clock skew",
+  ];
+  return {
+    chat: {
+      ...base.chat,
+      id: "c-depth",
+      title: "Fix burst race in rate-limit middleware",
+      sub_agents: titles.map((title, index) => ({
+        ...agent,
+        id: `review-${index + 1}`,
+        parent: index === 0 ? null : `review-${index}`,
+        title,
+        status: index === 4 ? "running" : "completed",
+        started_at: ago(now, (5 - index) * 15 * SEC),
+        ended_at: index === 4 ? null : ago(now, 10 * SEC),
+      })),
+    },
+    items: (base.items ?? [])
+      .filter(
+        (item) =>
+          (!item.owner && item.kind !== "sub_agent") || item.kind === "request",
+      )
+      .map((item) =>
+        item.kind === "request" ? { ...item, owner: "review-5" } : item,
+      ),
+  };
+}

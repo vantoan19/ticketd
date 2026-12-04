@@ -994,3 +994,27 @@ button.chat-steps:hover .chat-step-command {
 .chat-needs-elsewhere strong {
   font-weight: 500;
 }
+
+.chat-details-dock > [data-slot="disclosure"] {
+  border-block-start: 1px solid var(--group-hairline);
+}
+
+[data-chat-sidebar] {
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.chat-tree-header,
+.chat-tree-depth,
+.chat-tree-row-detail {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+
+.chat-tree-children:not([data-flat]) {
+  border-inline-start: 1px solid var(--group-hairline);
+}
+
+[data-chat-tree-select][aria-current] {
+  background: var(--accent);
+}

@@ -80,7 +80,7 @@ export function RecordChip({
   backLabel?: string;
   /** The Chat's title, which a ticket of the same title does not repeat. */
   chatTitle?: string;
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
@@ -112,7 +112,7 @@ export function RecordChip({
               : undefined
           }
           onKeyDown={(event) => {
-            if (event.key === "Delete") {
+            if (event.key === "Delete" && onRemove) {
               event.preventDefault();
               onRemove();
             }
@@ -134,13 +134,15 @@ export function RecordChip({
         </button>
       )}
       {/* The chip's 14px remove mark; an IconButton (32px) does not fit inside it. */}
-      <button
-        type="button"
-        aria-label={`Remove the link to ${name}`}
-        onClick={onRemove}
-      >
-        <X size={14} aria-hidden />
-      </button>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Remove the link to ${name}`}
+          onClick={onRemove}
+        >
+          <X size={14} aria-hidden />
+        </button>
+      )}
     </span>
   );
 }

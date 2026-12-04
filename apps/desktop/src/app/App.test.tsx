@@ -18277,3 +18277,82 @@ test("Back and Forward step through a ticket opened from an Inbox Chat", async (
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
 });
+
+test("a linked ticket takes the Chat details slot and gives it back on Escape or Close", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  const { deepApprovalChat } =
+    await import("@/features/chats/sub-agent-part-fixtures");
+  const ticket = { ...bulkTicket(1), reference: "T-AX215" };
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "Linked ticket",
+    status: "Todo",
+  };
+  const chat = deepApprovalChat();
+  chat.chat.links.push(link);
+  chat.chat.turn_running = true;
+  const client = createMockChatClient({ records: [link], chats: [chat] });
+  const stop = vi.spyOn(client, "stop");
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  fireEvent.click(
+    within(rail).getByRole("button", {
+      name: "Collapse Review request scheduling",
+    }),
+  );
+  const conversation = screen.getByRole("region", { name: chat.chat.title });
+  const chip = within(conversation).getByRole("button", {
+    name: "Open T-AX215 Linked ticket",
+  });
+
+  for (const dismiss of [
+    () => {
+      chip.focus();
+      fireEvent.keyDown(chip, { key: "Escape" });
+    },
+    () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Close ticket details" }),
+      ),
+  ]) {
+    chip.focus();
+    fireEvent.click(chip);
+    await screen.findByRole("heading", { name: "T-AX215" });
+    expect(
+      screen.queryByRole("complementary", { name: "Chat details" }),
+    ).toBeNull();
+    dismiss();
+    expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
+    const restored = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    expect(
+      within(restored).getByRole("button", {
+        name: "Expand Review request scheduling",
+      }),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(chip);
+  }
+  expect(stop).not.toHaveBeenCalled();
+});
