@@ -401,8 +401,8 @@ pub(super) fn read_changes(
     // boundary belongs to what preceded it, so only the upper bound is inclusive.
     // Legacy windows fall back to timestamps where a boundary was not recorded.
     // Untagged writes cannot use an earlier submission. A locally authored
-    // Activity can use the observed heads even if its clock moved backward:
-    // its latest creation event shares the timestamp set by the INSERT. For
+    // Activity can use the observed start and end heads if its clock moved
+    // backward: its latest creation event shares the timestamp set by the INSERT. For
     // every untagged change, compare competing Turn boundaries by feed position
     // where possible. When this Turn's time disagrees with feed order, an
     // uncertain competing boundary cannot establish that the change is ours.
@@ -424,7 +424,8 @@ pub(super) fn read_changes(
          ), changes AS (
              SELECT *,
                     CASE source WHEN 0 THEN '$.history' ELSE '$.activities' END AS feed_path,
-                    (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) AS in_observed_time
+                    (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) AS in_start_time,
+                    (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AS in_end_time
              FROM feed_changes
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
@@ -433,8 +434,9 @@ pub(super) fn read_changes(
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
             OR (writer IS NULL AND agent = :harness
              AND (NOT :ordered_observed_start OR after_observed_start)
-             AND (in_observed_time
-                OR (:ordered_observed_start AND activity_id IS NOT NULL AND EXISTS (
+             AND ((in_start_time AND in_end_time)
+                OR (:ordered_observed_start AND (:ordered_end OR in_end_time)
+                    AND activity_id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM workspace_events e
                     WHERE e.id = (
                         SELECT created.id FROM workspace_events created
@@ -444,7 +446,6 @@ pub(super) fn read_changes(
                         ORDER BY created.id DESC LIMIT 1
                     ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation')
                 )))
-             AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end))
              AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                  LEFT JOIN chat_record_writes opening
@@ -453,9 +454,10 @@ pub(super) fn read_changes(
                    ON closing.chat_id = o.chat_id AND closing.activity_id = CAST(:end_key || o.id AS BLOB)
                  WHERE oc.harness = :harness AND o.chat_id <> :chat_id
                    AND COALESCE(changes.seq > json_extract(opening.history_number, changes.feed_path),
-                                NOT changes.in_observed_time OR ticketd_receipt_timestamp(o.started_at) <= changes.at)
+                                NOT (changes.in_start_time AND changes.in_end_time)
+                                    OR ticketd_receipt_timestamp(o.started_at) <= changes.at)
                    AND COALESCE(changes.seq <= json_extract(closing.history_number, changes.feed_path),
-                                NOT changes.in_observed_time OR o.ended_at IS NULL
+                                NOT (changes.in_start_time AND changes.in_end_time) OR o.ended_at IS NULL
                                     OR ticketd_receipt_timestamp(o.ended_at) >= changes.at)
              ))
          ORDER BY at, source, seq LIMIT :limit",
@@ -754,6 +756,31 @@ mod tests {
         }
     }
 
+    fn capture_boundary(workspace: &Workspace, turn: &str, at: &str) -> ChatTurnReceipt {
+        let mut receipt = ChatTurnReceipt::new(turn.into());
+        receipt.capture_end(&workspace.connection).unwrap();
+        receipt.end.as_mut().unwrap().at = at.into();
+        receipt
+    }
+
+    fn set_activity_creation_time(workspace: &Workspace, id: &str, time: &str) {
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![time, id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE workspace_events SET at = ?1
+                 WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
+                params![time, id],
+            )
+            .unwrap();
+    }
+
     #[test]
     fn untagged_activities_use_the_observed_start_heads_when_the_clock_moves_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -787,14 +814,8 @@ mod tests {
                 Some("codex"),
             )
             .unwrap();
-        let capture = |workspace: &Workspace, turn: &str, at: &str| {
-            let mut receipt = ChatTurnReceipt::new(turn.into());
-            receipt.capture_end(&workspace.connection).unwrap();
-            receipt.end.as_mut().unwrap().at = at.into();
-            receipt
-        };
-        let start = capture(&workspace, "turn", "2026-01-01T00:00:01.000Z");
-        let overlap = capture(&workspace, "overlap", "2026-01-01T00:00:01.500Z");
+        let start = capture_boundary(&workspace, "turn", "2026-01-01T00:00:01.000Z");
+        let overlap = capture_boundary(&workspace, "overlap", "2026-01-01T00:00:01.500Z");
 
         let after = workspace
             .add_activity(&ticket.reference, "After the observed start", Some("codex"))
@@ -806,28 +827,11 @@ mod tests {
                 Some("codex"),
             )
             .unwrap();
-        let pin_time = |workspace: &Workspace, id: &str, time: &str| {
-            workspace
-                .connection
-                .execute(
-                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
-                    params![time, id],
-                )
-                .unwrap();
-            workspace
-                .connection
-                .execute(
-                    "UPDATE workspace_events SET at = ?1
-                     WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
-                    params![time, id],
-                )
-                .unwrap();
-        };
         // Wall-clock order disagrees with feed order on both sides of the start.
         const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
-        pin_time(&workspace, &before.id, "2026-01-01T00:00:02.000Z");
-        pin_time(&workspace, &after.id, BACKDATED);
-        pin_time(&workspace, &replaced.id, BACKDATED);
+        set_activity_creation_time(&workspace, &before.id, "2026-01-01T00:00:02.000Z");
+        set_activity_creation_time(&workspace, &after.id, BACKDATED);
+        set_activity_creation_time(&workspace, &replaced.id, BACKDATED);
 
         workspace
             .delete_activity(&ticket.reference, &replaced.id)
@@ -917,13 +921,91 @@ mod tests {
         let mixed_clock = workspace
             .add_activity(&ticket.reference, "After both starts", Some("codex"))
             .unwrap();
-        pin_time(&workspace, &mixed_clock.id, "2026-01-01T00:00:01.250Z");
+        set_activity_creation_time(&workspace, &mixed_clock.id, "2026-01-01T00:00:01.250Z");
         for (chat_id, turn_id) in [(&chat.id, "turn"), (&other.id, "overlap")] {
             assert!(
                 workspace
                     .chat_turn_agent_changes(chat_id, turn_id)
                     .unwrap()
                     .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_end_keeps_local_activities_observed_before_the_clock_moved_back() {
+        const START: &str = "2026-01-01T00:00:01.000Z";
+        const END: &str = "2026-01-01T00:00:02.000Z";
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+
+        for (exact_end, expected) in [
+            (true, "Observed before the end"),
+            (false, "Inside the timestamp window"),
+        ] {
+            let chat = workspace
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: dir.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            let turn_id = format!("turn-{exact_end}");
+            let start = capture_boundary(&workspace, &turn_id, START);
+            let before_end = workspace
+                .add_activity(&ticket.reference, "Observed before the end", Some("codex"))
+                .unwrap();
+            set_activity_creation_time(&workspace, &before_end.id, "2026-01-01T00:00:03.000Z");
+
+            let mut end = capture_boundary(&workspace, &turn_id, END);
+            if !exact_end {
+                end.end.as_mut().unwrap().feed_heads = None;
+            }
+            let after_end = workspace
+                .add_activity(
+                    &ticket.reference,
+                    "Inside the timestamp window",
+                    Some("codex"),
+                )
+                .unwrap();
+            set_activity_creation_time(&workspace, &after_end.id, "2026-01-01T00:00:01.500Z");
+
+            let mut batch = ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: turn_id.clone(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: turn_id.clone(),
+                        state: ChatTurnState::Completed,
+                        detail: None,
+                        problem: None,
+                        problem_resets_at: None,
+                        ending: None,
+                    },
+                ],
+            );
+            batch.turn_start = Some(start);
+            batch.turn_end = Some(end);
+            workspace.apply_chat_observation_batch(&batch).unwrap();
+            assert_eq!(
+                workspace
+                    .chat_turn_agent_changes(&chat.id, &turn_id)
+                    .unwrap(),
+                [ChatAgentChange::Update {
+                    reference: ticket.reference.clone(),
+                    excerpt: expected.into(),
+                }],
+                "exact end: {exact_end}"
             );
         }
     }
