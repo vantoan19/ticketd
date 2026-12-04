@@ -21,7 +21,7 @@ export function backKey(event: KeyboardEvent<HTMLElement>, onBack: () => void) {
     event.key === "Escape" &&
     (target.closest(LAYER) ||
       document.querySelector(LAYER) ||
-      target.closest(".chat-tray"))
+      target.closest("[data-request]"))
   )
     return;
   event.preventDefault();
