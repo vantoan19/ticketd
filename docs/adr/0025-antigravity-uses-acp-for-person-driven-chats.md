@@ -15,7 +15,14 @@ ACP server. It is available behind the experimental Chat switch.
    with no history carried over. A permission change that needs a restart
    requires a successful resume of the same Session.
 5. The person signs in through `agy`. The client uses no tokens, private
-   Antigravity files or usage endpoints.
+   credentials, settings, or usage endpoints. As a bounded exception strictly
+   for sub-agent and `/swarm` visibility when Antigravity ACP does not
+   advertise native sub-agent support, the adapter performs read-only,
+   dormant-until-triggered observation of local `brain/` artifacts
+   (`.system_generated/logs/transcript.jsonl`,
+   `.system_generated/subagents/<id>.json`, and
+   `.system_generated/swarm/members.json` under
+   `<config_home>/antigravity/brain/`).
 6. Review Google's FAQ and terms again before Antigravity leaves experimental.
 
 Find `agy` on PATH or in its default user installation directory and require
@@ -45,20 +52,32 @@ persistent choice it offers. Each warning Antigravity supplies for an approval
 choice stays with that choice when the person sees it and if they need to
 retry. ticketd returns the exact choice.
 
-Antigravity's sub-agents are shown from what the Prompt already carries
-([ADR 0029](0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)). A child's
-tool calls arrive with IDs prefixed by its conversation ID, so they are grouped
-into one sub-agent and kept out of the main agent's Steps. Antigravity reports
-neither a child's messages nor its end, and holds the Prompt open until the
-children finish, so a sub-agent ends with the Prompt and has no Stop of its own;
-the sub-agent's view says so. A write a command makes is credited exactly from
-the tool call ID in `ANTIGRAVITY_SOURCE_METADATA`.
+Antigravity's sub-agents are observed from both the Prompt's ACP frames and
+bounded, read-only local `brain/` observation
+([ADR 0029](0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)). Permissioned
+ACP tool calls arrive with IDs prefixed by `<childId>:`, so they keep
+interactive approvals, live diffs, and exact write credit from
+`ANTIGRAVITY_SOURCE_METADATA`. Because `agy acp` omits sub-agent messages,
+reasoning, models, and (under Full access) non-permissioned Steps, the adapter
+also observes local `brain/` files on demand once a sub-agent or `/swarm` launch
+appears (or when `swarm/members.json` already exists on `session/resume`, where
+existing transcripts seed at EOF so prior history never replays). Strict
+conversation ID validation, symlink/traversal rejection, 512 KiB chunked tailing
+with 2 MiB per-tick read caps, and active/retired entry caps bound every read.
+Live ACP `<childId>:<callId>` calls suppress matching `brain/` duplicates, a
+synchronous bounded drain runs before `TurnEnded`, and `/swarm` sub-agents stay
+running across Turns until `idle` or `killed`. If `brain/` is missing or
+unreadable, ticketd falls back cleanly to pure ACP with readable unclaimed
+`invoke_subagent` Steps; if `initialize` advertises native ACP sub-agent
+capabilities, `brain/` observation yields automatically. Per-child Stop remains
+unsupported (`session/cancel` stops the whole Turn).
 
 ## Rejected approaches
 
 - Impersonating another client's identity to discover models.
-- Driving the interactive terminal or reading private Antigravity files to
-  reconstruct Sessions, including a sub-agent's messages.
+- Driving the interactive terminal or reading private Antigravity credentials,
+  settings, or general Chat session history (distinct from the bounded,
+  read-only `brain/` sub-agent and `/swarm` observation exception above).
 - Attaching to a child with `session/load`: it is undocumented and repeats its
   tool updates.
 - Having ticketd approve native requests to emulate Accept edits or Full

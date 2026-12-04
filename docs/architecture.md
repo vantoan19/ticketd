@@ -196,24 +196,33 @@ Prompt at a time and ends its Turn on the Prompt reply. It applies partial
 tool updates by native tool ID and preserves native approval choice IDs until
 a person responds.
 
-Antigravity's sub-agents are child conversations that make tool calls on the
-main agent's session, with IDs of the form `<childId>:call_...` ([ADR
-0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)). The adapter
-groups those calls by the prefix: a child becomes a sub-agent at its first
-call, its Steps belong to it (an approval it asks names that Step), and it never
-joins the main agent's Steps, text or reasoning. `invoke_subagent`, the main agent's own launch call,
-completes at launch and names no child, so the child's title and brief come from
-it only when exactly one launch call is open when the child appears (several
-parallel launches cannot be told apart, and a wrong brief is worse than none).
-The Chat's model is the sub-agent's. Antigravity holds the Prompt open until the
-children finish and reports neither their messages nor their end, so a
-sub-agent ends with the Prompt (Stopped by the person when the Prompt was
-cancelled) and the descriptor declares no sub-agent text, end or Stop for one.
-Updates that arrive with no Prompt in flight open nothing. The CLI credits a
-write exactly from `ANTIGRAVITY_SOURCE_METADATA`: the descriptor names the
-variable and where the tool call ID is in its JSON, and the Step whose ID ends
-with it is the writer's. Nothing reads Antigravity's files and no child is
-attached with `session/load`.
+Antigravity's sub-agents and `/swarm` sessions are observed by combining ACP
+`<childId>:call_...` frames with bounded, dormant-until-triggered read-only
+observation of local `brain/` artifacts ([ADR
+0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)):
+
+- **ACP channel (authoritative for permissions and credit).** Permissioned sub-agent
+  tool calls arrive with `<childId>:` prefixes, keep interactive approvals, live
+  diffs, and exact CLI write credit via `ANTIGRAVITY_SOURCE_METADATA` (`tool`,
+  `toolCall`, `id`), and never join the main agent's Steps, text, or reasoning.
+- **Bounded `brain/` observer (full-fidelity sub-agent and `/swarm` visibility).**
+  Triggered only after an ACP launch or swarm call (or pre-existing
+  `swarm/members.json` on resume, with resume seeding prior transcripts at EOF
+  to avoid replay), the observer reads strictly validated paths
+  (`transcript.jsonl`, `subagents/<id>.json`, `swarm/members.json`) using
+  512 KiB chunked tailing with 2 MiB per-tick caps and caps on tracked
+  active/retired/pending entries. It emits sub-agent brief attribution, messages,
+  reasoning, non-permissioned Steps, per-sub-agent models, recursive nested
+  launches, and completion/stop outcomes, suppresses duplicates already seen on
+  ACP, runs a synchronous drain before `TurnEnded`, and keeps background
+  `/swarm` sub-agents active across Turns until `idle` or `killed`.
+- **Fallback and forward compatibility.** When `brain/` is missing or
+  unreadable, runtime falls back cleanly to pure ACP without inventing synthetic
+  sub-agent IDs and keeps unclaimed `invoke_subagent` Steps readable (`Role`,
+  `TypeName`, `Prompt`). When `initialize` advertises native ACP sub-agent
+  capabilities (`subagents`), local `brain/` observation yields automatically.
+  No child is attached with `session/load`, and per-child Stop remains
+  unsupported.
 
 During ordinary Chat resume, if Antigravity reports missing history for the
 requested Session or an unsupported resume method, the supervisor posts a

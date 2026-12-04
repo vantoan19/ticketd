@@ -407,15 +407,16 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
             is_default: false,
         },
     ],
-    // Antigravity reports neither a sub-agent's messages or reasoning nor when it ends. It
-    // names no model for a sub-agent, which runs with the Chat's: ticketd records that one.
+    // Antigravity sub-agent messages, reasoning, model, and end states are reported via
+    // bounded local `brain/` observation (falling back to ACP when unavailable).
+    // Per-child stop, resume, and wake remain unsupported.
     sub_agents: SubAgentSupport {
         supported: true,
         brief: true,
-        text: false,
-        reasoning: false,
+        text: true,
+        reasoning: true,
         model: true,
-        end: false,
+        end: true,
         // `session/cancel` ends everything; there is no stop for one child.
         stop: false,
         resume: false,
@@ -560,13 +561,13 @@ mod tests {
             (Some("CODEX_TOOL_CALL_ID"), &[][..])
         );
 
-        // Antigravity says what a child was asked and its model (the Chat's own), and
-        // nothing of its words, reasoning or end; it cannot stop one alone; the key of a
-        // command is inside a JSON value.
+        // Antigravity reports a sub-agent's brief, messages, reasoning, model, and end state
+        // via bounded local `brain/` observation, cannot stop or resume one alone, and uses a
+        // JSON call key.
         let antigravity = declared("antigravity");
         assert_eq!(
             flags(antigravity),
-            (true, true, false, false, true, false, false, false, false)
+            (true, true, true, true, true, true, false, false, false)
         );
         assert_eq!(
             (antigravity.call_variable, antigravity.call_key_path),

@@ -5557,11 +5557,10 @@ mod tests {
             )
         };
         // Claude Code reports all three; Codex reports a child's messages and model but not
-        // its reasoning; Antigravity reports no text and no reasoning, and the model its
-        // sub-agent runs with is the Chat's, which ticketd records.
+        // its reasoning; Antigravity reports all three.
         assert_eq!(seen("claude-code"), (true, true, true, "model-a".into()));
         assert_eq!(seen("codex"), (true, false, true, "model-a".into()));
-        assert_eq!(seen("antigravity"), (false, false, true, "model-a".into()));
+        assert_eq!(seen("antigravity"), (true, true, true, "model-a".into()));
     }
 
     #[test]
@@ -6247,8 +6246,8 @@ mod tests {
             "the view changed; if that is intended, regenerate {AGY_VIEW} with TICKETD_UPDATE_VIEW_FIXTURES=1"
         );
 
-        // Antigravity reports a sub-agent's brief but neither its words nor its end, and
-        // cannot stop it alone: the record says so, and a finished run is "completed".
+        // Antigravity reports a sub-agent's brief, words, and end state via brain/
+        // observation, and cannot stop it alone: a finished run is "completed".
         let [agent] = state.sub_agents.as_slice() else {
             panic!("one sub-agent: {:?}", state.sub_agents);
         };
@@ -6265,7 +6264,7 @@ mod tests {
                 capabilities.stop,
                 capabilities.resume
             ),
-            (true, false, false, false, false)
+            (true, true, true, false, false)
         );
         assert!(
             agent

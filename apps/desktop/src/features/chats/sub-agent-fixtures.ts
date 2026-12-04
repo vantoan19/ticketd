@@ -41,10 +41,10 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
   },
   antigravity: {
     brief: true,
-    text: false,
-    reasoning: false,
+    text: true,
+    reasoning: true,
     model: true,
-    end: false,
+    end: true,
     stop: false,
     resume: false,
   },
@@ -905,7 +905,7 @@ export function codexChat(now = Date.now()): MockChat {
   });
 }
 
-/** Antigravity: a sub-agent that ends with the turn, with steps only. */
+/** Antigravity: a sub-agent with brief, steps, and its own final reply. */
 export function antigravityChat(now = Date.now()): MockChat {
   return chatWith({
     id: "c-auth",
@@ -951,6 +951,11 @@ export function antigravityChat(now = Date.now()): MockChat {
                   },
                 ],
                 ago(now, 8 * MIN),
+              ),
+              text(
+                "sa-routes-r",
+                "Checked both sign-in and role-change handlers in `src/auth`: the session id is regenerated after sign-in (`src/auth/routes.ts:44`) and after a privilege change (`src/auth/session.ts:89`).",
+                ago(now, 7 * MIN),
               ),
             ],
           },

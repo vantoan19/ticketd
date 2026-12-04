@@ -110,8 +110,20 @@ test("a sub-agent view carries its brief, its path and what the harness does not
   });
   const agy = antigravityChat();
   const ended = subAgentView(agy.chat, agy.items ?? [], "sa-routes");
-  expect(ended?.limits).toBe(true);
+  expect(ended?.limits).toBe(false);
   expect(ended?.ending).toBeNull();
+  const limited = subAgentView(
+    {
+      ...agy.chat,
+      sub_agents: agy.chat.sub_agents.map((agent) => ({
+        ...agent,
+        capabilities: { ...agent.capabilities, text: false, end: false },
+      })),
+    },
+    agy.items ?? [],
+    "sa-routes",
+  );
+  expect(limited?.limits).toBe(true);
   expect(subAgentView(agy.chat, agy.items ?? [], "nobody")).toBeUndefined();
 });
 

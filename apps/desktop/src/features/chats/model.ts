@@ -672,7 +672,7 @@ const TURN_WORDS = {
 export const SUB_AGENT_WORDS = {
   lost: ["Contact lost after", "Contact lost"],
 } as const;
-/** The same, for a harness that never says when a sub-agent finishes (Antigravity). */
+/** The same, for a harness that never says when a sub-agent finishes. */
 export const SUB_AGENT_ENDS_WITH_TURN = {
   lost: SUB_AGENT_WORDS.lost,
   ended: ["Ended with the turn after", "Ended with the turn"],
