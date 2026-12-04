@@ -95,10 +95,12 @@ function CommandInput({
   className,
   escapeHint = false,
   scope,
+  trailing,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input> & {
   escapeHint?: boolean;
   scope?: React.ReactNode;
+  trailing?: React.ReactNode;
 }) {
   return (
     <div
@@ -115,6 +117,7 @@ function CommandInput({
         )}
         {...props}
       />
+      {trailing}
       {escapeHint && <Kbd aria-hidden="true">esc</Kbd>}
     </div>
   );

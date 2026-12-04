@@ -1,0 +1,325 @@
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
+import { z } from "zod";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+
+export type HtmlPreviewMetrics = {
+  width: number;
+  height: number;
+  viewportWidth: number;
+  clientWidth: number;
+  shrinkRevision: number;
+  rightEdgeBoxes?: number;
+  fitsConstrainedWidth?: boolean;
+  canvas?: { documentId: string; color: string };
+};
+export type HtmlPreviewFindResult = {
+  total: number;
+  current: number;
+  rect?: { left: number; top: number; right: number; bottom: number };
+};
+
+type FindDirection = -1 | 0 | 1;
+type FindCommand =
+  | { type: "find"; query: string; direction: FindDirection }
+  | { type: "find-refresh"; query: string }
+  | { type: "find-clear" };
+
+export type HtmlPreviewBridgeCallbacks = {
+  onRequestExternalLink?: ((url: string) => void) | undefined;
+  onOpenFind?: (() => void) | undefined;
+  onFindResult?: ((result: HtmlPreviewFindResult) => void) | undefined;
+  onEscape?: (() => void) | undefined;
+  onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
+  onLocation?: ((path: string, documentId: string) => void) | undefined;
+  onLocationConfirmed?:
+    ((path: string | undefined, documentId: string) => void) | undefined;
+  onNavigate?: ((path: string) => void) | undefined;
+  onPageFailure?: ((path: string) => void) | undefined;
+};
+
+const MAX_EXTERNAL_URL_LENGTH = 8192;
+const nonce = z.string();
+const pagePath = z.string().min(1).max(8192);
+const documentId = z.string().regex(/^[0-9a-f]{32}$/);
+const dimension = z.int().positive().max(1_000_000);
+const coordinate = z.number().min(-1_000_000).max(1_000_000);
+const rgbChannel = "(?:[1-9]?\\d|1\\d{2}|2[0-4]\\d|25[0-5])";
+const opaqueCanvasColor = z
+  .string()
+  .regex(new RegExp(`^rgb\\(${rgbChannel}, ${rgbChannel}, ${rgbChannel}\\)$`));
+const previewMessage = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("open-external"),
+    nonce,
+    linkNonce: z.string().regex(/^[0-9a-f]{64}$/),
+    url: z
+      .string()
+      .max(MAX_EXTERNAL_URL_LENGTH)
+      .regex(/^(?:https:\/\/|mailto:)/i),
+  }),
+  z.strictObject({ type: z.literal("open-find"), nonce }),
+  z.strictObject({
+    type: z.literal("find-result"),
+    nonce,
+    requestId: z.int().positive(),
+    total: z.int().nonnegative(),
+    current: z.int().nonnegative(),
+    rect: z
+      .strictObject({
+        left: coordinate,
+        top: coordinate,
+        right: coordinate,
+        bottom: coordinate,
+      })
+      .refine(({ left, top, right, bottom }) => left <= right && top <= bottom)
+      .optional(),
+  }),
+  z.strictObject({ type: z.literal("escape"), nonce }),
+  z.strictObject({
+    type: z.literal("metrics"),
+    nonce,
+    width: dimension,
+    height: dimension,
+    viewportWidth: dimension,
+    clientWidth: dimension,
+    shrinkRevision: z.int().nonnegative().optional(),
+    rightEdgeBoxes: z.int().nonnegative().optional(),
+    fitsConstrainedWidth: z.boolean().optional(),
+    canvas: z
+      .strictObject({
+        documentId,
+        color: opaqueCanvasColor,
+      })
+      .optional()
+      .catch(undefined),
+  }),
+  z.strictObject({
+    type: z.literal("location"),
+    nonce,
+    path: pagePath,
+    documentId,
+  }),
+  z.strictObject({
+    type: z.literal("location-confirmed"),
+    nonce,
+    path: pagePath.optional(),
+    documentId,
+    requestId: z.int().positive(),
+  }),
+  z.strictObject({
+    type: z.literal("navigate"),
+    nonce,
+    path: pagePath,
+  }),
+  z.strictObject({
+    type: z.literal("page-failed"),
+    nonce,
+    path: pagePath,
+    status: z.literal("unavailable"),
+  }),
+]);
+
+// Activation can stay active across several messages from one gesture.
+const EXTERNAL_LINK_INTERVAL = 1000;
+const CANVAS_SAMPLE_INTERVAL = 500;
+
+function externalLinkDestination(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const { href, protocol, hostname, username, password, pathname, search } =
+    url;
+  if (
+    new TextEncoder().encode(href).length > MAX_EXTERNAL_URL_LENGTH ||
+    /[\\\p{Cc}\p{White_Space}]|%(?![0-9a-f]{2})/iu.test(href)
+  )
+    return null;
+  if (protocol === "https:" && hostname && !username && !password) return href;
+  if (
+    protocol === "mailto:" &&
+    !href.startsWith("mailto:/") &&
+    (pathname || search)
+  )
+    return href;
+  return null;
+}
+
+function knownPage(session: HtmlPreviewSession, path: string) {
+  return session.pages.length
+    ? session.pages.includes(path)
+    : session.url === session.origin + "/p/" + session.token + "/" + path;
+}
+
+export function useHtmlPreviewBridge(
+  session: HtmlPreviewSession | null,
+  iframe: RefObject<HTMLIFrameElement | null>,
+  callbacks: HtmlPreviewBridgeCallbacks & { observeCanvas?: boolean },
+) {
+  const { observeCanvas } = callbacks;
+  const lastExternal = useRef(-Infinity);
+  const lastFind = useRef(0);
+  const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
+  const lastLocationCheck = useRef(0);
+  const pendingLocationCheck = useRef<{
+    token: string;
+    requestId: number;
+  } | null>(null);
+  const receive = useEffectEvent((event: MessageEvent<unknown>) => {
+    const frame = iframe.current;
+    if (
+      !session ||
+      !frame?.contentWindow ||
+      event.source !== frame.contentWindow ||
+      event.origin !== session.origin
+    )
+      return;
+
+    const parsed = previewMessage.safeParse(event.data);
+    if (!parsed.success || parsed.data.nonce !== session.nonce) return;
+
+    const data = parsed.data;
+    const focused = () =>
+      document.activeElement === frame && document.hasFocus();
+    switch (data.type) {
+      case "open-external": {
+        // WebKitGTK can retain shell focus during a report click. The private
+        // proof is issued by the report bridge for a genuine link activation.
+        const now = performance.now();
+        if (
+          data.linkNonce !== session.linkNonce ||
+          !document.hasFocus() ||
+          frame.closest("[inert]") ||
+          !navigator.userActivation?.isActive ||
+          now - lastExternal.current < EXTERNAL_LINK_INTERVAL
+        )
+          return;
+        const url = externalLinkDestination(data.url);
+        if (!url) return;
+        lastExternal.current = now;
+        callbacks.onRequestExternalLink?.(url);
+        break;
+      }
+      case "open-find":
+        if (focused()) callbacks.onOpenFind?.();
+        break;
+      case "find-result":
+        if (
+          pendingFind.current?.token !== session.token ||
+          pendingFind.current.requestId !== data.requestId ||
+          data.current > data.total ||
+          (data.total > 0 && data.current === 0) ||
+          (data.rect && data.current === 0)
+        )
+          return;
+        pendingFind.current = null;
+        callbacks.onFindResult?.({
+          total: data.total,
+          current: data.current,
+          ...(data.rect && { rect: data.rect }),
+        });
+        break;
+      case "escape":
+        if (focused()) callbacks.onEscape?.();
+        break;
+      case "metrics":
+        if (data.clientWidth <= data.viewportWidth)
+          callbacks.onMetrics?.({
+            width: data.width,
+            height: data.height,
+            viewportWidth: data.viewportWidth,
+            clientWidth: data.clientWidth,
+            shrinkRevision: data.shrinkRevision ?? 0,
+            ...(data.rightEdgeBoxes !== undefined && {
+              rightEdgeBoxes: data.rightEdgeBoxes,
+            }),
+            ...(data.fitsConstrainedWidth !== undefined && {
+              fitsConstrainedWidth: data.fitsConstrainedWidth,
+            }),
+            ...(data.canvas && { canvas: data.canvas }),
+          });
+        break;
+      case "location":
+        if (knownPage(session, data.path))
+          callbacks.onLocation?.(data.path, data.documentId);
+        break;
+      case "location-confirmed":
+        if (
+          pendingLocationCheck.current?.token !== session.token ||
+          pendingLocationCheck.current.requestId !== data.requestId
+        )
+          return;
+        pendingLocationCheck.current = null;
+        // A live report can be on an authored History API route. Only known
+        // entries can replace the page the picker, Reload, and Retry use.
+        callbacks.onLocationConfirmed?.(
+          data.path && knownPage(session, data.path) ? data.path : undefined,
+          data.documentId,
+        );
+        break;
+      case "navigate":
+        if (session.pages.includes(data.path))
+          callbacks.onNavigate?.(data.path);
+        break;
+      case "page-failed":
+        if (session.pages.includes(data.path))
+          callbacks.onPageFailure?.(data.path);
+        break;
+    }
+  });
+
+  useLayoutEffect(() => {
+    const listen = (event: MessageEvent<unknown>) => receive(event);
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, []);
+
+  useEffect(() => {
+    if (!session || !observeCanvas) return;
+    // Editing a CSS rule can change the report's scheme without changing its
+    // DOM, dimensions, or media queries. Sample only while the preview is up.
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      iframe.current?.contentWindow?.postMessage(
+        { type: "sample-canvas", nonce: session.nonce },
+        session.origin,
+      );
+    }, CANVAS_SAMPLE_INTERVAL);
+    return () => window.clearInterval(timer);
+  }, [iframe, observeCanvas, session]);
+
+  function send(command: FindCommand) {
+    const target = iframe.current?.contentWindow;
+    if (!session || !target) return;
+    const requestId = ++lastFind.current;
+    pendingFind.current = { token: session.token, requestId };
+    target.postMessage(
+      { ...command, nonce: session.nonce, requestId },
+      session.origin,
+    );
+  }
+  return {
+    checkLocation: () => {
+      const target = iframe.current?.contentWindow;
+      if (!session || !target) return;
+      const requestId = ++lastLocationCheck.current;
+      pendingLocationCheck.current = { token: session.token, requestId };
+      target.postMessage(
+        { type: "check-location", nonce: session.nonce, requestId },
+        session.origin,
+      );
+    },
+    find: (query: string, direction: FindDirection = 0) =>
+      send({ type: "find", query, direction }),
+    refreshFind: (query: string) => send({ type: "find-refresh", query }),
+    clearFind: () => send({ type: "find-clear" }),
+  };
+}

@@ -1,6 +1,14 @@
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy";
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ChevronRight, SearchX, type LucideIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -117,9 +125,9 @@ export function SearchPage() {
     const result = results[index];
     if (result) openSetting?.(result.page.id, result.entry.title);
   };
-  // The latest of both, for the field's key handler below.
+  // Publish the keyboard selection in the same commit as the visible results.
   const keys = useRef({ needle, results: results.length, selected, open });
-  useEffect(() => {
+  useLayoutEffect(() => {
     keys.current = { needle, results: results.length, selected, open };
   });
   // On the document, not on the field: a narrow window moves the field into

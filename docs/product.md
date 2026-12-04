@@ -604,8 +604,35 @@ display name. The per-file limit is 100 MiB.
   belongs to an Active Plan or is linked to an open ticket. Finished work and
   Unused are folded below. Unused shows its total size and offers Clean up. Recent
   lists files newest first. Search shows matches by display name, original filename,
-  and file ID first, then the files of matching tickets and Plans. Images, video,
-  and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+  and file ID first, then the files of matching tickets and Plans.
+- Images, video, and audio preview locally. Drag an image or PDF to pan when it
+  extends past the preview. A PDF opens as pages with a page number, zoom and Fit.
+  A log or text file opens with line numbers, Find, Wrap lines and copy (the whole
+  file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+- The Attachment viewer runs local UTF-8 HTML files up to 50 MiB in an isolated
+  preview. JavaScript, embedded fonts and images, and online HTTPS resources work
+  by default. The page keeps its authored appearance and supports its own
+  controls and navigation. Transparent pages use the browser's default canvas
+  for their color scheme. Following an external HTTPS or mailto link shows its
+  destination. Choose **Open link** to open it in the system's default handler.
+  Details describes the interactive, online sandbox. For a report larger than
+  50 MiB, the viewer explains the file is too large and offers **Export**.
+- Local ZIP Attachments with browser-ready HTML pages can preview with their
+  bundled styles, scripts, fonts and images. The viewer opens a root
+  `index.html` or `index.htm` when present, including inside a single wrapper
+  folder. Otherwise it starts on the first page by path. The Page control shows
+  the active page and lets you search and switch pages in a multi-page bundle.
+  Relative links between pages stay in the preview and update the picker.
+  Details shows the page count. ZIPs without browser-ready HTML can be exported.
+- In Files, **Open viewer** expands the selected Attachment into the dialog
+  while keeping your place in the list. **Full-window** expands the dialog
+  within the ticketd window. HTML previews offer zoom, **Fit**, **Actual size**,
+  **Find in page** and **Reload preview**. Use Cmd+F or Ctrl+F to find text, see
+  the match count and step through matches. Reload restarts the active page
+  while keeping the zoom and Find query.
+- HTML Attachment cards show a static, offline still with embedded data fonts
+  when usable markup fits within 8 MiB. Larger files and pages without usable
+  static content fall back to a file tile.
 - File tags belong to the Attachment identity and appear wherever the same file
   is used. They can be assigned to unused snapshots and Google Drive references
   and survive quarantine and restore. A new snapshot starts untagged.
