@@ -26,7 +26,8 @@ const WORKSPACE_REPLACED: &str =
 const WORKSPACE_APPEARED: &str = "The Workspace appeared while starting the backup. Retry the backup to include its accepted Chat history.";
 const LEGACY_STATE_TABLE: &str = "chat_pending_state";
 const STATE_TABLE: &str = "chat_pending_journals";
-const LEGACY_BTRFS_TAIL: &str = "This Workspace has pending Chat history from an older development build whose Btrfs file identity cannot be verified. Open the original Workspace with the build that saved it, let the history finish saving, then retry.";
+const LEGACY_JOURNAL_PENDING: &str = "The local Chat journal contains pending history that must be saved before it can be upgraded. Keep the original Workspace and journal together. If the build that recorded the history still recognizes the Workspace on its original mount, let it finish saving there before retrying.";
+const UPGRADED_LEGACY_BTRFS_TAIL: &str = "The upgraded local Chat journal contains pending history whose original Btrfs file identity cannot be verified. Keep the Workspace and journal together. ticketd cannot safely replay these entries.";
 
 fn journal_path(path: &Path) -> PathBuf {
     sibling(path, ".chat-journal.sqlite3")
@@ -185,7 +186,11 @@ impl JournalKey {
                 |row| row.get(0),
             )?
         {
-            return Err(journal_error(LEGACY_BTRFS_TAIL));
+            return Err(journal_error(if table == LEGACY_STATE_TABLE {
+                LEGACY_JOURNAL_PENDING
+            } else {
+                UPGRADED_LEGACY_BTRFS_TAIL
+            }));
         }
         Ok(())
     }
@@ -647,7 +652,18 @@ impl ChatJournal {
             Some(LEGACY_STATE_TABLE) => {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                key.verify_legacy(&transaction, LEGACY_STATE_TABLE)?;
+                // An older owner becomes unable to settle any remaining tail
+                // after the table rename. Leave v1 available unless this owner
+                // can look up every pending batch by its own file identity.
+                let cannot_replay: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chat_pending_state WHERE settled < accepted
+                                   AND (?2 OR generation <> ?1))",
+                    params![key.value, key.btrfs],
+                    |row| row.get(0),
+                )?;
+                if cannot_replay {
+                    return Err(journal_error(LEGACY_JOURNAL_PENDING));
+                }
                 // The old backup reader did not check the version. Rename the
                 // table so it rejects this journal instead of reading position zero.
                 transaction.execute_batch(
@@ -972,6 +988,18 @@ mod tests {
         let cutoff = ChatJournalCutoff::capture(&path).unwrap();
         assert_eq!(cutoff.accepted(), position);
         assert!(!cutoff.settled().unwrap());
+        let replacement = JournalKey {
+            value: serde_json::to_string(&(&identity.file, "replacement")).unwrap(),
+            btrfs: false,
+        };
+        let mut connection = Connection::open(journal_path(&identity.path)).unwrap();
+        assert!(matches!(
+            ChatJournal::prepare_schema(&mut connection, &replacement),
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
+        ));
+        assert_eq!(state_table(&connection).unwrap(), Some(LEGACY_STATE_TABLE));
+        drop(connection);
+
         let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
         assert_eq!(state_table(&journal.connection).unwrap(), Some(STATE_TABLE));
         let entry = journal.first().unwrap().unwrap();
@@ -988,7 +1016,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ambiguous_btrfs_tail_remains_fenced_after_the_journal_upgrades() {
+    fn an_ambiguous_btrfs_tail_keeps_the_legacy_journal_readable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let (workspace, chat) = workspace_with_chat(&path);
@@ -1032,12 +1060,12 @@ mod tests {
 
         assert!(matches!(
             ChatJournal::prepare_schema(&mut connection, &key),
-            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
         ));
         assert_eq!(state_table(&connection).unwrap(), Some(LEGACY_STATE_TABLE));
         assert!(matches!(
             read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
-            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
         ));
 
         // On Btrfs, exercise both complete entry points as well as the shared
@@ -1045,41 +1073,47 @@ mod tests {
         if on_btrfs {
             assert!(matches!(
                 ChatJournal::open(&workspace, 1024 * 1024),
-                Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+                Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
             ));
             let backup = dir.path().join("backup.sqlite3");
             assert!(matches!(
                 Workspace::backup_file(&path, &backup),
-                Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+                Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
             ));
             assert!(!backup.exists());
         }
 
-        // A replacement can upgrade the journal. Returning the old file must
-        // still fail closed, with the accepted payload and receipt untouched.
+        // A replacement must leave the old schema and pending payload available
+        // to a v1 owner that can still find the original file on its mount.
         let replacement = JournalKey::btrfs(19, 42, None, "replacement").unwrap();
-        ChatJournal::prepare_schema(&mut connection, &replacement).unwrap();
-        assert_eq!(state_table(&connection).unwrap(), Some(STATE_TABLE));
-        assert!(
-            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &replacement)
-                .unwrap()
-                .is_none()
-        );
         assert!(matches!(
-            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
-            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+            ChatJournal::prepare_schema(&mut connection, &replacement),
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_JOURNAL_PENDING
         ));
+        assert_eq!(state_table(&connection).unwrap(), Some(LEGACY_STATE_TABLE));
         let retained = connection
             .query_row(
-                "SELECT o.payload FROM chat_pending_observations o
-                 JOIN chat_pending_journals j ON j.generation = o.generation
+                "SELECT o.position, o.payload FROM chat_pending_observations o
+                 JOIN chat_pending_state j ON j.generation = o.generation
                  WHERE j.journal_id = 'old-owner' AND j.accepted = 1 AND j.settled = 0
-                   AND o.batch_id = 'pending'",
-                [],
-                |row| row.get::<_, Vec<u8>>(0),
+                   AND o.generation = ?1 AND o.batch_id = 'pending'",
+                [&legacy_key],
+                |row| Ok((row.get::<_, u64>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )
             .unwrap();
-        assert_eq!(retained, payload);
+        assert_eq!(retained, (1, payload));
+
+        // One earlier development build could already have renamed the table.
+        connection
+            .execute_batch(
+                "ALTER TABLE chat_pending_state RENAME TO chat_pending_journals;
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        assert!(matches!(
+            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
+            Err(Error::ChatJournal(detail)) if detail == UPGRADED_LEGACY_BTRFS_TAIL
+        ));
     }
 
     #[test]
