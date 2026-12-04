@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { attachments } from "@/lib/api/attachments";
 import { ChatFileStage } from "./ChatFileStage";
 import { ChatClientContext, type ChatClient } from "./client";
 import { createMockChatClient } from "./mock-client";
 import type { ChatFileTab } from "./chat-file-tabs";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function show(tab: ChatFileTab, overrides: Partial<ChatClient>) {
   render(
@@ -16,7 +20,8 @@ function show(tab: ChatFileTab, overrides: Partial<ChatClient>) {
   );
 }
 
-test("sent HTML opens in the shared isolated report stage and can be exported", async () => {
+test("sent HTML opens as a static sandboxed snapshot and can be exported", async () => {
+  const livePreview = vi.spyOn(attachments, "openHtmlPreview");
   const file = { id: "a1", name: "report.html", media_type: "text/html" };
   const attachmentPreview = vi
     .fn<ChatClient["attachmentPreview"]>()
@@ -32,6 +37,7 @@ test("sent HTML opens in the shared isolated report stage and can be exported", 
     { attachmentPreview, exportAttachment },
   );
   const report = await screen.findByLabelText("Report: report.html");
+  expect(livePreview).not.toHaveBeenCalled();
   expect(report.getAttribute("sandbox")).toBe("");
   expect(report.getAttribute("srcdoc")).toContain("<h1>Result</h1>");
   expect(report.getAttribute("srcdoc")).not.toContain("window.open");

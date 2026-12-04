@@ -17,6 +17,7 @@ import { DocumentEditor } from "./DocumentEditor";
 import { documents } from "./api";
 import { TickingChanges } from "@/test/ticking-changes";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { syncReview } from "@/lib/sync-review-api";
 import { StatusLineRegion } from "@/components/ui/status-line";
 
@@ -349,8 +350,7 @@ it("keeps a failed capture open and retries the same request before returning", 
 it("after a failed capture save, closing explains the risk and can discard", async () => {
   // DR-08: closing never waits on a save that cannot succeed.
   vi.useFakeTimers();
-  const pendingSave =
-    Promise.withResolvers<Awaited<ReturnType<typeof documents.save>>>();
+  const pendingSave = deferred<Awaited<ReturnType<typeof documents.save>>>();
   const failure = {
     code: "workspace_read_only",
     message: "workspace database error: attempt to write a readonly database",

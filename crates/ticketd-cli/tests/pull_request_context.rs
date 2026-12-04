@@ -4,9 +4,10 @@
 )]
 
 use std::{
+    fs,
     io::ErrorKind,
     net::{Ipv4Addr, TcpListener},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -30,13 +31,58 @@ fn add_pull_request(workspace: &mut Workspace, reference: &str, url: &str) {
         .unwrap();
 }
 
+fn credential_fixture(workspace: &Path) -> PathBuf {
+    // Context only needs gh's local token lookup. Keep the cross-process
+    // command under test without depending on the installed gh starting on time.
+    let dir = workspace.with_extension("gh-fixture");
+    let executable = dir.join(format!("gh{}", std::env::consts::EXE_SUFFIX));
+    if !executable.is_file() {
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("gh.rs");
+        fs::write(
+            &source,
+            r#"
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    assert_eq!(args, ["auth", "token", "--hostname", "github.com"]);
+    let request = std::env::var_os("TICKETD_GH_FIXTURE_REQUEST").unwrap();
+    std::fs::write(request, args.join("\n")).unwrap();
+    println!("{}", std::env::var("GH_TOKEN").unwrap());
+}
+"#,
+        )
+        .unwrap();
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = Command::new(rustc)
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "could not build the GitHub credential fixture: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    dir
+}
+
 fn context(path: &Path, credential: &str, args: &[&str]) -> Value {
+    let fixture = credential_fixture(path);
+    let request = fixture.join("request");
+    if request.is_file() {
+        fs::remove_file(&request).unwrap();
+    }
     let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     proxy.set_nonblocking(true).unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
     let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
         .arg("context")
         .args(args)
+        .current_dir(&fixture)
+        .env("PATH", &fixture)
+        .env("TICKETD_GH_FIXTURE_REQUEST", &request)
         .env("TICKETD_TEST_WORKSPACE", path)
         .env("GH_CONFIG_DIR", path.with_extension("gh"))
         .env("GH_TOKEN", credential)
@@ -56,6 +102,14 @@ fn context(path: &Path, credential: &str, args: &[&str]) -> Value {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if args.contains(&"--pull-requests") {
+        assert_eq!(
+            fs::read_to_string(&request).unwrap(),
+            "auth\ntoken\n--hostname\ngithub.com"
+        );
+    } else {
+        assert!(!request.exists(), "unselected context invoked GitHub CLI");
+    }
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

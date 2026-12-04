@@ -5,15 +5,20 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEventHandler,
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
-import { HtmlStage } from "@/features/attachments/HtmlStage";
+import {
+  openHtmlFindShortcut,
+  type HtmlStageCommands,
+} from "@/features/attachments/HtmlStage";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewStage } from "@/features/attachments/PreviewStage";
+import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import { TextStage } from "@/features/attachments/TextStage";
 import {
@@ -70,12 +75,17 @@ function FileUnavailable({ children }: { children: ReactNode }) {
 function InsetStage({
   children,
   action,
+  onKeyDown,
 }: {
   children: ReactNode;
   action?: ReactNode;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }) {
   return (
-    <div className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed)">
+    <div
+      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed)"
+      onKeyDown={onKeyDown}
+    >
       {action && (
         <div className="flex shrink-0 justify-end border-b border-(--group-hairline) bg-(--surface) px-2 py-1">
           {action}
@@ -121,14 +131,25 @@ function FileAction({
 
 function WorkspaceStage({
   tab,
+  active,
 }: {
   tab: Extract<ChatFileTab, { kind: "attachment" }>;
+  active: boolean;
 }) {
   const preview = usePreview(tab.target);
   const { file, busy } = preview;
   const stage = useRef<HTMLDivElement>(null);
+  const htmlCommands = useRef<HtmlStageCommands>(null);
   return (
     <InsetStage
+      onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          if (htmlCommands.current?.handleEscape()) event.preventDefault();
+          return;
+        }
+        openHtmlFindShortcut(event, htmlCommands.current);
+      }}
       action={
         file && (
           <>
@@ -165,6 +186,18 @@ function WorkspaceStage({
         stageRef={stage}
         stageTabIndex={0}
         preview={preview}
+        htmlStageCommands={htmlCommands}
+        htmlPreviewActive={active}
+        onHtmlEscape={() => {
+          // A verified Escape from the focused frame follows the same Chat layers.
+          stage.current?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }}
         renaming={false}
         onReplace={undefined}
         onRestoreBackup={undefined}
@@ -213,8 +246,8 @@ function SnapshotStage({
         return <PdfStage {...input} content={preview.bytes} />;
       case "html":
         return (
-          <HtmlStage
-            {...input}
+          <StaticHtmlStage
+            title={title}
             content={preview.text}
             renderUnusable={unusable}
           />
@@ -367,13 +400,15 @@ function OutputStage({
 export const ChatFileStage = memo(function ChatFileStage({
   chatId,
   tab,
+  active = true,
 }: {
   chatId: string;
   tab: ChatFileTab;
+  active?: boolean;
 }) {
   switch (tab.kind) {
     case "attachment":
-      return <WorkspaceStage key={tab.key} tab={tab} />;
+      return <WorkspaceStage key={tab.key} tab={tab} active={active} />;
     case "sent":
       return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
     case "diff":

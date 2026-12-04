@@ -1,13 +1,13 @@
 name: Package
 
-# Manual builds of the installable packages from main, and the Linux native smoke test on any
-# branch. Kept out of the Quality workflow so its required "CI result" check only has to account
-# for the jobs of the change plan. The Release workflow builds every green main commit.
+# Manual builds of the installable packages from main, and native smoke tests on any branch.
+# Kept out of the Quality workflow so its required "CI result" check only has to account for the
+# jobs of the change plan. The Release workflow builds every green main commit.
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: What to build
+        description: Package distribution or run native smoke tests on Linux and Windows
         type: choice
         default: distribution
         options:
@@ -32,9 +32,9 @@ jobs:
           rust: true
           desktop: true
           cache: native-smoke
-          # The WebDriver dependencies go through the same package cache; xauth is what xvfb-run
-          # needs, which a plain install pulls in as a recommendation.
-          extra-packages: webkit2gtk-driver xvfb xauth
+          # xvfb-run needs xauth, and WebKitGTK needs a window manager to give the HTML
+          # smoke's desktop window keyboard focus.
+          extra-packages: webkit2gtk-driver xvfb xauth openbox
       - run: npm run build
       - run: npm run desktop -- build --debug --bundles deb -- --locked
       - name: Check the executables in the Debian package
@@ -85,8 +85,22 @@ jobs:
           trap cleanup EXIT
           run_native() {
             local script="$1" status=0
-            # shellcheck disable=SC2016 # $driver expands in the inner sh.
-            setsid xvfb-run -a sh -c 'tauri-driver & driver=$!; trap "kill $driver; wait $driver 2>/dev/null" EXIT; node "$1"' sh "$script" &
+            # shellcheck disable=SC2016 # The inner sh expands its own arguments and process IDs.
+            setsid xvfb-run -a sh -c '
+              window_manager=
+              if [ "$1" = tests/native/html-preview.mjs ]; then
+                openbox --sm-disable &
+                window_manager=$!
+              fi
+              tauri-driver &
+              driver=$!
+              cleanup() {
+                kill "$driver" ${window_manager:+"$window_manager"} 2>/dev/null || true
+                wait "$driver" ${window_manager:+"$window_manager"} 2>/dev/null || true
+              }
+              trap cleanup EXIT
+              node "$1"
+            ' sh "$script" &
             active_group=$!
             wait "$active_group" || status=$?
             stop_group "$active_group" || status=1
@@ -109,6 +123,14 @@ jobs:
               if [[ -f "$diagnostic" ]]; then mv "$diagnostic" "native-legacy-failure.${diagnostic##*.}"; fi
             done
           fi
+
+          preview_status=0
+          dpkg-query --show libwebkit2gtk-4.1-0 webkit2gtk-driver
+          mkdir "$smoke_data/html-preview"
+          TICKETD_TEST_WORKSPACE="$smoke_data/html-preview/workspace.sqlite3" \
+            XDG_DATA_HOME="$smoke_data/html-preview/data" \
+            XDG_CONFIG_HOME="$smoke_data/html-preview/config" \
+            run_native tests/native/html-preview.mjs || preview_status=$?
 
           export TICKETD_MINIO_NAME="ticketd-native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export TICKETD_MINIO_PORT=48736
@@ -137,7 +159,8 @@ jobs:
           mkdir "$smoke_data/s3" "$smoke_data/s3-config"
           export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
           XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
-          exit "$legacy_status"
+          if [[ "$legacy_status" != 0 ]]; then exit "$legacy_status"; fi
+          exit "$preview_status"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
@@ -157,9 +180,118 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-html-preview-webkitgtk
+          path: native-html-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  native-smoke-windows:
+    if: inputs.target == 'native-smoke'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          rust: true
+          cache: native-smoke
+      - name: Build and run the WebView2 HTML preview smoke test
+        shell: pwsh
+        run: |
+          $smokeId = [guid]::NewGuid().ToString('N')
+          $desktopIdentifier = (Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).identifier
+          $smokeIdentifier = "${desktopIdentifier}.native-smoke-$smokeId"
+          # The pinned runtime drops WindowConfig.dataDirectory and uses LocalAppData/<identifier>.
+          $profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $smokeIdentifier
+          $smokeData = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "ticketd-native-smoke-$smokeId")).FullName
+          try {
+            # WebView2 Runtime 150+ ignores environment overrides for elevated hosts.
+            # Pass the options via Tauri to the WebView2 API in this unbundled test build.
+            # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            try { $debugPort = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+            $desktopConfig = Get-Content 'apps/desktop/src-tauri/tauri.windows.conf.json' -Raw | ConvertFrom-Json -AsHashtable
+            $mainWindow = $desktopConfig.app.windows[0]
+            if ($desktopConfig.app.windows.Count -ne 1 -or ($mainWindow.label -and $mainWindow.label -ne 'main')) {
+              throw 'The smoke configuration expects one main window'
+            }
+            # Keep the pinned Wry defaults when setting additionalBrowserArgs explicitly.
+            $mainWindow['additionalBrowserArgs'] = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=$debugPort"
+            $desktopConfig['identifier'] = $smokeIdentifier
+            $smokeConfig = Join-Path $smokeData 'tauri-smoke.json'
+            $desktopConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $smokeConfig -Encoding utf8
+            npm run desktop -- build --debug --no-bundle --config $smokeConfig -- --locked
+            if ($LASTEXITCODE -ne 0) { throw "Native preview smoke build exited with status $LASTEXITCODE" }
+
+            # The image's EdgeDriver matches full Edge. Check it against the separate Evergreen runtime.
+            $runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+            $runtimeVersion = @(
+              Get-ItemPropertyValue "HKLM:\SOFTWARE\WOW6432Node\$runtimeKey" -Name pv -ErrorAction SilentlyContinue
+              Get-ItemPropertyValue "HKCU:\SOFTWARE\$runtimeKey" -Name pv -ErrorAction SilentlyContinue
+            ) | Where-Object { $_ -match '^\d+(\.\d+){3}$' -and [version]$_ -gt [version]'0.0.0.0' } | Select-Object -First 1
+            if (!$runtimeVersion) { throw 'The runner has no registered WebView2 Evergreen Runtime' }
+            $versionPrefix = [regex]::Match($runtimeVersion, '^\d+\.\d+\.\d+').Value
+            $driver = if ($env:EDGEWEBDRIVER) { Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe' }
+            $driverVersion = if ($driver -and (Test-Path $driver)) {
+              [regex]::Match((& $driver --version | Out-String), '\d+(\.\d+){3}').Value
+            }
+            if (!$driverVersion -or !$driverVersion.StartsWith("$versionPrefix.")) {
+              $driverZip = Join-Path $smokeData 'edgedriver.zip'
+              Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$runtimeVersion/edgedriver_win64.zip" -OutFile $driverZip -TimeoutSec 60
+              Expand-Archive -Path $driverZip -DestinationPath $smokeData
+              $driver = Join-Path $smokeData 'msedgedriver.exe'
+              $signature = Get-AuthenticodeSignature -LiteralPath $driver
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Microsoft Corporation(?:,|$)') {
+                throw "Downloaded EdgeDriver does not have a valid Microsoft Authenticode signature ($($signature.Status))"
+              }
+              $driverVersion = [regex]::Match((& $driver --version | Out-String), '\d+(\.\d+){3}').Value
+              if (!$driverVersion.StartsWith("$versionPrefix.")) { throw "WebView2 $runtimeVersion and EdgeDriver $driverVersion do not match" }
+            }
+            Write-Host "WebView2 Runtime $runtimeVersion, Microsoft Edge WebDriver $driverVersion"
+            $env:TICKETD_TEST_WORKSPACE = Join-Path $smokeData 'workspace.sqlite3'
+            $env:TICKETD_SMOKE_CLI = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd.exe'
+            $env:TICKETD_SMOKE_DESKTOP = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd-desktop.exe'
+            $env:TICKETD_SMOKE_EDGE_DRIVER = $driver
+            $env:TICKETD_SMOKE_WEBVIEW2_PORT = [string]$debugPort
+            node tests/native/html-preview.mjs
+            $smokeStatus = $LASTEXITCODE
+            $profileCreated = Test-Path -LiteralPath (Join-Path $profile 'EBWebView') -PathType Container
+            Write-Host "Isolated WebView2 profile created: $profileCreated"
+            if ($smokeStatus -ne 0) { throw "Native preview smoke exited with status $smokeStatus" }
+            if (!$profileCreated) { throw 'The native smoke build did not create its isolated WebView2 profile' }
+          } finally {
+            # WebView2 can take a moment to release its profile after the test stops it.
+            foreach ($directory in @($smokeData, $profile)) {
+              for ($attempt = 1; $attempt -le 20 -and (Test-Path -LiteralPath $directory); $attempt++) {
+                try {
+                  Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction Stop
+                  break
+                } catch {
+                  if ($attempt -eq 20) { throw }
+                  Start-Sleep -Milliseconds 250
+                }
+              }
+            }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-html-preview-webview2
+          path: native-html-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   distribution:
     # Credential-bearing builds use reviewed main only, never a PR or arbitrary branch.
-    if: inputs.target != 'native-smoke' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'distribution' || inputs.target == 'linux-distribution')
     uses: ./.github/workflows/distribution.yml
     with:
       sha: ${{ github.sha }}
