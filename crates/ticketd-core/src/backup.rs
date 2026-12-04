@@ -1,4 +1,5 @@
 use std::{
+    borrow::Borrow,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
@@ -122,6 +123,19 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
     }
 }
 
+/// Open the Workspace for a snapshot only after the accepted Chat prefix settles.
+pub(crate) fn complete_snapshot<W: Borrow<Workspace>, T>(
+    path: &Path,
+    waiting: impl FnOnce(),
+    open: impl FnOnce() -> Result<W, Error>,
+    snapshot: impl FnOnce(&Workspace) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
+    let workspace = open()?;
+    cutoff.verify_workspace(workspace.borrow())?;
+    snapshot(workspace.borrow())
+}
+
 impl Workspace {
     /// Saves a complete backup of the default Workspace, including accepted Chat history.
     pub fn backup_default(path: impl AsRef<Path>) -> Result<bool, Error> {
@@ -131,13 +145,16 @@ impl Workspace {
     /// Settles the accepted Chat history before opening the Workspace for a complete backup.
     pub fn backup_file(workspace: impl AsRef<Path>, path: impl AsRef<Path>) -> Result<bool, Error> {
         let workspace = workspace.as_ref();
-        let cutoff = ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
-        let workspace = Self::open(workspace)?;
-        cutoff.verify_workspace(&workspace)?;
-        workspace.backup(path)
+        complete_snapshot(
+            workspace,
+            || {},
+            || Self::open(workspace),
+            |workspace| workspace.backup(path),
+        )
     }
 
-    /// Create a consistent backup without overwriting an existing file.
+    /// Copy the committed Workspace without overwriting an existing file.
+    /// Use [backup_file](Self::backup_file) to include the accepted Chat journal prefix.
     /// Returns whether the backup was also recorded as the last backup; the
     /// backup itself is saved either way.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<bool, Error> {

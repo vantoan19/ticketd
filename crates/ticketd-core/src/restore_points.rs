@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ChatJournalCutoff, Error, Workspace, WorkspaceGuard,
-    backup::{PRE_MIGRATION_VERSION_MARKER, Packing, save_snapshot_packed},
+    Error, Workspace, WorkspaceGuard,
+    backup::{PRE_MIGRATION_VERSION_MARKER, Packing, complete_snapshot, save_snapshot_packed},
     backup_archive::{SHARED_FILES_FOLDER, sync_directory},
     backup_review::{BackupCheck, Ladder, WorkspaceSummary, check_backup, open_backup, summarize},
 };
@@ -173,16 +173,15 @@ impl Workspace {
                 return Ok(point);
             }
         }
-        let mut started = Some(started);
-        let mut started = || {
+        let started = std::cell::Cell::new(Some(started));
+        let started = || {
             if let Some(started) = started.take() {
                 started();
             }
         };
-        let cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(&mut started)?;
-        let workspace = open()?;
-        cutoff.verify_workspace(&workspace)?;
-        workspace.save_daily_restore_point_at_with(now, started)
+        complete_snapshot(&path, started, open, |workspace| {
+            workspace.save_daily_restore_point_at_with(now, started)
+        })
     }
 
     /// [`Workspace::save_daily_restore_point_at`] for the person's clock.
@@ -198,6 +197,15 @@ impl Workspace {
         started: impl FnOnce(),
     ) -> Result<DailyRestorePointOutcome, Error> {
         self.save_daily_restore_point_at_with(Local::now().fixed_offset(), started)
+    }
+
+    /// Saves a restore point including the Chat history accepted when it was requested.
+    pub fn save_manual_restore_point_for(
+        path: &Path,
+        open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
+        waiting: impl FnOnce(),
+    ) -> Result<RestorePoint, Error> {
+        complete_snapshot(path, waiting, open, Self::save_manual_restore_point)
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each

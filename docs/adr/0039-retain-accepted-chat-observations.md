@@ -20,7 +20,9 @@ replay safe across an exit between the two commits.
   own committed evidence. Automation execution limits use the observed ending.
 - Pending storage is bounded. Checkpoint streaming text and save material
   observations in order. If local recording fails, hold further dispatch and
-  keep the accepted prefix for recovery.
+  keep the accepted prefix for recovery. The bound applies to work admitted for
+  the active Workspace generation. Pending tails from replaced generations stay
+  on the device and cannot be replayed into the replacement.
 - A complete backup waits for the accepted position captured at its request,
   before holding locks that the drain needs. The durable snapshot remains a
   single Workspace backup. Journal entries are bound to the file and generation

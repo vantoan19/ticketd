@@ -278,10 +278,37 @@ fn an_unlinked_chat_names_commands_for_the_latest_topic_instructions() {
     assert!(text(dir.path(), &args).contains("Include the current review status."));
 }
 
+#[allow(clippy::panic)] // A missing retry signal fails the test with the child's trace.
+fn wait_for_write_retry(child: &mut std::process::Child) -> std::thread::JoinHandle<String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let stderr = child.stderr.take().unwrap();
+    let (retried, first_retry) = mpsc::channel();
+    let logs = std::thread::spawn(move || {
+        let mut logs = String::new();
+        for line in BufReader::new(stderr).lines() {
+            let line = line.unwrap();
+            if line.contains("workspace request waiting for write access") {
+                let _ = retried.send(());
+            }
+            logs.push_str(&line);
+            logs.push('\n');
+        }
+        logs
+    });
+    if first_retry.recv_timeout(Duration::from_secs(40)).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the CLI never reported a retry: {}", logs.join().unwrap());
+    }
+    logs
+}
+
 #[test]
 fn an_activity_write_waits_for_the_workspace_and_replays_its_committed_result() {
     use std::process::Stdio;
-    use std::time::Duration;
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -322,25 +349,21 @@ fn an_activity_write_waits_for_the_workspace_and_replays_its_committed_result() 
     let writer = rusqlite::Connection::open(workspace_path(path)).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let mut child = activity("Fixed the cache")
+        .env("TICKETD_LOG", "info")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
 
-    // A shorter hold would also pass with SQLite's ordinary 10-second busy timeout.
-    std::thread::sleep(Duration::from_secs(12));
-    let exited_while_locked = child.try_wait().unwrap().is_some();
+    let logs = wait_for_write_retry(&mut child);
+    assert!(child.try_wait().unwrap().is_none());
     assert_eq!(
         workspace.activity_update_count(&ticket.reference).unwrap(),
         0
     );
     writer.execute_batch("ROLLBACK").unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(
-        !exited_while_locked,
-        "CLI exited while the write was locked: {output:?}"
-    );
-    assert!(output.status.success(), "{output:?}");
+    assert!(output.status.success(), "{}", logs.join().unwrap());
     let first: ticketd_core::Activity = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(first.brief, "Fixed the cache");
     assert_eq!(first.editing_agent.as_deref(), Some("codex"));
@@ -371,7 +394,6 @@ fn an_activity_write_waits_for_the_workspace_and_replays_its_committed_result() 
 fn a_json_write_waits_when_a_competing_writer_blocks_workspace_open() {
     use std::io::Write;
     use std::process::Stdio;
-    use std::time::Duration;
 
     let directory = tempfile::tempdir().unwrap();
     let path = workspace_path(directory.path());
@@ -387,6 +409,7 @@ fn a_json_write_waits_when_a_competing_writer_blocks_workspace_open() {
         .args(["write", "-", "--request-id", "create-after-open"])
         .current_dir(directory.path())
         .env("TICKETD_TEST_WORKSPACE", &path)
+        .env("TICKETD_LOG", "info")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -398,16 +421,12 @@ fn a_json_write_waits_when_a_competing_writer_blocks_workspace_open() {
         .unwrap()
         .write_all(br#"{"operation":"create_ticket","title":"Created after checkout"}"#)
         .unwrap();
-    std::thread::sleep(Duration::from_secs(12));
-    let exited_while_locked = child.try_wait().unwrap().is_some();
+    let logs = wait_for_write_retry(&mut child);
+    assert!(child.try_wait().unwrap().is_none());
     writer.execute_batch("ROLLBACK").unwrap();
 
     let output = child.wait_with_output().unwrap();
-    assert!(
-        !exited_while_locked,
-        "CLI exited before it could open the Workspace: {output:?}"
-    );
-    assert!(output.status.success(), "{output:?}");
+    assert!(output.status.success(), "{}", logs.join().unwrap());
     let WriteResult::Ticket(ticket) = serde_json::from_slice(&output.stdout).unwrap() else {
         panic!("expected a Ticket: {output:?}");
     };

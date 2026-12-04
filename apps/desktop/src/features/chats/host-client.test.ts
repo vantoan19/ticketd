@@ -302,6 +302,17 @@ describe("the desktop Chat client", () => {
     });
   });
 
+  it("keeps a busy Workspace recognizable as a retryable Chat send failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "workspace_locked", message: "database is locked" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(client.send("c1", "Second message")).rejects.toEqual(
+      new ChatError("workspace_locked", "database is locked"),
+    );
+  });
+
   it("stops one sub-agent through its own command, and reports a refusal in the backend's words", async () => {
     const stub = stubBridge({
       chat_stop_sub_agent: {

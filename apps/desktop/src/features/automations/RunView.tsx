@@ -251,26 +251,53 @@ export function RunView({
   /** The step that last finished or failed while this was open, for a screen reader. */
   const [ended, setEnded] = useState("");
   const last = useRef<AutomationRunDetail | null>(null);
+  const showRun = useCallback(
+    (loaded: AutomationRunDetail) => {
+      // Said once: it changes only when a step that was running has ended.
+      const said = last.current && stepsEnded(last.current, loaded, agents);
+      if (said) setEnded(said);
+      last.current = loaded;
+      setRun(loaded);
+      // A run that failed opens on why. Later changes leave the panel alone.
+      setSelected((current) =>
+        current === undefined
+          ? (loaded.steps.find((step) => step.status === "failed")?.step_id ??
+            null)
+          : current,
+      );
+    },
+    [agents],
+  );
   const load = useCallback(
-    () =>
-      reported("run", automationsClient.run(id), onRead, (loaded) => {
-        // Said once: it changes only when a step that was running has ended.
-        const said = last.current && stepsEnded(last.current, loaded, agents);
-        if (said) setEnded(said);
-        last.current = loaded;
-        setRun(loaded);
-        // A run that failed opens on why. Later changes leave the panel alone.
-        setSelected((current) =>
-          current === undefined
-            ? (loaded.steps.find((step) => step.status === "failed")?.step_id ??
-              null)
-            : current,
-        );
-      }),
-    [id, agents, onRead],
+    () => reported("run", automationsClient.run(id), onRead, showRun),
+    [id, onRead, showRun],
   );
   useEffect(() => void load(), [load]);
   useOnWorkspaceChange(() => void load());
+  const running = run?.status === "running";
+  useEffect(() => {
+    // The live save state can move without any database changes to wake this view.
+    if (!running || chat) return;
+    let active = true;
+    let reading = false;
+    const interval = window.setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void automationsClient.run(id).then(
+        (loaded) => {
+          reading = false;
+          if (active && last.current?.status === "running") showRun(loaded);
+        },
+        () => {
+          reading = false;
+        },
+      );
+    }, 1_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [chat, id, running, showRun]);
   /** The projects, read only when a condition names one, to say which. */
   const [projects, setProjects] = useState<Project[]>([]);
   const namesProject =
@@ -409,7 +436,11 @@ export function RunView({
             <>
               <span className="run-status" role="status">
                 <RunMark run={run} />
-                {runStatusText(run)}
+                {busy && active
+                  ? "Stopping"
+                  : run.chat_save?.kind === "waiting"
+                    ? "Saving Chat history"
+                    : runStatusText(run)}
               </span>
               {/* Answered here too, not only from its ticket's notice. */}
               {run.needs_you && (
@@ -437,7 +468,7 @@ export function RunView({
                     act(
                       "The run could not be stopped.",
                       automationsClient.stopRun(id),
-                      setRun,
+                      showRun,
                     )
                   }
                 >
@@ -482,10 +513,14 @@ export function RunView({
       {run?.automation_deleted && !active && (
         <p className="run-note">Its Automation was deleted.</p>
       )}
-      {failure && (
+      {(failure || run?.chat_save?.kind === "failed") && (
         <div className="run-failure">
           <Alert size="compact" tone="error">
-            <AlertDescription>{failure}</AlertDescription>
+            <AlertDescription>
+              {failure ||
+                (run?.chat_save?.kind === "failed" &&
+                  `Chat storage failed. ${run.chat_save.detail}`)}
+            </AlertDescription>
           </Alert>
         </div>
       )}

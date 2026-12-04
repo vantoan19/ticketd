@@ -4,11 +4,12 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
-    AutomationRun, AutomationRunScope, AutomationRunSummary, DEFAULT_AUTOMATION_RUNS_AT_ONCE,
-    MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationRun, AutomationRunScope, AutomationRunSummary, AutomationStepStatus,
+    DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
 };
 
 use crate::automation_runner::AutomationRunner;
+use crate::chat_commands::ChatBridge;
 
 /// The workspace, once the start-up pass has ended the runs the previous process
 /// left Running, so no page shows them as still going.
@@ -228,12 +229,41 @@ pub fn automation_run_taken_over_in(chat_id: String) -> Result<Option<ListedRun>
         .map_err(|error| error.to_string())
 }
 
-/// One run with the definition it executes and each step it reached.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum AgentChatSave {
+    Waiting,
+    Failed { detail: String },
+}
+
+#[derive(serde::Serialize)]
+pub struct RunDetails {
+    #[serde(flatten)]
+    run: AutomationRun,
+    chat_save: Option<AgentChatSave>,
+}
+
+/// One run with its saved steps and the current agent Chat's save state.
 #[tauri::command(async)]
-pub fn automation_run_get(id: String) -> Result<AutomationRun, String> {
-    open_workspace()
+pub fn automation_run_get(bridge: State<'_, ChatBridge>, id: String) -> Result<RunDetails, String> {
+    let run = open_workspace()
         .and_then(|workspace| workspace.automation_run(&id))
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    let chat_save = run.steps.iter().find_map(|step| {
+        let chat_id = step
+            .chat_id
+            .as_deref()
+            .filter(|_| step.status == AutomationStepStatus::Running)?;
+        let live = bridge.chats().live(chat_id);
+        match live.problem {
+            Some(ticketd_chat_host::ChatProblem::StorageFailed { detail }) => {
+                Some(AgentChatSave::Failed { detail })
+            }
+            _ if live.saving => Some(AgentChatSave::Waiting),
+            _ => None,
+        }
+    });
+    Ok(RunDetails { run, chat_save })
 }
 
 /// Ends a run in progress as Needs attention. The runner closes the agent it had

@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 
 use ticketd_core::{
-    CHAT_TOOL_OUTPUT_LIMIT, ChatInteraction, ChatInteractionState, ChatItem, ChatMessage,
-    ChatObservation, ChatObservationBatch, ChatRole, ChatSnapshot, ChatTool, ChatTurn,
-    ChatTurnState,
+    CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState, ChatItem,
+    ChatMessage, ChatObservation, ChatObservationBatch, ChatRecord, ChatRole, ChatSnapshot,
+    ChatTool, ChatTurn, ChatTurnState,
 };
 
 #[derive(Default)]
@@ -202,6 +202,111 @@ impl Preview {
             }
             _ => return None,
         })
+    }
+}
+
+/// The last attached history window, followed in the supervisor's generation.
+pub(crate) struct AttachedHistory(ChatSnapshot);
+
+impl AttachedHistory {
+    pub(crate) fn new(snapshot: ChatSnapshot) -> Self {
+        let mut history = Self(snapshot);
+        history.bound();
+        history
+    }
+
+    pub(crate) fn window(&self, start: Option<i64>) -> Option<ChatSnapshot> {
+        let snapshot = &self.0;
+        if start.is_some_and(|start| {
+            snapshot.earlier
+                && snapshot
+                    .items
+                    .first()
+                    .is_none_or(|item| item.position() > start)
+        }) {
+            return None;
+        }
+        let mut snapshot = snapshot.clone();
+        if let Some(start) = start {
+            let before = snapshot
+                .items
+                .partition_point(|item| item.position() < start);
+            snapshot.earlier |= before > 0;
+            snapshot.items.drain(..before);
+        }
+        Some(snapshot)
+    }
+
+    pub(crate) fn accepted(&mut self, items: &[ChatItem]) {
+        let mut position = self
+            .0
+            .items
+            .last()
+            .map_or(self.0.sequence, ChatItem::position)
+            .max(self.0.sequence);
+        for item in items {
+            let mut item = item.clone();
+            if let Some(old) = self.0.items.iter().find(|old| key(old) == key(&item)) {
+                set_position(&mut item, old.position());
+            } else {
+                position += 1;
+                set_position(&mut item, position);
+            }
+            self.item(item);
+        }
+        self.bound();
+    }
+
+    pub(crate) fn committed(&mut self, changes: &[ChatChange], sequence: i64) {
+        for change in changes {
+            match &change.record {
+                ChatRecord::Chat(chat) => self.0.chat = chat.clone(),
+                ChatRecord::Item(item) => self.item(item.clone()),
+                ChatRecord::SubAgent(agent) => {
+                    if let Some(old) = self.0.sub_agents.iter_mut().find(|old| old.id == agent.id) {
+                        *old = agent.clone();
+                    } else {
+                        self.0.sub_agents.push(agent.clone());
+                    }
+                }
+            }
+        }
+        self.0.sequence = sequence;
+        self.bound();
+    }
+
+    fn item(&mut self, item: ChatItem) {
+        if let ChatItem::Turn(turn) = &item {
+            if turn.state == ChatTurnState::Active {
+                self.0.chat.active_turn = Some(turn.clone());
+            } else if self
+                .0
+                .chat
+                .active_turn
+                .as_ref()
+                .is_some_and(|active| active.id == turn.id)
+            {
+                self.0.chat.active_turn = None;
+            }
+        }
+        if let Some(old) = self.0.items.iter_mut().find(|old| key(old) == key(&item)) {
+            *old = item;
+        } else if !self.0.earlier
+            || self
+                .0
+                .items
+                .first()
+                .is_none_or(|first| item.position() >= first.position())
+        {
+            self.0.items.push(item);
+        }
+    }
+
+    fn bound(&mut self) {
+        self.0.items.sort_by_key(ChatItem::position);
+        let overflow = self.0.items.len().saturating_sub(crate::SNAPSHOT_ITEMS);
+        self.0.earlier |= overflow > 0;
+        self.0.items.drain(..overflow);
     }
 }
 

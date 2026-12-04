@@ -1,15 +1,13 @@
 //! Restore points on the desktop: the daily one, saved in the background, and the list the
 //! Backups section shows. The rules (what a day is, how many are kept, the check after
 //! writing) are the core's; this file only decides when to ask.
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
 use ticketd_core::{
-    ChatJournalCutoff, DailyRestorePointOutcome, Error, RestorePoint, RestorePointList, Workspace,
-    WorkspaceGuard,
+    DailyRestorePointOutcome, RestorePoint, RestorePointList, Workspace, WorkspaceGuard,
 };
 
 use crate::BridgeFailure;
@@ -144,17 +142,8 @@ pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
 #[tauri::command(async)]
 pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
     ticketd_core::default_workspace_path()
-        .and_then(|path| save_manual(&path, crate::open_workspace, || {}))
+        .and_then(|path| {
+            Workspace::save_manual_restore_point_for(&path, crate::open_workspace, || {})
+        })
         .map_err(BridgeFailure::from)
-}
-
-pub(crate) fn save_manual(
-    path: &Path,
-    open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
-    waiting: impl FnOnce(),
-) -> Result<RestorePoint, Error> {
-    let cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
-    let workspace = open()?;
-    cutoff.verify_workspace(&workspace)?;
-    workspace.save_manual_restore_point()
 }

@@ -821,6 +821,55 @@ async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_can_retry() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("first").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("before-retry"),
+        text: "Progress during the lock".into(),
+    })
+    .await;
+    eventually(|| f.host.live()[&f.chat.id].saving).await;
+    let queue = || {
+        f.host
+            .send(&f.chat.id, Some("queue-command"), "second", SendMode::Queue)
+    };
+    let failure = tokio::time::timeout(Duration::from_secs(1), queue())
+        .await
+        .expect("a busy Workspace does not hold the Chat actor")
+        .unwrap_err();
+    assert!(matches!(failure, HostError::Core(error)
+        if error.kind() == ticketd_core::FailureKind::WorkspaceLocked
+    ));
+    assert!(f.host.live()[&f.chat.id].running);
+    assert!(f.host.live()[&f.chat.id].problem.is_none());
+    assert!(
+        !f.fake
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)))
+    );
+
+    writer.execute_batch("COMMIT").unwrap();
+    let saved = queue().await.unwrap();
+    assert_eq!(queue().await.unwrap(), saved);
+    assert_eq!(f.queued(), ["second"]);
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(f.wait_for_submissions(2).await[1].text, "second");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let copy = f._dir.path().join("older-copy.sqlite3");
@@ -1609,6 +1658,52 @@ async fn provider_requests_are_handled_and_answered_while_a_submission_is_pendin
         f.message(&steer.id).attempts[0].delivery,
         ChatDelivery::Acknowledged
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    let (_, mut subscription) = f.host.attach(&f.chat.id).await.unwrap();
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        live.running && !live.saving
+    })
+    .await;
+    locked.store(true, Ordering::SeqCst);
+    f.emit(text_delta("First")).await;
+    eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
+    f.emit(text_delta(" and second")).await;
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !matches!(subscription.next().await.unwrap(),
+            ChatUpdate::Text { delta, .. } if delta == " and second"
+        ) {}
+    })
+    .await
+    .unwrap();
+
+    locked.store(false, Ordering::SeqCst);
+    let checkpoint = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let ChatUpdate::Changes(changes) = subscription.next().await.unwrap()
+                && let Some(text) = changes.into_iter().find_map(|change| match change.record {
+                    ChatRecord::Item(ChatItem::Message(message))
+                        if message.role == ChatRole::Assistant =>
+                    {
+                        Some(message.text)
+                    }
+                    _ => None,
+                })
+            {
+                break text;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(checkpoint, "First and second");
 }
 
 #[tokio::test(start_paused = true)]

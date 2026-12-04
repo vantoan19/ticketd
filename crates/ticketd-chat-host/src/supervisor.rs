@@ -33,7 +33,7 @@ use crate::host::{
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
 use crate::persistence::{Confirmation, Persistence};
-use crate::preview::Preview;
+use crate::preview::{AttachedHistory, Preview};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
     ReasoningRecord,
@@ -313,6 +313,7 @@ struct PendingInput {
 enum DispatchProgress {
     Finished,
     Skipped,
+    WorkspaceBusy,
     ImageNeedsNewTurn,
 }
 
@@ -413,6 +414,7 @@ pub(crate) struct Supervisor {
     accepted: u64,
     turn_start: Option<ChatTurnReceipt>,
     preview: Preview,
+    attached_history: Option<AttachedHistory>,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
     context: Option<ContextSource>,
@@ -611,6 +613,7 @@ impl Supervisor {
             accepted: 0,
             turn_start: None,
             preview: Preview::default(),
+            attached_history: None,
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
             context,
@@ -830,6 +833,21 @@ impl Supervisor {
         result
     }
 
+    fn write_input<T>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.unpublished = true;
+        let result = self.core(|workspace| workspace.try_chat_write(call));
+        if let Err(error) = &result
+            && error.kind() != FailureKind::WorkspaceLocked
+            && !is_refusal(error)
+        {
+            self.mark_storage_failed(error);
+        }
+        result
+    }
+
     fn mark_storage_failed(&mut self, error: &Error) {
         if self.storage_failed.is_none() {
             tracing::error!(
@@ -903,11 +921,13 @@ impl Supervisor {
                         }
                     }
                 }
+                if let Some(history) = &mut self.attached_history {
+                    history.accepted(&preview);
+                }
                 self.preview.accepted(position, preview);
                 Ok(())
             }
             Err(detail) => {
-                tracing::error!(chat_id = %self.chat_id, "chat observation was not accepted");
                 self.storage_failed = Some(detail.clone());
                 Err(detail)
             }
@@ -1496,11 +1516,32 @@ impl Supervisor {
         self.publish();
         let chat = self.chat_id.clone();
         let committed = self.confirmations.borrow().committed;
-        let mut snapshot =
-            self.core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))?;
-        self.preview.committed(committed);
-        self.preview.overlay(&mut snapshot);
-        self.cursor = snapshot.sequence;
+        let snapshot = match self
+            .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
+        {
+            Ok(mut snapshot) => {
+                self.preview.committed(committed);
+                self.preview.overlay(&mut snapshot);
+                self.cursor = snapshot.sequence;
+                self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
+                snapshot
+            }
+            Err(error)
+                if error.kind() == FailureKind::WorkspaceLocked
+                    && !load_earlier
+                    && (self.runtime.is_some() || self.saving())
+                    && self
+                        .lifecycle
+                        .serves_workspace_generation(self.workspace_generation)
+                    && !self.persistence.needs_rebind()? =>
+            {
+                self.attached_history
+                    .as_ref()
+                    .and_then(|history| history.window(start))
+                    .ok_or(error)?
+            }
+            Err(error) => return Err(error.into()),
+        };
         let (publisher, subscription) = subscription::channel();
         self.subscribers.push(publisher);
         let live = self.live();
@@ -1557,7 +1598,7 @@ impl Supervisor {
                 return Err(refusal.attachment_error().into());
             }
         }
-        let (receipt, linked) = self.write(|core| {
+        let (receipt, linked) = self.write_input(|core| {
             core.save_chat_input_with_change(command_id, &chat, text, attachments, change)
         })?;
         if linked {
@@ -3242,6 +3283,12 @@ impl Supervisor {
             }
         };
         self.queue_paused = chat.queue_paused;
+        if idle && chat.active_turn.is_some() {
+            // A failed restore may leave the previous generation's ending in
+            // the same Workspace journal while this supervisor attaches.
+            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            return;
+        }
         if chat.trashed {
             self.direct.clear();
             self.prepared_queue_edits.clear();
@@ -3399,6 +3446,14 @@ impl Supervisor {
             match self.defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue) {
                 DispatchProgress::Finished => return,
                 DispatchProgress::Skipped => {}
+                DispatchProgress::WorkspaceBusy => {
+                    self.resend = resend;
+                    if let Some((index, input)) = direct {
+                        self.direct.insert(index, input);
+                    }
+                    self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                    return;
+                }
                 DispatchProgress::ImageNeedsNewTurn => {
                     if let Some((index, (input, DirectSend::SendNow))) = direct {
                         self.direct.insert(index, (input, DirectSend::AfterTurn));
@@ -3444,7 +3499,7 @@ impl Supervisor {
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
         let mut image_needs_new_turn = false;
-        let recorded = self.write(|core| {
+        let recorded = self.write_input(|core| {
             core.require_review_handoff_runtime(
                 message_id,
                 native_session.as_ref().map(|id| id.0.as_str()),
@@ -3491,8 +3546,11 @@ impl Supervisor {
             Ok(Some(recorded)) => recorded,
             Ok(None) if image_needs_new_turn => return DispatchProgress::ImageNeedsNewTurn,
             Ok(None) => return DispatchProgress::Skipped,
+            Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                return DispatchProgress::WorkspaceBusy;
+            }
             Err(error) => {
-                // Storage failure is reported by `write`; a refusal is said here.
+                // A storage failure is already reported; a refusal is said here.
                 // The queue is paused so the same refusal is not met again unasked.
                 if is_refusal(&error) {
                     if self
@@ -5254,7 +5312,12 @@ impl Supervisor {
             .report(&self.chat_id, self.number, Some(live.clone()));
         self.subscribers.retain(Publisher::open);
         if self.subscribers.is_empty() {
-            return;
+            if live.activity == Activity::Idle && !live.saving {
+                self.attached_history = None;
+            }
+            if self.attached_history.is_none() {
+                return;
+            }
         }
         let chat = self.chat_id.clone();
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
@@ -5262,11 +5325,29 @@ impl Supervisor {
             let cursor = self.cursor;
             match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
                 Ok(ticketd_core::ChatCatchUp::Changes {
-                    changes,
+                    mut changes,
                     sequence,
                     more,
                 }) => {
                     self.cursor = sequence;
+                    // A persisted checkpoint can be shorter than the text already
+                    // shown. Keep the live prefix until an authoritative final item.
+                    for change in &mut changes {
+                        if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
+                            &mut change.record
+                            && !message.complete
+                            && let Some(buffer) = self
+                                .text
+                                .iter()
+                                .find(|buffer| buffer.message_id == message.id)
+                            && buffer.shown > message.text.len()
+                        {
+                            message.text = buffer.text[..buffer.shown].to_owned();
+                        }
+                    }
+                    if let Some(history) = &mut self.attached_history {
+                        history.committed(&changes, sequence);
+                    }
                     if !changes.is_empty() {
                         for subscriber in &self.subscribers {
                             subscriber.push(ChatUpdate::Changes(changes.clone()));
@@ -5275,6 +5356,7 @@ impl Supervisor {
                     self.unpublished = more;
                 }
                 Ok(ticketd_core::ChatCatchUp::Resync) => {
+                    self.attached_history = None;
                     for subscriber in self.subscribers.drain(..) {
                         subscriber.resync();
                     }
