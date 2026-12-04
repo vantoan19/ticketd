@@ -14,7 +14,7 @@ use super::codec::{
 use super::observer::{MAX_ACTIVE_CHILDREN, MAX_PENDING_LAUNCHES_PER_PARENT, MAX_RETIRED_CURSORS};
 use super::paths::is_valid_conversation_id;
 use super::paths::{subagent_meta_path, swarm_members_path, transcript_path};
-use super::{BrainChildOutcome, BrainDelta, BrainObserver};
+use super::{BrainChildOutcome, BrainDelta, BrainObserver, PollMode};
 
 fn setup_session(root: &Path, id: &str) {
     let sys = root.join(id).join(".system_generated");
@@ -114,7 +114,7 @@ fn validates_conversation_ids_and_rejects_traversal_and_symlinks() {
 
         let mut observer = BrainObserver::new("root-sym".to_owned(), root, false);
         observer.activate();
-        assert!(observer.poll(false).is_empty());
+        assert!(observer.poll(PollMode::Live).is_empty());
     }
 }
 
@@ -170,12 +170,12 @@ fn dormant_until_trigger_and_resume_seeding() {
     // Non-resumed observer stays dormant even when files exist on disk.
     let mut dormant = BrainObserver::new("root-1".to_owned(), root.clone(), false);
     assert!(!dormant.is_active());
-    assert!(dormant.poll(false).is_empty());
+    assert!(dormant.poll(PollMode::Live).is_empty());
     dormant.note_acp_trigger("read_file", None);
     assert!(!dormant.is_active());
     dormant.note_acp_trigger("invoke_subagent", None);
     assert!(dormant.is_active());
-    assert!(!dormant.poll(false).is_empty());
+    assert!(!dormant.poll(PollMode::Live).is_empty());
 
     // Resumed observer seeds parent EOF + pre-existing subagents without replaying old history,
     // stays dormant (since there is no swarm), and activates cleanly for new sub-agents later.
@@ -184,7 +184,7 @@ fn dormant_until_trigger_and_resume_seeding() {
     assert!(resumed.contains_retired("old-child"));
     resumed.note_acp_trigger("invoke_subagent", None);
     assert!(resumed.is_active());
-    assert!(resumed.poll(false).is_empty());
+    assert!(resumed.poll(PollMode::Live).is_empty());
 
     setup_session(&root, "new-child");
     append_jsonl(
@@ -208,7 +208,7 @@ fn dormant_until_trigger_and_resume_seeding() {
             "content": "Created the following subagent:\n{\"conversationId\":\"new-child\"}"
         }),
     );
-    let deltas = resumed.poll(false);
+    let deltas = resumed.poll(PollMode::Live);
     assert!(matches!(
         deltas.as_slice(),
         [BrainDelta::Started {
@@ -248,7 +248,7 @@ fn dormant_until_trigger_and_resume_seeding() {
     let mut resumed_swarm = BrainObserver::new("root-1".to_owned(), root, true);
     assert!(resumed_swarm.is_active());
     assert!(resumed_swarm.contains_retired("swarm-asleep"));
-    let swarm_deltas = resumed_swarm.poll(false);
+    let swarm_deltas = resumed_swarm.poll(PollMode::Live);
     assert!(swarm_deltas.iter().any(|delta| matches!(
         delta,
         BrainDelta::Started { child_id, is_swarm: true, .. } if child_id == "swarm-busy"
@@ -499,7 +499,7 @@ fn single_subagent_full_lifecycle() {
 
     let mut observer = BrainObserver::new("root-1".to_owned(), root.clone(), false);
     observer.note_acp_trigger("invoke_subagent", None);
-    let deltas1 = observer.poll(false);
+    let deltas1 = observer.poll(PollMode::Live);
     assert!(deltas1.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, role: Some(r), subagent_type: Some(t), prompt: Some(p), .. }
@@ -560,7 +560,7 @@ fn single_subagent_full_lifecycle() {
         }),
     );
 
-    let deltas2 = observer.poll(false);
+    let deltas2 = observer.poll(PollMode::Live);
     assert!(deltas2.iter().any(|d| matches!(
         d,
         BrainDelta::Reasoning { step_index: 1, running: false, text, .. } if text == "Final thought"
@@ -648,7 +648,7 @@ fn parallel_launches_correlate_exact_briefs_and_prune_failed_invokes() {
 
     let mut observer = BrainObserver::new("root-par".to_owned(), root, false);
     observer.activate();
-    let deltas = observer.poll(false);
+    let deltas = observer.poll(PollMode::Live);
     let started: Vec<_> = deltas
         .iter()
         .filter_map(|d| match d {
@@ -757,7 +757,7 @@ fn recursive_grandchild_and_message_completion() {
 
     let mut observer = BrainObserver::new("root-rec".to_owned(), root, false);
     observer.activate();
-    let deltas1 = observer.poll(false);
+    let deltas1 = observer.poll(PollMode::Live);
     assert!(deltas1.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, parent_id: Some(parent), prompt: Some(p), .. }
@@ -789,7 +789,7 @@ fn recursive_grandchild_and_message_completion() {
             "tool_calls": []
         }),
     );
-    let deltas2 = observer.poll(false);
+    let deltas2 = observer.poll(PollMode::Live);
     assert!(deltas2.iter().any(|d| matches!(
         d,
         BrainDelta::Ended { child_id, outcome: BrainChildOutcome::Completed, .. } if child_id == "grand-leaf"
@@ -848,7 +848,7 @@ fn send_message_multi_run_wakeup_preserves_cursor_without_replay() {
 
     let mut observer = BrainObserver::new("root-wake".to_owned(), root, false);
     observer.activate();
-    let run1 = observer.poll(false);
+    let run1 = observer.poll(PollMode::Live);
     assert!(run1.iter().any(
         |d| matches!(d, BrainDelta::Ended { child_id, run: 1, .. } if child_id == "worker-w")
     ));
@@ -877,7 +877,7 @@ fn send_message_multi_run_wakeup_preserves_cursor_without_replay() {
         }),
     );
 
-    let run2 = observer.poll(false);
+    let run2 = observer.poll(PollMode::Live);
     assert!(run2.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, run: 2, .. } if child_id == "worker-w"
@@ -936,7 +936,7 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
 
     let mut observer = BrainObserver::new("root-kill".to_owned(), root, false);
     observer.activate();
-    let start_deltas = observer.poll(false);
+    let start_deltas = observer.poll(PollMode::Live);
     assert_eq!(start_deltas.len(), 3);
     assert_eq!(observer.active_len(), 3);
 
@@ -945,7 +945,7 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
         "manage_subagents",
         Some(&json!({ "Action": "kill", "ConversationIds": ["k-parent"] })),
     );
-    let kill_deltas = observer.poll(false);
+    let kill_deltas = observer.poll(PollMode::Live);
     assert!(kill_deltas.iter().any(|d| matches!(
         d,
         BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
@@ -959,7 +959,7 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
     assert_eq!(observer.active_len(), 1);
 
     // Next poll must NOT resurrect k-parent or k-child even though their .json files remain on disk!
-    assert!(observer.poll(false).is_empty());
+    assert!(observer.poll(PollMode::Live).is_empty());
     assert_eq!(observer.active_len(), 1);
 
     // kill_all stops remaining direct non-swarm sibling via transcript entry as well.
@@ -975,7 +975,7 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
             }]
         }),
     );
-    let kill_all_deltas = observer.poll(false);
+    let kill_all_deltas = observer.poll(PollMode::Live);
     assert!(kill_all_deltas.iter().any(|d| matches!(
         d,
         BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
@@ -1034,7 +1034,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
 
     let mut observer = BrainObserver::new("root-sw".to_owned(), root, false);
     observer.note_acp_trigger("swarm", None);
-    let d1 = observer.poll(false);
+    let d1 = observer.poll(PollMode::Live);
     assert!(d1.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, is_swarm: true, model: Some(m), .. }
@@ -1043,7 +1043,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
 
     // Malformed transient members.json write must NOT vanish active swarm workers.
     fs::write(&members_file, "{partial write").unwrap();
-    assert!(observer.poll(false).is_empty());
+    assert!(observer.poll(PollMode::Live).is_empty());
     assert_eq!(observer.active_len(), 2);
 
     // sw-a goes idle -> maps to Completed without replaying on next wake; sw-b stays working across turn_completed.
@@ -1072,7 +1072,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
         .to_string(),
     )
     .unwrap();
-    let d2 = observer.poll(true);
+    let d2 = observer.poll(PollMode::TurnCompleted);
     assert!(d2.iter().any(|d| matches!(
         d,
         BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
@@ -1103,7 +1103,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
         .to_string(),
     )
     .unwrap();
-    let d3 = observer.poll(false);
+    let d3 = observer.poll(PollMode::Live);
     assert!(d3.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, run: 2, .. } if child_id == "sw-a"
@@ -1138,7 +1138,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
         .to_string(),
     )
     .unwrap();
-    let d4 = observer.poll(false);
+    let d4 = observer.poll(PollMode::Live);
     assert!(d4.iter().any(|d| matches!(
         d,
         BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::StoppedByMainAgent }
@@ -1148,7 +1148,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
 }
 
 #[test]
-fn enforces_active_retired_pending_caps_and_native_acp_yield() {
+fn enforces_active_retired_and_pending_launch_caps() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().join("brain");
     setup_session(&root, "root-caps");
@@ -1170,7 +1170,7 @@ fn enforces_active_retired_pending_caps_and_native_acp_yield() {
 
     let mut observer = BrainObserver::new("root-caps".to_owned(), root.clone(), false);
     observer.activate();
-    let deltas = observer.poll(false);
+    let deltas = observer.poll(PollMode::Live);
     let started_count = deltas
         .iter()
         .filter(|d| matches!(d, BrainDelta::Started { .. }))
@@ -1214,7 +1214,7 @@ fn enforces_active_retired_pending_caps_and_native_acp_yield() {
                 }),
             );
         }
-        let _ = cap_observer.poll(true);
+        let _ = cap_observer.poll(PollMode::TurnCompleted);
     }
     assert_eq!(cap_observer.retired_len(), MAX_RETIRED_CURSORS);
     assert!(!cap_observer.contains_retired("ret-000"));
@@ -1262,7 +1262,7 @@ fn enforces_active_retired_pending_caps_and_native_acp_yield() {
     );
     let mut pend_obs = BrainObserver::new("root-pend".to_owned(), root.clone(), false);
     pend_obs.activate();
-    let pend_deltas = pend_obs.poll(false);
+    let pend_deltas = pend_obs.poll(PollMode::Live);
     assert!(pend_deltas.iter().any(|d| matches!(
         d,
         BrainDelta::Started { child_id, prompt: None, .. } if child_id == "pend-first"
@@ -1276,12 +1276,50 @@ fn enforces_active_retired_pending_caps_and_native_acp_yield() {
         assert!(MAX_PENDING_LAUNCHES_PER_PARENT == 64);
     }
 
-    // Yielding permanently suppresses polling even after another trigger arrives.
-    pend_obs.yield_to_native();
-    assert!(pend_obs.is_yielded());
-    assert!(!pend_obs.is_active());
-    pend_obs.note_acp_trigger("invoke_subagent", None);
-    pend_obs.activate();
-    assert!(!pend_obs.is_active());
-    assert!(pend_obs.poll(false).is_empty());
+    // TurnAborted archives active non-swarm children into retired without emitting Ended so
+    // a subsequent send_message still opens run = 2.
+    setup_session(&root, "root-abort");
+    let abort_tx = transcript_path(&root, "root-abort").unwrap();
+    write_subagent_meta(
+        &root,
+        "root-abort",
+        "child-aborted",
+        "Runner",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    let mut abort_obs = BrainObserver::new("root-abort".to_owned(), root.clone(), false);
+    abort_obs.activate();
+    let live_deltas = abort_obs.poll(PollMode::Live);
+    assert!(live_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 1, .. } if child_id == "child-aborted"
+    )));
+    let aborted_deltas = abort_obs.poll(PollMode::TurnAborted);
+    assert!(
+        !aborted_deltas
+            .iter()
+            .any(|d| matches!(d, BrainDelta::Ended { .. })),
+        "TurnAborted must not emit BrainDelta::Ended: {aborted_deltas:?}"
+    );
+    assert_eq!(abort_obs.active_len(), 0);
+    assert!(abort_obs.contains_retired("child-aborted"));
+    abort_obs.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "child-aborted" })),
+    );
+    append_jsonl(
+        &abort_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "Subagent child-aborted has gone idle."
+        }),
+    );
+    let woken_deltas = abort_obs.poll(PollMode::Live);
+    assert!(woken_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-aborted"
+    )));
 }

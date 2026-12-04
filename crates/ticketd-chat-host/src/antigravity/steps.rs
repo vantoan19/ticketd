@@ -656,6 +656,13 @@ fn output_tail(output: &str) -> String {
     output[start..].to_owned()
 }
 
+pub(super) fn is_permission_gated_brain_tool(name: &str) -> bool {
+    matches!(
+        classify_brain_tool(&name.trim().to_ascii_lowercase()),
+        acp::ToolKind::Execute | acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move
+    )
+}
+
 fn classify_brain_tool(lower_name: &str) -> acp::ToolKind {
     match lower_name {
         "run_command" | "command" | "shell" | "bash" => acp::ToolKind::Execute,

@@ -10,5 +10,5 @@ mod paths;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use observer::{BrainChildOutcome, BrainDelta, BrainObserver, TRIGGER_TOOLS};
+pub(crate) use observer::{BrainChildOutcome, BrainDelta, BrainObserver, PollMode, TRIGGER_TOOLS};
 pub(crate) use paths::default_brain_root;

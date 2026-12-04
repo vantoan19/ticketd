@@ -15,6 +15,7 @@ use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
+use tracing::Instrument;
 
 use crate::attachment_input::AttachmentFiles;
 use crate::json_rpc::{
@@ -34,7 +35,7 @@ use crate::{
 };
 
 use super::brain::{
-    BrainChildOutcome, BrainDelta, BrainObserver, TRIGGER_TOOLS, default_brain_root,
+    BrainChildOutcome, BrainDelta, BrainObserver, PollMode, TRIGGER_TOOLS, default_brain_root,
 };
 use super::{QUESTION_TOOL, capabilities, problem, settings, steps};
 
@@ -83,15 +84,25 @@ struct AcpToolEntry {
     consumed: bool,
 }
 
-/// A sub-agent or swarm worker tracked across the session (or within one Prompt).
+struct DeferredBrainTool {
+    item_id: String,
+    name: String,
+    args: Value,
+    observed_poll_seq: u64,
+}
+
+/// A sub-agent or swarm sub-agent tracked across the session (or within one Prompt).
 #[derive(Default)]
 struct TrackedChild {
     active_run: Option<String>,
+    opened_by_acp: bool,
+    acp_had_brief: bool,
     is_swarm: bool,
     reported_model: bool,
     files: BTreeMap<String, FileChange>,
     acp_tools: HashMap<acp::ToolCallId, AcpToolEntry>,
     brain_tools: HashMap<u64, steps::Tool>,
+    deferred_brain_tools: HashMap<u64, DeferredBrainTool>,
     suppressed_result_steps: HashSet<u64>,
 }
 
@@ -99,8 +110,21 @@ impl TrackedChild {
     fn reset_run_tracking(&mut self) {
         self.acp_tools.clear();
         self.brain_tools.clear();
+        self.deferred_brain_tools.clear();
         self.suppressed_result_steps.clear();
         self.reported_model = false;
+    }
+
+    fn upsert_acp_tool(&mut self, id: &acp::ToolCallId, norm_name: String, fp: String) {
+        let entry = self.acp_tools.entry(id.clone()).or_insert(AcpToolEntry {
+            norm_name: norm_name.clone(),
+            fp: fp.clone(),
+            consumed: false,
+        });
+        entry.norm_name = norm_name;
+        if !fp.is_empty() {
+            entry.fp = fp;
+        }
     }
 
     fn record_acp_tool(
@@ -113,29 +137,13 @@ impl TrackedChild {
         if let Some(name) = raw_name {
             let (norm_name, fp) =
                 steps::Tool::dedup_fingerprint(name, raw_input.unwrap_or(&Value::Null));
-            let entry = self.acp_tools.entry(id.clone()).or_insert(AcpToolEntry {
-                norm_name: norm_name.clone(),
-                fp: fp.clone(),
-                consumed: false,
-            });
-            entry.norm_name = norm_name;
-            if !fp.is_empty() {
-                entry.fp = fp;
-            }
+            self.upsert_acp_tool(id, norm_name, fp);
             return;
         }
         if let Some(tool) = tool
             && let Some((norm_name, fp)) = tool.acp_fingerprint()
         {
-            let entry = self.acp_tools.entry(id.clone()).or_insert(AcpToolEntry {
-                norm_name: norm_name.clone(),
-                fp: fp.clone(),
-                consumed: false,
-            });
-            entry.norm_name = norm_name;
-            if !fp.is_empty() {
-                entry.fp = fp;
-            }
+            self.upsert_acp_tool(id, norm_name, fp);
         }
     }
 
@@ -411,6 +419,7 @@ impl Prompt {
         entry.reset_run_tracking();
         entry.files.clear();
         entry.is_swarm = false;
+        entry.opened_by_acp = true;
         let run_id = self.turn.0.clone();
         entry.active_run = Some(run_id.clone());
 
@@ -419,8 +428,11 @@ impl Prompt {
         if let Some(launch) = self.claim_single_launch() {
             native["description"] = json!(launch.role);
             native["prompt"] = json!(launch.brief);
+            entry.acp_had_brief = launch.brief.is_some();
             parent = launch.owner.as_deref().map(NativeSubAgentId::new);
             tool = Some(NativeItemId::new(launch.item.0.as_ref()));
+        } else {
+            entry.acp_had_brief = false;
         }
         events.push(EventKind::SubAgentStarted(SubAgentStart {
             sub_agent: NativeSubAgentId::new(child),
@@ -549,6 +561,7 @@ struct Session {
     brain_root: Option<PathBuf>,
     brain: Option<Arc<Mutex<BrainSync>>>,
     brain_wake: Arc<Notify>,
+    brain_poll_seq: u64,
     children: BTreeMap<String, TrackedChild>,
     image_input: bool,
     prompt: Option<Prompt>,
@@ -618,11 +631,34 @@ impl Session {
         }
     }
 
+    fn advance_poll_seq(&mut self) -> u64 {
+        self.brain_poll_seq = self.brain_poll_seq.saturating_add(1);
+        self.brain_poll_seq
+    }
+
+    fn has_deferred_brain_tools(&self) -> bool {
+        self.children
+            .values()
+            .any(|child| !child.deferred_brain_tools.is_empty())
+    }
+
+    fn flush_deferred_brain_tools_on_tick(&mut self) -> Vec<EventKind> {
+        let poll_seq = self.advance_poll_seq();
+        let mut events = Vec::new();
+        for (child_id, entry) in &mut self.children {
+            flush_child_deferred_brain_tools(&mut events, child_id, entry, poll_seq, false);
+        }
+        events
+    }
+
     fn apply_brain_deltas(&mut self, deltas: Vec<BrainDelta>) -> Vec<EventKind> {
+        let poll_seq = self.advance_poll_seq();
         let mut events = Vec::new();
         apply_brain_deltas_into(
             &mut events,
             &self.id,
+            &self.permission_policy,
+            poll_seq,
             &mut self.prompt,
             &mut self.children,
             deltas,
@@ -1079,21 +1115,29 @@ impl Session {
         if !self.native_subagents
             && let Some(brain) = self.brain.clone()
         {
+            let poll_mode = if outcome == TurnOutcome::Completed {
+                PollMode::TurnCompleted
+            } else {
+                PollMode::TurnAborted
+            };
             let deltas = brain
                 .lock()
                 .ok()
                 .map(|mut sync| {
                     let mut deltas = std::mem::take(&mut sync.staged);
                     if sync.observer.is_active() {
-                        deltas.extend(sync.observer.poll(outcome == TurnOutcome::Completed));
+                        deltas.extend(sync.observer.poll(poll_mode));
                     }
                     deltas
                 })
                 .unwrap_or_default();
-            if !deltas.is_empty() {
+            if !deltas.is_empty() || self.has_deferred_brain_tools() {
+                let poll_seq = self.advance_poll_seq();
                 apply_brain_deltas_into(
                     &mut events,
                     &self.id,
+                    &self.permission_policy,
+                    poll_seq,
                     &mut self.prompt,
                     &mut self.children,
                     deltas,
@@ -1109,8 +1153,13 @@ impl Session {
             if child.is_swarm {
                 continue;
             }
+            if outcome == TurnOutcome::Completed {
+                flush_child_deferred_brain_tools(&mut events, child_id, child, u64::MAX, true);
+            }
             if let Some(run_id) = child.active_run.take() {
                 child.reset_run_tracking();
+                child.opened_by_acp = false;
+                child.acp_had_brief = false;
                 child.files.clear();
                 if outcome == TurnOutcome::Completed {
                     events.push(EventKind::SubAgentEnded {
@@ -1131,10 +1180,119 @@ impl Session {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+fn build_sub_agent_native(
+    entry: &mut TrackedChild,
+    role: Option<String>,
+    subagent_type: Option<String>,
+    prompt: Option<String>,
+    model: Option<String>,
+) -> serde_json::Map<String, Value> {
+    let mut native = serde_json::Map::new();
+    if let Some(value) = role {
+        native.insert("description".to_owned(), json!(value));
+    }
+    if let Some(value) = subagent_type {
+        native.insert("subagent_type".to_owned(), json!(value));
+    }
+    if let Some(value) = prompt {
+        native.insert("prompt".to_owned(), json!(value));
+    }
+    if let Some(model_name) = model {
+        entry.reported_model = true;
+        native.insert("model".to_owned(), json!(model_name));
+    }
+    native
+}
+
+fn emit_brain_tool_result(
+    events: &mut Vec<EventKind>,
+    child_id: &str,
+    entry: &mut TrackedChild,
+    mut tool: steps::Tool,
+    output: &str,
+    failed: bool,
+) {
+    tool.complete_from_brain(output, failed);
+    let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
+    events.push(owned_by(event, child_id));
+    if !failed {
+        let mut changed = false;
+        for file in tool.changes() {
+            if entry.files.get(&file.path) != Some(&file) {
+                entry.files.insert(file.path.clone(), file);
+                changed = true;
+            }
+        }
+        if changed {
+            events.push(EventKind::SubAgentFilesChanged {
+                sub_agent: NativeSubAgentId::new(child_id),
+                run: entry.active_run.clone(),
+                files: entry.files.values().cloned().collect(),
+            });
+        }
+    }
+}
+
+fn flush_child_deferred_brain_tools(
+    events: &mut Vec<EventKind>,
+    child_id: &str,
+    entry: &mut TrackedChild,
+    poll_seq: u64,
+    force: bool,
+) {
+    let ready_steps: Vec<u64> = entry
+        .deferred_brain_tools
+        .iter()
+        .filter(|(_, tool)| force || poll_seq > tool.observed_poll_seq)
+        .map(|(&step, _)| step)
+        .collect();
+    if ready_steps.is_empty() {
+        return;
+    }
+    let mut ordered_steps = ready_steps;
+    ordered_steps.sort_unstable();
+    for step in ordered_steps {
+        let Some(deferred) = entry.deferred_brain_tools.remove(&step) else {
+            continue;
+        };
+        if entry.claim_acp_dedup(&deferred.name, &deferred.args) {
+            entry.suppressed_result_steps.insert(step);
+            continue;
+        }
+        let tool = steps::Tool::from_brain_call(deferred.item_id, &deferred.name, &deferred.args);
+        let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
+        events.push(owned_by(event, child_id));
+        entry.brain_tools.insert(step, tool);
+    }
+}
+
+fn record_brain_launch(prompt: &mut Prompt, child_id: &str, item_id: &str, args: &Value) {
+    let call_id = acp::ToolCallId::new(item_id.to_owned());
+    if prompt.launches.iter().any(|launch| launch.item == call_id) {
+        return;
+    }
+    let said = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    prompt.launches.push(Launch {
+        item: call_id,
+        owner: Some(child_id.to_owned()),
+        role: said("Role"),
+        type_name: said("TypeName"),
+        brief: said("Prompt"),
+        claimed: false,
+    });
+}
+
 fn apply_brain_deltas_into(
     events: &mut Vec<EventKind>,
     session_id: &Option<acp::SessionId>,
+    permission_policy: &PermissionPolicy,
+    poll_seq: u64,
     prompt_ref: &mut Option<Prompt>,
     children: &mut BTreeMap<String, TrackedChild>,
     deltas: Vec<BrainDelta>,
@@ -1175,47 +1333,55 @@ fn apply_brain_deltas_into(
                 };
 
                 let entry = children.entry(child_id.clone()).or_default();
-                let run_id = match (entry.active_run.clone(), run, is_swarm) {
-                    (Some(existing), 1, false) => existing,
-                    _ => {
-                        let allocated = if let Some(p) = prompt_ref.as_ref() {
-                            format!("{}:brain:{run}", p.turn.0)
-                        } else if let Some(session) = session_id {
-                            format!("swarm:{}:{}:{run}", session.0, child_id)
-                        } else {
-                            format!("brain:{child_id}:{run}")
-                        };
-                        entry.reset_run_tracking();
-                        entry.files.clear();
-                        entry.active_run = Some(allocated.clone());
-                        allocated
-                    }
+                let resolved_prompt = prompt.or(launch_brief);
+                let reusing_acp_run = entry.opened_by_acp && entry.active_run.is_some();
+                let run_id = if reusing_acp_run {
+                    entry.active_run.clone().unwrap_or_default()
+                } else {
+                    let allocated = if let Some(p) = prompt_ref.as_ref() {
+                        format!("{}:brain:{run}", p.turn.0)
+                    } else if let Some(session) = session_id {
+                        format!("swarm:{}:{}:{run}", session.0, child_id)
+                    } else {
+                        format!("brain:{child_id}:{run}")
+                    };
+                    entry.reset_run_tracking();
+                    entry.files.clear();
+                    entry.active_run = Some(allocated.clone());
+                    allocated
                 };
+                entry.opened_by_acp = false;
                 entry.is_swarm = is_swarm;
 
-                let mut native = serde_json::Map::new();
-                if let Some(value) = role.or(launch_role) {
-                    native.insert("description".to_owned(), json!(value));
-                }
-                if let Some(value) = subagent_type.or(launch_type) {
-                    native.insert("subagent_type".to_owned(), json!(value));
-                }
-                if let Some(value) = prompt.or(launch_brief) {
-                    native.insert("prompt".to_owned(), json!(value));
-                }
-                if let Some(model_name) = model {
-                    entry.reported_model = true;
-                    native.insert("model".to_owned(), json!(model_name));
+                let native = build_sub_agent_native(
+                    entry,
+                    role.or(launch_role),
+                    subagent_type.or(launch_type),
+                    resolved_prompt.clone(),
+                    model,
+                );
+                let need_prompt_update =
+                    reusing_acp_run && !entry.acp_had_brief && resolved_prompt.is_some();
+                if resolved_prompt.is_some() {
+                    entry.acp_had_brief = true;
                 }
 
                 events.push(EventKind::SubAgentStarted(SubAgentStart {
-                    sub_agent: NativeSubAgentId::new(child_id),
-                    run: Some(run_id),
+                    sub_agent: NativeSubAgentId::new(&child_id),
+                    run: Some(run_id.clone()),
                     parent: parent_id.as_deref().map(NativeSubAgentId::new),
                     tool: tool_id,
                     background: is_swarm,
                     native: Value::Object(native),
                 }));
+                if need_prompt_update && let Some(brief_text) = resolved_prompt {
+                    events.push(EventKind::SubAgentUpdated {
+                        sub_agent: NativeSubAgentId::new(child_id),
+                        run: Some(run_id),
+                        background: None,
+                        native: Some(json!({ "prompt": brief_text })),
+                    });
+                }
             }
             BrainDelta::MetadataUpdated {
                 child_id,
@@ -1228,20 +1394,10 @@ fn apply_brain_deltas_into(
                 let Some(entry) = children.get_mut(&child_id) else {
                     continue;
                 };
-                let mut native = serde_json::Map::new();
-                if let Some(value) = role {
-                    native.insert("description".to_owned(), json!(value));
+                if prompt.is_some() {
+                    entry.acp_had_brief = true;
                 }
-                if let Some(value) = subagent_type {
-                    native.insert("subagent_type".to_owned(), json!(value));
-                }
-                if let Some(value) = prompt {
-                    native.insert("prompt".to_owned(), json!(value));
-                }
-                if let Some(model_name) = model {
-                    entry.reported_model = true;
-                    native.insert("model".to_owned(), json!(model_name));
-                }
+                let native = build_sub_agent_native(entry, role, subagent_type, prompt, model);
                 if !native.is_empty() {
                     events.push(EventKind::SubAgentUpdated {
                         sub_agent: NativeSubAgentId::new(child_id),
@@ -1257,7 +1413,6 @@ fn apply_brain_deltas_into(
                 step_index,
                 text,
                 running,
-                created_at: _,
             } => {
                 let run_id = children
                     .get(&child_id)
@@ -1302,24 +1457,21 @@ fn apply_brain_deltas_into(
                 if name == LAUNCH_TOOL
                     && let Some(prompt) = prompt_ref.as_mut()
                 {
-                    let call_id = acp::ToolCallId::new(item_id.clone());
-                    if !prompt.launches.iter().any(|launch| launch.item == call_id) {
-                        let said = |key: &str| {
-                            args.get(key)
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|value| !value.is_empty())
-                                .map(str::to_owned)
-                        };
-                        prompt.launches.push(Launch {
-                            item: call_id,
-                            owner: Some(child_id.clone()),
-                            role: said("Role"),
-                            type_name: said("TypeName"),
-                            brief: said("Prompt"),
-                            claimed: false,
-                        });
-                    }
+                    record_brain_launch(prompt, &child_id, &item_id, &args);
+                }
+                if *permission_policy != PermissionPolicy::Full
+                    && steps::is_permission_gated_brain_tool(&name)
+                {
+                    entry.deferred_brain_tools.insert(
+                        expected_result_step,
+                        DeferredBrainTool {
+                            item_id,
+                            name,
+                            args,
+                            observed_poll_seq: poll_seq,
+                        },
+                    );
+                    continue;
                 }
                 let tool = steps::Tool::from_brain_call(item_id, &name, &args);
                 let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
@@ -1339,27 +1491,20 @@ fn apply_brain_deltas_into(
                 if entry.suppressed_result_steps.remove(&step_index) {
                     continue;
                 }
-                let Some(mut tool) = entry.brain_tools.remove(&step_index) else {
+                if let Some(deferred) = entry.deferred_brain_tools.remove(&step_index) {
+                    if entry.claim_acp_dedup(&deferred.name, &deferred.args) {
+                        continue;
+                    }
+                    let tool = steps::Tool::from_brain_call(
+                        deferred.item_id,
+                        &deferred.name,
+                        &deferred.args,
+                    );
+                    emit_brain_tool_result(events, &child_id, entry, tool, &output, failed);
                     continue;
-                };
-                tool.complete_from_brain(&output, failed);
-                let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
-                events.push(owned_by(event, &child_id));
-                if !failed {
-                    let mut changed = false;
-                    for file in tool.changes() {
-                        if entry.files.get(&file.path) != Some(&file) {
-                            entry.files.insert(file.path.clone(), file);
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        events.push(EventKind::SubAgentFilesChanged {
-                            sub_agent: NativeSubAgentId::new(&child_id),
-                            run: entry.active_run.clone(),
-                            files: entry.files.values().cloned().collect(),
-                        });
-                    }
+                }
+                if let Some(tool) = entry.brain_tools.remove(&step_index) {
+                    emit_brain_tool_result(events, &child_id, entry, tool, &output, failed);
                 }
             }
             BrainDelta::Ended {
@@ -1368,6 +1513,7 @@ fn apply_brain_deltas_into(
                 let Some(entry) = children.get_mut(&child_id) else {
                     continue;
                 };
+                flush_child_deferred_brain_tools(events, &child_id, entry, poll_seq, true);
                 if !entry.reported_model
                     && let Some(fallback_model) = &prompt_model
                 {
@@ -1380,6 +1526,8 @@ fn apply_brain_deltas_into(
                 }
                 let run_id = entry.active_run.take();
                 entry.reset_run_tracking();
+                entry.opened_by_acp = false;
+                entry.acp_had_brief = false;
                 entry.files.clear();
                 let outcome = match outcome {
                     BrainChildOutcome::Completed => SubAgentOutcome::Completed,
@@ -1396,6 +1544,9 @@ fn apply_brain_deltas_into(
                 });
             }
         }
+    }
+    for (child_id, entry) in children.iter_mut() {
+        flush_child_deferred_brain_tools(events, child_id, entry, poll_seq, false);
     }
 }
 
@@ -1786,13 +1937,16 @@ impl AcpRuntime {
             .flatten();
         drop(state);
         if let Some((brain, wake)) = poller {
-            tokio::spawn(brain_poller(
-                Arc::clone(&self.connection),
-                brain,
-                wake,
-                events,
-                generation,
-            ));
+            tokio::spawn(
+                brain_poller(
+                    Arc::clone(&self.connection),
+                    brain,
+                    wake,
+                    events,
+                    generation,
+                )
+                .instrument(tracing::Span::current()),
+            );
         }
         Ok(())
     }
@@ -1965,6 +2119,8 @@ async fn brain_poller(
     generation: RuntimeGeneration,
 ) {
     let mut next_periodic: Option<Instant> = None;
+    let mut might_have_deferred = false;
+    let mut send_timeout_logged = false;
     loop {
         if events.is_closed() || connection.state().is_closed() {
             break;
@@ -1996,12 +2152,14 @@ async fn brain_poller(
         }
 
         let brain_for_poll = Arc::clone(&brain);
+        let span = tracing::Span::current();
         let Ok(has_staged) = tokio::task::spawn_blocking(move || {
+            let _entered = span.enter();
             let Ok(mut sync) = brain_for_poll.lock() else {
                 return false;
             };
             if sync.observer.is_active() {
-                let polled = sync.observer.poll(false);
+                let polled = sync.observer.poll(PollMode::Live);
                 sync.staged.extend(polled);
             }
             !sync.staged.is_empty()
@@ -2011,7 +2169,7 @@ async fn brain_poller(
             break;
         };
 
-        if !has_staged {
+        if !has_staged && !might_have_deferred {
             continue;
         }
 
@@ -2024,12 +2182,21 @@ async fn brain_poller(
                 .lock()
                 .map(|mut sync| std::mem::take(&mut sync.staged))
                 .unwrap_or_default();
-            if deltas.is_empty() {
+            let emitted = if !deltas.is_empty() {
+                state.peer.apply_brain_deltas(deltas)
+            } else if state.peer.has_deferred_brain_tools() {
+                state.peer.flush_deferred_brain_tools_on_tick()
+            } else {
+                might_have_deferred = false;
+                continue;
+            };
+            might_have_deferred = state.peer.has_deferred_brain_tools();
+            if emitted.is_empty() {
                 continue;
             }
-            let emitted = state.peer.apply_brain_deltas(deltas);
             match events.try_reserve_many(emitted.len()) {
                 Ok(permits) => {
+                    send_timeout_logged = false;
                     for (permit, kind) in permits.zip(emitted) {
                         permit.send(RuntimeEvent { generation, kind });
                     }
@@ -2044,13 +2211,18 @@ async fn brain_poller(
             for kind in emitted {
                 let event = RuntimeEvent { generation, kind };
                 match timeout(BRAIN_SEND_TIMEOUT, events.send(event)).await {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(())) => {
+                        send_timeout_logged = false;
+                    }
                     Ok(Err(_)) => return,
                     Err(_) => {
-                        tracing::debug!(
-                            generation = generation.0,
-                            "antigravity brain poller timed out delivering event batch"
-                        );
+                        if !send_timeout_logged {
+                            send_timeout_logged = true;
+                            tracing::debug!(
+                                generation = generation.0,
+                                "antigravity brain poller timed out delivering event batch"
+                            );
+                        }
                         break;
                     }
                 }

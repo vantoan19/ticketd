@@ -11,11 +11,12 @@ use super::codec::{
     parse_swarm_members, parse_transcript_line,
 };
 use super::paths::{
-    MAX_SUBAGENT_META_BYTES, MAX_SWARM_MEMBERS_BYTES, is_valid_conversation_id, list_subagent_ids,
-    read_bounded_file, subagent_meta_path, swarm_members_path, transcript_path,
+    MAX_SUBAGENT_META_BYTES, MAX_SWARM_MEMBERS_BYTES, is_safe_regular_file,
+    is_valid_conversation_id, list_subagent_ids, read_bounded_file, subagent_meta_path,
+    swarm_members_path, transcript_path,
 };
 
-/// Maximum concurrently tracked active sub-agents and swarm workers per session.
+/// Maximum concurrently tracked active sub-agents and swarm members per session.
 pub(crate) const MAX_ACTIVE_CHILDREN: usize = 64;
 /// Maximum retired child cursors retained in FIFO order for potential wakeups.
 pub(crate) const MAX_RETIRED_CURSORS: usize = 256;
@@ -33,6 +34,17 @@ pub(crate) const TRIGGER_TOOLS: &[&str] = &[
 ];
 
 const SWARM_TOOLS: &[&str] = &["swarm", "post_message", "swarm_wait"];
+
+/// Polling lifecycle mode passed to [`BrainObserver::poll`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PollMode {
+    /// Periodic or mid-turn trigger poll.
+    Live,
+    /// Synchronous drain right as the Prompt completed (`EndTurn`).
+    TurnCompleted,
+    /// Synchronous drain right as the Prompt failed or was interrupted.
+    TurnAborted,
+}
 
 /// Terminal outcome reported by the `brain/` observer for one child run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +82,6 @@ pub(crate) enum BrainDelta {
         step_index: u64,
         text: String,
         running: bool,
-        created_at: Option<String>,
     },
     Message {
         child_id: String,
@@ -286,6 +297,14 @@ struct PendingOrchestration {
     kill_all_parent: Option<String>,
 }
 
+#[derive(Debug, Default)]
+struct ChildMeta {
+    role: Option<String>,
+    subagent_type: Option<String>,
+    prompt: Option<String>,
+    model: Option<String>,
+}
+
 /// On-demand, bounded reader for Antigravity's local `brain/<sessionId>/.system_generated` tree.
 #[derive(Debug)]
 pub(crate) struct BrainObserver {
@@ -293,10 +312,11 @@ pub(crate) struct BrainObserver {
     brain_root: PathBuf,
     invalid_session: bool,
     active: bool,
-    yielded: bool,
+    active_cap_logged: bool,
     swarm_enabled: bool,
     root_log: ConversationLogState,
     active_children: BTreeMap<String, ActiveChild>,
+    acp_seen_children: HashSet<String>,
     retired: HashMap<String, RetiredCursor>,
     retired_order: VecDeque<String>,
     pending_reactivations: VecDeque<String>,
@@ -319,10 +339,11 @@ impl BrainObserver {
             brain_root,
             invalid_session: !valid,
             active: false,
-            yielded: false,
+            active_cap_logged: false,
             swarm_enabled: false,
             root_log: ConversationLogState::default(),
             active_children: BTreeMap::new(),
+            acp_seen_children: HashSet::new(),
             retired: HashMap::new(),
             retired_order: VecDeque::new(),
             pending_reactivations: VecDeque::new(),
@@ -383,38 +404,20 @@ impl BrainObserver {
         );
     }
 
-    /// Permanently disables `brain/` polling for this session because native ACP sub-agents are active.
-    #[cfg(test)]
-    pub(crate) fn yield_to_native(&mut self) {
-        self.yielded = true;
-        self.active = false;
-        self.active_children.clear();
-        self.pending_reactivations.clear();
-        self.pending_kills.clear();
-        self.pending_kill_all_parents.clear();
-        self.deferred_idle_ends.clear();
-        self.deferred_message_ends.clear();
-    }
-
     pub(crate) fn is_active(&self) -> bool {
-        self.active && !self.yielded && !self.invalid_session
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_yielded(&self) -> bool {
-        self.yielded
+        self.active && !self.invalid_session
     }
 
     #[cfg(test)]
     pub(crate) fn activate(&mut self) {
-        if !self.invalid_session && !self.yielded {
+        if !self.invalid_session {
             self.active = true;
         }
     }
 
     /// Inspects an ACP tool call from the root session and activates/triggers updates as needed.
     pub(crate) fn note_acp_trigger(&mut self, tool_name: &str, raw_input: Option<&Value>) {
-        if self.invalid_session || self.yielded {
+        if self.invalid_session {
             return;
         }
         if TRIGGER_TOOLS.contains(&tool_name) {
@@ -444,33 +447,23 @@ impl BrainObserver {
 
     /// Records that a `<childId>:<callId>` ACP frame was observed directly.
     pub(crate) fn note_acp_child_seen(&mut self, child_id: &str) {
-        if self.invalid_session || self.yielded || !is_valid_conversation_id(child_id) {
+        if self.invalid_session || !is_valid_conversation_id(child_id) {
             return;
         }
         self.active = true;
         if child_id != self.root_session_id
             && !self.active_children.contains_key(child_id)
             && !self.retired.contains_key(child_id)
+            && self.acp_seen_children.len() < MAX_ACTIVE_CHILDREN
         {
-            // Wait for the next poll to populate metadata if available, or register lazily.
-            let _ = self.ensure_child_active(
-                child_id.to_owned(),
-                None,
-                None,
-                None,
-                None,
-                None,
-                false,
-                false,
-                &mut Vec::new(),
-            );
+            self.acp_seen_children.insert(child_id.to_owned());
         }
     }
 
     /// Reads newly appended local `brain/` state and emits normalized deltas.
     ///
-    /// Returns immediately with zero disk I/O when dormant or yielded to native ACP.
-    pub(crate) fn poll(&mut self, turn_completed: bool) -> Vec<BrainDelta> {
+    /// Returns immediately with zero disk I/O when dormant.
+    pub(crate) fn poll(&mut self, mode: PollMode) -> Vec<BrainDelta> {
         if !self.is_active() {
             return Vec::new();
         }
@@ -511,11 +504,45 @@ impl BrainObserver {
             self.drain_active_children(&mut deltas);
         }
 
-        // 5. Finalize ended/killed children and handle Turn completion fallback.
-        if turn_completed {
-            self.root_log.pending_launches.clear();
+        // 4. Bootstrap any ACP-seen child not yet discovered from root/subagents/swarm once its
+        // own transcript appears on disk (deferred so parent metadata/tool links take precedence).
+        if !self.acp_seen_children.is_empty() {
+            let candidates: Vec<String> = self.acp_seen_children.drain().collect();
+            let mut bootstrapped = false;
+            for child_id in candidates {
+                if self.active_children.contains_key(&child_id)
+                    || self.retired.contains_key(&child_id)
+                {
+                    continue;
+                }
+                if transcript_path(&self.brain_root, &child_id)
+                    .is_some_and(|path| is_safe_regular_file(&self.brain_root, &path))
+                {
+                    bootstrapped |= self.ensure_child_active(
+                        child_id,
+                        None,
+                        ChildMeta::default(),
+                        false,
+                        false,
+                        &mut deltas,
+                    );
+                } else if mode == PollMode::Live
+                    && self.acp_seen_children.len() < MAX_ACTIVE_CHILDREN
+                {
+                    self.acp_seen_children.insert(child_id);
+                }
+            }
+            if bootstrapped {
+                self.drain_active_children(&mut deltas);
+            }
         }
-        self.retire_finished_children(turn_completed, &mut deltas);
+
+        // 5. Finalize ended/killed children and handle Turn end cleanup.
+        if mode != PollMode::Live {
+            self.root_log.pending_launches.clear();
+            self.acp_seen_children.clear();
+        }
+        self.retire_finished_children(mode, &mut deltas);
 
         deltas
     }
@@ -619,21 +646,16 @@ impl BrainObserver {
                         .log_mut(parent_conv_id, parent_is_root)
                         .and_then(|log| log.take_launch_for_spawn(*step_index));
                     let parent = (!parent_is_root).then(|| parent_conv_id.to_owned());
-                    let (role, subagent_type, prompt) = match launch {
-                        Some(launch) => (launch.role, launch.subagent_type, launch.prompt),
-                        None => (None, None, None),
+                    let meta = match launch {
+                        Some(launch) => ChildMeta {
+                            role: launch.role,
+                            subagent_type: launch.subagent_type,
+                            prompt: launch.prompt,
+                            model: None,
+                        },
+                        None => ChildMeta::default(),
                     };
-                    self.ensure_child_active(
-                        child_id,
-                        parent,
-                        role,
-                        subagent_type,
-                        prompt,
-                        None,
-                        false,
-                        true,
-                        deltas,
-                    );
+                    self.ensure_child_active(child_id, parent, meta, false, true, deltas);
                 } else if let Some(log) = self.log_mut(parent_conv_id, parent_is_root) {
                     log.prune_failed_launch(*step_index);
                 }
@@ -659,12 +681,7 @@ impl BrainObserver {
                             .get(&idle_child)
                             .is_some_and(ActiveChild::ready_to_complete)
                         {
-                            self.retire_child(
-                                &idle_child,
-                                BrainChildOutcome::Completed,
-                                true,
-                                deltas,
-                            );
+                            self.retire_child(&idle_child, BrainChildOutcome::Completed, deltas);
                         }
                     } else if !self.active_children.contains_key(&idle_child)
                         && !self.retired.contains_key(&idle_child)
@@ -689,12 +706,7 @@ impl BrainObserver {
                             .get(&sender_id)
                             .is_some_and(ActiveChild::ready_to_complete)
                         {
-                            self.retire_child(
-                                &sender_id,
-                                BrainChildOutcome::Completed,
-                                true,
-                                deltas,
-                            );
+                            self.retire_child(&sender_id, BrainChildOutcome::Completed, deltas);
                         }
                     } else if sender_id != self.root_session_id
                         && sender_id != parent_conv_id
@@ -779,27 +791,10 @@ impl BrainObserver {
                             false,
                         );
                         if updated_meta {
-                            deltas.push(BrainDelta::MetadataUpdated {
-                                child_id: child.id.clone(),
-                                run: child.run,
-                                role: child.role.clone(),
-                                subagent_type: child.subagent_type.clone(),
-                                prompt: child.prompt.clone(),
-                                model: child.log.model.clone(),
-                            });
+                            deltas.push(meta_updated_delta(child));
                         }
                         if !child.is_swarm {
-                            match meta.state {
-                                MetadataState::Completed => child.pending_idle_end = true,
-                                MetadataState::Failed => {
-                                    child.pending_outcome = Some(BrainChildOutcome::Failed);
-                                }
-                                MetadataState::Stopped => {
-                                    child.pending_outcome =
-                                        Some(BrainChildOutcome::StoppedByMainAgent);
-                                }
-                                MetadataState::Alive | MetadataState::Unknown => {}
-                            }
+                            apply_metadata_state(child, meta.state);
                         }
                     }
                     queue.push_back((child_id, false));
@@ -818,37 +813,31 @@ impl BrainObserver {
                         meta.spawn_step_index,
                     )
                 });
-                let (role, subagent_type, prompt) = match provisional {
-                    Some((launch_role, launch_type, prompt)) => (
-                        meta.role.or(launch_role),
-                        meta.type_name.or(launch_type),
+                let child_meta = match provisional {
+                    Some((launch_role, launch_type, prompt)) => ChildMeta {
+                        role: meta.role.or(launch_role),
+                        subagent_type: meta.type_name.or(launch_type),
                         prompt,
-                    ),
-                    None => (meta.role, meta.type_name, None),
+                        model: None,
+                    },
+                    None => ChildMeta {
+                        role: meta.role,
+                        subagent_type: meta.type_name,
+                        prompt: None,
+                        model: None,
+                    },
                 };
                 let parent = (!is_root).then(|| parent_conv_id.clone());
                 if self.ensure_child_active(
                     child_id.clone(),
                     parent,
-                    role,
-                    subagent_type,
-                    prompt,
-                    None,
+                    child_meta,
                     false,
                     false,
                     deltas,
                 ) {
                     if let Some(child) = self.active_children.get_mut(&child_id) {
-                        match meta.state {
-                            MetadataState::Completed => child.pending_idle_end = true,
-                            MetadataState::Failed => {
-                                child.pending_outcome = Some(BrainChildOutcome::Failed);
-                            }
-                            MetadataState::Stopped => {
-                                child.pending_outcome = Some(BrainChildOutcome::StoppedByMainAgent);
-                            }
-                            MetadataState::Alive | MetadataState::Unknown => {}
-                        }
+                        apply_metadata_state(child, meta.state);
                     }
                     queue.push_back((child_id, false));
                 }
@@ -887,14 +876,7 @@ impl BrainObserver {
                             changed = true;
                         }
                         if changed {
-                            deltas.push(BrainDelta::MetadataUpdated {
-                                child_id: child.id.clone(),
-                                run: child.run,
-                                role: child.role.clone(),
-                                subagent_type: child.subagent_type.clone(),
-                                prompt: child.prompt.clone(),
-                                model: child.log.model.clone(),
-                            });
+                            deltas.push(meta_updated_delta(child));
                         }
                     } else if self.retired.contains_key(&id) {
                         if let Some(cursor) = self.retired.get_mut(&id) {
@@ -912,10 +894,12 @@ impl BrainObserver {
                         self.ensure_child_active(
                             id,
                             None,
-                            Some(member.role),
-                            Some("swarm".to_owned()),
-                            None,
-                            member.model,
+                            ChildMeta {
+                                role: Some(member.role),
+                                subagent_type: Some("swarm".to_owned()),
+                                prompt: None,
+                                model: member.model,
+                            },
                             true,
                             false,
                             deltas,
@@ -930,18 +914,20 @@ impl BrainObserver {
                             .get(&id)
                             .is_some_and(|child| !child.last_hit_tick_cap)
                         {
-                            self.retire_child(&id, BrainChildOutcome::Completed, true, deltas);
+                            self.retire_child(&id, BrainChildOutcome::Completed, deltas);
                         }
                     } else if !self.retired.contains_key(&id) {
-                        // A worker spawned and went idle between two polls: emit its run so the UI
-                        // still surfaces its transcript before retiring.
+                        // A swarm member spawned and went idle between two polls: emit its run so
+                        // the UI still surfaces its transcript before retiring.
                         if self.ensure_child_active(
                             id.clone(),
                             None,
-                            Some(member.role),
-                            Some("swarm".to_owned()),
-                            None,
-                            member.model,
+                            ChildMeta {
+                                role: Some(member.role),
+                                subagent_type: Some("swarm".to_owned()),
+                                prompt: None,
+                                model: member.model,
+                            },
                             true,
                             false,
                             deltas,
@@ -952,7 +938,7 @@ impl BrainObserver {
                                 .get(&id)
                                 .is_some_and(|child| !child.last_hit_tick_cap)
                             {
-                                self.retire_child(&id, BrainChildOutcome::Completed, true, deltas);
+                                self.retire_child(&id, BrainChildOutcome::Completed, deltas);
                             }
                         }
                     }
@@ -967,7 +953,7 @@ impl BrainObserver {
             }
         }
 
-        // Any active swarm worker absent from a validly parsed members.json was removed/killed.
+        // Any active swarm member absent from a validly parsed members.json was removed/killed.
         let vanished: Vec<String> = self
             .active_children
             .iter()
@@ -1004,25 +990,21 @@ impl BrainObserver {
         let Some(path) = transcript_path(&self.brain_root, child_id) else {
             return;
         };
-        let (tail, reset, run, parent_id, is_swarm) = {
+        let (tail, run, parent_id) = {
             let Some(child) = self.active_children.get_mut(child_id) else {
                 return;
             };
             let tail = child.log.tailer.read_lines(&self.brain_root, &path);
-            let reset = tail.reset;
-            if reset {
+            if tail.reset {
                 child.log.reset_step_tracking();
             }
             child.last_hit_tick_cap = tail.hit_tick_cap;
             (
                 tail,
-                reset,
                 child.run,
                 child.parent_conversation(&self.root_session_id).to_owned(),
-                child.is_swarm,
             )
         };
-        let _ = (reset, is_swarm);
         if tail.file_missing || tail.lines.is_empty() {
             return;
         }
@@ -1035,7 +1017,6 @@ impl BrainObserver {
                 TranscriptEntry::PlannerResponse {
                     step_index,
                     status,
-                    created_at,
                     model,
                     thinking,
                     content,
@@ -1054,14 +1035,7 @@ impl BrainObserver {
                             && child.log.model.as_deref() != Some(model_name.as_str())
                         {
                             child.log.model = Some(model_name.clone());
-                            deltas.push(BrainDelta::MetadataUpdated {
-                                child_id: child.id.clone(),
-                                run,
-                                role: child.role.clone(),
-                                subagent_type: child.subagent_type.clone(),
-                                prompt: child.prompt.clone(),
-                                model: child.log.model.clone(),
-                            });
+                            deltas.push(meta_updated_delta(child));
                         }
 
                         if let Some(thought) = thinking
@@ -1082,7 +1056,6 @@ impl BrainObserver {
                                     step_index: *step_index,
                                     text: thought.clone(),
                                     running: !is_done,
-                                    created_at: created_at.clone(),
                                 });
                             }
                         }
@@ -1164,14 +1137,7 @@ impl BrainObserver {
                         && child.prompt.is_none()
                     {
                         child.prompt = Some(prompt_text);
-                        deltas.push(BrainDelta::MetadataUpdated {
-                            child_id: child.id.clone(),
-                            run,
-                            role: child.role.clone(),
-                            subagent_type: child.subagent_type.clone(),
-                            prompt: child.prompt.clone(),
-                            model: child.log.model.clone(),
-                        });
+                        deltas.push(meta_updated_delta(child));
                     }
                     self.apply_parent_entry(child_id, false, &entry, deltas);
                 }
@@ -1179,19 +1145,27 @@ impl BrainObserver {
         }
     }
 
-    fn retire_finished_children(&mut self, turn_completed: bool, deltas: &mut Vec<BrainDelta>) {
-        let candidates: Vec<(String, BrainChildOutcome, bool)> = self
+    fn retire_finished_children(&mut self, mode: PollMode, deltas: &mut Vec<BrainDelta>) {
+        let candidates: Vec<(String, Option<BrainChildOutcome>, bool)> = self
             .active_children
             .iter()
             .filter_map(|(id, child)| {
                 if let Some(outcome) = child.pending_outcome {
-                    return Some((id.clone(), outcome, !child.last_hit_tick_cap));
+                    return Some((id.clone(), Some(outcome), !child.last_hit_tick_cap));
                 }
                 if child.ready_to_complete() {
-                    return Some((id.clone(), BrainChildOutcome::Completed, true));
+                    return Some((id.clone(), Some(BrainChildOutcome::Completed), true));
                 }
-                if turn_completed && !child.is_swarm && !child.last_hit_tick_cap {
-                    return Some((id.clone(), BrainChildOutcome::Completed, true));
+                if !child.is_swarm && !child.last_hit_tick_cap {
+                    match mode {
+                        PollMode::Live => {}
+                        PollMode::TurnCompleted => {
+                            return Some((id.clone(), Some(BrainChildOutcome::Completed), true));
+                        }
+                        PollMode::TurnAborted => {
+                            return Some((id.clone(), None, true));
+                        }
+                    }
                 }
                 None
             })
@@ -1199,22 +1173,18 @@ impl BrainObserver {
 
         for (id, outcome, can_retire) in candidates {
             if can_retire {
-                // Keep every ended/killed child in `retired` (marking killed ones non-resumable)
-                // so `subagents/<id>.json` files left on disk cannot resurrect the child.
-                self.retire_child(&id, outcome, true, deltas);
+                // Keep every ended/killed/aborted child in `retired` so `subagents/<id>.json`
+                // files left on disk cannot resurrect the child without an explicit wakeup.
+                self.archive_child(&id, outcome, deltas);
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn ensure_child_active(
         &mut self,
         child_id: String,
         parent_id: Option<String>,
-        role: Option<String>,
-        subagent_type: Option<String>,
-        prompt: Option<String>,
-        model: Option<String>,
+        meta: ChildMeta,
         is_swarm: bool,
         authoritative_prompt: bool,
         deltas: &mut Vec<BrainDelta>,
@@ -1222,6 +1192,12 @@ impl BrainObserver {
         if !is_valid_conversation_id(&child_id) || child_id == self.root_session_id {
             return false;
         }
+        let ChildMeta {
+            role,
+            subagent_type,
+            prompt,
+            model,
+        } = meta;
         if let Some(existing) = self.active_children.get_mut(&child_id) {
             let mut changed =
                 apply_meta_updates(existing, role, subagent_type, prompt, authoritative_prompt);
@@ -1238,14 +1214,7 @@ impl BrainObserver {
                 changed = true;
             }
             if changed {
-                deltas.push(BrainDelta::MetadataUpdated {
-                    child_id: existing.id.clone(),
-                    run: existing.run,
-                    role: existing.role.clone(),
-                    subagent_type: existing.subagent_type.clone(),
-                    prompt: existing.prompt.clone(),
-                    model: existing.log.model.clone(),
-                });
+                deltas.push(meta_updated_delta(existing));
             }
             return true;
         }
@@ -1304,11 +1273,14 @@ impl BrainObserver {
         }
 
         if self.active_children.len() >= MAX_ACTIVE_CHILDREN {
-            tracing::debug!(
-                conversation_id = %self.root_session_id,
-                cap = MAX_ACTIVE_CHILDREN,
-                "antigravity brain observer reached active child cap"
-            );
+            if !self.active_cap_logged {
+                self.active_cap_logged = true;
+                tracing::debug!(
+                    conversation_id = %self.root_session_id,
+                    cap = MAX_ACTIVE_CHILDREN,
+                    "antigravity brain observer reached active child cap"
+                );
+            }
             return false;
         }
 
@@ -1367,10 +1339,7 @@ impl BrainObserver {
         let _ = self.ensure_child_active(
             child_id.to_owned(),
             None,
-            None,
-            None,
-            None,
-            None,
+            ChildMeta::default(),
             is_swarm,
             false,
             deltas,
@@ -1381,32 +1350,43 @@ impl BrainObserver {
         &mut self,
         child_id: &str,
         outcome: BrainChildOutcome,
-        keep_cursor: bool,
+        deltas: &mut Vec<BrainDelta>,
+    ) {
+        self.archive_child(child_id, Some(outcome), deltas);
+    }
+
+    fn archive_child(
+        &mut self,
+        child_id: &str,
+        outcome: Option<BrainChildOutcome>,
         deltas: &mut Vec<BrainDelta>,
     ) {
         let Some(child) = self.active_children.remove(child_id) else {
             return;
         };
-        deltas.push(BrainDelta::Ended {
-            child_id: child.id.clone(),
-            run: child.run,
-            outcome,
-        });
-        if keep_cursor {
-            self.insert_retired(
-                child.id,
-                RetiredCursor {
-                    parent_id: child.parent_id,
-                    run: child.run,
-                    role: child.role,
-                    subagent_type: child.subagent_type,
-                    prompt: child.prompt,
-                    is_swarm: child.is_swarm,
-                    permanently_killed: outcome == BrainChildOutcome::StoppedByMainAgent,
-                    log: child.log,
-                },
-            );
+        if self.active_children.len() < MAX_ACTIVE_CHILDREN {
+            self.active_cap_logged = false;
         }
+        if let Some(outcome) = outcome {
+            deltas.push(BrainDelta::Ended {
+                child_id: child.id.clone(),
+                run: child.run,
+                outcome,
+            });
+        }
+        self.insert_retired(
+            child.id,
+            RetiredCursor {
+                parent_id: child.parent_id,
+                run: child.run,
+                role: child.role,
+                subagent_type: child.subagent_type,
+                prompt: child.prompt,
+                is_swarm: child.is_swarm,
+                permanently_killed: outcome == Some(BrainChildOutcome::StoppedByMainAgent),
+                log: child.log,
+            },
+        );
     }
 
     fn insert_retired(&mut self, child_id: String, cursor: RetiredCursor) {
@@ -1475,6 +1455,28 @@ impl BrainObserver {
     #[cfg(test)]
     pub(crate) fn contains_retired(&self, child_id: &str) -> bool {
         self.retired.contains_key(child_id)
+    }
+}
+
+fn meta_updated_delta(child: &ActiveChild) -> BrainDelta {
+    BrainDelta::MetadataUpdated {
+        child_id: child.id.clone(),
+        run: child.run,
+        role: child.role.clone(),
+        subagent_type: child.subagent_type.clone(),
+        prompt: child.prompt.clone(),
+        model: child.log.model.clone(),
+    }
+}
+
+fn apply_metadata_state(child: &mut ActiveChild, state: MetadataState) {
+    match state {
+        MetadataState::Completed => child.pending_idle_end = true,
+        MetadataState::Failed => child.pending_outcome = Some(BrainChildOutcome::Failed),
+        MetadataState::Stopped => {
+            child.pending_outcome = Some(BrainChildOutcome::StoppedByMainAgent);
+        }
+        MetadataState::Alive | MetadataState::Unknown => {}
     }
 }
 

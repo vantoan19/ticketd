@@ -4339,3 +4339,624 @@ async fn native_acp_subagents_capability_yields_brain_observer() {
 
     opened.runtime.close().await;
 }
+
+#[tokio::test]
+async fn acp_first_parallel_and_grandchild_recover_parent_tool_and_brief() {
+    use crate::ToolStatus;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let alpha_id = "acp-first-alpha";
+    let beta_id = "acp-first-beta";
+    let gamma_id = "acp-first-gamma";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::OWN,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("acp-first-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    // Parent fires two parallel launches, so single-launch ACP fallback cannot match either.
+    for (call_id, role, brief) in [
+        ("call_alpha", "Alpha", "Check frontend routes"),
+        ("call_beta", "Beta", "Check backend handlers"),
+    ] {
+        send(
+            &mut peer,
+            &session_update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "kind": "other",
+                "title": "Run invoke_subagent",
+                "rawInput": {
+                    "Role": role,
+                    "TypeName": "research",
+                    "Prompt": brief
+                }
+            })),
+        )
+        .await;
+    }
+
+    // ACP child updates arrive BEFORE any brain/ files exist for alpha or gamma.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{alpha_id}:call_acp_1"),
+            "name": "view_file",
+            "status": "completed",
+            "kind": "read",
+            "title": "View app.tsx",
+            "rawInput": { "AbsolutePath": "/workspace/src/app.tsx" }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{alpha_id}:call_launch_gamma"),
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Gamma",
+                "TypeName": "self",
+                "Prompt": "Inspect router helper"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{gamma_id}:call_acp_gamma"),
+            "name": "view_file",
+            "status": "completed",
+            "kind": "read",
+            "title": "View router.ts",
+            "rawInput": { "AbsolutePath": "/workspace/src/router.ts" }
+        })),
+    )
+    .await;
+
+    // Wait briefly by reading ACP-first events already in the stream to ensure both opened on ACP.
+    let initial_events = drain(&mut opened.events).await;
+    let alpha_acp_run = initial_events
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == alpha_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("alpha opened on ACP");
+    let gamma_acp_run = initial_events
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == gamma_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("gamma opened on ACP");
+
+    // Now brain/ files appear with parent links, launch briefs, and duplicate view_file for alpha.
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        alpha_id,
+        "Alpha",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        beta_id,
+        "Beta",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        3,
+    );
+    write_brain_subagent_meta(
+        &brain_root,
+        alpha_id,
+        gamma_id,
+        "Gamma",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        3,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [
+                {"name": "view_file", "args": {"AbsolutePath": "\"/workspace/src/app.tsx\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Gamma\"", "TypeName": "\"self\"", "Prompt": "\"Inspect router helper\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "app content"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": gamma_id}))
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        gamma_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "content": "Grandchild router verified."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [
+                {"name": "invoke_subagent", "args": {"Role": "\"Alpha\"", "TypeName": "\"research\"", "Prompt": "\"Check frontend routes\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Beta\"", "TypeName": "\"research\"", "Prompt": "\"Check backend handlers\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": alpha_id}))
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": beta_id}))
+        }),
+    );
+
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, tail_events) = prompt_end(&mut opened.events, "acp-first-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    let all_events: Vec<EventKind> = initial_events.into_iter().chain(tail_events).collect();
+
+    // Reusing the ACP run keeps every SubAgentStarted for alpha and gamma on their original run IDs.
+    assert!(all_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == alpha_id
+                && start.run.as_ref() == Some(&alpha_acp_run)
+                && start.parent.is_none()
+                && start.tool.as_ref().is_some_and(|id| id.0 == "call_alpha")
+                && start.native["description"] == "Alpha"
+    )));
+    assert!(all_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentUpdated { sub_agent, native: Some(native), .. }
+            if sub_agent.0 == alpha_id && native["prompt"] == "Check frontend routes"
+    )));
+    assert!(all_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == gamma_id
+                && start.run.as_ref() == Some(&gamma_acp_run)
+                && start.parent.as_ref().is_some_and(|p| p.0 == alpha_id)
+                && start.tool.as_ref().is_some_and(|id| id.0 == format!("{alpha_id}:call_launch_gamma"))
+                && start.native["description"] == "Gamma"
+    )));
+    assert!(all_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentUpdated { sub_agent, native: Some(native), .. }
+            if sub_agent.0 == gamma_id && native["prompt"] == "Inspect router helper"
+    )));
+    assert!(all_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == gamma_id && text == "Grandchild router verified."
+    )));
+
+    let alpha_view_count = all_events
+        .iter()
+        .filter(|kind| {
+            matches!(
+                kind,
+                EventKind::SubAgentToolUpdated {
+                    sub_agent,
+                    item,
+                    status: ToolStatus::Succeeded,
+                    ..
+                } if sub_agent.0 == alpha_id
+                    && (item.0 == format!("{alpha_id}:call_acp_1") || item.0.starts_with("brain:"))
+            )
+        })
+        .count();
+    assert_eq!(
+        alpha_view_count, 1,
+        "alpha ACP view_file must not duplicate as brain step: {all_events:?}"
+    );
+    assert!(
+        !all_events.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentToolUpdated { sub_agent, item, .. }
+                if sub_agent.0 == alpha_id && item.0.starts_with("brain:")
+        )),
+        "expected zero brain-duplicate tool events for alpha: {all_events:?}"
+    );
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn brain_before_acp_permissioned_tool_deduplicates_without_duplicate_step() {
+    use crate::ToolStatus;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-race-1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::OWN,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("race-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    // Write brain/ PLANNER_RESPONSE *before* ACP permission arrives.
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Tester",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "model": "gemini-3-pro",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "\"cargo test\""}}
+            ]
+        }),
+    );
+
+    // Waking the poller on invoke_subagent causes brain/ to poll run_command BEFORE ACP permission.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_race",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Tester",
+                "TypeName": "self",
+                "Prompt": "Run tests"
+            }
+        })),
+    )
+    .await;
+
+    let mut pre_perm_events = Vec::new();
+    next_matching_event(&mut opened.events, "brain SubAgentStarted", |kind| {
+        let done =
+            matches!(&kind, EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id);
+        pre_perm_events.push(kind);
+        done.then_some(())
+    })
+    .await;
+    assert!(
+        !pre_perm_events.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentToolUpdated { sub_agent, .. } if sub_agent.0 == child_id
+        )),
+        "permission-gated brain tool must stay deferred while ACP permission may arrive: {pre_perm_events:?}"
+    );
+
+    // Now ACP sends the permission request and tool completion for the same command.
+    let mut permission = recorded_permission();
+    permission["id"] = json!("perm-race-cmd");
+    permission["params"]["sessionId"] = json!("session-1");
+    permission["params"]["toolCall"]["toolCallId"] = json!(format!("{child_id}:call_perm"));
+    permission["params"]["toolCall"]["name"] = json!("run_command");
+    permission["params"]["toolCall"]["title"] = json!("Run cargo test");
+    permission["params"]["toolCall"]["kind"] = json!("execute");
+    permission["params"]["toolCall"]["rawInput"] = json!({"CommandLine": "cargo test"});
+    send(&mut peer, &permission).await;
+
+    let req_id = next_approval(&mut opened.events).await;
+    assert_eq!(
+        opened.runtime.respond(allow_approval(req_id)).await,
+        RespondOutcome::Sent
+    );
+    let _perm_reply = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": format!("{child_id}:call_perm"),
+            "status": "completed",
+            "rawOutput": "test result: ok"
+        })),
+    )
+    .await;
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "test result: ok"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "content": "Tests passed cleanly."
+        }),
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, tail_events) = prompt_end(&mut opened.events, "race-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    assert!(tail_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentToolUpdated {
+            sub_agent,
+            item,
+            status: ToolStatus::Succeeded,
+            ..
+        } if sub_agent.0 == child_id && item.0 == format!("{child_id}:call_perm")
+    )));
+    assert!(
+        !tail_events.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentToolUpdated { sub_agent, item, .. }
+                if sub_agent.0 == child_id && item.0.starts_with("brain:")
+        )),
+        "brain run_command observed before ACP must deduplicate with <childId>:call_perm: {tail_events:?}"
+    );
+    assert!(tail_events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == child_id && text == "Tests passed cleanly."
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn failed_turn_retires_observer_children_so_later_send_message_wakes_run_two() {
+    use crate::SubAgentOutcome;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-fail-1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("fail-1")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Investigator",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "content": "Partial finding."
+        }),
+    );
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_fail",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Investigator",
+                "TypeName": "self",
+                "Prompt": "Investigate issue"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "max_tokens"}}),
+    )
+    .await;
+
+    let (outcome1, events1) = prompt_end(&mut opened.events, "fail-1").await;
+    assert!(matches!(outcome1, TurnOutcome::Failed(_)));
+    let run1 = events1
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("run 1 started on turn 1");
+    assert!(
+        !events1.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentEnded {
+                sub_agent,
+                outcome: SubAgentOutcome::Completed,
+                ..
+            } if sub_agent.0 == child_id
+        )),
+        "failed turn must not mark child completed: {events1:?}"
+    );
+
+    // Turn 2 wakes the child with send_message; it must open run 2 cleanly without replaying run 1.
+    assert_eq!(
+        opened.runtime.submit(start_turn("wake-after-fail")).await,
+        DispatchOutcome::Written
+    );
+    let p2 = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_wake_fail",
+            "name": "send_message",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run send_message",
+            "rawInput": {
+                "Recipient": child_id,
+                "Message": "Finish the check."
+            }
+        })),
+    )
+    .await;
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "content": "Recovered answer."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 4,
+            "content": format!("Subagent {child_id} has gone idle.")
+        }),
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p2["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome2, events2) = prompt_end(&mut opened.events, "wake-after-fail").await;
+    assert_eq!(outcome2, TurnOutcome::Completed);
+
+    let run2 = events2
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("run 2 started on turn 2");
+    assert_ne!(run1, run2);
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == child_id && text == "Recovered answer."
+    )));
+    assert!(
+        !events2.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentMessage { sub_agent, text, .. }
+                if sub_agent.0 == child_id && text == "Partial finding."
+        )),
+        "run 1 partial message must not replay in run 2: {events2:?}"
+    );
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded {
+            sub_agent,
+            outcome: SubAgentOutcome::Completed,
+            ..
+        } if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}

@@ -171,7 +171,6 @@ pub(crate) enum TranscriptEntry {
     PlannerResponse {
         step_index: u64,
         status: Option<String>,
-        created_at: Option<String>,
         model: Option<String>,
         thinking: Option<String>,
         content: Option<String>,
@@ -209,7 +208,7 @@ pub(crate) struct SubAgentMetadata {
     pub spawn_step_index: Option<u64>,
 }
 
-/// Coarse worker execution phase derived from `swarm/members.json`.
+/// Coarse swarm sub-agent execution phase derived from `swarm/members.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwarmMemberState {
     Working,
@@ -217,7 +216,7 @@ pub(crate) enum SwarmMemberState {
     Stopped,
 }
 
-/// One worker entry decoded from `<rootId>/.system_generated/swarm/members.json`.
+/// One swarm member entry decoded from `<rootId>/.system_generated/swarm/members.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SwarmMember {
     pub name: String,
@@ -307,7 +306,6 @@ pub(crate) fn parse_transcript_line(line: &str) -> Option<TranscriptEntry> {
         "PLANNER_RESPONSE" => Some(TranscriptEntry::PlannerResponse {
             step_index: u64_field(&map, &["step_index", "stepIndex"])?,
             status: trimmed_non_empty(&map, &["status"]).map(str::to_owned),
-            created_at: trimmed_non_empty(&map, &["created_at", "createdAt"]).map(str::to_owned),
             model: trimmed_non_empty(&map, &["model"]).map(str::to_owned),
             thinking: non_empty_str(&map, &["thinking"]).map(str::to_owned),
             content: non_empty_str(&map, &["content"]).map(str::to_owned),

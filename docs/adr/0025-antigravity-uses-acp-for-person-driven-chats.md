@@ -22,7 +22,7 @@ ACP server. It is available behind the experimental Chat switch.
    (`.system_generated/logs/transcript.jsonl`,
    `.system_generated/subagents/<id>.json`, and
    `.system_generated/swarm/members.json` under
-   `<config_home>/antigravity/brain/`).
+   `<config_home>/antigravity-cli/brain/`).
 6. Review Google's FAQ and terms again before Antigravity leaves experimental.
 
 Find `agy` on PATH or in its default user installation directory and require
