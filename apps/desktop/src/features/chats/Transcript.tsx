@@ -4,6 +4,7 @@ import {
   Fragment,
   createContext,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -126,6 +127,11 @@ import {
   useReading,
 } from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
+import {
+  ChatSearchContext,
+  useChatSearchMarks,
+} from "@/features/chats/use-chat-search";
+import type { ChatSearchMatch } from "@/features/chats/chat-transcript-tools";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
 import {
   InSubAgent,
@@ -311,6 +317,7 @@ function UserMessage({
   const text = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [more, setMore] = useState(false);
+  const found = useContext(ChatSearchContext)?.active?.anchor === item.id;
   // Measured again whenever the message's width changes: a pane narrowed after
   // the message was shown clamps it, and then it needs Show more. Decided by
   // rendered lines, not pixels: a mention chip overflows its line by 2px and
@@ -346,7 +353,11 @@ function UserMessage({
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
-              <div ref={text} data-clamped={more ? undefined : ""}>
+              <div
+                ref={text}
+                data-chat-search={item.id}
+                data-clamped={more || found ? undefined : ""}
+              >
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
@@ -411,7 +422,7 @@ const Response = memo(function Response({
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <div className="chat-ai">
+        <div className="chat-ai" data-chat-search={item.id}>
           <span className="sr-only">{harness}: </span>
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </div>
@@ -827,6 +838,7 @@ export const StepRow = memo(function StepRow({
       type="button"
       className="chat-steps"
       {...anchor}
+      data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
@@ -848,6 +860,7 @@ export const StepRow = memo(function StepRow({
     <div
       className="chat-steps"
       {...anchor}
+      data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
       tabIndex={decision ? 0 : undefined}
@@ -968,7 +981,11 @@ function Receipt({ item }: { item: ItemOf<"request"> }) {
 /** What ticketd says, not the harness: a smaller muted line with a marker. */
 function Note({ item }: { item: ItemOf<"marker"> }) {
   return (
-    <p className="chat-line chat-note" data-anchor={`note:${item.id}`}>
+    <p
+      className="chat-line chat-note"
+      data-anchor={`note:${item.id}`}
+      data-chat-search={item.id}
+    >
       <Info size={14} aria-hidden />
       <span>
         <span className="sr-only">ticketd: </span>
@@ -1110,6 +1127,7 @@ function StretchView({
   live,
   open: always,
   revealed,
+  found,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1121,6 +1139,7 @@ function StretchView({
   open: boolean;
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
+  found?: boolean | undefined;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
@@ -1144,7 +1163,7 @@ function StretchView({
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
   const bare = always || (toggled === undefined && kept);
-  const open = bare || toggled === true;
+  const open = bare || toggled === true || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -1199,7 +1218,7 @@ function StretchView({
             role="group"
             aria-labelledby={rowId}
           >
-            {explored ? (
+            {explored && !found ? (
               <StepDetail
                 id={`${bodyId}-files`}
                 step={explored}
@@ -1275,6 +1294,7 @@ const TurnView = memo(function TurnView({
   readOnly,
   actions,
   live,
+  searched,
 }: {
   turn: Turn;
   chatId: string;
@@ -1282,6 +1302,7 @@ const TurnView = memo(function TurnView({
   readOnly: boolean;
   actions: TranscriptActions;
   live: boolean;
+  searched?: ChatSearchMatch | undefined;
 }) {
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
@@ -1303,7 +1324,8 @@ const TurnView = memo(function TurnView({
   const [endsHere] = useState(turn.live);
   const folds = turn.rows.some((row) => row.kept !== true);
   const showRow = !turn.live && folds;
-  const open = !showRow || (toggled ?? (turn.unconfirmed || kept));
+  const open =
+    !showRow || Boolean(searched) || (toggled ?? (turn.unconfirmed || kept));
   const toggle = () => {
     const next = !open;
     toggles.set(key, next);
@@ -1337,6 +1359,7 @@ const TurnView = memo(function TurnView({
         live={rowLive}
         open={turn.unconfirmed}
         revealed={revealed}
+        found={searched?.stretch === block.key}
       />
     ) : (
       row(block)
@@ -1347,7 +1370,11 @@ const TurnView = memo(function TurnView({
   return (
     // One unit: its parts sit 12px apart, and 40px separates it from what
     // follows, where its reply actions show.
-    <div className="chat-turn-unit" data-seen={turn.ids.at(-1)}>
+    <div
+      className="chat-turn-unit"
+      data-chat-jump={turn.key}
+      data-seen={turn.ids.at(-1)}
+    >
       {work && (
         <div
           ref={part}
@@ -1615,7 +1642,12 @@ function StartedLine({
   onOpen: ShowSubAgent | undefined;
 }) {
   return (
-    <div className="chat-part" data-kind="started" data-anchor="">
+    <div
+      className="chat-part"
+      data-kind="started"
+      data-anchor=""
+      data-chat-jump={opener}
+    >
       <p className="chat-started">
         <span className="chat-row-icon" aria-hidden="true">
           <CornerDownRight size={16} />
@@ -1895,11 +1927,21 @@ export function Transcript({
   onPick?: (id: string, include: boolean) => void;
   newFrom?: string | undefined;
   markerRef?: Ref<HTMLDivElement>;
-  contentRef?: Ref<HTMLDivElement>;
+  contentRef?: (element: HTMLDivElement | null) => void;
 }) {
   const harness = chat.harness.name;
   const readOnly = readOnlyView || chat.retention === "trashed";
   const client = useChatClient();
+  const searchable = useRef<HTMLDivElement>(null);
+  const connectContent = useCallback(
+    (element: HTMLDivElement | null) => {
+      searchable.current = element;
+      contentRef?.(element);
+    },
+    [contentRef],
+  );
+  const { jump } = useReading();
+  const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
@@ -1961,7 +2003,7 @@ export function Transcript({
   );
   if (picked)
     return (
-      <div className="chat-col" ref={contentRef}>
+      <div className="chat-col" ref={connectContent}>
         {lead}
         {items.map(
           (item) =>
@@ -2026,7 +2068,7 @@ export function Transcript({
         <ChatFilesContext.Provider value={files}>
           <SentLinksContext.Provider value={sentLinks}>
             <UserMessageContext.Provider value={userMessages}>
-              <div className="chat-col" ref={contentRef}>
+              <div className="chat-col" ref={connectContent}>
                 {empty && !readOnly && (
                   <p className="chat-empty">Say what you want done.</p>
                 )}
@@ -2076,6 +2118,11 @@ export function Transcript({
                         readOnly={readOnly}
                         actions={actions}
                         live={live}
+                        searched={
+                          selectedMatch?.turn === part.turn.key
+                            ? selectedMatch
+                            : undefined
+                        }
                       />
                     </Fragment>
                   ) : (
@@ -2085,6 +2132,7 @@ export function Transcript({
                         className="chat-part"
                         data-kind={part.item.kind}
                         data-anchor={part.item.id}
+                        data-chat-jump={part.item.id}
                         data-seen={part.item.id}
                       >
                         <Item

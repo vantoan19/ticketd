@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{Error, Workspace, attachment_previews, attachments};
 
-use super::invalid;
+use super::{files::open_regular, invalid};
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -77,6 +77,37 @@ impl ChatAttachmentContent {
     /// Takes ownership of the PNG snapshot read by the platform's clipboard adapter.
     pub fn from_clipboard_png(bytes: Vec<u8>, limit: u64) -> Result<Self, Error> {
         Self::from_bytes("Screenshot.png", "image/png", bytes, limit)
+    }
+
+    /// Snapshots a file the person selected through the platform.
+    pub fn from_selected_file(path: &Path, limit: u64) -> Result<Self, Error> {
+        let unreadable = |_| invalid("The dropped file could not be read.");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| attachments::valid_filename(name))
+            .ok_or_else(|| invalid("The attachment has an invalid file name."))?;
+        // The platform can name a directory alias (for example /var on macOS).
+        // Resolve the parent only. The selected name itself must be an ordinary file.
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid("The dropped file could not be read."))?
+            .canonicalize()
+            .map_err(unreadable)?;
+        let file = open_regular(&parent.join(name)).map_err(unreadable)?;
+        let metadata = file.metadata().map_err(unreadable)?;
+        if !metadata.is_file() {
+            return Err(invalid("Drop a regular file to attach it."));
+        }
+        if metadata.len() > limit {
+            return Err(Error::UploadLimit { limit });
+        }
+        let mut bytes = Vec::new();
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        let media_type = if svg_name(name) { "image/svg+xml" } else { "" };
+        Self::from_bytes(name, media_type, bytes, limit)
     }
 
     /// Takes the byte snapshot supplied by the composer, without opening any source path.
@@ -472,6 +503,41 @@ fn read_blob(blob: Blob<'_>) -> Result<Vec<u8>, Error> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_selected_chat_file_accepts_directory_aliases_and_refuses_final_links() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("files");
+        let alias = directory.path().join("alias");
+        fs::create_dir(&folder).unwrap();
+        symlink(&folder, &alias).unwrap();
+        let regular = folder.join("notes.txt");
+        fs::write(&regular, b"hello").unwrap();
+        let link = folder.join("link.txt");
+        symlink(&regular, &link).unwrap();
+        assert_eq!(
+            ChatAttachmentContent::from_selected_file(&alias.join("notes.txt"), 5)
+                .unwrap()
+                .bytes(),
+            b"hello",
+        );
+        assert!(ChatAttachmentContent::from_selected_file(&link, 5).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_selected_chat_pipe_is_refused_without_waiting_for_a_writer() {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+
+        let directory = tempfile::tempdir().unwrap();
+        let pipe = directory.path().join("pipe.txt");
+        mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
+
+        assert!(ChatAttachmentContent::from_selected_file(&pipe, 5).is_err());
+    }
 
     #[test]
     fn a_chat_pdf_kind_reads_only_its_header_and_trailer() {

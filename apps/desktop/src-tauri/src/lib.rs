@@ -7,6 +7,7 @@ mod automation_runner;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
+mod chat_drop;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
@@ -3185,6 +3186,7 @@ pub fn run() -> Result<(), tauri::Error> {
             automation_runner::start(runner.clone(), app.handle().clone());
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
+            tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
             usage_scheduler::start(app.handle());
@@ -3205,6 +3207,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .on_window_event(|window, event| {
             use tauri::Manager;
 
+            chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());
             }
@@ -3556,6 +3559,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_close,
             chat_commands::chat_send,
             chat_commands::chat_capture_attachment,
+            chat_drop::chat_capture_dropped_file,
             chat_commands::chat_export_attachment,
             chat_commands::chat_attachment_preview,
             chat_commands::chat_attachment_pdf,

@@ -1,7 +1,14 @@
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
@@ -10,6 +17,8 @@ import {
   BellOff,
   ChevronDown,
   MessagesSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   SquarePen,
   Trash2,
 } from "lucide-react";
@@ -33,6 +42,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
+import { SearchInput } from "@/components/ui/search-input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -73,6 +84,26 @@ const PANEL_STYLE = {
   flexDirection: "column",
   overflow: "hidden",
 } as const;
+type ChatFilter = "all" | "working" | "unread";
+const FILTERS: { value: ChatFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "working", label: "Working" },
+  { value: "unread", label: "Unread" },
+];
+
+function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
+  if (
+    (filter === "working" && !isLive(chat)) ||
+    (filter === "unread" && !chat.status.unseen)
+  )
+    return false;
+  return [
+    chat.title,
+    chat.project?.title,
+    chat.first_ticket,
+    ...chat.tickets.map((ticket) => ticket.reference),
+  ].some((text) => text?.toLowerCase().includes(query));
+}
 
 /**
  * Line two's one context item: the first linked ticket's status icon and
@@ -203,7 +234,20 @@ function ChatRow({
             {chatTime(chat.updated_at, now)}
           </span>
           <span className="chat-row-sub">
-            <ChatStatus status={chat.status} activity={chat.activity} spinner />
+            <ChatStatus
+              status={
+                chat.current_step && chat.status.word === "Working"
+                  ? {
+                      ...chat.status,
+                      detail: [chat.status.detail, chat.current_step]
+                        .filter(Boolean)
+                        .join(" · "),
+                    }
+                  : chat.status
+              }
+              activity={chat.activity}
+              spinner
+            />
             <RowContext chat={chat} />
           </span>
           {chat.status.unseen && <span className="sr-only">, unread</span>}
@@ -303,6 +347,12 @@ export function ChatsView({
   newChatRequest?: number;
 }) {
   const [scope, setScope] = useState<Retention>("active");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [listCollapsed, setListCollapsed] = useState(false);
+  const listId = useId();
+  const collapseButton = useRef<HTMLButtonElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<Open>(null);
   const openChatId = open?.kind === "chat" ? open.id : null;
   const takenOver = useTakenOverLine(openChatId);
@@ -383,21 +433,39 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope);
+  const term = query.trim().toLowerCase();
   const placed = (list?.chats ?? [])
-    .map((chat) => ({ chat, working: scope === "active" && isLive(chat) }))
+    .filter((chat) => matchesChat(chat, term, filter))
+    .map((chat) => {
+      const group =
+        chat.pinned && chat.retention === "active" ? 0 : isLive(chat) ? 1 : 2;
+      return { chat, group: scope === "active" ? group : 2 };
+    })
     .sort(
       (a, b) =>
-        Number(b.working) - Number(a.working) ||
+        a.group - b.group ||
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
-  const order = placed
-    .map(({ chat, working }) => `${chat.id}:${working}`)
-    .join();
+  const order = placed.map(({ chat, group }) => `${chat.id}:${group}`).join();
+  const tabId = placed.some(({ chat }) => chat.id === openChatId)
+    ? openChatId
+    : placed[0]?.chat.id;
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const single = narrow || expanded;
+  const rail = !single && !beside && listCollapsed;
+  const restoreToggleFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    (rail ? expandButton : collapseButton).current?.focus();
+  }, [rail]);
+  const toggleList = () => {
+    restoreToggleFocus.current = true;
+    setListCollapsed(!listCollapsed);
+  };
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
   // The ticket belongs to the Chat it was opened from.
@@ -488,7 +556,11 @@ export function ChatsView({
   }, [open]);
 
   const listPane = (
-    <section className="ticket-list chat-pane" aria-label="Chat list">
+    <section
+      id={listId}
+      className="ticket-list chat-pane"
+      aria-label="Chat list"
+    >
       <PaneHeader
         title={current?.title ?? "Chats"}
         titleControl={(title) => (
@@ -504,6 +576,7 @@ export function ChatsView({
                 value={scope}
                 onValueChange={(next) => {
                   setScope(next as Retention);
+                  setFilter("all");
                   show(null);
                 }}
               >
@@ -529,17 +602,45 @@ export function ChatsView({
           list?.known && (
             <>
               {/* One child, so the number crossfades; the noun is for readers. */}
-              <Count>{list.chats.length}</Count>
+              <Count>{placed.length}</Count>
               <span className="sr-only"> chats</span>
             </>
           )
         }
         actions={
-          <IconButton label="New Chat" onClick={startNew}>
-            <SquarePen aria-hidden />
-          </IconButton>
+          <>
+            {!single && !beside && (
+              <IconButton
+                ref={collapseButton}
+                label="Collapse Chat list"
+                aria-expanded={!rail}
+                aria-controls={listId}
+                onClick={toggleList}
+              >
+                <PanelLeftClose aria-hidden />
+              </IconButton>
+            )}
+            <IconButton label="New Chat" onClick={startNew}>
+              <SquarePen aria-hidden />
+            </IconButton>
+          </>
         }
       />
+      <div className="flex flex-col items-start gap-2 px-3 pb-2">
+        <SearchInput
+          fill
+          aria-label="Search Chats"
+          placeholder="Search Chats…"
+          value={query}
+          onValueChange={setQuery}
+        />
+        <SegmentedControl
+          aria-label="Filter Chats"
+          options={FILTERS}
+          value={filter}
+          onValueChange={setFilter}
+        />
+      </div>
       {failure && (
         <div className="chat-list-alert">
           <FailureAlert
@@ -589,31 +690,27 @@ export function ChatsView({
       {list && !list.error && list.chats.length === 0 && (
         <ChatListEmpty scope={scope} />
       )}
+      {list && !list.error && list.chats.length > 0 && placed.length === 0 && (
+        <EmptyState size="hint" className="my-12" title="No matching Chats" />
+      )}
       <ul className="chat-rows" aria-label="Chats">
         {list &&
-          placed.map(({ chat, working }, index) => (
+          placed.map(({ chat, group }, index) => (
             <Fragment key={chat.id}>
-              {scope === "active" &&
-                (index === 0 || placed[index - 1]?.working !== working) && (
-                  <li
-                    className="chat-list-group text-xs text-muted-foreground"
-                    role="presentation"
-                  >
-                    {working ? "Working" : "Not working"}
-                  </li>
-                )}
+              {scope === "active" && placed[index - 1]?.group !== group && (
+                <li
+                  className="chat-list-group text-xs text-muted-foreground"
+                  role="presentation"
+                >
+                  {["Pinned Chats", "Working", "Not working"][group]}
+                </li>
+              )}
               <ChatRow
                 chat={chat}
                 now={now}
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
-                tabStop={
-                  list.chats.some(
-                    (one) => open?.kind === "chat" && open.id === one.id,
-                  )
-                    ? open?.kind === "chat" && open.id === chat.id
-                    : index === 0
-                }
+                tabStop={tabId === chat.id}
                 onOpen={() => show({ kind: "chat", id: chat.id })}
                 onResult={setFailure}
               />
@@ -684,14 +781,36 @@ export function ChatsView({
       <div
         className="ticket-workspace chats-workspace"
         data-single={
-          beside ? "detail" : single ? (open ? "detail" : "list") : undefined
+          beside || rail
+            ? "detail"
+            : single
+              ? open
+                ? "detail"
+                : "list"
+              : undefined
         }
       >
+        {rail && (
+          <div className="flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+            <IconButton
+              ref={expandButton}
+              label="Expand Chat list"
+              aria-expanded={false}
+              aria-controls={listId}
+              onClick={toggleList}
+            >
+              <PanelLeftOpen aria-hidden />
+            </IconButton>
+            <IconButton label="New Chat" onClick={startNew}>
+              <SquarePen aria-hidden />
+            </IconButton>
+          </div>
+        )}
         <ResizablePanelGroup
           orientation="horizontal"
           // The handle is hidden in single mode; left enabled, the panel
           // library would still claim presses near it.
-          disabled={single}
+          disabled={single || rail}
         >
           <ResizablePanel id="chat-list" minSize={300} defaultSize={300}>
             {listPane}

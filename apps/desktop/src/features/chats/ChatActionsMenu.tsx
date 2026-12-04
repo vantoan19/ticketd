@@ -8,6 +8,8 @@ import {
   Mail,
   MailOpen,
   Pencil,
+  Pin,
+  PinOff,
   Trash2,
 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -34,6 +36,7 @@ export type ActionTarget = {
   title: string;
   retention: Retention;
   muted: boolean;
+  pinned?: boolean | undefined;
   /** Shows Mark as read instead of Mark as unread. */
   unseen: boolean;
 };
@@ -171,6 +174,18 @@ export function ChatActionsMenu({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              {chat.retention === "active" && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    act(chat.pinned ? "unpin the Chat" : "pin the Chat", () =>
+                      client.setPinned(chat.id, !chat.pinned),
+                    )
+                  }
+                >
+                  {chat.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
+                  {chat.pinned ? "Unpin Chat" : "Pin Chat"}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onSelect={() => {
                   movingFocus.current = true;

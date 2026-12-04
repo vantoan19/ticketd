@@ -14,6 +14,8 @@ import {
   type Ref,
 } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CornerUpRight,
   LoaderCircle,
@@ -566,6 +568,7 @@ function QueueCard({
   canSendNow,
   adopted,
   canRemove,
+  move,
   onSendNow,
   onEdit,
   onRemove,
@@ -574,16 +577,29 @@ function QueueCard({
   canSendNow: boolean;
   adopted: boolean;
   canRemove: boolean;
+  move?: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
   onSendNow: () => Promise<void>;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const textId = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const reorder = (by: -1 | 1) => {
+    // The move button can become disabled at either end of the queue.
+    row.current?.focus({ preventScroll: true });
+    move?.run(by);
+  };
   const [sending, setSending] = useState(false);
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
-      <Rise className="flex w-full items-center min-h-8">
+      <Rise
+        ref={row}
+        className="flex min-h-8 w-full items-center"
+        role="group"
+        aria-labelledby={textId}
+        tabIndex={0}
+      >
         <span className="chat-queue-main">
           <span id={textId} className="chat-queue-text">
             {[
@@ -604,6 +620,26 @@ function QueueCard({
           <span className="chat-queue-sending">Sending…</span>
         ) : (
           <span className="chat-queue-actions">
+            {move && (
+              <>
+                <IconButton
+                  label="Move queued message up"
+                  aria-describedby={textId}
+                  disabled={!move.up}
+                  onClick={() => reorder(-1)}
+                >
+                  <ArrowUp aria-hidden />
+                </IconButton>
+                <IconButton
+                  label="Move queued message down"
+                  aria-describedby={textId}
+                  disabled={!move.down}
+                  onClick={() => reorder(1)}
+                >
+                  <ArrowDown aria-hidden />
+                </IconButton>
+              </>
+            )}
             {canSendNow && (
               <IconButton
                 label="Send now"
@@ -665,6 +701,7 @@ export function ActivityDock({
   draftLocked,
   onEdit,
   onRemove,
+  onReorder,
   onResume,
   focusRequest = false,
   approvalHeading,
@@ -696,10 +733,27 @@ export function ActivityDock({
   draftLocked: boolean;
   onEdit: (queuedId: string) => void;
   onRemove: (queuedId: string) => void;
+  onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume: () => void;
 }) {
   const request = requests[0];
   const { queue, queue_paused: paused } = chat;
+  const [moving, setMoving] = useState(false);
+  const canMove = !moving && !draftLocked;
+  const reorder = (index: number, by: -1 | 1) => {
+    const item = queue[index];
+    const other = queue[index + by];
+    if (!onReorder || !canMove || !item || !other) return;
+    const expected = queue.map(({ id }) => id);
+    const order = [...expected];
+    order[index] = other.id;
+    order[index + by] = item.id;
+    setMoving(true);
+    void onReorder(expected, order).then(
+      () => setMoving(false),
+      () => setMoving(false),
+    );
+  };
   const waiting = queue.filter((queued) => !queued.editing).length;
   // During a turn that cannot be steered, a queued message can only wait.
   const live = chat.activity === "working" || chat.activity === "waiting";
@@ -763,12 +817,21 @@ export function ActivityDock({
             </div>
             <ol aria-label="Queued messages">
               <Presence initial={false}>
-                {queue.map((queued) => (
+                {queue.map((queued, index) => (
                   <QueueCard
                     key={queued.id}
                     queued={queued}
                     adopted={queueEdits.includes(queued.id)}
                     canRemove={!draftLocked}
+                    move={
+                      onReorder && queue.length > 1
+                        ? {
+                            up: canMove && index > 0,
+                            down: canMove && index < queue.length - 1,
+                            run: (by) => reorder(index, by),
+                          }
+                        : undefined
+                    }
                     canSendNow={
                       !queued.editing &&
                       (!live ||

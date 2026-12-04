@@ -19,6 +19,7 @@ import {
   Maximize2,
   Minimize2,
   PanelRight,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -34,6 +35,19 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusDot } from "@/components/ui/status-dot";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
+import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
+import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
+import { turnOutline } from "@/features/chats/chat-transcript-tools";
+import {
+  ChatSearchContext,
+  useChatSearch,
+} from "@/features/chats/use-chat-search";
+import { useChatFileDrop } from "@/features/chats/use-chat-file-drop";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+} from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -133,6 +147,7 @@ import {
   prioritizeRequest,
   type NoticeAction,
   type PendingRequest,
+  type TranscriptPart,
 } from "@/features/chats/model";
 import {
   JumpToLatest,
@@ -468,6 +483,9 @@ function AdoptQueueEdit({ adopt }: { adopt: () => void }) {
 
 function Conversation({
   snapshot,
+  items,
+  parts,
+  chat,
   historyControl,
   focusRequest,
   requestTarget,
@@ -476,8 +494,12 @@ function Conversation({
   openSubAgent,
   showSubAgent,
   openPreview,
+  searchClosedAt,
 }: {
   snapshot: ChatSnapshot;
+  items: TranscriptItem[];
+  parts: TranscriptPart[];
+  chat: ChatState;
   historyControl: ReactNode;
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
@@ -486,12 +508,11 @@ function Conversation({
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
   showSubAgent: ShowSubAgent;
   openPreview: OpenChatFile;
+  searchClosedAt: Readonly<{ current: number }>;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
   const { chat: reported, items: all } = snapshot;
-  // The transcript is the main agent's; a sub-agent's work is in its own view.
-  const items = useMemo(() => mainItems(all), [all]);
   const id = reported.id;
   const harness = reported.harness.name;
   // Why text was carried into this Chat: a written sentence, said once.
@@ -556,9 +577,6 @@ function Conversation({
     }),
     [client, id, openPreview, openSubAgent, showSubAgent],
   );
-  // A message just sent shows its turn starting at once (LIVE-6).
-  const chat = asStarting(reported, items);
-  const parts = turns(items, chat);
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
   const unconfirmedStart = chat !== reported;
@@ -609,17 +627,18 @@ function Conversation({
     codex,
     Boolean(permission?.changeable && shownOf(permission)),
   );
+  const { links, commands: reportedCommands } = chat;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       records: (query) => client.searchRecords(query),
-      linked: chat.links,
+      linked: links,
       ...(!folder.missing && {
         folder: {
           name: folder.name,
           files: (query: string) => client.folderFiles(folder.path, query),
         },
       }),
-      commands: chat.commands.length ? chat.commands : commands,
+      commands: reportedCommands.length ? reportedCommands : commands,
       skills:
         codex && !folder.missing
           ? {
@@ -631,8 +650,8 @@ function Conversation({
     }),
     [
       client,
-      chat.links,
-      chat.commands,
+      links,
+      reportedCommands,
       commands,
       codex,
       folder.missing,
@@ -759,7 +778,12 @@ function Conversation({
       return;
     const target = event.target as Element;
     if (target.closest(LAYER) || document.querySelector(LAYER)) return;
-    if (performance.now() - layerClosedAt.current < ESC_AFTER_LAYER_MS) return;
+    if (
+      performance.now() -
+        Math.max(layerClosedAt.current, searchClosedAt.current) <
+      ESC_AFTER_LAYER_MS
+    )
+      return;
     if (target.closest(".chat-activity")) return;
     if ((messageBox.current?.value ?? "").trim() !== "" || hasAttachments)
       return;
@@ -904,6 +928,34 @@ function Conversation({
         }, READ_THROUGH_MS);
       },
     });
+  const readingPane = useRef<HTMLDivElement>(null);
+  const narrowOutline = useNarrowPane(readingPane, 580);
+  const outline = useMemo(
+    () =>
+      picked || narrowOutline ? [] : turnOutline(parts, items, chat.sub_agents),
+    [chat.sub_agents, items, narrowOutline, parts, picked],
+  );
+  const [currentOutlineTurn, setCurrentOutlineTurn] = useState<string>();
+  const outlineAnchor = (id: string) =>
+    Array.from(
+      root.current?.querySelectorAll<HTMLElement>("[data-chat-jump]") ?? [],
+    ).find((anchor) => anchor.dataset.chatJump === id);
+  const followOutline = () => {
+    if (narrowOutline || outline.length < 2 || !root.current) return;
+    const box = root.current;
+    const line = box.getBoundingClientRect().top + box.clientHeight / 4;
+    const ids = new Map(outline.map((turn) => [turn.anchor, turn.id]));
+    let current = outline[0]?.id;
+    for (const anchor of box.querySelectorAll<HTMLElement>(
+      "[data-chat-jump]",
+    )) {
+      const id = anchor.dataset.chatJump && ids.get(anchor.dataset.chatJump);
+      if (!id) continue;
+      if (anchor.getBoundingClientRect().top > line) break;
+      current = id;
+    }
+    setCurrentOutlineTurn(current);
+  };
   /** Sending resumes following and clears the New marker. */
   const sent = <T,>(action: Promise<T>) => {
     setDenied(false);
@@ -1043,7 +1095,7 @@ function Conversation({
             onFailure={setFailure}
           />
         )}
-        <div className="chat-reading">
+        <div className="chat-reading" ref={readingPane}>
           <ReadingContext value={reading}>
             <div
               ref={root}
@@ -1053,6 +1105,7 @@ function Conversation({
               onScroll={(event) => {
                 onScroll();
                 setScrolled(event.currentTarget.scrollTop > 0);
+                followOutline();
               }}
             >
               <Transcript
@@ -1076,6 +1129,20 @@ function Conversation({
               />
             </div>
           </ReadingContext>
+          <ChatOutlineRail
+            turns={outline}
+            narrow={narrowOutline}
+            current={currentOutlineTurn ?? outline.at(-1)?.id}
+            onTurn={(turn) => {
+              const anchor = outlineAnchor(turn.anchor);
+              if (!anchor) return;
+              anchor.tabIndex = -1;
+              anchor.focus({ preventScroll: true });
+              reading.jump?.(anchor);
+              setCurrentOutlineTurn(turn.id);
+            }}
+            onAgent={(agent) => showSubAgent(agent.id, agent.anchor)}
+          />
           <JumpToLatest
             shown={!following}
             onJump={(fromKeyboard) => {
@@ -1234,6 +1301,12 @@ function Conversation({
                       client.sendQueuedNow(id, queuedId),
                       "send the queued message",
                     ).then(() => {})
+                  }
+                  onReorder={(expected, order) =>
+                    run(
+                      client.reorderQueued(id, expected, order),
+                      "reorder the queued messages",
+                    )
                   }
                   queueEdits={queueEdits}
                   draftLocked={draftLocked}
@@ -1604,6 +1677,56 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const main = useMemo(() => {
+    if (!chat || !items) return undefined;
+    // The transcript and Find share the active Main Chat's loaded turns.
+    const loaded = mainItems(items);
+    // A message just sent shows its turn starting at once (LIVE-6).
+    const display = asStarting(chat, loaded);
+    return { items: loaded, parts: turns(loaded, display), chat: display };
+  }, [chat, items]);
+  const canFind = visible && !drawerOpen && !previewActive && Boolean(snapshot);
+  const find = useChatSearch(view?.parts ?? main?.parts, chat, canFind);
+  const searchClosedAt = useRef(-Infinity);
+  const closeFind = () => {
+    searchClosedAt.current = performance.now();
+    find.close(searchButton.current);
+  };
+  const drop = useChatFileDrop(
+    layout,
+    Boolean(
+      visible &&
+      !view &&
+      !drawerOpen &&
+      !previewActive &&
+      chat?.has_composer &&
+      chat.retention !== "trashed",
+    ),
+    client,
+    draftOf(client, id),
+  );
+  const searchKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      !canFind ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target) ||
+      document.querySelector(LAYER)
+    )
+      return;
+    if (matchesShortcut(event, "chat-find")) {
+      event.preventDefault();
+      event.stopPropagation();
+      find.open();
+    } else if (event.key === "Escape" && find.search) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFind();
+    }
+  };
   const openers = useRef(
     new Map<string, { from: string | null; row: string }>(),
   );
@@ -1692,7 +1815,7 @@ export function ChatDetail({
     );
   const pane = (
     <section
-      className="ticket-detail chat-pane"
+      className="ticket-detail chat-pane relative"
       aria-labelledby="chat-heading"
       data-expanded={expanded ? "" : undefined}
     >
@@ -1737,6 +1860,19 @@ export function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
+          {snapshot && (
+            <IconButton
+              ref={searchButton}
+              label="Find in Chat"
+              shortcut={shortcutLabel("chat-find")}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
+              aria-expanded={canFind && find.search !== null}
+              disabled={!canFind}
+              onClick={find.open}
+            >
+              <Search aria-hidden />
+            </IconButton>
+          )}
           {/* Bringing a Chat back is the pane's one primary, archived or
             trashed alike (CH-07). */}
           {!view && chat?.retention === "archived" && (
@@ -1835,6 +1971,11 @@ export function ChatDetail({
           />
         )}
       </div>
+      {drop.failure && (
+        <p className="px-3 py-2 text-sm text-muted-foreground" role="alert">
+          {drop.failure}
+        </p>
+      )}
       {error && !snapshot && <FailureState failure={error} onRetry={retry} />}
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
@@ -1849,6 +1990,20 @@ export function ChatDetail({
           store={tabs}
           onReturn={restoreFileFocus}
           visible={visible}
+          belowTabs={
+            canFind &&
+            find.search && (
+              <ChatSearchBar
+                inputRef={find.input}
+                query={find.search.query}
+                count={find.count}
+                index={find.index}
+                onQuery={find.write}
+                onMove={find.move}
+                onClose={closeFind}
+              />
+            )
+          }
         >
           {view && (
             <SubAgentView
@@ -1873,10 +2028,11 @@ export function ChatDetail({
               }}
             />
           )}
-          {!view && (
+          {!view && main && (
             <Conversation
               key={id}
               snapshot={snapshot}
+              {...main}
               historyControl={historyControl}
               focusRequest={focusRequest}
               requestTarget={requestTarget}
@@ -1885,9 +2041,18 @@ export function ChatDetail({
               openSubAgent={openSubAgent}
               showSubAgent={showSubAgent}
               openPreview={openPreview}
+              searchClosedAt={searchClosedAt}
             />
           )}
         </ChatFileTabs>
+      )}
+      {drop.over && (
+        <div
+          className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg bg-accent/85 text-accent-foreground outline-2 outline-dashed outline-ring"
+          role="status"
+        >
+          Drop files to attach
+        </div>
       )}
     </section>
   );
@@ -1895,6 +2060,8 @@ export function ChatDetail({
     <div
       className="chat-layout"
       ref={connectLayout}
+      {...drop.props}
+      onKeyDownCapture={searchKey}
       onKeyDown={
         (view || previewActive) && !beside && !drawerOpen
           ? (event) =>
@@ -1905,7 +2072,9 @@ export function ChatDetail({
           : undefined
       }
     >
-      {pane}
+      <ChatSearchContext value={canFind ? find.search : null}>
+        {pane}
+      </ChatSearchContext>
       {snapshot && (
         <RightChatSidebar
           id={sidebarId}

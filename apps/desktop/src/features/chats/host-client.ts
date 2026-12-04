@@ -118,6 +118,14 @@ const invalidAttachment = z.object({
   code: z.literal("invalid_attachment"),
   message: z.string(),
 });
+const droppedFilesSchema = z.tuple([
+  z.object({ id: z.uuid(), names: z.array(z.string()) }),
+  z.object({ x: z.number(), y: z.number() }),
+]);
+const capturedAttachmentSchema = z.object({
+  name: z.string(),
+  dataUrl: z.string(),
+});
 const stoppingSchema = z.object({
   chats: z.number().int().nonnegative(),
   runs: z.number().int().nonnegative(),
@@ -368,6 +376,23 @@ export function createHostChatClient(
         return z.string().parse(reply);
       });
     },
+    onDroppedFiles: (listener) =>
+      subscribeTo(
+        "chat-files-dropped",
+        droppedFilesSchema,
+        ([batch, position]) => listener({ ...batch, position }),
+      ),
+    async captureDroppedFile(batch, index) {
+      try {
+        return capturedAttachmentSchema.parse(
+          await bridge.invoke("chat_capture_dropped_file", { batch, index }),
+        );
+      } catch (reason) {
+        const failure = invalidAttachment.safeParse(reason);
+        if (failure.success) throw new CaptureError(failure.data.message);
+        throw reason;
+      }
+    },
     async attachmentPreview(chatId, attachmentId) {
       const args = { chatId, attachmentId };
       const preview = chatAttachmentPreviewSchema.parse(
@@ -408,6 +433,8 @@ export function createHostChatClient(
         .parse(await call("chat_files", { path: folder, query })),
     removeQueued: (id, queuedId) =>
       run("chat_remove_queued", { chatId: id, queuedId }),
+    reorderQueued: (id, expectedOrder, order) =>
+      run("chat_reorder_queued", { chatId: id, expectedOrder, order }),
     editQueued: async (id, queuedId) =>
       z
         .object({
@@ -522,6 +549,7 @@ export function createHostChatClient(
     readThrough: (id, itemId) =>
       run("chat_read_through", { chatId: id, itemId }),
     setMuted: (id, muted) => run("chat_set_muted", { chatId: id, muted }),
+    setPinned: (id, pinned) => run("chat_set_pinned", { chatId: id, pinned }),
     setNotify: (enabled) => run("chat_set_notify", { enabled }),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),

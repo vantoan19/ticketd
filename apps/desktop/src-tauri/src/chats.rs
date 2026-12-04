@@ -168,6 +168,15 @@ pub struct AttachmentInput {
     data_url: String,
 }
 
+impl AttachmentInput {
+    pub(crate) fn from_content(file: ChatAttachmentContent) -> Self {
+        Self {
+            name: file.name().to_owned(),
+            data_url: file.data_url(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct QueuedDraft {
     text: String,
@@ -2906,10 +2915,7 @@ impl Chats {
             text,
             attachments: attachments
                 .into_iter()
-                .map(|file| AttachmentInput {
-                    name: file.name().to_owned(),
-                    data_url: file.data_url(),
-                })
+                .map(AttachmentInput::from_content)
                 .collect(),
         })
     }

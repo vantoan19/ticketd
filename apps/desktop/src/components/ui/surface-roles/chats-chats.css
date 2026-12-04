@@ -596,6 +596,10 @@ button.chat-steps:hover .chat-step-command {
   background: var(--accent);
 }
 /* Leaving: no fill and no pointer while its space closes. */
+.chat-queue-card:has(> [role="group"]:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
 .chat-queue-card[data-leaving] {
   background: none;
   pointer-events: none;
