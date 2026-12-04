@@ -941,7 +941,7 @@ mod tests {
             )
             .unwrap();
         let store = DurableStore::open(&workspace, MAX_PENDING_BYTES, None).unwrap();
-        let receipt_reader = workspace.chat_receipt_reader();
+        let receipt_reader = session.workspace().unwrap().chat_receipt_reader();
         let persistence = Persistence::new(
             Arc::new(move || session.workspace()),
             Arc::new(HostLifecycle::default()),
