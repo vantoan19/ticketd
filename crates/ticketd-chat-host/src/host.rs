@@ -1879,7 +1879,12 @@ impl ChatHost {
                 .workspace_generation
                 .fetch_add(1, Ordering::SeqCst);
             chats.clear();
-            self.unattended().clear();
+            // An old unattended waiter still holds a sender for its supervisor.
+            // Wake it to observe the replaced ownership and release that sender.
+            let retired = std::mem::take(&mut *self.unattended());
+            for chat_id in retired.into_keys() {
+                self.inner.board.notify(&chat_id);
+            }
             self.taking_over().clear();
             self.closing_agents().clear();
             self.inner.persistence.resume_on_workspace(&mut workspace)?;
@@ -2434,6 +2439,13 @@ mod tests {
     }
 
     fn running_automation(steps: usize) -> (tempfile::TempDir, ChatHost, String, String) {
+        running_automation_with(steps, Vec::new())
+    }
+
+    fn running_automation_with(
+        steps: usize,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+    ) -> (tempfile::TempDir, ChatHost, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -2474,7 +2486,7 @@ mod tests {
 
         let host = ChatHost::new(
             Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            Vec::new(),
+            adapters,
         )
         .unwrap();
         (dir, host, run.id, start.chat_id)
@@ -2538,6 +2550,93 @@ mod tests {
                 .await
                 .is_none()
         );
+        assert!(
+            host.unattended_sender(&chat_id, &current)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn replacing_a_workspace_wakes_its_silent_unattended_agent_to_close() {
+        use crate::testing::{FakeAdapter, Written};
+        use crate::{EventKind, InterruptOutcome, NativeTurnId, TurnEnd};
+
+        async fn park_waiter(mut waiting: std::pin::Pin<&mut impl Future>) {
+            std::future::poll_fn(|cx| {
+                assert!(waiting.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+
+        let fake = FakeAdapter::claude();
+        let (dir, host, run_id, chat_id) = running_automation_with(1, vec![Arc::new(fake.clone())]);
+        let path = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("before.sqlite3");
+        host.workspace().unwrap().backup(&backup).unwrap();
+        let settings = agent(&host, &run_id).settings.clone();
+        let mut old = std::pin::pin!(host.run_unattended(
+            &chat_id,
+            "Original Prompt",
+            settings,
+            Duration::from_secs(600),
+        ));
+        park_waiter(old.as_mut()).await;
+        timeout(Duration::from_secs(10), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: NativeTurnId::new("old"),
+                origin: None,
+            })
+            .await
+        );
+        timeout(Duration::from_secs(10), async {
+            while !host.live().get(&chat_id).is_some_and(|live| {
+                !live.saving
+                    && host
+                        .workspace()
+                        .unwrap()
+                        .chat(&chat_id)
+                        .unwrap()
+                        .active_turn
+                        .is_some()
+            }) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        park_waiter(old.as_mut()).await;
+        let original = fake.opens()[0].generation;
+        let mut closed = fake.runtime_dropped();
+        fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        WorkspaceSession::for_file(&path)
+            .unwrap()
+            .exclusive(|path| Workspace::restore(path, &backup))
+            .unwrap();
+
+        host.refresh_journal_workspace().unwrap();
+        let limit = Duration::from_secs(10);
+        assert_eq!(
+            timeout(limit, old).await.unwrap().unwrap(),
+            TurnEnd::TakenOver
+        );
+        timeout(limit, closed.changed()).await.unwrap().unwrap();
+        assert!(fake.written().contains(&Written::Close(original)));
+        assert!(
+            host.workspace()
+                .unwrap()
+                .chat(&chat_id)
+                .unwrap()
+                .active_turn
+                .is_none()
+        );
+
+        let current = agent(&host, &run_id);
+        assert!(host.register_unattended(&chat_id, current.clone()).unwrap());
         assert!(
             host.unattended_sender(&chat_id, &current)
                 .unwrap()
