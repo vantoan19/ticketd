@@ -1,3 +1,4 @@
+import type { PlaceStore } from "@/app/navigation";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { StatusLineContext } from "@/components/ui/use-status-line";
@@ -76,6 +77,7 @@ import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
 import { useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
+import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import {
   useSyncEntries,
@@ -90,7 +92,7 @@ import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
-import { useChatClient } from "@/features/chats/client";
+import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
@@ -286,7 +288,7 @@ function InboxRow({
   wrap = false,
 }: {
   reference: string | null;
-  title: string;
+  title: React.ReactNode;
   summary: React.ReactNode;
   icon: React.ReactNode;
   read: boolean;
@@ -452,6 +454,8 @@ function SyncRow({
  * read in a row without leaving the Inbox.
  */
 export function Inbox(props: {
+  /** Where the selected entry is remembered when you leave the Inbox. */
+  places?: PlaceStore;
   active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
@@ -471,11 +475,13 @@ export function Inbox(props: {
 }
 
 function InboxContent({
+  places,
   active = true,
   revision,
   select,
   selected = null,
 }: {
+  places?: PlaceStore;
   active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
@@ -616,13 +622,18 @@ function InboxContent({
   const unreadConflicts = syncShown.some(
     (e) => e.conflict && unreadSync.includes(e.id),
   );
-  const unreadApprovals = projection.approvals.filter(
-    (chat) =>
-      attention.chats.find((current) => current.id === chat.id)?.status
-        .unseen ?? chat.status.unseen,
-  );
+  // A held row shows what the Chat is now, not what it was when held: the
+  // live waiting list, then the live active list (a Chat that resumed has left
+  // the first), and the held value only for one in neither (an archived Chat).
+  const chatUnseen = (chat: ChatSummary) =>
+    (
+      attention.waitingChats.find((current) => current.id === chat.id) ??
+      attention.chats.find((current) => current.id === chat.id) ??
+      chat
+    ).status.unseen;
+  const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
-    unreadShown.length + unreadSync.length + unreadApprovals.length;
+    unreadShown.length + unreadSync.length + unreadWaiting.length;
   const grouped = new Map<string, (Entry | SyncEntry)[]>([
     ["Needs you", []],
     ["Updates", []],
@@ -646,21 +657,22 @@ function InboxContent({
   });
   const groups = [...grouped].filter(
     ([group, items]) =>
-      items.length || (group === "Needs you" && projection.approvals.length),
+      items.length || (group === "Needs you" && projection.waitingChats.length),
   );
   const arrivals = useNewEntries(
     [
-      ...projection.approvals.map((chat) => `chat:${chat.id}`),
+      ...projection.waitingChats.map((chat) => `chat:${chat.id}`),
       ...groups.flatMap(([, items]) => items.map((item) => String(item.id))),
     ],
     !loading,
     pages,
   );
-  async function markChat(id: string, read: boolean) {
+  /** Toggles: the Chat becomes the opposite of what its row shows now. */
+  async function markChat(chat: ChatSummary) {
     if (blocked) return;
-    const before = !(
-      attention.chats.find((chat) => chat.id === id)?.status.unseen ?? !read
-    );
+    const before = !chatUnseen(chat);
+    const read = !before;
+    const id = chat.id;
     const set = async (value: boolean) => {
       if (value) await chats.markRead(id);
       else await chats.markUnread(id);
@@ -687,19 +699,19 @@ function InboxContent({
         for (const batch of batches)
           await inboxClient.setRead(batch.ids, true, batch.requestId);
         if (unreadSync.length) await syncReview.setRead(unreadSync, true);
-        for (const chat of unreadApprovals) await chats.markRead(chat.id);
+        for (const chat of unreadWaiting) await chats.markRead(chat.id);
       },
       async () => {
         for (const batch of batches)
           await inboxClient.setRead(batch.ids, false, batch.undoId);
         if (unreadSync.length) await syncReview.setRead(unreadSync, false);
-        for (const chat of unreadApprovals) await chats.markUnread(chat.id);
+        for (const chat of unreadWaiting) await chats.markUnread(chat.id);
       },
     );
   }
   const queue: TriageSelection[] = [
-    ...projection.approvals.map((chat) => ({
-      kind: "approval" as const,
+    ...projection.waitingChats.map((chat) => ({
+      kind: "chat" as const,
       chat,
     })),
     ...groups.flatMap(([, items]) =>
@@ -716,11 +728,9 @@ function InboxContent({
     }
     triage?.choose(selection);
     setNavigationError(null);
-    triage?.openChat(null);
-    if (selection.kind === "approval") {
-      const reference =
-        selection.chat.tickets[0]?.reference ?? selection.chat.first_ticket;
-      select(reference ?? null);
+    if (selection.kind === "chat") {
+      // The Chat opens beside the list at its decision; no ticket or card.
+      select(null);
     } else {
       const entry = selection.entry;
       if (!entry.read) void mark([entry.id], true, false);
@@ -730,6 +740,33 @@ function InboxContent({
       else select(entry.reference);
     }
   }
+  // The Inbox mounts on each visit with nothing selected. Once its entries have
+  // loaded it reselects the one left open, if it is still listed; until then the
+  // place is not overwritten. An entry that has gone drops out quietly.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!active || restored.current || loading) return;
+    restored.current = true;
+    const left = places?.recall("inbox", "inbox")?.selected;
+    const entry = left && queue.find((item) => triageId(item) === left);
+    // An update paged out of the first page is still listed: show its page.
+    const paged = left
+      ? updates.findIndex((item) => `entry:${item.id}` === left)
+      : -1;
+    // After the effect: selecting changes the shell's state too.
+    if (entry) queueMicrotask(() => openSelection(entry));
+    else if (paged >= 0) {
+      queueMicrotask(() => {
+        setPages(Math.floor(paged / PAGE_SIZE) + 1);
+        openSelection({ kind: "entry", entry: updates[paged]! });
+      });
+    }
+  });
+  const selectedId = triage?.selection ? triageId(triage.selection) : null;
+  useEffect(() => {
+    if (active && restored.current)
+      places?.remember("inbox", "inbox", { selected: selectedId });
+  }, [active, places, selectedId]);
   async function walk(direction: 1 | -1) {
     const visit = activeVisit.current;
     if (visit === null) return;
@@ -927,36 +964,27 @@ function InboxContent({
               <Count>
                 {items.length +
                   (hiddenCounts.get(group) ?? 0) +
-                  (group === "Needs you" ? projection.approvals.length : 0)}
+                  (group === "Needs you" ? projection.waitingChats.length : 0)}
               </Count>
             </h2>
             <ul className="inbox-entries">
               {group === "Needs you" &&
-                projection.approvals.map((chat) => (
+                projection.waitingChats.map((chat) => (
                   <InboxRow
                     key={`chat:${chat.id}`}
                     arriving={arrivals.has(`chat:${chat.id}`)}
-                    reference={
-                      chat.tickets[0]?.reference ?? chat.first_ticket ?? null
-                    }
-                    title={`Approval needed in “${chat.title}”`}
-                    summary={
+                    reference={null}
+                    title={
                       <>
-                        <span className="inbox-agent-name">
-                          {chat.harness_name}
-                        </span>
-                        {chat.status.detail ? (
-                          <>
-                            {" "}
-                            wants to run{" "}
-                            <code className="inbox-command">
-                              {chat.status.detail}
-                            </code>
-                          </>
-                        ) : (
-                          " · Approval needed"
-                        )}
+                        {chat.title}
+                        <span className="sr-only">, {chat.harness_name},</span>
                       </>
+                    }
+                    summary={
+                      <ChatStatus
+                        status={chat.status}
+                        activity={chat.activity}
+                      />
                     }
                     icon={
                       <HarnessMark
@@ -965,24 +993,18 @@ function InboxContent({
                         decorative
                       />
                     }
-                    read={
-                      !(
-                        attention.chats.find(
-                          (current) => current.id === chat.id,
-                        )?.status.unseen ?? chat.status.unseen
-                      )
-                    }
+                    read={!chatUnseen(chat)}
                     timestamp={chat.updated_at}
                     current={
-                      triage?.selection?.kind === "approval" &&
+                      triage?.selection?.kind === "chat" &&
                       triage.selection.chat.id === chat.id
                     }
-                    markLabel={`Mark ${chat.title} ${chat.status.unseen ? "read" : "unread"}`}
+                    markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
                     disabledReason={blocked}
-                    onMark={() => void markChat(chat.id, !chat.status.unseen)}
+                    onMark={() => void markChat(chat)}
                     onOpen={() =>
                       triage
-                        ? openSelection({ kind: "approval", chat })
+                        ? openSelection({ kind: "chat", chat })
                         : chatFeature.requestChat({
                             kind: "open",
                             chatId: chat.id,
@@ -1015,7 +1037,6 @@ function InboxContent({
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
                           triage?.choose(null);
-                          triage?.openChat(null);
                           select(e.reference);
                         }
                       }}

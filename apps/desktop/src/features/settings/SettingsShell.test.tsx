@@ -622,3 +622,15 @@ test("the search field has no clear button; Escape is the way out", async () => 
   await screen.findByRole("heading", { name: /settings? match/ });
   expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
 });
+
+test("SettingsNav truncates a long Back to origin label on one line", () => {
+  const origin = "CSV export: what to include in every quarterly audit report";
+  render(
+    <SettingsStateProvider active>
+      <SettingsNav origin={origin} onBack={() => {}} />
+    </SettingsStateProvider>,
+  );
+  const back = screen.getByRole("button", { name: `Back to ${origin}` });
+  const label = back.querySelector(".settings-nav-label");
+  expect(label?.textContent).toBe(`Back to ${origin}`);
+});

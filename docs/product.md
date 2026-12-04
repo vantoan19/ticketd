@@ -209,11 +209,61 @@ opens the graph to understand dependency chains.
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
   manual rank, swimlane, or custom column. List is the default, and the choice is
-  remembered locally. Board and List show live work reported by the local Chat
+  remembered locally; a Plan also keeps its own List or Board choice for the
+  session. Board and List show live work reported by the local Chat
   host. Hover or focus reveals the task. The List also opens the worker's Chat
   or sub-agent view from its state lane.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
+- **Places.** All tickets, Ready, In progress, each Project and Trash keep their
+  place while you visit another view: their filters, their open ticket (beside the
+  list or at full width), the list's or Board's scroll and how far that ticket is read. Coming back, including from the
+  Inbox, shows the view as you left it. A Project's place is its own, apart from All
+  tickets and from other Projects. Choosing the view you are already in starts it
+  afresh. Places last for the session on this computer only: a new launch starts
+  clean, and nothing is synced. A ticket that was deleted, trashed or restored
+  meanwhile drops out of its place quietly.
+- **Plans, Chats and Inbox keep their place.** A Plan comes back on the view you left
+  (Overview, List, Board or Flow) with its selection, open ticket and scroll. Each Plan
+  keeps its own List or Board choice, so choosing Board in one Plan and List in
+  another does not change either; a Plan not yet chosen for opens on the choice
+  remembered on this computer. Chats keeps
+  the open Chat with its unsent draft and scroll, and the ticket open beside it.
+  The Inbox keeps its selected entry, if it is still listed. Like every place,
+  these last for the session on this computer only.
+- **Files and Documents keep their place.** Files keeps Current work or Recent,
+  its search, and the open file preview with the list's scroll. Documents keeps
+  the open Document and its scroll. Coming back from another view shows them as
+  you left them; choosing Documents while you are in it returns to its list. Like
+  the ticket views, these last for the session on this computer only. A file or
+  Document that was deleted meanwhile drops out of its place quietly.
+- **Back and Forward.** The window keeps one history for the session, on this computer
+  only. Alt+← and Alt+→ (⌘[ and ⌘] on macOS) and the mouse's Back and Forward buttons
+  retrace it. A sidebar move, a link, a chip, a palette jump, Settings and a record
+  opened beside where it came from (a ticket beside a Chat) each add a step. Walking
+  a list with J and K, or clicking rows in the same list, replaces the current step
+  instead, so Back never replays every row. A new step after Back drops Forward.
+  Back first closes a record open beside its origin, or a sub-agent's view, then
+  returns to the previous place with its filters, open item and scroll as far as
+  the place remembers them. The keys leave a text field or editor that has focus
+  alone.
+- **Settings returns to where you were.** Opening Settings adds a step, and the way
+  back at the top left names the place you came from: the open ticket, file or
+  Document if one was open ("Back to T-KQ1", "Back to login-form.html"), otherwise
+  the sidebar name of the place ("Back to Trash", "Back to Ready", the Project's or
+  Plan's own name, or "Back to Files"). Clicking it does what Back does and brings
+  that place back as you left it.
+- **Palette jumps open a ticket where it lives.** Choosing a ticket in the
+  command palette opens it in All tickets, on its row, selected and scrolled into
+  view, or in Trash if the ticket is trashed, so the list beside it is truthful.
+  Only the filters and search of All tickets that would hide the ticket are
+  cleared, and only for that visit: the others stay on, and every remembered filter
+  is back when the ticket closes or you leave. If the ticket is on a page of the list
+  not yet loaded, the list loads pages until its row appears. The jump is a history step. The top left of the list's header then names the
+  place the jump replaced, such as "← Trash", with no path after it, and its
+  accessible name is "Back to Trash". Clicking it does what Back does and returns
+  to that place as you left it. The next step clears it. A link to a ticket that was
+  deleted meanwhile shows its error beside the same way back.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
@@ -232,6 +282,15 @@ opens the graph to understand dependency chains.
   the Plan appear as boundary nodes. A Plan can be archived and reactivated.
   List folds Done by default and remembers the choice per Plan on this computer.
   Shared parent or project labels are hidden when every displayed row has the same one.
+- **A ticket opens beside its Plan.** With a ticket open beside a Plan's Overview,
+  List or Flow, the Plan's header becomes that pane's own first row, level with the
+  ticket's header: the Plan's name and count, its view as a menu ("Overview ⌄",
+  "List ⌄" or "Flow ⌄"), Start chat and Add tickets as icons, and Plan actions. The
+  List's pane starts at 400 px. Opening a card in the Flow opens its ticket beside the
+  Flow, which stays on Flow with the card selected, and its lanes share the narrower
+  pane; Escape or × returns to the full Flow. The Board keeps its peek over the board.
+  Where the panes stack, the ticket replaces the pane and names the way back, as
+  "← Flow".
 - **Plans.** Cards show progress, current status words, and the latest
   member change. Plans with reviews come first, then newest changes, with the
   order held while the page is open. An orange dot marks reviews or a Plan
@@ -478,6 +537,14 @@ People follow tickets to collect changes in an inbox: new authored Activities, s
 changes, and relationship changes, with read and unread state and navigation to the
 change. Following and read state are personal, local preferences. Sync conflicts and
 due reminders also arrive here. CLI: `ticketd inbox`.
+
+The desktop Inbox also holds everything AI needs from the person under "Needs you":
+agent reviews, due reminders, and every Chat that is waiting, meaning an approval, a
+question, or a failure not yet seen. Chats count by the same rule as the Chats overview
+(active and archived Chats, never Trash), so the Inbox count and the Chat list never
+disagree. A Chat entry opens that Chat beside the list at its decision; a ticket entry
+opens its triage card. The sidebar's orange Inbox count equals the Needs you entries, and
+Chats shows only what is working and finished Chats not yet seen.
 
 ### References and contextual relationships
 
@@ -951,7 +1018,12 @@ shows its setup and skill status with usage marked “Not reported.”
   folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
   A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
   existing Chat.
-  Opening a ticket link from the Chats view shows the ticket at full width.
+  Opening a ticket link from a Chat (a linked-record chip, a mention or a receipt)
+  shows the ticket beside the Chat, which takes the Chats list's place, with
+  Chats still the current view and the ticket's chip highlighted. Escape or the
+  ticket's close button brings the Chats list back with the Chat's draft, scroll
+  and pending request as they were. The same holds for a Chat open beside the
+  Inbox list. In a narrow window the ticket replaces the Chat.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.

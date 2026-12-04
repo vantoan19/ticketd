@@ -527,3 +527,48 @@ test("History… in the ticket actions opens the ticket's History", async () => 
     source: "local",
   });
 });
+
+test("stacked return crumb shows the path slash and Copy reference stays visible beside Chat/Flow until compactCopy", () => {
+  const view = render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          narrow
+          compactCopy={false}
+          returnLabel="web-app"
+          onExpand={vi.fn()}
+          onReturn={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const crumb = document.querySelector(
+    ".return-to-list [data-slot='return-crumb']",
+  );
+  expect(crumb?.textContent).toContain("web-app");
+  expect(crumb?.textContent).toContain("/");
+  expect(screen.getByRole("button", { name: "Copy reference" })).toBeTruthy();
+
+  view.rerender(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          narrow
+          compactCopy
+          returnLabel="web-app"
+          onExpand={vi.fn()}
+          onReturn={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
+});

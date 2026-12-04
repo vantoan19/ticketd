@@ -15,7 +15,7 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { TicketNavigation } from "@/features/tickets/navigation";
+import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   isArchivedProjectRecord,
@@ -86,6 +86,7 @@ export function RecordChip({
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
+  const beside = useContext(BesideTicket);
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`
@@ -105,6 +106,11 @@ export function RecordChip({
         <button
           type="button"
           aria-label={`Open ${name}`}
+          aria-current={
+            record.kind === "ticket" && record.reference === beside
+              ? "true"
+              : undefined
+          }
           onKeyDown={(event) => {
             if (event.key === "Delete") {
               event.preventDefault();

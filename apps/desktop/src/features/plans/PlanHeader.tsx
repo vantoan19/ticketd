@@ -1,14 +1,15 @@
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
-  useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
 import {
   Archive,
   ArchiveRestore,
+  ChevronDown,
   FileText,
   MessageCircle,
   MoreHorizontal,
@@ -26,6 +27,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -53,9 +56,17 @@ import {
   usePlanAction,
   type PlanViewState,
 } from "./usePlanView";
+import type { PlanHeaderState } from "./usePlanHeaderState";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
+
+const PLAN_VIEWS: { value: PlanMode; label: string }[] = [
+  { value: "overview", label: "Overview" },
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
+  { value: "dependencies", label: "Flow" },
+];
 
 /** The controls shared by all four Plan views. */
 export function PlanHeader({
@@ -66,6 +77,9 @@ export function PlanHeader({
   onModeChange,
   onShowTicketView,
   controls,
+  compact = false,
+  narrow = false,
+  edit,
 }: {
   plan: Plan;
   plans: Plan[];
@@ -75,16 +89,34 @@ export function PlanHeader({
   onShowTicketView: () => void;
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
+  /**
+   * The header of one pane beside an open ticket: the views fold into a menu
+   * ("List ⌄") and the labelled buttons into icons, so it fits a 48px row in
+   * a 400px pane. The caller places it as that pane's first row; without it
+   * the header spans the whole panel (DESIGN.md section 10).
+   */
+  compact?: boolean;
+  /** Narrow stacked layout: collapse labelled secondary buttons so the view switcher fits without truncating. */
+  narrow?: boolean;
+  /** The header's transient state, held by the workspace so it outlives a move. */
+  edit: PlanHeaderState;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
   const { requestChat } = useChatFeature();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState("");
-  const [linking, setLinking] = useState(false);
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const {
+    renaming,
+    setRenaming,
+    name,
+    setName,
+    nameError,
+    setNameError,
+    linking,
+    setLinking,
+    optionsOpen,
+    setOptionsOpen,
+  } = edit;
   // The list's own copy is current after a change; the loaded view adds counts.
   const current = view?.plan.id === plan.id ? view.plan : plan;
   const archive = useArchivePlan(current, state);
@@ -117,11 +149,14 @@ export function PlanHeader({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [renameAvailable, current.name]);
-  useEffect(() => {
-    if (!renaming) return;
+  }, [renameAvailable, current.name, setName, setNameError, setRenaming]);
+  // A rename that carried over to a moved header keeps what was typed.
+  const focusName = useEffectEvent(() => {
     nameInput.current?.focus();
-    nameInput.current?.select();
+    if (name === current.name) nameInput.current?.select();
+  });
+  useEffect(() => {
+    if (renaming) focusName();
   }, [renaming]);
   function endRename() {
     setRenaming(false);
@@ -183,23 +218,42 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  const viewSwitch = (
+  const viewSwitch = compact ? (
+    // The same trigger as the Chats list's scope menu ("Chats ⌄").
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm">
+          <span className="truncate">
+            {PLAN_VIEWS.find((item) => item.value === mode)?.label}
+          </span>
+          <ChevronDown aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={mode}
+          onValueChange={(next) => onModeChange(next as PlanMode)}
+        >
+          {PLAN_VIEWS.map((item) => (
+            <DropdownMenuRadioItem key={item.value} value={item.value}>
+              {item.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : (
     <SegmentedControl
       aria-label="Plan view"
       value={mode}
       onValueChange={onModeChange}
-      options={[
-        { value: "overview", label: "Overview" },
-        { value: "list", label: "List" },
-        { value: "board", label: "Board" },
-        { value: "dependencies", label: "Flow" },
-      ]}
+      options={PLAN_VIEWS}
     />
   );
   return (
     <div className="plan-header" ref={header}>
       <PaneHeader
-        variant="responsive"
+        variant={compact ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
         titleLevel={mode === "overview" ? null : 1}
@@ -243,7 +297,16 @@ export function PlanHeader({
         }
         actions={
           <>
-            {view && !loadError && (
+            {compact && viewSwitch}
+            {view && !loadError && compact && (
+              <IconButton
+                label="Start a chat with this plan"
+                onClick={startChat}
+              >
+                <MessageCircle />
+              </IconButton>
+            )}
+            {view && !loadError && !compact && (
               <span className="plan-start-chat">
                 <Tooltip content="Start a chat with this plan" side="bottom">
                   <Button
@@ -259,20 +322,22 @@ export function PlanHeader({
                 </Tooltip>
               </span>
             )}
-            {viewSwitch}
+            {!compact && viewSwitch}
             {current.archived ? (
               <PaneHeaderButton
-                variant="outline"
+                variant={compact ? "ghost" : "outline"}
                 icon={<ArchiveRestore />}
                 label="Reactivate"
+                iconOnly={compact || narrow}
                 disabled={pending}
                 onClick={reactivate}
               />
             ) : (
               <PaneHeaderButton
-                variant="outline"
+                variant={compact ? "ghost" : "outline"}
                 icon={<Plus />}
                 label="Add tickets"
+                iconOnly={compact || narrow}
                 disabled={pending}
                 onClick={() => setAdding(true)}
               />

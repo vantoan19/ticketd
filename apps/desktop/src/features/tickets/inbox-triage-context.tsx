@@ -4,7 +4,7 @@ import type { ChatSummary } from "@/features/chats/client";
 import type { Entry } from "./inboxModel";
 
 export type TriageSelection =
-  { kind: "entry"; entry: Entry } | { kind: "approval"; chat: ChatSummary };
+  { kind: "entry"; entry: Entry } | { kind: "chat"; chat: ChatSummary };
 export function triageId(selection: TriageSelection) {
   return selection.kind === "entry"
     ? `entry:${selection.entry.id}`
@@ -13,8 +13,8 @@ export function triageId(selection: TriageSelection) {
 export const InboxTriageContext = createContext<{
   selection: TriageSelection | null;
   line: StatusLine;
+  /** The Chat entry selected: it opens beside the list, with no triage card. */
   chatId: string | null;
-  openChat: (id: string | null) => void;
   position: { index: number; total: number } | null;
   setPosition: (position: { index: number; total: number } | null) => void;
   adjacent: (direction: 1 | -1) => void;
