@@ -2474,6 +2474,18 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
           title: "Discuss the first ticket",
           links: [link],
         }),
+        items: [
+          {
+            id: "sent-notes",
+            at: "2026-12-04T10:00:00Z",
+            kind: "user",
+            text: "Review notes",
+            delivery: "delivered",
+            attachments: [
+              { id: "notes", name: "notes.txt", media_type: "text/plain" },
+            ],
+          },
+        ],
       },
     ],
   });
@@ -2496,6 +2508,11 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
     /^Message /,
   )) as HTMLTextAreaElement;
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
   const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
   chip.focus();
   fireEvent.click(chip);
@@ -2507,6 +2524,9 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(chats.getAttribute("aria-current")).toBe("page");
   expect(chip.getAttribute("aria-current")).toBe("true");
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: false }),
+  ).toBeTruthy();
   // No Expand or Close on the Chat; no list position on the ticket.
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
@@ -2525,6 +2545,9 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   // The same Chat pane stays mounted: its draft was never lost.
   expect(draft.isConnected).toBe(true);
   expect(draft.value).toBe("Keep this draft");
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: false }),
+  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
 });
 

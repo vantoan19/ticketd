@@ -91,6 +91,7 @@ export function PreviewStage({
   onNavigate,
   renaming,
   stageRef,
+  stageTabIndex,
   place,
   fading = false,
   capturePdfPosition,
@@ -99,6 +100,7 @@ export function PreviewStage({
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
   stageRef?: RefObject<HTMLDivElement | null>;
+  stageTabIndex?: number;
   /** "2 of 6", when the viewer steps through files. */
   place?: string | undefined;
   /** A file reached by Previous or Next fades in; the first one does not. */
@@ -486,7 +488,7 @@ export function PreviewStage({
       // The format showing in the stage (a PDF's or picture's zoom keys) hears the keys first.
       onKeyDown={(event) => stageKeys.current?.(event)}
       {...(stageRef && {
-        tabIndex: textShown ? 0 : -1,
+        tabIndex: stageTabIndex ?? (textShown ? 0 : -1),
         role: "group",
         "aria-label": [file?.display_name ?? "File", type.word, place]
           .filter(Boolean)

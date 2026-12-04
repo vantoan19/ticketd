@@ -528,8 +528,35 @@ const chatAttachmentSchema = z.object({
 });
 export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
 
+// The host classifies passive image bytes before constructing these URLs.
+export const chatImageSource = z
+  .string()
+  .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
+
+export const chatFileDiffSchema = z.object({
+  path: z.string(),
+  binary: z.boolean(),
+  change: z.enum(["added", "deleted"]).optional(),
+  hunks: z.array(
+    z.object({
+      old_start: z.number().int().nonnegative(),
+      old_count: z.number().int().nonnegative(),
+      new_start: z.number().int().nonnegative(),
+      new_count: z.number().int().nonnegative(),
+      lines: z.array(
+        z.object({
+          kind: z.enum(["context", "add", "remove"]),
+          text: z.string(),
+          no_newline: z.boolean().optional(),
+        }),
+      ),
+    }),
+  ),
+});
+export type ChatFileDiff = z.infer<typeof chatFileDiffSchema>;
+
 export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("image"), src: z.string() }),
+  z.object({ kind: z.literal("image"), src: chatImageSource }),
   z.object({ kind: z.literal("pdf") }),
   z.object({ kind: z.literal("html"), text: z.string() }),
   z.object({ kind: z.literal("svg"), text: z.string() }),
@@ -1245,6 +1272,10 @@ export interface ChatClient {
    * `gone` when the file is no longer there; a path outside the folder fails.
    */
   openFile(id: string, path: string): Promise<void>;
+  /** A passive image inside this Chat's folder, validated by the host. */
+  readLocalImage(id: string, path: string): Promise<string>;
+  /** One bounded unified diff, preferring the named Step's captured patch. */
+  fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
   /** Ordinary core Document creation from a response or a plan; resolves to the Document's id. */

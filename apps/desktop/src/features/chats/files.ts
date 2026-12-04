@@ -1,5 +1,6 @@
 import type { LinkedRecord } from "@/features/chats/client";
 import { createContext } from "react";
+import type { OpenChatFile } from "./chat-file-tabs";
 
 /**
  * What a transcript's file names need from their Chat: its folder's name, and how
@@ -8,6 +9,9 @@ import { createContext } from "react";
  */
 export type ChatFiles = {
   folder: string;
+  chatId?: string;
+  folderPath?: string;
+  preview?: OpenChatFile;
   /** Fails with a `gone` ChatError when the file is no longer there. */
   open?: (path: string) => Promise<void>;
   /** A step's whole output by its tool call, for a row that carries only its end. */

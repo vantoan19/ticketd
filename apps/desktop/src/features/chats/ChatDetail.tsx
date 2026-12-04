@@ -73,6 +73,8 @@ import {
   type SubAgent,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { ChatFileTabs } from "./ChatFileTabs";
+import { createChatFileTabs, type OpenChatFile } from "./chat-file-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
@@ -143,7 +145,7 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat } from "@/features/chats/use-chats";
+import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
@@ -473,6 +475,7 @@ function Conversation({
   notice,
   openSubAgent,
   showSubAgent,
+  openPreview,
 }: {
   snapshot: ChatSnapshot;
   historyControl: ReactNode;
@@ -482,6 +485,7 @@ function Conversation({
   notice?: ReactNode;
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
   showSubAgent: ShowSubAgent;
+  openPreview: OpenChatFile;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -546,10 +550,11 @@ function Conversation({
         }),
       openFile: (path) => client.openFile(id, path),
       exportAttachment: (file) => client.exportAttachment(id, file),
+      openPreview,
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent],
   );
   // A message just sent shows its turn starting at once (LIVE-6).
   const chat = asStarting(reported, items);
@@ -1479,6 +1484,17 @@ export function ChatDetail({
   visible?: boolean;
 }) {
   const client = useChatClient();
+  const { fileTabs } = useChatFeature();
+  const [localFileTabs] = useState(createChatFileTabs);
+  const tabs = useMemo(
+    () => (fileTabs ?? localFileTabs).forChat(id),
+    [fileTabs, localFileTabs, id],
+  );
+  const previewActive = useSyncExternalStore(
+    tabs.subscribe,
+    () => tabs.snapshot().active !== null,
+  );
+
   // A ticket beside the Chat takes the list's place: the Chat has no list to
   // return to, and Expand and Close belong to the ticket's pane.
   const beside = useContext(BesideTicket) !== null;
@@ -1506,6 +1522,39 @@ export function ChatDetail({
       element?.closest<HTMLElement>(".plan-workspace") ?? element;
     setDrawerHost(element);
   }, []);
+  const fileOpener = useRef<{ chatId: string; element?: HTMLElement } | null>(
+    null,
+  );
+  const restoreFileFocus = useCallback(() => {
+    const element =
+      fileOpener.current?.chatId === id
+        ? fileOpener.current.element
+        : undefined;
+    requestAnimationFrame(() => {
+      if (
+        element?.isConnected &&
+        !element.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        element.focus({ preventScroll: true });
+        return;
+      }
+      layout.current
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+  }, [id]);
+  const openPreview = useCallback<OpenChatFile>(
+    (file, opener) => {
+      fileOpener.current = { chatId: id, ...(opener && { element: opener }) };
+      tabs.open(file);
+    },
+    [id, tabs],
+  );
+  const returnToConversation = () => {
+    tabs.select(null);
+    restoreFileFocus();
+  };
+
   // The workspace width includes the Chats list. The reader itself is
   // narrower, especially after the pinned 288px rail takes its place.
   const compactWorkspace = useNarrowPane(workspace, 960);
@@ -1543,6 +1592,12 @@ export function ChatDetail({
       target.requestId ? { id: target.requestId, n: target.n } : undefined,
     );
   }
+  const lastTarget = useRef(0);
+  useLayoutEffect(() => {
+    if (lastTarget.current === taken) return;
+    lastTarget.current = taken;
+    tabs.select(null);
+  }, [taken, tabs]);
   const path = selected ? pathTo(selected) : [];
   const current = path.at(-1);
   const view =
@@ -1556,19 +1611,30 @@ export function ChatDetail({
   const from = current?.id ?? null;
   const showSubAgent = useCallback<ShowSubAgent>(
     (agent, row) => {
-      if (agent === selected) return;
+      if (agent === selected) {
+        if (tabs.snapshot().active !== null) {
+          tabs.select(null);
+          restoreFileFocus();
+        }
+        return;
+      }
+      tabs.select(null);
       setRequestTarget(undefined);
       openers.current.set(agent, { from: selected, row });
       setSelected(agent);
     },
-    [selected],
+    [selected, tabs, restoreFileFocus],
   );
   const openSubAgent = useCallback(
     (item: ItemOf<"sub_agent">) => showSubAgent(item.sub_agent, item.id),
     [showSubAgent],
   );
   function goToAncestor(agent: string | null) {
-    if (!current) return;
+    if (!current) {
+      if (previewActive) returnToConversation();
+      return;
+    }
+    tabs.select(null);
     const next = path[path.findIndex((part) => part.id === agent) + 1];
     const opener = [
       openers.current.get(current.id),
@@ -1580,10 +1646,14 @@ export function ChatDetail({
   }
   const parent = path.at(-2)?.id ?? null;
   // A ticket beside the Chat has its own Back step and closes first.
-  useBackLayer(drawerOpen || (visible && !beside && Boolean(current)), () => {
-    if (drawerOpen) closeSidebar();
-    else goToAncestor(parent);
-  });
+  useBackLayer(
+    drawerOpen || (visible && !beside && (previewActive || Boolean(current))),
+    () => {
+      if (drawerOpen) closeSidebar();
+      else if (previewActive) returnToConversation();
+      else goToAncestor(parent);
+    },
+  );
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
@@ -1608,10 +1678,11 @@ export function ChatDetail({
       savePlan: () => {},
       openFile: (path) => client.openFile(id, path),
       exportAttachment: (file) => client.exportAttachment(id, file),
+      openPreview,
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent],
   );
   const retain = (name: string, action: () => Promise<void>): void =>
     void action().then(
@@ -1771,40 +1842,50 @@ export function ChatDetail({
           Opening the Chat…
         </p>
       )}
-      {snapshot && view && (
-        <SubAgentView
-          key={`${id}/${view.agent.id}`}
-          view={view}
-          actions={actionsOf}
-          historyControl={historyControl}
-          historyStart={snapshot.history_start ?? null}
-          tray={{
-            items: snapshot.items,
-            target: requestTarget,
-            onReview: (agent, requestId) => {
-              if (agent) openers.current.set(agent, { from, row: "needs-you" });
-              if (!agent) returning.current = "";
-              setSelected(agent);
-              setRequestTarget((previous) => ({
-                id: requestId,
-                n: (previous?.n ?? 0) + 1,
-              }));
-            },
-          }}
-        />
-      )}
-      {snapshot && !view && (
-        <Conversation
-          key={id}
-          snapshot={snapshot}
-          historyControl={historyControl}
-          focusRequest={focusRequest}
-          requestTarget={requestTarget}
-          {...(onRequestsAnswered && { onRequestsAnswered })}
-          notice={notice}
-          openSubAgent={openSubAgent}
-          showSubAgent={showSubAgent}
-        />
+      {snapshot && (
+        <ChatFileTabs
+          chatId={id}
+          conversation={view?.agent.title ?? "Main Chat"}
+          store={tabs}
+          onReturn={restoreFileFocus}
+        >
+          {view && (
+            <SubAgentView
+              key={`${id}/${view.agent.id}`}
+              view={view}
+              actions={actionsOf}
+              historyControl={historyControl}
+              historyStart={snapshot.history_start ?? null}
+              tray={{
+                items: snapshot.items,
+                target: requestTarget,
+                onReview: (agent, requestId) => {
+                  if (agent) openers.current.set(agent, { from, row: "needs-you" });
+                  if (!agent) returning.current = "";
+                  setSelected(agent);
+                  setRequestTarget((previous) => ({
+                    id: requestId,
+                    n: (previous?.n ?? 0) + 1,
+                  }));
+                },
+              }}
+            />
+          )}
+          {!view && (
+            <Conversation
+              key={id}
+              snapshot={snapshot}
+              historyControl={historyControl}
+              focusRequest={focusRequest}
+              requestTarget={requestTarget}
+              {...(onRequestsAnswered && { onRequestsAnswered })}
+              notice={notice}
+              openSubAgent={openSubAgent}
+              showSubAgent={showSubAgent}
+              openPreview={openPreview}
+            />
+          )}
+        </ChatFileTabs>
       )}
     </section>
   );
@@ -1813,11 +1894,12 @@ export function ChatDetail({
       className="chat-layout"
       ref={connectLayout}
       onKeyDown={
-        view && !beside && !drawerOpen
+        (view || previewActive) && !beside && !drawerOpen
           ? (event) =>
-              backKey(event, () =>
-                goToAncestor(event.key === "Escape" ? null : parent),
-              )
+              backKey(event, () => {
+                if (previewActive) returnToConversation();
+                else goToAncestor(event.key === "Escape" ? null : parent);
+              })
           : undefined
       }
     >
@@ -1827,7 +1909,12 @@ export function ChatDetail({
           id={sidebarId}
           snapshot={snapshot}
           onOpenFile={actionsOf.openFile}
-          onOpenAttachment={actionsOf.exportAttachment}
+          onPreview={(file, opener) => {
+            if (drawerOpen) {
+              closeSidebar();
+              openPreview(file, sidebarToggle.current ?? opener);
+            } else openPreview(file, opener);
+          }}
           branches={branches}
           selected={from}
           select={(agent) => {

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -501,7 +502,10 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
     await sidebar.findByRole("button", { name: /^Files & attachments/i }),
   );
   fireEvent.click(sidebar.getByRole("button", { name: /^Open limiter.ts/i }));
-  expect(client.openedFiles).toEqual(["limiter.ts"]);
+  expect(
+    screen.getByRole("tab", { name: "limiter.ts", selected: true }),
+  ).toBeTruthy();
+  expect(client.openedFiles).toEqual([]);
 
   fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
   act(() => client.patch(chat.chat.id, { sub_agents: base.chat.sub_agents }));
@@ -529,4 +533,118 @@ test("returning from a child with Chat details hidden focuses the Main Chat head
   expect(document.activeElement).toBe(
     await screen.findByRole("heading", { name: chat.chat.title }),
   );
+});
+
+test("file tabs persist across agents and Chats, and Escape returns focus before leaving the agent", async () => {
+  const user = userEvent.setup();
+  const chat = subAgentFixtures().running;
+  const other = {
+    ...subAgentFixtures().running,
+    chat: {
+      ...chat.chat,
+      id: "other-chat",
+      title: "Other conversation",
+      sub_agents: [],
+    },
+    items: [],
+  };
+  (chat.items ??= []).push({
+    kind: "user",
+    id: "sent-child-file",
+    at: "",
+    owner: "sa-tests",
+    text: "Child transcript",
+    delivery: "delivered",
+    attachments: [
+      { id: "child-file", name: "Child notes.txt", media_type: "text/plain" },
+    ],
+  });
+  const client = createMockChatClient({ chats: [chat, other] });
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "Previewed child notes",
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Asker
+          request={{
+            kind: "open",
+            chatId: chat.chat.id,
+            retention: "active",
+            subAgent: "sa-tests",
+          }}
+        />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check limiter test coverage",
+  });
+  const pane = within(heading.closest("section")!);
+  expect(
+    pane.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
+  const source = pane.getByRole("button", { name: "Child notes.txt" });
+  await user.click(source);
+  const preview = await pane.findByRole("tab", {
+    name: "Child notes.txt",
+    selected: true,
+  });
+  expect(client.attachmentPreview).toHaveBeenCalledWith(
+    chat.chat.id,
+    "child-file",
+  );
+  await screen.findByText("Previewed child notes");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      pane.getByRole("region", { name: "Child notes.txt" }),
+    ),
+  );
+  await user.keyboard("/");
+  expect(pane.getByRole("textbox", { name: "Find in the text" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(pane.queryByRole("textbox", { name: "Find in the text" })).toBeNull();
+  expect(
+    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(
+    pane.getByRole("tab", {
+      name: "Check limiter test coverage",
+      selected: true,
+    }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(source);
+  await user.keyboard("{Escape}");
+  expect(
+    pane.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  await user.click(pane.getByRole("tab", { name: "Child notes.txt" }));
+  expect(
+    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Other conversation/ }));
+  await screen.findByRole("heading", { name: "Other conversation" });
+  expect(
+    screen.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: new RegExp(`^${chat.chat.title}`) }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  expect(
+    screen.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  expect(preview.textContent).toContain("Child notes.txt");
+  await user.click(
+    screen.getByRole("button", { name: "Close Child notes.txt" }),
+  );
+  expect(
+    screen.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
 });

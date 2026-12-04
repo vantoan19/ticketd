@@ -9,6 +9,8 @@ import {
   ChatError,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
+  chatFileDiffSchema,
+  chatImageSource,
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
@@ -485,6 +487,18 @@ export function createHostChatClient(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
     openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
+    readLocalImage: async (id, path) =>
+      chatImageSource.parse(
+        await call("chat_read_local_image", { chatId: id, path }),
+      ),
+    fileDiff: async (id, path, toolId) =>
+      chatFileDiffSchema.parse(
+        await call("chat_file_diff", {
+          chatId: id,
+          path,
+          ...(toolId !== undefined && { toolId }),
+        }),
+      ),
     stepOutput: async (id, toolId) =>
       z
         .string()
