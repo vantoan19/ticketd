@@ -956,10 +956,11 @@ pub async fn chat_save_as_document(
     chat_id: String,
     response_id: String,
     title: String,
+    response_text: Option<String>,
 ) -> Outcome<String> {
     bridge
         .chats
-        .save_as_document(&chat_id, &response_id, &title)
+        .save_as_document(&chat_id, &response_id, &title, response_text.as_deref())
 }
 
 #[tauri::command]

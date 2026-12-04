@@ -44,7 +44,11 @@ import { ChatDetail } from "@/features/chats/ChatDetail";
 import { useChatClient } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { client, type Project } from "@/lib/api/client";
-import { useOnWorkspaceChange } from "@/lib/workspace-change";
+import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
+
+const runPhase = (status: AutomationRunDetail["status"]) =>
+  status === "queued" ? 0 : status === "running" ? 1 : 2;
 
 const when = (timestamp: string) =>
   new Date(timestamp).toLocaleString("en-US", {
@@ -251,8 +255,15 @@ export function RunView({
   /** The step that last finished or failed while this was open, for a screen reader. */
   const [ended, setEnded] = useState("");
   const last = useRef<AutomationRunDetail | null>(null);
+  const reads = useRef({ started: 0, applied: 0 });
   const showRun = useCallback(
     (loaded: AutomationRunDetail) => {
+      // Commands can reach the Workspace in a different order than they were sent.
+      if (
+        last.current &&
+        runPhase(loaded.status) < runPhase(last.current.status)
+      )
+        return;
       // Said once: it changes only when a step that was running has ended.
       const said = last.current && stepsEnded(last.current, loaded, agents);
       if (said) setEnded(said);
@@ -269,38 +280,53 @@ export function RunView({
     [agents],
   );
   const load = useCallback(
-    () => reported("run", automationsClient.run(id), onRead, showRun),
+    (signal?: AbortSignal, reportFailure = true) => {
+      const read = ++reads.current.started;
+      const apply = () => {
+        if (signal?.aborted || read <= reads.current.applied) return false;
+        reads.current.applied = read;
+        return true;
+      };
+      return automationsClient.run(id).then(
+        (loaded) => {
+          if (!apply()) return;
+          onRead("run");
+          showRun(loaded);
+        },
+        (reason: unknown) => {
+          if (reportFailure && apply()) onRead("run", { reason });
+        },
+      );
+    },
     [id, onRead, showRun],
   );
-  useEffect(() => void load(), [load]);
-  useOnWorkspaceChange(() => void load());
+  const visible = useVisible();
+  const version = useWorkspaceChange();
+  useEffect(() => {
+    if (!visible) return;
+    // A single load on show also picks up any Workspace changes made while hidden.
+    const read = new AbortController();
+    void load(read.signal);
+    return () => read.abort();
+  }, [load, version, visible]);
   const running = run?.status === "running";
   useEffect(() => {
     // The live save state can move without any database changes to wake this view.
-    if (!running || chat) return;
-    let active = true;
+    if (!visible || !running || chat) return;
+    const polling = new AbortController();
     let reading = false;
     const interval = window.setInterval(() => {
       if (reading) return;
       reading = true;
-      void automationsClient.run(id).then(
-        (loaded) => {
-          reading = false;
-          if (active && last.current?.status === "running") {
-            onRead("run");
-            showRun(loaded);
-          }
-        },
-        () => {
-          reading = false;
-        },
-      );
+      void load(polling.signal, false).finally(() => {
+        reading = false;
+      });
     }, 1_000);
     return () => {
-      active = false;
+      polling.abort();
       window.clearInterval(interval);
     };
-  }, [chat, id, onRead, running, showRun]);
+  }, [chat, load, running, visible]);
   /** The projects, read only when a condition names one, to say which. */
   const [projects, setProjects] = useState<Project[]>([]);
   const namesProject =
@@ -349,6 +375,10 @@ export function RunView({
         ? ` and ${harness?.name} uses your own approval settings`
         : "";
 
+  const viewRun = () => {
+    setChat(null);
+    if (visible) void load();
+  };
   if (chat)
     return (
       <ChatDetail
@@ -368,15 +398,15 @@ export function RunView({
             : run?.status === "taken_over" && (
                 <TakenOverLine
                   automationName={automationName}
-                  onViewRun={() => setChat(null)}
+                  onViewRun={viewRun}
                 />
               )
         }
         expanded={expanded}
         single={single}
         onExpand={onExpand}
-        onReturn={() => setChat(null)}
-        onClose={() => setChat(null)}
+        onReturn={viewRun}
+        onClose={viewRun}
       />
     );
 
@@ -471,7 +501,10 @@ export function RunView({
                     act(
                       "The run could not be stopped.",
                       automationsClient.stopRun(id),
-                      showRun,
+                      (loaded) => {
+                        reads.current.applied = reads.current.started;
+                        showRun(loaded);
+                      },
                     )
                   }
                 >

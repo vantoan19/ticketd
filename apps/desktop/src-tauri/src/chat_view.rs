@@ -2805,7 +2805,8 @@ pub fn chat_state(
             live.stop,
             Some(StopState::Requested | StopState::Acknowledged)
         ),
-        saving_history: live.saving,
+        saving_history: live.saving
+            && !matches!(live.problem, Some(ChatProblem::StorageFailed { .. })),
         links: around.links.clone(),
         queue: around.queue.clone(),
         queue_paused: chat.queue_paused

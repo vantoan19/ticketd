@@ -482,6 +482,33 @@ test("a harness that cannot be steered reads Queue, with no caret", async () => 
   noButton("Send now");
 });
 
+test("a queue failure leaves the pending Chat history status visible", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      saving_history: true,
+      steering: { available: false },
+    }),
+    undefined,
+    {
+      wrapClient: (client) => {
+        vi.spyOn(client, "queue").mockRejectedValueOnce(
+          new ChatError("workspace_locked", "The Workspace is busy."),
+        );
+        return client;
+      },
+    },
+  );
+
+  type("then update the docs", "Queue for Codex");
+  fireEvent.click(button("Queue"));
+
+  expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
+  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+});
+
 test("a steer the harness refused is a queue card that says so and why", async () => {
   await open(
     one({

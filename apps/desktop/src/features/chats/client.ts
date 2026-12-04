@@ -1056,6 +1056,7 @@ export class ChatError extends Error {
       | "workspace_locked"
       | "project_archived"
       | "worktree_selection_required"
+      | "response_not_saved"
       | "contact_lost",
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
@@ -1221,11 +1222,12 @@ export interface ChatClient {
   openFile(id: string, path: string): Promise<void>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
-  /** Ordinary core Document creation from a response or a plan; resolves to the Document's id. */
+  /** Save the selected response text once it is committed, or save a stored plan as a checklist. */
   saveAsDocument(
     id: string,
     responseId: string,
     title: string,
+    responseText?: string,
   ): Promise<string>;
   /**
    * New Chat's suggestions for a folder (null: one ticketd keeps), skipping the

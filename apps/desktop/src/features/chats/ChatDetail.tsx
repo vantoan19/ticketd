@@ -1075,7 +1075,7 @@ function Conversation({
         </div>
         <div className="chat-dock">
           {notice && <p className="chat-line chat-note">{notice}</p>}
-          {chat.saving_history && !failure && (
+          {chat.saving_history && (
             <p className="chat-line chat-note" role="status">
               Waiting to save Chat history…
             </p>
@@ -1410,6 +1410,7 @@ function Conversation({
                 id,
                 responseId,
                 title,
+                saving.plan ? undefined : saving.text,
               );
               statusLine.show({
                 message: `Saved “${title}” to Documents`,

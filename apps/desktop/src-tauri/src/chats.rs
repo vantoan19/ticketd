@@ -869,7 +869,10 @@ fn visible_queue(
     messages
         .into_iter()
         .filter(|message| {
-            message.standing_while(live.sending.contains(&message.id)) == ChatInputStanding::Queued
+            message.role == ChatRole::User
+                && message.queued
+                && message.standing_while(live.sending.contains(&message.id))
+                    == ChatInputStanding::Queued
         })
         .map(|message| Queued {
             refused_steer: message
@@ -1517,22 +1520,28 @@ impl Chats {
         }
     }
 
-    fn cancel_seen_retries(&self, chat_id: &str) {
+    fn write_explicit_seen<T>(
+        &self,
+        chat_id: &str,
+        write: impl FnOnce() -> Result<T, ticketd_core::Error>,
+    ) -> Outcome<T> {
+        // Like a pending retry, an explicit write takes this lock only for a
+        // bounded Workspace attempt. A failed action leaves any retry intact.
         let feeds = lock(&self.feeds);
+        let written = write()?;
         for feed in feeds.values().filter(|feed| feed.chat_id == chat_id) {
             feed.set_seen_retry(false);
         }
+        Ok(written)
     }
 
     /// Mark as read: clears an unseen outcome, never a live request.
     pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         let mut workspace = self.workspace()?;
-        self.cancel_seen_retries(chat_id);
-        let seen = |chat: &Chat| (chat.seen_through, chat.marked_unread);
-        let before = seen(&workspace.chat(chat_id)?);
-        let updated = workspace.mark_chat_seen(chat_id)?;
-        if seen(&updated) != before {
+        let updated =
+            self.write_explicit_seen(chat_id, || workspace.try_mark_chat_seen(chat_id))?;
+        if updated.is_some() {
             drop(workspace);
             host.notify_changed(chat_id).await?;
         }
@@ -1543,8 +1552,9 @@ impl Chats {
     pub async fn mark_unread(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         let mut workspace = self.workspace()?;
-        self.cancel_seen_retries(chat_id);
-        workspace.mark_chat_unread(chat_id)?;
+        self.write_explicit_seen(chat_id, || {
+            workspace.try_chat_write(|workspace| workspace.mark_chat_unread(chat_id))
+        })?;
         drop(workspace);
         Ok(host.notify_changed(chat_id).await?)
     }
@@ -3517,14 +3527,37 @@ impl Chats {
         chat_id: &str,
         response_id: &str,
         title: &str,
+        response_text: Option<&str>,
     ) -> Outcome<String> {
         self.host()?;
         let mut workspace = self.workspace()?;
-        let text = match workspace.chat_history_item(chat_id, response_id)? {
-            Some(ChatItem::Message(message)) if message.role == ChatRole::Assistant => {
+        let text = match (
+            workspace.chat_history_item(chat_id, response_id)?,
+            response_text,
+        ) {
+            (Some(ChatItem::Message(message)), Some(text))
+                if message.role == ChatRole::Assistant
+                    && message.complete
+                    && message.text == text =>
+            {
                 Some(message.text)
             }
-            Some(ChatItem::Tool(tool)) => {
+            (None, Some(_))
+            | (
+                Some(ChatItem::Message(ChatMessage {
+                    role: ChatRole::Assistant,
+                    ..
+                })),
+                Some(_),
+            ) => {
+                // The live view can be ahead of the Workspace checkpoint for the same ID.
+                return Err(ChatFailure {
+                    code: "response_not_saved",
+                    message: "Wait for Chat history to save, then try again. If the response changed, reopen Save as Document.".to_owned(),
+                    prepared_worktree: None,
+                });
+            }
+            (Some(ChatItem::Tool(tool)), None) => {
                 let turn = match &tool.turn_id {
                     Some(id) => workspace.chat_history_item(chat_id, id)?,
                     None => None,

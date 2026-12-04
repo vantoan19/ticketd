@@ -2099,7 +2099,7 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     assert_eq!(f.submitted(), ["first", "continue"]);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list() {
     let f = Fixture::new().await;
     let id = f.chat().await;
@@ -2107,6 +2107,14 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
         turn: turn(),
         item: NativeItemId::new("m1"),
         text: "The plan is ready.".to_owned(),
+    })
+    .await;
+    let core = f.core();
+    wait_until("the response is saved", || {
+        messages(&core, &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.complete && message.text == "The plan is ready.")
     })
     .await;
     let (opened, _) = f.open(&id).await;
@@ -2120,13 +2128,17 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
 
     let document = f
         .chats
-        .save_as_document(&id, response, "Release plan")
+        .save_as_document(&id, response, "Release plan", Some("The plan is ready."))
         .unwrap();
     assert_eq!(
         f.core().show_document(&document).unwrap().body,
         "The plan is ready."
     );
-    assert!(f.chats.save_as_document(&id, &user, "Mine").is_err());
+    assert!(
+        f.chats
+            .save_as_document(&id, &user, "Mine", Some("first"))
+            .is_err()
+    );
 
     f.chats
         .set_retention(&id, Retention::Archive)
@@ -2426,6 +2438,60 @@ async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing()
 }
 
 #[tokio::test]
+async fn saving_a_response_waits_until_its_selected_text_is_committed() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let core = f.core();
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("m1"),
+        text: "The plan".into(),
+    })
+    .await;
+    wait_until("the shorter response is checkpointed", || {
+        messages(&core, &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.text == "The plan" && !message.complete)
+    })
+    .await;
+    let response = messages(&core, &id)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.text == "The plan")
+        .unwrap();
+    let selected = "The plan is ready.";
+    let save = || {
+        f.chats
+            .save_as_document(&id, &response.id, "Release plan", Some(selected))
+    };
+
+    assert_eq!(save().unwrap_err().code, "response_not_saved");
+    assert!(
+        core.search_documents("Release plan", None, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("m1"),
+        text: selected.into(),
+    })
+    .await;
+    wait_until("the selected response is committed", || {
+        matches!(
+            core.chat_history_item(&id, &response.id).unwrap(),
+            Some(ChatItem::Message(message)) if message.complete && message.text == selected
+        )
+    })
+    .await;
+
+    let document = save().unwrap();
+    assert_eq!(core.show_document(&document).unwrap().body, selected);
+}
+
+#[tokio::test]
 async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress() {
     let f = Fixture::new().await;
     let id = f.chat().await;
@@ -2441,6 +2507,10 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     })
     .await
     .unwrap();
+    f.chats
+        .send(&id, "A genuine queue entry", SendMode::Queue)
+        .await
+        .unwrap();
     let (initial, _) = f.open(&id).await;
     f.chats.close(initial.subscription);
     f.storage_locked.store(true, Ordering::SeqCst);
@@ -2453,6 +2523,11 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     let (reopened, seen) = f.open(&id).await;
     assert!(reopened.snapshot.chat.saving_history);
     assert_eq!(reopened.snapshot.chat.activity, "working");
+    assert_eq!(reopened.snapshot.chat.queue.len(), 1);
+    assert_eq!(
+        reopened.snapshot.chat.queue[0].text,
+        "A genuine queue entry"
+    );
     assert!(reopened.snapshot.items.iter().any(|item| matches!(item,
         Item::Response { text, .. } if text == "Progress while checkout is busy"
     )));
@@ -3744,6 +3819,8 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
         ChatProblemKind::Failed
     );
 
+    assert!(!opened.snapshot.chat.saving_history);
+
     f.chats.check_again(&id).await.unwrap();
     wait_until("the open view clears the storage problem", || {
         seen.lock()
@@ -4546,6 +4623,12 @@ async fn an_unseen_outcome_retries_after_a_writer_releases_only_while_in_view() 
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (_visible, _) = f.open(&id).await;
     assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    assert!(seen_workspace_locked(
+        &f.chats.mark_read(&id).await.unwrap_err()
+    ));
+    assert!(seen_workspace_locked(
+        &f.chats.mark_unread(&id).await.unwrap_err()
+    ));
     writer.execute_batch("ROLLBACK").unwrap();
     wait_until("the open Chat marks the outcome seen", || {
         core.chat(&id).unwrap().seen_through > 0

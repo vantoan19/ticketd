@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { HistorySelection } from "@/features/chats/client";
+import { ChatError, type HistorySelection } from "@/features/chats/client";
 
 type Choice = "last_response" | "last_messages" | "all" | "picked";
 const RECENT = 6;
@@ -160,7 +160,13 @@ export function SaveDocumentDialog({
         setBusy(true);
         onSave(response.id, title.trim()).then(onClose, (reason: unknown) => {
           setBusy(false);
-          setError(describeFailure(reason, "save the Document"));
+          setError(
+            describeFailure(reason, "save the Document", {
+              readable:
+                reason instanceof ChatError &&
+                reason.code === "response_not_saved",
+            }),
+          );
         });
       }}
     >
