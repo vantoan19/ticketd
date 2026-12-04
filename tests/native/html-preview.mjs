@@ -275,7 +275,8 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
     "/",
   );
   assert.match(token, /^[0-9a-f]{64}$/);
-  await browser.execute((useWryFallback) => {
+  const gtkReport = windows ? null : iframe;
+  await browser.execute((reportFrame) => {
     if (window !== window.top) throw new Error("Expected the desktop shell");
     const { convertFileSrc, runCallback } = window.__TAURI_INTERNALS__;
     const opener = "open_html_preview_link";
@@ -284,12 +285,34 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
     const listIpc = convertFileSrc(list, "ipc");
     const originalFetch = window.fetch;
     const originalDispatch = document.dispatchEvent;
+    const reportOrigin = reportFrame ? new URL(reportFrame.src).origin : null;
+    const readLinkState = (messageReceived) => ({
+      messageReceived,
+      frameActive: document.activeElement === reportFrame,
+      documentFocused: document.hasFocus(),
+      transientActivation: navigator.userActivation?.isActive === true,
+    });
+    const noteLinkMessage = (event) => {
+      if (
+        event.source === reportFrame.contentWindow &&
+        event.origin === reportOrigin &&
+        event.data?.type === "open-external"
+      )
+        smoke.linkAtReceipt = readLinkState(true);
+    };
     const smoke = {
       calls: [],
       transportActive: false,
+      linkAtReceipt: null,
+      linkDiagnostic() {
+        return smoke.linkAtReceipt ?? readLinkState(false);
+      },
       restore() {
         window.fetch = originalFetch;
-        if (useWryFallback) delete document.dispatchEvent;
+        if (reportFrame) {
+          delete document.dispatchEvent;
+          window.removeEventListener("message", noteLinkMessage, true);
+        }
         delete window.ticketdSmokeExternalLinks;
       },
     };
@@ -317,7 +340,7 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
     if (window.fetch !== interceptFetch)
       throw new Error("Could not intercept custom-protocol IPC");
     // WebKitGTK can already be using Wry's isolated fallback when the smoke starts.
-    if (useWryFallback) {
+    if (reportFrame) {
       const interceptDispatch = function (event) {
         if (event.type === "wry:ipc" && typeof event.detail === "string") {
           const { cmd, payload, callback } = JSON.parse(event.detail);
@@ -333,8 +356,9 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
       document.dispatchEvent = interceptDispatch;
       if (document.dispatchEvent !== interceptDispatch)
         throw new Error("Could not intercept Wry fallback IPC");
+      window.addEventListener("message", noteLinkMessage, true);
     }
-  }, !windows);
+  }, gtkReport);
 
   const prompt =
     '//section[@aria-label="File preview"]//h3[normalize-space(.)="Open external link?"]/ancestor::section[@aria-labelledby][1]';
@@ -343,6 +367,7 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
   async function verifyTransport() {
     await browser.execute(() => {
       window.ticketdSmokeExternalLinks.transportActive = false;
+      window.ticketdSmokeExternalLinks.linkAtReceipt = null;
     });
     assert.deepEqual(
       await readTrustedAttachments(browser),
@@ -415,6 +440,16 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
       if (action === "Open link") expectedRequests.push({ token, url });
       assert.deepEqual(await openRequests(), expectedRequests);
     }
+  } catch (error) {
+    if (!windows) {
+      await browser
+        .execute(() => window.ticketdSmokeExternalLinks.linkDiagnostic())
+        .then(
+          (state) => console.error("WebKitGTK report link state", state),
+          () => console.error("Could not read WebKitGTK report link state"),
+        );
+    }
+    throw error;
   } finally {
     await browser.execute(() => window.ticketdSmokeExternalLinks.restore());
   }

@@ -32,9 +32,9 @@ jobs:
           rust: true
           desktop: true
           cache: native-smoke
-          # The WebDriver dependencies go through the same package cache; xauth is what xvfb-run
-          # needs, which a plain install pulls in as a recommendation.
-          extra-packages: webkit2gtk-driver xvfb xauth
+          # xvfb-run needs xauth, and WebKitGTK needs a window manager to give the HTML
+          # smoke's desktop window keyboard focus.
+          extra-packages: webkit2gtk-driver xvfb xauth openbox
       - run: npm run build
       - run: npm run desktop -- build --debug --bundles deb -- --locked
       - name: Check the executables in the Debian package
@@ -85,8 +85,22 @@ jobs:
           trap cleanup EXIT
           run_native() {
             local script="$1" status=0
-            # shellcheck disable=SC2016 # $driver expands in the inner sh.
-            setsid xvfb-run -a sh -c 'tauri-driver & driver=$!; trap "kill $driver; wait $driver 2>/dev/null" EXIT; node "$1"' sh "$script" &
+            # shellcheck disable=SC2016 # The inner sh expands its own arguments and process IDs.
+            setsid xvfb-run -a sh -c '
+              window_manager=
+              if [ "$1" = tests/native/html-preview.mjs ]; then
+                openbox --sm-disable &
+                window_manager=$!
+              fi
+              tauri-driver &
+              driver=$!
+              cleanup() {
+                kill "$driver" ${window_manager:+"$window_manager"} 2>/dev/null || true
+                wait "$driver" ${window_manager:+"$window_manager"} 2>/dev/null || true
+              }
+              trap cleanup EXIT
+              node "$1"
+            ' sh "$script" &
             active_group=$!
             wait "$active_group" || status=$?
             stop_group "$active_group" || status=1
