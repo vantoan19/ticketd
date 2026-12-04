@@ -22,7 +22,7 @@ export type ChatSearch = { query: string; active: ChatSearchMatch | undefined };
 export const ChatSearchContext = createContext<ChatSearch | null>(null);
 
 export function useChatSearch(
-  parts: TranscriptPart[],
+  parts: readonly TranscriptPart[] | undefined,
   chat: ChatState | undefined,
   enabled: boolean,
 ) {
@@ -34,7 +34,7 @@ export function useChatSearch(
   const pendingFocus = useRef(false);
   const matches = useMemo(
     () =>
-      query && chat
+      query && chat && parts
         ? findChatMatches(parts, query, chat.links, chat.harness.name)
         : [],
     [parts, query, chat],

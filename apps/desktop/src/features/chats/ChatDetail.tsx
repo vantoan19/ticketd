@@ -147,6 +147,7 @@ import {
   prioritizeRequest,
   type NoticeAction,
   type PendingRequest,
+  type TranscriptPart,
 } from "@/features/chats/model";
 import {
   JumpToLatest,
@@ -482,6 +483,9 @@ function AdoptQueueEdit({ adopt }: { adopt: () => void }) {
 
 function Conversation({
   snapshot,
+  items,
+  parts,
+  chat,
   historyControl,
   focusRequest,
   requestTarget,
@@ -493,6 +497,9 @@ function Conversation({
   searchClosedAt,
 }: {
   snapshot: ChatSnapshot;
+  items: TranscriptItem[];
+  parts: TranscriptPart[];
+  chat: ChatState;
   historyControl: ReactNode;
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
@@ -505,9 +512,7 @@ function Conversation({
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
-  const { chat: reported, items: all } = snapshot;
-  // The transcript is the main agent's; a sub-agent's work is in its own view.
-  const items = useMemo(() => mainItems(all), [all]);
+  const { chat: reported } = snapshot;
   const id = reported.id;
   const harness = reported.harness.name;
   // Why text was carried into this Chat: a written sentence, said once.
@@ -572,9 +577,6 @@ function Conversation({
     }),
     [client, id, openPreview, openSubAgent, showSubAgent],
   );
-  // A message just sent shows its turn starting at once (LIVE-6).
-  const chat = asStarting(reported, items);
-  const parts = turns(items, chat);
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
   const unconfirmedStart = chat !== reported;
@@ -928,7 +930,11 @@ function Conversation({
     });
   const readingPane = useRef<HTMLDivElement>(null);
   const narrowOutline = useNarrowPane(readingPane, 580);
-  const outline = picked ? [] : turnOutline(parts, items, chat.sub_agents);
+  const outline = useMemo(
+    () =>
+      picked || narrowOutline ? [] : turnOutline(parts, items, chat.sub_agents),
+    [chat.sub_agents, items, narrowOutline, parts, picked],
+  );
   const [currentOutlineTurn, setCurrentOutlineTurn] = useState<string>();
   const outlineAnchor = (id: string) =>
     Array.from(
@@ -1672,13 +1678,16 @@ export function ChatDetail({
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
   const searchButton = useRef<HTMLButtonElement>(null);
-  const mainParts = useMemo(() => {
-    if (!chat || !items) return [];
+  const main = useMemo(() => {
+    if (!chat || !items) return undefined;
+    // The transcript and Find share the active Main Chat's loaded turns.
     const loaded = mainItems(items);
-    return turns(loaded, asStarting(chat, loaded));
+    // A message just sent shows its turn starting at once (LIVE-6).
+    const display = asStarting(chat, loaded);
+    return { items: loaded, parts: turns(loaded, display), chat: display };
   }, [chat, items]);
   const canFind = visible && !drawerOpen && !previewActive && Boolean(snapshot);
-  const find = useChatSearch(view?.parts ?? mainParts, chat, canFind);
+  const find = useChatSearch(view?.parts ?? main?.parts, chat, canFind);
   const searchClosedAt = useRef(-Infinity);
   const closeFind = () => {
     searchClosedAt.current = performance.now();
@@ -2018,10 +2027,11 @@ export function ChatDetail({
               }}
             />
           )}
-          {!view && (
+          {!view && main && (
             <Conversation
               key={id}
               snapshot={snapshot}
+              {...main}
               historyControl={historyControl}
               focusRequest={focusRequest}
               requestTarget={requestTarget}
