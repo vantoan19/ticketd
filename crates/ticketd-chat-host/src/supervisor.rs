@@ -502,6 +502,8 @@ pub(crate) struct Supervisor {
     problem: Option<ChatProblem>,
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
+    /// At most one rejected Stop checkpoint survives runtime cleanup for Retry storage.
+    pending_stop_pause: Option<ChatObservationBatch>,
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<(String, ChatObservationBatch)>,
     subscribers: Vec<AttachedView>,
@@ -656,6 +658,7 @@ impl Supervisor {
             problem: None,
             storage_failed: None,
             pending_runtime_loss: None,
+            pending_stop_pause: None,
             pending_ending: None,
             subscribers: Vec::new(),
             cursor: 0,
@@ -729,6 +732,7 @@ impl Supervisor {
                         let keep_off_recovery = why == StopReason::TurnedOff
                             && (keep_permission_recovery
                                 || self.pending_runtime_loss.is_some()
+                                || self.pending_stop_pause.is_some()
                                 || self.pending_ending.is_some()
                                 || self.saving());
                         if keep_off_recovery {
@@ -968,7 +972,7 @@ impl Supervisor {
         // the observed ending only when its own batch is the first to fail.
         if self.storage_failed.is_none()
             && self.stage_ending(batch.clone(), &turn_id).is_err()
-            && serde_json::to_vec(&batch).is_ok_and(|bytes| bytes.len() <= MAX_PENDING_BYTES)
+            && fits_recovery_buffer(&batch)
         {
             self.pending_ending = Some((turn_id, batch));
         }
@@ -1022,12 +1026,45 @@ impl Supervisor {
     }
 
     fn stage_pause(&mut self) -> Result<(), String> {
+        let batch = self.pause_batch();
+        self.stage(batch)
+    }
+
+    fn pause_batch(&mut self) -> ChatObservationBatch {
         self.queue_paused = true;
         let observations = self.observation_batch(Vec::new());
         let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
         batch.turn_start = self.turn_start.take();
         batch.pause_queue = true;
-        self.stage(batch)
+        batch
+    }
+
+    fn stage_stop_pause(&mut self) -> Result<(), String> {
+        let preserve_checkpoint = self.storage_failed.is_none();
+        let batch = self.pause_batch();
+        self.stage(batch.clone()).inspect_err(|_| {
+            self.pending_stop_pause.get_or_insert_with(|| {
+                if preserve_checkpoint && fits_recovery_buffer(&batch) {
+                    batch
+                } else {
+                    // A gap or oversized checkpoint still leaves the person's Stop in effect.
+                    ChatObservationBatch {
+                        pause_queue: true,
+                        ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+                    }
+                }
+            });
+        })
+    }
+
+    fn settle_stop_pause(&mut self) -> Result<(), HostError> {
+        if let Some(batch) = self.pending_stop_pause.take()
+            && let Err(error) = self.stage(batch.clone())
+        {
+            self.pending_stop_pause = Some(batch);
+            return Err(HostError::StorageFailed(error));
+        }
+        Ok(())
     }
 
     fn pause(&mut self, problem: ChatProblem) {
@@ -1878,6 +1915,7 @@ impl Supervisor {
         self.storage_failed = None;
         let has_observed_ending = self.pending_ending.is_some();
         self.settle_observed_ending()?;
+        self.settle_stop_pause()?;
         if self.pending_runtime_loss.is_some() {
             self.settle_runtime_loss()?;
         } else if !has_observed_ending {
@@ -2084,7 +2122,7 @@ impl Supervisor {
         let paused = if self.stop_finds_it_working_at_rest() {
             Ok(())
         } else {
-            self.stage_pause()
+            self.stage_stop_pause()
         };
         self.clear_direct();
         self.resend = None;
@@ -2732,6 +2770,12 @@ impl Supervisor {
             let _ = reply.send(Err(error));
             return;
         }
+        // Cleanup can observe an ending that journal admission rejects. It has no
+        // accepted position to wait on, and Retry storage still owns that ending.
+        if let Some(error) = &self.storage_failed {
+            let _ = reply.send(Err(HostError::StorageFailed(error.clone())));
+            return;
+        }
         // Another Workspace connection can change or trash the Chat during cleanup.
         let chat = match self.chat_for_resume() {
             Ok(chat) => chat,
@@ -3241,8 +3285,8 @@ impl Supervisor {
     }
 
     fn settle_runtime_loss(&mut self) -> Result<(), HostError> {
-        // Journal recovery must admit the real ending before runtime cleanup.
-        if self.pending_ending.is_some() {
+        // Journal recovery must admit any earlier checkpoint or ending before cleanup.
+        if self.pending_ending.is_some() || self.pending_stop_pause.is_some() {
             return Ok(());
         }
         let Some(loss) = self.pending_runtime_loss.take() else {
@@ -5612,12 +5656,17 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
+fn fits_recovery_buffer(batch: &ChatObservationBatch) -> bool {
+    serde_json::to_vec(batch).is_ok_and(|bytes| bytes.len() <= MAX_PENDING_BYTES)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)] // test setup and assertions
 
     use super::*;
-    use crate::testing::FakeAdapter;
+    use crate::persistence::{MemoryStore, PendingObservation, PendingStore};
+    use crate::testing::{FakeAdapter, Written};
     use std::path::Path;
     use ticketd_core::{NewChat, WorkspaceSession};
 
@@ -5626,6 +5675,14 @@ mod tests {
     }
 
     fn supervisor_with(path: PathBuf, fake: FakeAdapter) -> (Supervisor, Chat) {
+        supervisor_with_store(path, fake, Box::new(MemoryStore::default()))
+    }
+
+    fn supervisor_with_store(
+        path: PathBuf,
+        fake: FakeAdapter,
+        store: Box<dyn PendingStore>,
+    ) -> (Supervisor, Chat) {
         let chat = Workspace::open(&path)
             .unwrap()
             .create_chat(
@@ -5649,7 +5706,7 @@ mod tests {
             Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
             lifecycle.clone(),
             reader,
-            Box::new(crate::persistence::MemoryStore::default()),
+            store,
         );
         let (supervisor, _) = Supervisor::new(
             &chat,
@@ -5661,6 +5718,34 @@ mod tests {
             lifecycle,
         );
         (supervisor, chat)
+    }
+
+    #[derive(Default)]
+    struct AdmissionGate {
+        blocked: Arc<AtomicBool>,
+        store: MemoryStore,
+    }
+
+    impl PendingStore for AdmissionGate {
+        fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, Error> {
+            self.check_writable()?;
+            self.store.accept(generation, batch)
+        }
+
+        fn first(&self) -> Result<Option<PendingObservation>, Error> {
+            self.store.first()
+        }
+
+        fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
+            self.store.committed(entry)
+        }
+
+        fn check_writable(&mut self) -> Result<(), Error> {
+            if self.blocked.load(Ordering::SeqCst) {
+                return Err(Error::ChatJournal("the test journal is unavailable".into()));
+            }
+            Ok(())
+        }
     }
 
     fn observed_tool(id: &str, state: ChatToolState) -> ChatObservation {
@@ -6814,6 +6899,171 @@ mod tests {
         assert!(snapshot.items.iter().any(|item| matches!(
             item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
         )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_retry_saves_the_rejected_stop_checkpoint_and_keeps_the_queue_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeAdapter::codex();
+        let store = AdmissionGate::default();
+        let blocked = store.blocked.clone();
+        let (mut supervisor, chat) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            fake.clone(),
+            Box::new(store),
+        );
+        let generation = open(&mut supervisor, &chat).await;
+        supervisor
+            .send(None, "keep queued", SendMode::Queue, &[], None)
+            .unwrap();
+        let turn = NativeTurnId::new("turn-1");
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None
+            })
+            .await
+        );
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        let tool_update = |output| RuntimeEvent {
+            generation,
+            kind: EventKind::ToolUpdated {
+                turn: turn.clone(),
+                item: NativeItemId::new("tool"),
+                title: "Run checks".into(),
+                status: ToolStatus::Running,
+                output,
+                detail: None,
+            },
+        };
+        let text_delta = |text: &str| RuntimeEvent {
+            generation,
+            kind: EventKind::TextDelta {
+                turn: turn.clone(),
+                item: NativeItemId::new("response"),
+                text: text.into(),
+            },
+        };
+        supervisor.on_event(Some(tool_update(None)));
+        supervisor.on_event(Some(text_delta("Already saved ")));
+        supervisor.record(Vec::new());
+        supervisor.wait_for_save().await.unwrap();
+
+        supervisor.on_event(Some(text_delta("before Stop")));
+        supervisor.on_event(Some(tool_update(Some("Checks underway".into()))));
+        blocked.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            supervisor.request_stop(),
+            Err(HostError::StorageFailed(_))
+        ));
+        let interrupted = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(interrupted);
+        assert!(fake.written().iter().any(|written| matches!(
+            written, Written::Interrupt(request)
+                if request.generation == generation && request.expected_turn == turn
+        )));
+
+        fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        supervisor.stop_if_storage_failed().await;
+        assert!(supervisor.runtime.is_none());
+        assert!(matches!(
+            supervisor.recover_pending_storage().await,
+            Err(HostError::StorageFailed(_))
+        ));
+        blocked.store(false, Ordering::SeqCst);
+        supervisor.recover_pending_storage().await.unwrap();
+        supervisor.recover_pending_storage().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.chat.queue_paused);
+        assert!(snapshot.chat.active_turn.is_none());
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message)
+                if message.text == "Already saved before Stop" && !message.complete
+        )));
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
+        )));
+        let queue = supervisor.core(|core| core.chat_queue(&chat.id)).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "keep queued");
+        assert!(
+            !fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Submit(_)))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resume_waits_for_storage_retry_when_cleanup_observes_a_rejected_turn_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeAdapter::codex();
+        let store = AdmissionGate::default();
+        let blocked = store.blocked.clone();
+        let (mut supervisor, chat) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            fake.clone(),
+            Box::new(store),
+        );
+        open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None
+            })
+            .await
+        );
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        supervisor.wait_for_save().await.unwrap();
+
+        blocked.store(true, Ordering::SeqCst);
+        let (reply, result) = oneshot::channel();
+        let ((), emitted) = tokio::join!(supervisor.resume(ResumeMode::Native, reply), async {
+            assert!(
+                fake.written()
+                    .iter()
+                    .any(|written| matches!(written, Written::Interrupt(_)))
+            );
+            fake.emit(EventKind::TurnEnded {
+                turn,
+                outcome: TurnOutcome::Completed,
+                submissions: Vec::new(),
+            })
+            .await
+        });
+        assert!(emitted);
+        assert!(
+            supervisor.opening.is_none(),
+            "replacement opened before the previous ending saved"
+        );
+        assert!(matches!(
+            result.await.unwrap(),
+            Err(HostError::StorageFailed(_))
+        ));
+        assert_eq!(fake.opens().len(), 1);
+        let last_turn = |supervisor: &Supervisor| {
+            supervisor
+                .core(|core| core.chat_latest_turn(&chat.id))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(last_turn(&supervisor).state, ChatTurnState::Active);
+
+        blocked.store(false, Ordering::SeqCst);
+        supervisor.recover_pending_storage().await.unwrap();
+        assert_eq!(last_turn(&supervisor).state, ChatTurnState::Completed);
+        let (reply, result) = oneshot::channel();
+        supervisor.resume(ResumeMode::Native, reply).await;
+        let opened = supervisor.finished_open.recv().await.unwrap();
+        supervisor.on_opened(opened);
+        result.await.unwrap().unwrap();
+        assert_eq!(fake.opens().len(), 2);
     }
 
     #[tokio::test(start_paused = true)]
