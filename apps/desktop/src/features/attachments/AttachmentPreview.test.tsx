@@ -1238,13 +1238,19 @@ test.each([
     zoom: "100%",
   },
   {
+    page: "a report that closes its wide panel before the first expanded measurement",
+    naturalWidth: 1168,
+    zoom: "100%",
+    measureExpandedWidth: false,
+  },
+  {
     page: "a fixed wide report that changes its contents",
     naturalWidth: 1680,
     zoom: "70%",
   },
 ])(
   "HTML Fit remeasures $page once at the available width",
-  async ({ naturalWidth, zoom }) => {
+  async ({ naturalWidth, zoom, measureExpandedWidth = true }) => {
     serveReport();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
     renderView(
@@ -1271,7 +1277,7 @@ test.each([
         shrinkRevision,
       });
     metrics(1680, 1168, 0);
-    metrics(1680, 1680, 0);
+    if (measureExpandedWidth) metrics(1680, 1680, 0);
     expect(frame.style.width).toBe("1680px");
 
     metrics(1680, 1680, 1);

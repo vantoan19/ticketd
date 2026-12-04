@@ -344,20 +344,6 @@ function HtmlReport({
         };
         return;
       }
-      if (
-        canRemeasure &&
-        overflow === 0 &&
-        previous?.viewport === viewportWidth &&
-        previous.shrinkRevision !== shrinkRevision
-      ) {
-        // A fitted frame reports at least its own width, even after a wide
-        // element is removed. Recheck at the natural width before shrinking it.
-        lastWidth.current = { ...previous, shrinkRevision };
-        if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
-          startRemeasure();
-        else setRemeasurePending(true);
-        return;
-      }
       if (overflow > 0) setRemeasurePending(false);
       let responsiveOverflow = 0;
       let triedBreakpoint =
@@ -386,6 +372,18 @@ function HtmlReport({
         triedBreakpoint,
         shrinkRevision,
       };
+      if (
+        canRemeasure &&
+        overflow === 0 &&
+        previous &&
+        previous.shrinkRevision !== shrinkRevision
+      ) {
+        // A collapse may arrive in the first measurement at the wider frame
+        // width, which still masks the new natural width.
+        if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
+          startRemeasure();
+        else setRemeasurePending(true);
+      }
       if (overflow > responsiveOverflow) {
         // Document scrollWidth excludes a classic vertical scrollbar. The
         // iframe needs enough room for the board and the scrollbar together.
