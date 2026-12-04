@@ -328,7 +328,8 @@ pub(super) fn read_changes(
     let mut attributed_start = observed_start.clone();
     let start_payload = boundary_payload(connection, chat_id, Boundary::Start(turn_id))?;
     let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
-    let mut start = decode_boundary(start_payload.as_deref())?;
+    let observed_heads = decode_boundary(start_payload.as_deref())?;
+    let mut start = observed_heads;
     let end = decode_boundary(end_payload.as_deref())?;
     let missing_start = start_payload.is_none()
         && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
@@ -376,6 +377,8 @@ pub(super) fn read_changes(
     }
 
     let ordered_start = start.is_some();
+    let ordered_observed_start = observed_heads.is_some();
+    let observed_heads = observed_heads.unwrap_or_default();
     let ordered_end = end.is_some();
     let start = start.unwrap_or_default();
     let end = end.unwrap_or(FeedHeads {
@@ -385,18 +388,19 @@ pub(super) fn read_changes(
     // Seek into the two feeds by primary key before looking up the tickets. A
     // boundary belongs to what preceded it, so only the upper bound is inclusive.
     // Legacy windows fall back to timestamps where a boundary was not recorded.
-    // Untagged writes still need a matching agent and an unambiguous observed Turn.
+    // Untagged writes use the observed start even when a tagged write can
+    // count from an earlier submission. They still need an unambiguous agent.
     let mut statement = connection.prepare(
         "WITH changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
-                    w.activity_id IS X'' AS ordered_writer
+                    w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
              WHERE h.kind = 'status' AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
              SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
-                    w.history_number IS X''
+                    w.history_number IS X'', a.number > :observed_activities_start
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
              WHERE a.number > :activities_start AND a.number <= :activities_end
@@ -405,8 +409,9 @@ pub(super) fn read_changes(
          WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
              OR (at = :attributed_start AND NOT :missing_start))
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
-            OR (writer IS NULL AND agent = :harness AND (at > :observed_start
-             OR (at = :observed_start AND NOT :missing_start))
+            OR (writer IS NULL AND agent = :harness
+             AND CASE WHEN :ordered_observed_start THEN after_observed_start
+                 ELSE (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) END
              AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                  WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND ticketd_receipt_timestamp(o.started_at) <= at
@@ -422,6 +427,9 @@ pub(super) fn read_changes(
                 ":observed_start": timestamp_key(observed_start),
                 ":ended_at": ended_at.map(timestamp_key),
                 ":ordered_start": ordered_start,
+                ":ordered_observed_start": ordered_observed_start,
+                ":observed_history_start": observed_heads.history,
+                ":observed_activities_start": observed_heads.activities,
                 ":ordered_end": ordered_end,
                 ":missing_start": missing_start,
                 ":missing_end": missing_end,
@@ -699,6 +707,84 @@ mod tests {
                 "Turn observed at {observed_at}, steer recorded at {steer_at:?}"
             );
         }
+    }
+
+    #[test]
+    fn untagged_activities_use_the_observed_start_heads_when_the_clock_moves_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+        workspace
+            .record_chat_submission(
+                &chat.id,
+                &input.id,
+                "attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        let before = workspace
+            .add_activity(
+                &ticket.reference,
+                "Before the observed start",
+                Some("codex"),
+            )
+            .unwrap();
+        let mut start = ChatTurnReceipt::new("turn".into());
+        start.capture_end(&workspace.connection).unwrap();
+        start.end.as_mut().unwrap().at = "2026-01-01T00:00:01.000Z".into();
+
+        let after = workspace
+            .add_activity(&ticket.reference, "After the observed start", Some("codex"))
+            .unwrap();
+        // Wall-clock order disagrees with feed order on both sides of the start.
+        for (id, time) in [
+            (before.id, "2026-01-01T00:00:02.000Z"),
+            (after.id, "2026-01-01T00:00:00.000Z"),
+        ] {
+            workspace
+                .connection
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                    params![time, id],
+                )
+                .unwrap();
+        }
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        batch.turn_start = Some(start);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "After the observed start".into(),
+            }]
+        );
     }
 
     #[test]
