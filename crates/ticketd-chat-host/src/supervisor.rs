@@ -1532,8 +1532,8 @@ impl Supervisor {
         start: Option<i64>,
         load_earlier: bool,
     ) -> Result<(ChatView, Subscription), HostError> {
-        // Views already attached get everything up to here, so the cursor can move to
-        // the snapshot; the new view's snapshot then includes all streamed text.
+        // Flush streamed text into the new view's snapshot and let the existing
+        // views catch up before reading it.
         self.record(Vec::new());
         self.publish();
         let chat = self.chat_id.clone();
@@ -1542,9 +1542,13 @@ impl Supervisor {
             .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
         {
             Ok(snapshot) => {
-                self.preview
-                    .committed(committed, |id| self.interactions.contains_key(id));
-                self.cursor = snapshot.sequence;
+                // A commit may have landed after publish. Existing views still
+                // need its change records, even if this snapshot includes them.
+                if self.subscribers.is_empty() {
+                    self.preview
+                        .committed(committed, |id| self.interactions.contains_key(id));
+                    self.cursor = snapshot.sequence;
+                }
                 self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
                 snapshot
             }
@@ -1566,9 +1570,9 @@ impl Supervisor {
         };
         self.preview.overlay(&mut snapshot);
         let (publisher, subscription) = subscription::channel();
-        self.subscribers.push(publisher);
         let live = self.live();
-        self.last_live = Some(live.clone());
+        self.publish_live(live.clone());
+        self.subscribers.push(publisher);
         Ok((ChatView { snapshot, live }, subscription))
     }
 
@@ -5359,9 +5363,8 @@ impl Supervisor {
         // A later batch can be blocked even when an earlier batch already committed.
         // Bring the attached views through the committed prefix before showing previews.
         let new_commits = committed > self.preview.committed_through();
-        if (self.accepted <= committed || (workspace_waiting && new_commits))
-            && self.publish_changes(new_commits, workspace_waiting)
-        {
+        let saving = self.accepted > committed;
+        if (!saving || new_commits) && self.publish_changes(new_commits, saving) {
             self.preview
                 .committed(committed, |id| self.interactions.contains_key(id));
         }
@@ -5377,7 +5380,7 @@ impl Supervisor {
         }
     }
 
-    fn publish_changes(&mut self, new_commits: bool, workspace_waiting: bool) -> bool {
+    fn publish_changes(&mut self, new_commits: bool, saving: bool) -> bool {
         let chat = self.chat_id.clone();
         self.unpublished |= new_commits;
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
@@ -5386,7 +5389,7 @@ impl Supervisor {
             let changes = |core: &mut Workspace| core.chat_changes(&chat, cursor, 500);
             // During an outstanding save, try reading once. If the Workspace
             // cannot be read, keep the earlier projections in the live feed.
-            let result = if workspace_waiting {
+            let result = if saving {
                 (self.open_workspace)().and_then(|mut workspace| changes(&mut workspace))
             } else {
                 self.core(changes)
@@ -5398,6 +5401,9 @@ impl Supervisor {
                     more,
                 }) => {
                     self.cursor = sequence;
+                    if let Some(history) = &mut self.attached_history {
+                        history.committed(&changes, sequence);
+                    }
                     // A persisted checkpoint can be shorter than the text already
                     // shown. Keep the live prefix until an authoritative final item.
                     for change in &mut changes {
@@ -5412,9 +5418,6 @@ impl Supervisor {
                         {
                             message.text = buffer.text[..buffer.shown].to_owned();
                         }
-                    }
-                    if let Some(history) = &mut self.attached_history {
-                        history.committed(&changes, sequence);
                     }
                     if !changes.is_empty() {
                         for subscriber in &self.subscribers {

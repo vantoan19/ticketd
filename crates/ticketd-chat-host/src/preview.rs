@@ -1,4 +1,4 @@
-//! Live history from locally accepted observations that have yet to reach the Workspace.
+//! Current history from committed records and locally accepted observations.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -15,6 +15,7 @@ pub(crate) struct Preview {
     live_requests: HashMap<String, ChatItem>,
     next_position: i64,
     published_through: u64,
+    /// Journal position covered by a Workspace read, or discarded when no view needs it.
     committed_through: u64,
 }
 
@@ -352,7 +353,12 @@ impl AttachedHistory {
     }
 
     pub(crate) fn committed(&mut self, changes: &[ChatChange], sequence: i64) {
-        for change in changes {
+        // A fresh attachment can have a newer snapshot than the shared feed.
+        let snapshot_sequence = self.0.sequence;
+        for change in changes
+            .iter()
+            .filter(|change| change.sequence > snapshot_sequence)
+        {
             match &change.record {
                 ChatRecord::Chat(chat) => self.0.chat = chat.clone(),
                 ChatRecord::Item(item) => self.item(item.clone()),
@@ -365,7 +371,7 @@ impl AttachedHistory {
                 }
             }
         }
-        self.0.sequence = sequence;
+        self.0.sequence = self.0.sequence.max(sequence);
         self.bound();
     }
 
