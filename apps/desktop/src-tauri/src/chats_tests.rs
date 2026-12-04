@@ -1296,12 +1296,16 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     .await;
 
     for number in 0..205 {
-        f.emit(command_tool(
-            &format!("cmd-{number}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
+        let step = format!("cmd-{number}");
+        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
+            .await;
+        if number % 25 == 24 {
+            let id = format!(":{step}");
+            wait_until("the first page of Steps reaches the view", || {
+                saw_saved_step(&seen.lock().unwrap(), &id, "done")
+            })
+            .await;
+        }
     }
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
@@ -1341,17 +1345,17 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
     for number in 0..205 {
-        f.emit(command_tool(
-            &format!("new-cmd-{number}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
+        let step = format!("new-cmd-{number}");
+        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
+            .await;
+        if number % 25 == 24 || number == 204 {
+            let id = format!(":{step}");
+            wait_until("the new page of Steps reaches the view", || {
+                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
+            })
+            .await;
+        }
     }
-    wait_until("the new page of Steps reaches the view", || {
-        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
-    })
-    .await;
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
@@ -3695,6 +3699,7 @@ async fn antigravity_sign_in_problem_supplies_the_command_and_only_additional_de
 async fn checking_again_recovers_chat_storage_without_sending_input() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::MessageCompleted {
         turn: turn(),
         item: NativeItemId::new("saved"),
@@ -3752,6 +3757,9 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
     assert_eq!(f.fake.opens().len(), 1);
     assert!(opened.snapshot.items.iter().any(|item| matches!(
         item, Item::Response { text, .. } if text == "Saved response"
+    )));
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item, Item::Response { text, .. } if text == "Unsaved response"
     )));
     let stopped = f.core().chat_latest_turn(&id).unwrap().unwrap();
     assert_eq!(stopped.state, ChatTurnState::Unknown);
@@ -5669,6 +5677,7 @@ fn reviewed_by(fixture: &Fixture, chat: Option<&str>) -> ticketd_core::Ticket {
 
 async fn review_chat(fixture: &Fixture) -> String {
     let chat = fixture.chat().await;
+    fixture.fake.wait_for_submissions(1).await;
     fixture
         .emit(EventKind::SessionIdentified {
             native_session: NativeSessionId::new("review-session"),
@@ -5910,12 +5919,16 @@ async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_conf
 async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_session() {
     let f = Fixture::new().await;
     let id = review_chat(&f).await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
     f.wait_for_turn(&id, ChatTurnState::Completed).await;
     assert!(f.chats.quit().await.is_empty());
 
-    let path = f.dir.path().join("workspace.sqlite3");
+    // The closed desktop releases its journal owner before the next one starts.
+    let Fixture { dir, chats, .. } = f;
+    drop(chats);
+    let path = dir.path().join("workspace.sqlite3");
     let adapter = FakeAdapter::codex();
     let restarted = Chats::new(
         Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
@@ -5965,15 +5978,19 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     };
     let f = Fixture::with_adapter(adapter()).await;
     let id = review_chat(&f).await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
     f.wait_for_turn(&id, ChatTurnState::Completed).await;
     assert!(f.chats.quit().await.is_empty());
-    f.core()
+    let mut workspace = f.core();
+    workspace
         .save_chat_input(None, &id, "Earlier queued input")
         .unwrap();
 
-    let path = f.dir.path().join("workspace.sqlite3");
+    let Fixture { dir, chats, .. } = f;
+    drop(chats);
+    let path = dir.path().join("workspace.sqlite3");
     let adapter = adapter();
     adapter.fail_next_open(Problem {
         kind: ProblemKind::NativeHistoryUnavailable,
@@ -5998,7 +6015,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     .unwrap();
     wait_until(
         "the failed native reopen pauses the queue in the Workspace",
-        || f.core().chat(&id).unwrap().queue_paused,
+        || workspace.chat(&id).unwrap().queue_paused,
     )
     .await;
     wait_until(
@@ -6015,8 +6032,8 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
 
     assert!(adapter.opens().is_empty(), "a fresh session must not open");
     assert!(adapter.written().is_empty());
-    assert!(f.core().chat(&id).unwrap().queue_paused);
-    assert_eq!(f.core().chat_queue(&id).unwrap().len(), 2);
+    assert!(workspace.chat(&id).unwrap().queue_paused);
+    assert_eq!(workspace.chat_queue(&id).unwrap().len(), 2);
     let delivery = serde_json::to_value(
         restarted
             .review_handoff_status(&ticket.reference, "return-review")
@@ -6032,7 +6049,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
         "Check again must preserve history"
     );
     assert!(adapter.written().is_empty());
-    assert_eq!(f.core().chat_queue(&id).unwrap().len(), 2);
+    assert_eq!(workspace.chat_queue(&id).unwrap().len(), 2);
 
     crate::undo_send_back_in_chat(
         &restarted,
@@ -6067,6 +6084,7 @@ async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
     ))
     .await;
     let id = review_chat(&f).await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
     f.wait_for_turn(&id, ChatTurnState::Completed).await;
