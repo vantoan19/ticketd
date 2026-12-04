@@ -96,6 +96,50 @@ describe("the desktop Chat client", () => {
     expect(text.invoke).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a local image and a Step diff through the Chat's scoped commands", async () => {
+    const image = "data:image/png;base64,aW1hZ2U=";
+    const diff = {
+      path: "src/app.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: "remove", text: "old" },
+            { kind: "add", text: "new" },
+          ],
+        },
+      ],
+    };
+    const stub = stubBridge({
+      chat_read_local_image: image,
+      chat_file_diff: diff,
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.readLocalImage("c1", "diagram.png")).toBe(image);
+    expect(await client.fileDiff("c1", "src/app.ts", "step-1")).toEqual(diff);
+    expect(stub.invoke.mock.calls).toEqual([
+      ["chat_read_local_image", { chatId: "c1", path: "diagram.png" }],
+      [
+        "chat_file_diff",
+        { chatId: "c1", path: "src/app.ts", toolId: "step-1" },
+      ],
+    ]);
+  });
+
+  it("rejects an unrecognized image URL or malformed diff from the host", async () => {
+    const stub = stubBridge({
+      chat_read_local_image: "https://example.test/diagram.png",
+      chat_file_diff: { path: "src/app.ts", binary: false, hunks: ["bad"] },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await expect(client.readLocalImage("c1", "diagram.png")).rejects.toThrow();
+    await expect(client.fileDiff("c1", "src/app.ts")).rejects.toThrow();
+  });
+
   it("reads ticket work from the initial Chat overview and its updates", async () => {
     const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
     const agents = ticketAgentFixtures().subAgent;

@@ -46,7 +46,9 @@ import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
-import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { TranscriptMarkdown } from "./ChatMarkdown";
+import { ChatSentAttachment, ChatWorkspaceImage } from "./ChatTranscriptMedia";
+import type { OpenChatFile } from "./chat-file-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -148,6 +150,7 @@ export type TranscriptActions = {
   /** Opens a sub-agent from a line that names it ("Started by ... · Title"). */
   showSubAgent?: ShowSubAgent;
   exportAttachment: (file: ChatAttachment) => Promise<void>;
+  openPreview?: OpenChatFile;
 };
 
 const DELIVERY_CAPTION = {
@@ -295,6 +298,7 @@ function UserMessage({
   exportAttachment: TranscriptActions["exportAttachment"];
 }) {
   const { opening, waiting, harness } = useContext(UserMessageContext);
+  const { chatId, preview } = useContext(ChatFilesContext);
   const caption =
     opening && item.delivery === "sending"
       ? ""
@@ -321,9 +325,21 @@ function UserMessage({
   return (
     <div className="chat-you-part">
       <Arrives id={item.id} className="flex flex-col items-end">
-        {item.images && item.images.length > 0 && (
-          <ImageTiles images={item.images} />
-        )}
+        {item.images &&
+          item.images.length > 0 &&
+          (preview ? (
+            <div className="flex max-w-full flex-col items-end gap-2">
+              {item.images.map((image) => (
+                <ChatWorkspaceImage
+                  key={image.id}
+                  image={image}
+                  onOpen={preview}
+                />
+              ))}
+            </div>
+          ) : (
+            <ImageTiles images={item.images} />
+          ))}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
@@ -343,13 +359,22 @@ function UserMessage({
             className="flex max-w-full flex-wrap justify-end gap-1"
             aria-label="Sent attachments"
           >
-            {item.attachments.map((file) => (
-              <SentAttachment
-                key={file.id}
-                file={file}
-                exportAttachment={exportAttachment}
-              />
-            ))}
+            {item.attachments.map((file) =>
+              preview && chatId ? (
+                <ChatSentAttachment
+                  key={file.id}
+                  file={file}
+                  chatId={chatId}
+                  onOpen={preview}
+                />
+              ) : (
+                <SentAttachment
+                  key={file.id}
+                  file={file}
+                  exportAttachment={exportAttachment}
+                />
+              ),
+            )}
           </ul>
         )}
         {long && (
@@ -385,7 +410,7 @@ const Response = memo(function Response({
       <Arrives id={item.id} className="flex flex-col">
         <div className="chat-ai">
           <span className="sr-only">{harness}: </span>
-          <MarkdownDocument source={item.text} chunkStarts={chunkStarts} />
+          <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </div>
         {item.state === "partial" && (
           <p className="chat-fine">
@@ -487,9 +512,10 @@ function StepDetail({
   const words = stepWords(step);
   // Opened, a command shows exactly what ran.
   const command = step.kind === "run" ? step.command : undefined;
-  const { folder, output: readOutput } = useContext(ChatFilesContext);
+  const { folder, output: readOutput, preview } = useContext(ChatFilesContext);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
+  const diff = step.kind === "edit" || step.kind === "create";
   // The targets of these are folders and files: the folder muted, the name in ink.
   const pathKind =
     (step.kind === "read" && step.variant === "list") || step.kind === "delete";
@@ -523,6 +549,20 @@ function StepDetail({
           id={id}
           command={command}
           output={output}
+          onOpen={
+            preview &&
+            ((content, opener) =>
+              preview(
+                {
+                  kind: "output",
+                  id: step.sourceKeys?.[0] ?? toolId ?? id,
+                  title: command.split("\n", 1)[0] || "Command output",
+                  output: content,
+                  ...(toolId && output === step.output && { toolId }),
+                },
+                opener,
+              ))
+          }
         />
       ) : (
         <>
@@ -531,7 +571,12 @@ function StepDetail({
               {step.explored.files.map((target, index) => (
                 <li key={`file-${index}`}>
                   {files ? (
-                    <FileName path={target.text} onFailed={setFailure} />
+                    <FileName
+                      path={target.text}
+                      onFailed={setFailure}
+                      diff={diff}
+                      toolId={step.toolId}
+                    />
                   ) : (
                     <PathCode path={target.text} />
                   )}
@@ -557,12 +602,18 @@ function StepDetail({
             </ul>
           ) : (
             (targets.length > 2 ||
-              (step.omitted_files && targets.length > 0)) && (
+              ((step.omitted_files || (preview && diff)) &&
+                targets.length > 0)) && (
               <ul>
                 {targets.map((target, index) => (
                   <li key={index}>
                     {files ? (
-                      <FileName path={target.text} onFailed={setFailure} />
+                      <FileName
+                        path={target.text}
+                        onFailed={setFailure}
+                        diff={diff}
+                        toolId={step.toolId}
+                      />
                     ) : pathKind ? (
                       <PathCode path={target.text} />
                     ) : (
@@ -728,7 +779,12 @@ export const StepRow = memo(function StepRow({
           <Fragment key={index}>
             {index > 0 && part.text !== "," && " "}
             {file >= 0 ? (
-              <FileName path={part.text} onFailed={setFailure} />
+              <FileName
+                path={part.text}
+                onFailed={setFailure}
+                diff={step.kind === "edit" || step.kind === "create"}
+                toolId={step.toolId}
+              />
             ) : part.path ? (
               <PathCode path={part.text} />
             ) : part.command ? (
@@ -1382,6 +1438,7 @@ const TurnView = memo(function TurnView({
             item={turn.files}
             commandEdits={turn.commandEdits ?? false}
             onOpen={actions.openFile}
+            onPreview={actions.openPreview}
           />
         </div>
       )}
@@ -1496,6 +1553,7 @@ const Item = memo(function Item({
           item={item}
           commandEdits={false}
           onOpen={actions.openFile}
+          onPreview={actions.openPreview}
         />
       );
     case "user":
@@ -1841,17 +1899,22 @@ export function Transcript({
   const client = useChatClient();
   const chatId = chat.id;
   const folder = chat.folder.name;
+  const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
+  const preview = actions.openPreview;
   const files = useMemo(
     () => ({
       folder,
+      chatId,
+      ...(!missing && { folderPath }),
+      ...(preview && { preview }),
       // With the folder missing there is nothing to open.
       ...(!missing && {
         open: (path: string) => client.openFile(chatId, path),
       }),
       output: (toolId: string) => client.stepOutput(chatId, toolId),
     }),
-    [client, chatId, folder, missing],
+    [client, chatId, folder, folderPath, missing, preview],
   );
   // Every chat change brings new arrays; the value moves only when the links
   // read differently, so the rows reading them are not drawn again.

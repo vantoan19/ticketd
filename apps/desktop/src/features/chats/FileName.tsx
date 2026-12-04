@@ -42,12 +42,17 @@ export function PathCode({ path }: { path: string }) {
 export function FileName({
   path,
   onFailed,
+  diff,
+  toolId,
 }: {
   /** Relative to the Chat's folder. */
   path: string;
   onFailed: (message: string) => void;
+  diff?: boolean;
+  toolId?: string | undefined;
 }) {
-  const { open } = useContext(ChatFilesContext);
+  const { open, preview } = useContext(ChatFilesContext);
+  const openDiff = diff ? preview : undefined;
   const [gone, setGone] = useState(false);
   const { folder, name } = splitPath(path, STEP_PATH);
   // A name of twelve characters or fewer is never cut; a longer one gives way
@@ -64,7 +69,7 @@ export function FileName({
   const keep = {
     "--keep": name.length - split + (split > 0 ? 1 : 0),
   } as CSSProperties;
-  if (!open || gone)
+  if ((!open && !openDiff) || gone)
     return (
       <Tooltip content={path}>
         <code className="chat-file-name" style={keep}>
@@ -79,8 +84,20 @@ export function FileName({
         className="chat-file-name"
         style={keep}
         aria-label={`Open ${path}`}
-        onClick={() =>
-          void open(path).then(
+        onClick={(event) => {
+          if (openDiff) {
+            openDiff(
+              {
+                kind: "diff",
+                title: name,
+                path,
+                ...(toolId !== undefined && { toolId }),
+              },
+              event.currentTarget,
+            );
+            return;
+          }
+          void open?.(path).then(
             () => onFailed(""),
             (reason: unknown) => {
               if (reason instanceof ChatError && reason.code === "gone") {
@@ -88,8 +105,8 @@ export function FileName({
                 onFailed(`${name} is no longer in this folder.`);
               } else onFailed(failureText(reason, `open ${name}`));
             },
-          )
-        }
+          );
+        }}
       >
         {text}
       </button>

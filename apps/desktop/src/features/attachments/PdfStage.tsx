@@ -13,7 +13,8 @@ import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import type { StageSource } from "./stage-source";
 import {
   describeFailure,
   type FailureDescription,
@@ -59,6 +60,7 @@ export type CapturePdfPosition = RefObject<(() => PdfReadingPosition) | null>;
  */
 export function PdfStage({
   workspace,
+  content,
   file,
   attempt,
   onRetry,
@@ -66,9 +68,7 @@ export function PdfStage({
   keysRef,
   capturePosition,
   readingPosition,
-}: {
-  workspace: string;
-  file: Attachment;
+}: StageSource<Uint8Array> & {
   /** Bumped by Retry: the PDF is read again. */
   attempt: number;
   onRetry: () => void;
@@ -86,7 +86,12 @@ export function PdfStage({
     void (async () => {
       let bytes: Uint8Array;
       try {
-        bytes = await attachments.pdf(workspace, file.id);
+        // pdf.js transfers the buffer to its worker. The Chat snapshot remains
+        // readable when Strict Mode restarts the stage or the person returns.
+        bytes =
+          content === undefined
+            ? await attachments.pdf(workspace, file.id)
+            : content.slice();
       } catch (reason) {
         if (active)
           setLoaded({ key, failure: describeFailure(reason, "read the PDF") });
@@ -96,9 +101,10 @@ export function PdfStage({
       if (!active) return;
       try {
         const document = await openPdf(bytes);
-        void attachments
-          .recordPdfPages(workspace, file.id, document.pages.length)
-          .catch(() => {});
+        if (workspace !== undefined)
+          void attachments
+            .recordPdfPages(workspace, file.id, document.pages.length)
+            .catch(() => {});
         if (!active) document.destroy();
         else {
           opened = document;
@@ -116,7 +122,7 @@ export function PdfStage({
       active = false;
       opened?.destroy();
     };
-  }, [key, workspace, file.id]);
+  }, [key, workspace, content, file.id]);
   const current = loaded?.key === key ? loaded : null;
   if (!current) return <PreviewLoading shape="page" />;
   if ("failure" in current)

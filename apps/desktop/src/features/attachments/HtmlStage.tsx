@@ -7,7 +7,8 @@ import {
 } from "react";
 import { Info } from "lucide-react";
 import { FailureState } from "@/components/ui/failure-alert";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import type { StageSource } from "./stage-source";
 import {
   describeFailure,
   type FailureDescription,
@@ -64,13 +65,12 @@ function useFocusStaysOutside(frame: RefObject<HTMLIFrameElement | null>) {
  */
 export function HtmlStage({
   workspace,
+  content,
   file,
   attempt,
   onRetry,
   renderUnusable,
-}: {
-  workspace: string;
-  file: Attachment;
+}: StageSource<string> & {
   /** Bumped by Retry: the report is read again. */
   attempt: number;
   onRetry: () => void;
@@ -82,7 +82,11 @@ export function HtmlStage({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
-    attachments.html(workspace, file.id).then(
+    const report =
+      content === undefined
+        ? attachments.html(workspace, file.id)
+        : Promise.resolve(content);
+    report.then(
       (source) => {
         if (active) setLoaded({ key, report: prepareReport(source) });
       },
@@ -97,7 +101,7 @@ export function HtmlStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, file.id]);
+  }, [key, workspace, content, file.id]);
   const current = loaded?.key === key ? loaded : null;
   if (!current) return <PreviewLoading />;
   if ("failure" in current)

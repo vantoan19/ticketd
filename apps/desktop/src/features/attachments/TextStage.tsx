@@ -27,7 +27,8 @@ import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import type { StageSource } from "./stage-source";
 import {
   describeFailure,
   type FailureDescription,
@@ -81,6 +82,7 @@ const FALLBACK_CHAR_WIDTH = 7.8;
  */
 export function TextStage({
   workspace,
+  content,
   file,
   scope,
   attempt,
@@ -88,9 +90,7 @@ export function TextStage({
   scrollerRef,
   keysRef,
   reachable,
-}: {
-  workspace: string;
-  file: Attachment;
+}: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
   attempt: number;
@@ -107,8 +107,10 @@ export function TextStage({
     let active = true;
     // A log's end keeps the file's own numbers: core says how many lines it cut.
     Promise.all([
-      attachments.text(workspace, file.id),
-      scope.partial ? attachments.textFirstLine(workspace, file.id) : 1,
+      content === undefined ? attachments.text(workspace, file.id) : content,
+      scope.partial && workspace !== undefined
+        ? attachments.textFirstLine(workspace, file.id)
+        : 1,
     ]).then(
       ([text, firstLine]) => {
         if (!active) return;
@@ -128,7 +130,7 @@ export function TextStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, file.id, scope.partial]);
+  }, [key, workspace, content, file.id, scope.partial]);
   const current = loaded?.key === key ? loaded : null;
   if (!current)
     return (

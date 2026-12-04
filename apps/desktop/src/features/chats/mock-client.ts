@@ -1326,6 +1326,10 @@ export function createMockChatClient(
       saveDraft(send, id, text, links, files, edit),
     captureAttachment: (file) => captureChatAttachment(file, 100 * 1024 * 1024),
     attachmentPreview: async () => ({ kind: "unsupported" }),
+    readLocalImage: async () => {
+      throw new ChatError("gone", "The image could not be found.");
+    },
+    fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),

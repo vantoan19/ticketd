@@ -194,6 +194,8 @@ export type ViewStep = Step & {
   explored?: { files: StepTarget[]; searches: StepTarget[] };
   /** Identities of the stored steps contributing to this transcript row. */
   sourceKeys?: string[];
+  /** The stored tool item that owns this Step’s captured diff. */
+  toolId?: string;
 };
 
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
@@ -793,7 +795,7 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
             : original;
         all.push(step);
         const key = `${item.id}:${index}`;
-        const view = { ...step, sourceKeys: [key] };
+        const view = { ...step, sourceKeys: [key], toolId: item.id };
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
