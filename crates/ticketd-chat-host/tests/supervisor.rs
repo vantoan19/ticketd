@@ -6727,3 +6727,165 @@ async fn agent_unlink_then_human_relink_with_changed_before_links_changed_still_
         ]
     );
 }
+
+#[tokio::test]
+async fn agent_cli_unlink_then_human_relink_without_notify_changed_reinjects() {
+    let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Live session starts with [T-1].
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI subprocess without notifying the host; session stays quiet.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    f.send("quiet after cli unlink").await;
+    f.wait_for_submissions(2).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 3. Human re-links T-1 in UI (host.links_changed, still no notify_changed); next turn re-injects [T-1].
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after human relink").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            "quiet after cli unlink".to_owned(),
+            format!("linked ids: {}\n\nafter human relink", t1.id),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume() {
+    let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Turn 1 starts with [T-1] and records the native session + context tool record.
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI without notify_changed, then the Chat stops.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    f.host.stop_all(StopReason::Quit).await;
+
+    // 3. Human re-links T-1 while stopped; NativeResume must re-inject [T-1].
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.send("after resume").await;
+    f.wait_for_submissions(2).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Stop again with no further link changes; subsequent NativeResume must not duplicate context.
+    f.host.stop_all(StopReason::Quit).await;
+    f.send("after second resume").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!("linked ids: {}\n\nafter resume", t1.id),
+            "after second resume".to_owned(),
+        ]
+    );
+}

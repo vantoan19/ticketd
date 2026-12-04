@@ -1554,3 +1554,4 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chat_sub_agent_links.chat_id
 + column chat_sub_agent_links.sub_agent_id
 + column chat_sub_agent_links.ticket_id
++ column chats.silent_link_change_seq

@@ -220,12 +220,10 @@ struct Runtime {
     context: Option<ContextReport>,
     /// Last ticketd link context delivered to the live session.
     link_context: Option<Arc<str>>,
-    /// Monotonic count of `Command::Changed` notifications received while this runtime lives.
-    silent_change_seq: u64,
-    /// Latest `silent_change_seq` already accounted for by a settled `Done::Context` refresh.
-    seen_silent_change_seq: u64,
-    /// Snapshot of `silent_change_seq` captured when the in-flight `refresh_context` began.
-    refresh_silent_seq: u64,
+    /// Latest `chats.silent_link_change_seq` accounted for by this runtime's link context.
+    seen_silent_link_seq: Option<i64>,
+    /// Snapshot of `chats.silent_link_change_seq` captured when the in-flight `refresh_context` began.
+    refresh_silent_link_seq: Option<i64>,
     /// The session has processed context carrying the Chat's frozen guide or its absence.
     workflow_guide_given: bool,
     /// When the session compacted, kept for a context report that comes later.
@@ -249,6 +247,7 @@ struct Opening {
     preamble: Option<String>,
     reply: Option<Reply<()>>,
     context_changed: Option<ContextRefreshScope>,
+    silent_link_seq: Option<i64>,
     start_claimed: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -1110,12 +1109,7 @@ impl Supervisor {
             Command::LinksChanged => self.refresh_context(ContextRefreshScope::NextTurn),
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
-            Command::Changed => {
-                self.last_live = None;
-                if let Some(runtime) = &mut self.runtime {
-                    runtime.silent_change_seq = runtime.silent_change_seq.wrapping_add(1);
-                }
-            }
+            Command::Changed => self.last_live = None,
             Command::Shutdown(..) => {}
         }
     }
@@ -1309,8 +1303,11 @@ impl Supervisor {
             }
             None => false,
         };
+        let refresh_silent_link_seq = self
+            .core(|core| core.chat_silent_link_change_seq(&self.chat_id))
+            .ok();
         if let Some(runtime) = &mut self.runtime {
-            runtime.refresh_silent_seq = runtime.silent_change_seq;
+            runtime.refresh_silent_link_seq = refresh_silent_link_seq;
         }
         let request = Uuid::new_v4();
         self.refreshing = Some(ContextRefresh::Reading {
@@ -2667,6 +2664,9 @@ impl Supervisor {
         // Read for every session. A resumed native session is given it only when it
         // differs from what the Chat's sessions were last given (see `on_opened`).
         let source = self.context.clone();
+        let silent_link_seq = self
+            .core(|core| core.chat_silent_link_change_seq(&chat.id))
+            .ok();
         self.generations += 1;
         let generation = RuntimeGeneration(self.generations);
         // A Chat the person took over from a run is ordinary from here on, whether it
@@ -2751,6 +2751,7 @@ impl Supervisor {
             preamble,
             reply,
             context_changed: None,
+            silent_link_seq,
             start_claimed,
             worker,
         });
@@ -3593,17 +3594,24 @@ impl Supervisor {
                     return;
                 }
                 self.refreshing = None;
+                let silent_change_pending = self.runtime.as_ref().is_some_and(|runtime| {
+                    match (
+                        runtime.seen_silent_link_seq,
+                        runtime.refresh_silent_link_seq,
+                    ) {
+                        (Some(seen), Some(refresh)) => seen != refresh,
+                        _ => true,
+                    }
+                });
                 match context {
                     // Told with the next new turn, and only when it is news to the session
                     // or a silent agent change happened since the last settled refresh.
                     Ok(Some(context))
                         if self.link_context_given() != Some(context.as_str())
-                            || self.runtime.as_ref().is_some_and(|runtime| {
-                                runtime.seen_silent_change_seq != runtime.silent_change_seq
-                            }) =>
+                            || silent_change_pending =>
                     {
                         if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_change_seq = runtime.refresh_silent_seq;
+                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
                         }
                         self.set_session_context(context);
                     }
@@ -3611,12 +3619,12 @@ impl Supervisor {
                         self.session_context = None;
                         if let Some(runtime) = &mut self.runtime {
                             runtime.link_context = None;
-                            runtime.seen_silent_change_seq = runtime.refresh_silent_seq;
+                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
                         }
                     }
                     Ok(Some(_)) => {
                         if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_change_seq = runtime.refresh_silent_seq;
+                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
                         }
                     }
                     Err(error) => self.context_read_failed(error, retrying, scope),
@@ -3736,17 +3744,29 @@ impl Supervisor {
                 // as absent, so context is sent again.
                 let previous_context = if opening.origin == ChatSessionOrigin::NativeResume {
                     self.core(|core| {
-                        core.chat_latest_tool_input(&self.chat_id, CONTEXT_RECORD_NAME)
+                        core.chat_latest_tool_input_with_position(
+                            &self.chat_id,
+                            CONTEXT_RECORD_NAME,
+                        )
                     })
                     .ok()
                     .flatten()
                 } else {
                     None
                 };
-                let workflow_guide_given = previous_context.is_some();
-                let link_context: Option<Arc<str>> = previous_context
+                let previous_context_position =
+                    previous_context.as_ref().map(|(_, position)| *position);
+                let previous_context_text = previous_context.map(|(text, _)| text);
+                let workflow_guide_given = previous_context_text.is_some();
+                let link_context: Option<Arc<str>> = previous_context_text
                     .filter(|text| !text.is_empty())
                     .map(Arc::from);
+                let silent_changed_since_context =
+                    match (previous_context_position, opening.silent_link_seq) {
+                        (Some(position), Some(seq)) => seq > position,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
                 self.runtime = Some(Runtime {
                     generation,
                     worktree_use: opening.worktree_use,
@@ -3763,9 +3783,8 @@ impl Supervisor {
                     context: None,
                     workflow_guide_given,
                     link_context,
-                    silent_change_seq: 0,
-                    seen_silent_change_seq: 0,
-                    refresh_silent_seq: 0,
+                    seen_silent_link_seq: opening.silent_link_seq,
+                    refresh_silent_link_seq: opening.silent_link_seq,
                     compacted_at: None,
                     settings: None,
                     setting_changes: Vec::new(),
@@ -3777,10 +3796,18 @@ impl Supervisor {
                 match context {
                     Ok(Some(context))
                         if opening.origin == ChatSessionOrigin::NativeResume
+                            && !silent_changed_since_context
                             && self.link_context_given() == Some(context.as_str()) => {}
                     Ok(Some(context)) => self.set_session_context(context),
-                    Ok(None) => {}
+                    Ok(None) => {
+                        if let Some(runtime) = &mut self.runtime {
+                            runtime.link_context = None;
+                        }
+                    }
                     Err(error) => {
+                        if silent_changed_since_context && let Some(runtime) = &mut self.runtime {
+                            runtime.seen_silent_link_seq = None;
+                        }
                         self.notice(format!(
                             "ticketd could not prepare this Chat's context: {error}"
                         ));
@@ -5190,7 +5217,7 @@ mod tests {
     use super::*;
     use crate::testing::FakeAdapter;
     use std::path::Path;
-    use ticketd_core::{NewChat, WorkspaceSession};
+    use ticketd_core::{ChatLink, ChatLinkKind, NewChat, WorkspaceSession};
 
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
@@ -5390,33 +5417,81 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn command_changed_forces_next_links_changed_refresh_even_when_links_match_delivered_context()
+    async fn silent_cli_unlink_forces_next_links_changed_refresh_even_when_links_match_delivered_context()
      {
         let dir = tempfile::tempdir().unwrap();
-        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut supervisor, chat) = supervisor(path.clone());
+        let (t1, t2) = {
+            let mut core = Workspace::open(&path).unwrap();
+            let t1 = core.create_ticket("Ticket One").unwrap();
+            let t2 = core.create_ticket("Ticket Two").unwrap();
+            for ticket in [&t1, &t2] {
+                core.set_chat_link(
+                    &chat.id,
+                    ChatLink {
+                        kind: ChatLinkKind::Ticket,
+                        id: ticket.id.clone(),
+                    },
+                    true,
+                )
+                .unwrap();
+            }
+            (t1, t2)
+        };
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(None)));
         supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
-
-        // Agent unlinks T-1 and calls notify_changed; human later re-links T-1 and calls links_changed.
-        supervisor.on_command(Command::Changed).await;
-        assert_eq!(supervisor.runtime.as_ref().unwrap().silent_change_seq, 1);
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_change_seq,
-            0
+            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            Some(0)
         );
 
+        // Agent unlinks T-1 via CLI without sending notify_changed; human later re-links T-1 and calls links_changed.
+        {
+            let mut cli = Workspace::open(&path).unwrap();
+            cli.act_for_chat(&chat.id).unwrap();
+            cli.cli_chat_unlink(
+                &chat.id,
+                None,
+                ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+            )
+            .unwrap();
+        }
+        let first_seq = Workspace::open(&path)
+            .unwrap()
+            .chat_silent_link_change_seq(&chat.id)
+            .unwrap();
+        assert!(first_seq > 0);
+
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        assert_eq!(supervisor.runtime.as_ref().unwrap().refresh_silent_seq, 1);
+        assert_eq!(
+            supervisor.runtime.as_ref().unwrap().refresh_silent_link_seq,
+            Some(first_seq)
+        );
         let req = match supervisor.refreshing {
             Some(ContextRefresh::Reading { request, .. }) => request,
             other => panic!("expected ContextRefresh::Reading, got {other:?}"),
         };
 
-        // Even if another Command::Changed arrives mid-read and Done::Context returns the same
+        // Even if another CLI unlink arrives mid-read and Done::Context returns the same
         // "linked: T-1" string previously delivered, it must re-inject and keep the mid-read change pending.
-        supervisor.on_command(Command::Changed).await;
-        assert_eq!(supervisor.runtime.as_ref().unwrap().silent_change_seq, 2);
+        {
+            let mut cli = Workspace::open(&path).unwrap();
+            cli.act_for_chat(&chat.id).unwrap();
+            cli.cli_chat_unlink(
+                &chat.id,
+                None,
+                ticketd_core::ChatLinkTarget::Ticket(t2.reference.clone()),
+            )
+            .unwrap();
+        }
+        let second_seq = Workspace::open(&path)
+            .unwrap()
+            .chat_silent_link_change_seq(&chat.id)
+            .unwrap();
+        assert!(second_seq > first_seq);
+
         supervisor.on_done(Done::Context {
             generation,
             request: req,
@@ -5424,12 +5499,12 @@ mod tests {
         });
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_change_seq,
-            1
+            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            Some(first_seq)
         );
 
-        // Next LinksChanged sees seen (1) != current (2), so even unchanged text re-injects once
-        // and then catches up to 2.
+        // Next LinksChanged sees seen (first_seq) != refresh (second_seq), so even unchanged text re-injects
+        // once and then catches up to second_seq.
         supervisor.session_context = None;
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
         let next_req = match supervisor.refreshing {
@@ -5443,20 +5518,50 @@ mod tests {
         });
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_change_seq,
-            2
+            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            Some(second_seq)
         );
     }
 
     #[tokio::test]
-    async fn failed_refresh_after_command_changed_keeps_silent_change_pending_for_retry() {
+    async fn failed_refresh_after_silent_cli_unlink_keeps_change_pending_for_retry() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut supervisor, chat) = supervisor(path.clone());
+        let t1 = {
+            let mut core = Workspace::open(&path).unwrap();
+            let t1 = core.create_ticket("Ticket One").unwrap();
+            core.set_chat_link(
+                &chat.id,
+                ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: t1.id.clone(),
+                },
+                true,
+            )
+            .unwrap();
+            t1
+        };
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(None)));
         supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
 
-        supervisor.on_command(Command::Changed).await;
+        {
+            let mut cli = Workspace::open(&path).unwrap();
+            cli.act_for_chat(&chat.id).unwrap();
+            cli.cli_chat_unlink(
+                &chat.id,
+                None,
+                ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+            )
+            .unwrap();
+        }
+        let silent_seq = Workspace::open(&path)
+            .unwrap()
+            .chat_silent_link_change_seq(&chat.id)
+            .unwrap();
+        assert!(silent_seq > 0);
+
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
         let first_req = match supervisor.refreshing {
             Some(ContextRefresh::Reading { request, .. }) => request,
@@ -5468,8 +5573,8 @@ mod tests {
             context: Err("transient storage error".to_owned()),
         });
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_change_seq,
-            0
+            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            Some(0)
         );
         assert_eq!(supervisor.session_context, None);
 
@@ -5487,19 +5592,22 @@ mod tests {
         });
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_change_seq,
-            1
+            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            Some(silent_seq)
         );
     }
 
     #[tokio::test]
-    async fn links_changed_without_command_changed_still_skips_unchanged_context() {
+    async fn links_changed_without_silent_link_change_skips_unchanged_context_even_after_command_changed()
+     {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(None)));
         supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
 
+        // Unrelated Command::Changed (e.g., rename/mute/branch/sub-agent link) must not force re-injection.
+        supervisor.on_command(Command::Changed).await;
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
         let req = match supervisor.refreshing {
             Some(ContextRefresh::Reading { request, .. }) => request,

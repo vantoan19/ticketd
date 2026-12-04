@@ -456,6 +456,11 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     (
         "chats",
+        "silent_link_change_seq",
+        "bookkeeping of silent Chat link changes for live session context",
+    ),
+    (
+        "chats",
         "marked_unread",
         "what this device's person has read",
     ),

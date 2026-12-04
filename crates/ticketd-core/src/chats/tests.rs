@@ -469,6 +469,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
     }
 
     for (table, column) in [
+        ("chats", "silent_link_change_seq"),
         ("chat_step_windows", "link_obs_start"),
         ("chat_step_windows", "link_obs_end"),
     ] {

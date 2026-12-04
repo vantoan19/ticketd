@@ -276,7 +276,8 @@ pub(crate) fn migrate_owner_and_optional_turn(connection: &Connection) -> Result
 }
 
 /// Format 123: device-local storage for sub-agent Ticket links, Chat and sub-agent unlink
-/// suppressions, monotonic write-link observations, and observation bounds on Step windows.
+/// suppressions, monotonic write-link observations, observation bounds on Step windows, and
+/// Chat silent link change sequence tracking.
 /// Like every migration step it may run again over a schema that already has it.
 pub(crate) fn migrate_autonomous_linking(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -315,6 +316,12 @@ pub(crate) fn migrate_autonomous_linking(connection: &Connection) -> Result<(), 
          );
          CREATE INDEX IF NOT EXISTS chat_link_observations_pending
              ON chat_link_observations(chat_id, resolved, seq);",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chats",
+        "silent_link_change_seq",
+        "INTEGER NOT NULL DEFAULT 0",
     )?;
     crate::format::add_column_if_missing(
         connection,
@@ -1286,6 +1293,18 @@ fn advance_change_floor(connection: &Connection, chat_id: &str, cut: i64) -> Res
     connection.execute(
         "UPDATE chats SET changes_trimmed_through = MAX(changes_trimmed_through, ?2) WHERE id = ?1",
         params![chat_id, cut],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn record_silent_link_change_seq(
+    connection: &Connection,
+    chat_id: &str,
+    seq: i64,
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET silent_link_change_seq = MAX(silent_link_change_seq, ?2) WHERE id = ?1",
+        params![chat_id, seq],
     )?;
     Ok(())
 }
@@ -3441,7 +3460,8 @@ impl Workspace {
                     let changed =
                         mutate_chat_link(connection, chat_id, &link, present, false)?;
                     if changed {
-                        log(connection, chat_id, "chat", chat_id)?;
+                        let seq = log(connection, chat_id, "chat", chat_id)?;
+                        record_silent_link_change_seq(connection, chat_id, seq)?;
                         trim(connection, chat_id)?;
                     }
                     Ok(CliChatLinkResult {
@@ -4784,6 +4804,21 @@ impl Workspace {
         })
     }
 
+    /// Latest change sequence recorded when an agent-driven or CLI Chat link mutation
+    /// changed `chat_links` without an explicit UI `links_changed` refresh.
+    pub fn chat_silent_link_change_seq(&self, chat_id: &str) -> Result<i64, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT silent_link_change_seq FROM chats WHERE id = ?1",
+                    [chat_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(0))
+        })
+    }
+
     /// The input of the Chat's latest tool record named `name`, such as the context a
     /// session was last given.
     pub fn chat_latest_tool_input(
@@ -4792,13 +4827,25 @@ impl Workspace {
         name: &str,
     ) -> Result<Option<String>, Error> {
         Ok(self
-            .connection
-            .query_row(
-                "SELECT input FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
-                params![chat_id, name],
-                |row| row.get(0),
-            )
-            .optional()?)
+            .chat_latest_tool_input_with_position(chat_id, name)?
+            .map(|(input, _)| input))
+    }
+
+    /// The input and `chat_changes` position of the Chat's latest tool record named `name`.
+    pub fn chat_latest_tool_input_with_position(
+        &self,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<Option<(String, i64)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
+                    params![chat_id, name],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?)
+        })
     }
 
     /// The Chat and its latest `limit` history items, with the change sequence to follow from.

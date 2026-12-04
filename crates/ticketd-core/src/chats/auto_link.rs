@@ -7,7 +7,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::credit::{ChatPlannedWrite, ChatPlannedWriteKind};
 use super::sub_agents;
-use super::{Chat, ChatLink, ChatLinkKind, invalid, log, name, named, owned, trim};
+use super::{
+    Chat, ChatLink, ChatLinkKind, invalid, log, name, named, owned, record_silent_link_change_seq,
+    trim,
+};
 use crate::Error;
 
 /// Who ran the CLI write or explicit link command.
@@ -733,7 +736,8 @@ pub(crate) fn materialize_chat(
     }
 
     if chat_links_changed {
-        log(connection, chat_id, "chat", chat_id)?;
+        let seq = log(connection, chat_id, "chat", chat_id)?;
+        record_silent_link_change_seq(connection, chat_id, seq)?;
     }
     let mut logged_fallback_chat = chat_links_changed;
     for native_id in &changed_sub_agents {
