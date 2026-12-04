@@ -467,6 +467,12 @@ export const SHORTCUTS = [
     label: "Pick a request's option",
   },
   {
+    id: "chat-find",
+    keys: [["Mod", "F"]],
+    scope: "Chat",
+    label: "Find in Chat",
+  },
+  {
     id: "chat-undo-suggestion",
     keys: [["Mod", "Z"]],
     scope: "Chat",

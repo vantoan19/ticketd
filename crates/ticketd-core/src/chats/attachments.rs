@@ -78,6 +78,15 @@ impl ChatAttachmentContent {
         Self::from_bytes("Screenshot.png", "image/png", bytes, limit)
     }
 
+    /// Takes the bounded snapshot of a file the person selected on this device.
+    pub fn from_file_bytes(name: &str, bytes: Vec<u8>, limit: u64) -> Result<Self, Error> {
+        if !attachments::valid_filename(name) {
+            return Err(invalid("The attachment has an invalid file name."));
+        }
+        let media_type = if svg_name(name) { "image/svg+xml" } else { "" };
+        Self::from_bytes(name, media_type, bytes, limit)
+    }
+
     /// Takes the byte snapshot supplied by the composer, without opening any source path.
     pub fn from_data_url(name: &str, data_url: &str, limit: u64) -> Result<Self, Error> {
         if !attachments::valid_filename(name) {

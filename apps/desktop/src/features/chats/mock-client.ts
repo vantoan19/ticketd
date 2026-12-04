@@ -677,6 +677,7 @@ export function createMockChatClient(
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
       muted: chat.muted,
+      ...(chat.pinned && { pinned: true }),
       problem: chat.problem?.kind ?? null,
       interruption:
         marker?.reason === "stopped"
@@ -1325,6 +1326,11 @@ export function createMockChatClient(
     send: (id, text, links = [], files, edit) =>
       saveDraft(send, id, text, links, files, edit),
     captureAttachment: (file) => captureChatAttachment(file, 100 * 1024 * 1024),
+    onDroppedFiles: () => () => {},
+    captureDroppedFile: () =>
+      Promise.reject(
+        new ChatError("failed", "A native file drop is unavailable."),
+      ),
     attachmentPreview: async () => ({ kind: "unsupported" }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
@@ -1354,6 +1360,35 @@ export function createMockChatClient(
       ),
     async removeQueued(id, queuedId) {
       removeQueued(id, queuedId);
+    },
+    async reorderQueued(id, expectedOrder, order) {
+      const chat = get(id).chat;
+      const queue = new Map(chat.queue.map((message) => [message.id, message]));
+      const current = [...queue.keys()];
+      if (
+        current.length === order.length &&
+        current.every((key, index) => key === order[index])
+      )
+        return;
+      if (
+        chat.retention === "trashed" ||
+        current.length !== expectedOrder.length ||
+        current.some((key, index) => key !== expectedOrder[index])
+      )
+        throw new ChatError(
+          "stale",
+          "The Chat queue changed; refresh it before reordering.",
+        );
+      if (
+        order.length !== queue.size ||
+        new Set(order).size !== queue.size ||
+        order.some((key) => !queue.has(key))
+      )
+        throw new ChatError(
+          "failed",
+          "The new order must include each queued message once.",
+        );
+      patch(id, { queue: order.map((key) => queue.get(key)!) });
     },
     async editQueued(id, queuedId) {
       const entry = get(id);
@@ -1701,6 +1736,7 @@ export function createMockChatClient(
       entry.chat = { ...entry.chat, read_through: itemId };
     },
     setMuted: async (id, muted) => patch(id, { muted }),
+    setPinned: async (id, pinned) => patch(id, { pinned }),
     async setNotify(enabled) {
       client.notify = enabled;
     },

@@ -6442,3 +6442,199 @@ test("between steps, while words stream, the one live line says Writing", async 
   expect(working()).not.toMatch(/for/);
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
 });
+
+test("searches linked ticket references and projects and filters visible Chats", async () => {
+  await open([
+    { chat: chatState({ id: "first", title: "Release notes" }) },
+    {
+      chat: chatState({
+        id: "second",
+        title: "Verify checkout",
+        activity: "working",
+        unseen: true,
+        links: [
+          {
+            kind: "ticket",
+            id: "t14",
+            title: "First",
+            reference: "T-14",
+            status: "Todo",
+          },
+          {
+            kind: "ticket",
+            id: "t83",
+            title: "Second",
+            reference: "T-83",
+            status: "Todo",
+          },
+          { kind: "project", id: "p1", title: "Storefront" },
+        ],
+      }),
+    },
+    { chat: chatState({ id: "third", title: "Storefront backlog" }) },
+  ]);
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  const search = screen.getByRole("searchbox", { name: "Search Chats" });
+  fireEvent.change(search, { target: { value: " t-83 " } });
+  expect(list.getByRole("button", { name: /^Verify checkout/ }).tabIndex).toBe(
+    0,
+  );
+  expect(list.queryByRole("button", { name: /^Release notes/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "storefront" } });
+  expect(
+    list.getByRole("button", { name: /^Storefront backlog/ }),
+  ).toBeTruthy();
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Working" }));
+  expect(
+    list.queryByRole("button", { name: /^Storefront backlog/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(screen.getByText("No matching Chats")).toBeTruthy();
+});
+
+test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
+  const user = userEvent.setup();
+  const client = await open([
+    { chat: chatState({ id: "main", title: "Release notes" }) },
+    {
+      chat: chatState({
+        id: "working",
+        title: "Verify checkout",
+        activity: "working",
+      }),
+    },
+  ]);
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  openMenu("Actions for Release notes");
+  await user.click(screen.getByRole("menuitem", { name: "Pin Chat" }));
+  await waitFor(() => {
+    expect(list.getByText("Pinned Chats")).toBeTruthy();
+    expect(
+      list.getAllByRole("button").find((row) => row.dataset.chatId)?.dataset
+        .chatId,
+    ).toBe("main");
+  });
+  expect((await client.openChat("main")).chat).toMatchObject({ pinned: true });
+  openMenu("Actions for Release notes");
+  await user.click(screen.getByRole("menuitem", { name: "Unpin Chat" }));
+  await waitFor(() => expect(list.queryByText("Pinned Chats")).toBeNull());
+});
+
+test("reorders queued messages from their rows without sending them", async () => {
+  const client = await open(
+    one({
+      id: "c1",
+      title: "Release notes",
+      queue_paused: true,
+      queue: [
+        { id: "first", text: "First queued" },
+        { id: "second", text: "Second queued" },
+      ],
+    }),
+  );
+  const queue = within(
+    await screen.findByRole("list", { name: "Queued messages" }),
+  );
+  const [first, second] = queue.getAllByRole("listitem");
+  expect(
+    within(first!).getByRole("button", { name: "Move queued message up" }),
+  ).toHaveProperty("disabled", true);
+  fireEvent.click(
+    within(second!).getByRole("button", { name: "Move queued message up" }),
+  );
+  await waitFor(() =>
+    expect(queue.getAllByRole("listitem")[0]?.textContent).toContain(
+      "Second queued",
+    ),
+  );
+  expect((await client.openChat("c1")).chat.queue.map(({ id }) => id)).toEqual([
+    "second",
+    "first",
+  ]);
+  expect(queueHead("Queued 2 · Paused")).toBeTruthy();
+});
+
+test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
+  await open(
+    one({ id: "c1", title: "Searchable Chat", activity: "working" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Read sample.txt",
+        delivery: "delivered",
+      },
+      {
+        id: "files",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "read",
+            state: "done",
+            target: "sample.txt",
+            targets: [{ text: "sample.txt" }],
+          },
+        ],
+      },
+      reply("past-reply", "Found sample.txt"),
+      {
+        id: "new",
+        at,
+        kind: "user",
+        text: "Try it again",
+        delivery: "delivered",
+      },
+    ]),
+  );
+  const box = screen.getByRole("textbox");
+  box.focus();
+  fireEvent.keyDown(box, { key: "f", ctrlKey: true });
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(find, { target: { value: "sample.txt" } });
+  expect(screen.getByText("1 of 3")).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Enter" });
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+  expect(conversation().getByText("sample.txt", { exact: true })).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
+  expect(screen.getByText("3 of 3")).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Escape" });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  expect(document.activeElement).toBe(box);
+  expect(button("Stop")).toBeTruthy();
+});
+
+test("drops a screenshot from the transcript into the current draft", async () => {
+  await open(one({ id: "c1", title: "Drop files here" }));
+  const transcript = screen.getByLabelText("Conversation");
+  const dataTransfer = {
+    types: ["Files"],
+    files: [new File([screenshotBytes], "capture.png", { type: "image/png" })],
+    dropEffect: "none",
+  };
+  fireEvent.dragOver(transcript, { dataTransfer });
+  expect(screen.getByText("Drop files to attach")).toBeTruthy();
+  fireEvent.drop(transcript, { dataTransfer });
+  expect(await screen.findByRole("img", { name: "capture.png" })).toBeTruthy();
+  expect(screen.queryByText("Drop files to attach")).toBeNull();
+  fireEvent.click(button("Remove capture.png"));
+  expect(screen.queryByRole("img", { name: "capture.png" })).toBeNull();
+});
+
+test("folds the desktop Chat list to a rail without losing its search or the draft", async () => {
+  await open(one({ id: "c1", title: "Release notes" }));
+  const search = screen.getByRole("searchbox", { name: "Search Chats" });
+  fireEvent.change(search, { target: { value: "release" } });
+  type("Keep this draft");
+  fireEvent.click(button("Collapse Chat list"));
+  const rail = button("Expand Chat list");
+  expect(document.activeElement).toBe(rail);
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+  fireEvent.click(rail);
+  expect(document.activeElement).toBe(button("Collapse Chat list"));
+  expect(search).toHaveProperty("value", "release");
+});

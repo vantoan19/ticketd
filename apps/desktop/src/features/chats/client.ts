@@ -202,7 +202,9 @@ export const chatSummarySchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   status: chatStatusSchema,
+  current_step: z.string().optional(),
   muted: z.boolean(),
+  pinned: z.boolean().optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
 
@@ -926,6 +928,7 @@ export const chatStateSchema = z.object({
     .nullish(),
   unseen: z.boolean(),
   muted: z.boolean(),
+  pinned: z.boolean().optional(),
   /** There is something to type into: not in trash, and the folder and session are there. */
   has_composer: z.boolean(),
   /** Linked records now in the trash: a mention of one reads "(in Trash)". */
@@ -1087,6 +1090,12 @@ export class ChatError extends Error {
 export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
 
+export type DroppedChatFiles = {
+  id: string;
+  names: string[];
+  position: { x: number; y: number };
+};
+
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
@@ -1159,6 +1168,11 @@ export interface ChatClient {
     queueEdit?: QueueEditSave,
   ): Promise<void>;
   captureAttachment(file: File): Promise<ChatAttachmentInput>;
+  onDroppedFiles(listener: (drop: DroppedChatFiles) => void): () => void;
+  captureDroppedFile(
+    batch: string,
+    index: number,
+  ): Promise<ChatAttachmentInput>;
   attachmentPreview(
     id: string,
     attachmentId: string,
@@ -1182,6 +1196,11 @@ export interface ChatClient {
   /** Files and folders under `folder` matching `query`, for the composer's `@` menu. */
   folderFiles(folder: string, query: string): Promise<FolderFile[]>;
   removeQueued(id: string, queuedId: string): Promise<void>;
+  reorderQueued(
+    id: string,
+    expectedOrder: string[],
+    order: string[],
+  ): Promise<void>;
   editQueued(
     id: string,
     queuedId: string,
@@ -1265,6 +1284,7 @@ export interface ChatClient {
   /** The person had the transcript in view through `itemId`; kept with the Chat. */
   readThrough(id: string, itemId: string): Promise<void>;
   setMuted(id: string, muted: boolean): Promise<void>;
+  setPinned(id: string, pinned: boolean): Promise<void>;
   /** Settings > Attention > Chat notifications, as the person last chose it. */
   setNotify(enabled: boolean): Promise<void>;
   /** The person clicked a Chat's system notification. */

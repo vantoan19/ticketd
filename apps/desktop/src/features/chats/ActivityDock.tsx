@@ -14,6 +14,8 @@ import {
   type Ref,
 } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CornerUpRight,
   LoaderCircle,
@@ -534,6 +536,7 @@ function QueueCard({
   canSendNow,
   adopted,
   canRemove,
+  move,
   onSendNow,
   onEdit,
   onRemove,
@@ -542,6 +545,7 @@ function QueueCard({
   canSendNow: boolean;
   adopted: boolean;
   canRemove: boolean;
+  move?: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
   onSendNow: () => Promise<void>;
   onEdit: () => void;
   onRemove: () => void;
@@ -572,6 +576,26 @@ function QueueCard({
           <span className="chat-queue-sending">Sending…</span>
         ) : (
           <span className="chat-queue-actions">
+            {move && (
+              <>
+                <IconButton
+                  label="Move queued message up"
+                  aria-describedby={textId}
+                  disabled={!move.up}
+                  onClick={() => move.run(-1)}
+                >
+                  <ArrowUp aria-hidden />
+                </IconButton>
+                <IconButton
+                  label="Move queued message down"
+                  aria-describedby={textId}
+                  disabled={!move.down}
+                  onClick={() => move.run(1)}
+                >
+                  <ArrowDown aria-hidden />
+                </IconButton>
+              </>
+            )}
             {canSendNow && (
               <IconButton
                 label="Send now"
@@ -633,6 +657,7 @@ export function ActivityDock({
   draftLocked,
   onEdit,
   onRemove,
+  onReorder,
   onResume,
   focusRequest = false,
 }: {
@@ -662,10 +687,27 @@ export function ActivityDock({
   draftLocked: boolean;
   onEdit: (queuedId: string) => void;
   onRemove: (queuedId: string) => void;
+  onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume: () => void;
 }) {
   const request = requests[0];
   const { queue, queue_paused: paused } = chat;
+  const [moving, setMoving] = useState(false);
+  const canMove = !moving && !draftLocked;
+  const reorder = (index: number, by: -1 | 1) => {
+    const item = queue[index];
+    const other = queue[index + by];
+    if (!onReorder || !canMove || !item || !other) return;
+    const expected = queue.map(({ id }) => id);
+    const order = [...expected];
+    order[index] = other.id;
+    order[index + by] = item.id;
+    setMoving(true);
+    void onReorder(expected, order).then(
+      () => setMoving(false),
+      () => setMoving(false),
+    );
+  };
   const waiting = queue.filter((queued) => !queued.editing).length;
   // During a turn that cannot be steered, a queued message can only wait.
   const live = chat.activity === "working" || chat.activity === "waiting";
@@ -728,12 +770,21 @@ export function ActivityDock({
             </div>
             <ol aria-label="Queued messages">
               <Presence initial={false}>
-                {queue.map((queued) => (
+                {queue.map((queued, index) => (
                   <QueueCard
                     key={queued.id}
                     queued={queued}
                     adopted={queueEdits.includes(queued.id)}
                     canRemove={!draftLocked}
+                    move={
+                      onReorder && queue.length > 1
+                        ? {
+                            up: canMove && index > 0,
+                            down: canMove && index < queue.length - 1,
+                            run: (by) => reorder(index, by),
+                          }
+                        : undefined
+                    }
                     canSendNow={
                       !queued.editing &&
                       (!live ||

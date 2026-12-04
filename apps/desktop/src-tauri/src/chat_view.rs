@@ -702,6 +702,9 @@ pub struct Summary {
     pub updated_at: String,
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
+    /// The current Main Chat Step, when the harness reports one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
     pub muted: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
@@ -3097,6 +3100,18 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         Some(TurnEnding::StoppedByTicketd(_)) => Some("quit"),
         _ => None,
     };
+    let current_step = chat.active_turn.as_ref().and_then(|turn| {
+        tracker
+            .turn_tools
+            .values()
+            .filter(|tool| {
+                tool.state == ChatToolState::Running
+                    && tool.turn_id.as_deref() == Some(turn.id.as_str())
+                    && !tracker.starts_sub_agent(tool, &chat.harness)
+            })
+            .max_by_key(|tool| tool.position)
+            .and_then(|tool| running_words(tool, chat))
+    });
     Summary {
         id: chat.id.clone(),
         title: display_title(chat, around),
@@ -3148,6 +3163,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .clone()
             .unwrap_or(chat.created_at.clone()),
         status,
+        current_step,
         muted: chat.muted,
         pinned: chat.pinned,
     }

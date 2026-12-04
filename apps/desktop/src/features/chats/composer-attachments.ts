@@ -13,7 +13,7 @@ type ItemIdentity = { id: number; name: string };
 type Item = ItemIdentity &
   (
     | { state: "capturing" }
-    | { state: "failed"; error: string; source: File | null }
+    | { state: "failed"; error: string; source: File | null; dropped?: true }
     | { state: "ready"; content: ChatAttachmentInput }
   );
 
@@ -63,9 +63,39 @@ export class ComposerAttachments {
     ]);
   }
 
+  addDropped(
+    names: readonly string[],
+    capture: (index: number) => Promise<ChatAttachmentInput>,
+  ) {
+    const items = names.map((name) => ({
+      id: this.nextId++,
+      name,
+      state: "capturing" as const,
+    }));
+    this.update([...this.items, ...items]);
+    const receive = async () => {
+      for (const [index, item] of items.entries()) {
+        if (!this.items.some(({ id }) => id === item.id)) continue;
+        try {
+          const content = await capture(index);
+          this.replace({
+            id: item.id,
+            name: content.name,
+            state: "ready",
+            content,
+          });
+        } catch (reason: unknown) {
+          this.fail(item, reason, null, true);
+        }
+      }
+    };
+    void receive();
+  }
+
   addClipboardImage(capture: Promise<ChatAttachmentInput | null>) {
     const failed = this.items.find(
-      (item) => item.state === "failed" && item.source === null,
+      (item) =>
+        item.state === "failed" && item.source === null && !item.dropped,
     );
     const item = { id: failed?.id ?? this.nextId++, name: "Screenshot.png" };
     const pending = { ...item, state: "capturing" as const };
@@ -109,7 +139,12 @@ export class ComposerAttachments {
     }
   }
 
-  private fail(base: ItemIdentity, reason: unknown, source: File | null) {
+  private fail(
+    base: ItemIdentity,
+    reason: unknown,
+    source: File | null,
+    dropped?: true,
+  ) {
     const failure = describeFailure(reason, "capture the attachment", {
       readable: reason instanceof CaptureError,
     });
@@ -118,6 +153,7 @@ export class ComposerAttachments {
       state: "failed",
       error: `${failure.title}. ${failure.sentence}`,
       source,
+      ...(dropped && { dropped }),
     });
   }
 
