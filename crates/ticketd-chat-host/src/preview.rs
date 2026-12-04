@@ -12,6 +12,7 @@ use ticketd_core::{
 pub(crate) struct Preview {
     history: VecDeque<(u64, Vec<ChatItem>)>,
     next_position: i64,
+    published_through: u64,
 }
 
 impl Preview {
@@ -45,6 +46,20 @@ impl Preview {
         {
             self.history.pop_front();
         }
+    }
+
+    /// The pending records that the attached views have yet to receive.
+    pub(crate) fn for_feed(&mut self, committed: u64) -> impl Iterator<Item = &[ChatItem]> {
+        let after = committed.max(self.published_through);
+        if let Some((position, _)) = self.history.back() {
+            self.published_through = after.max(*position);
+        }
+        let first = self
+            .history
+            .partition_point(|(position, _)| *position <= after);
+        self.history
+            .range(first..)
+            .map(|(_, items)| items.as_slice())
     }
 
     pub(crate) fn overlay(&self, snapshot: &mut ChatSnapshot) {

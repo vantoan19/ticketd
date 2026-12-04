@@ -1579,10 +1579,11 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
         assert!(matches!(result, Err(HostError::InteractionExpired)));
     }
     assert_eq!(f.live().await.interactions, live.interactions);
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.id == *id && stored.state == ChatInteractionState::Pending
-    )));
+    )))
+    .await;
 
     let answer = InteractionAnswer::NativeApproval("permission-option-7".to_owned());
     f.host
@@ -1593,10 +1594,11 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
     assert!(f.fake.written().iter().any(|command| matches!(
         command, Written::Respond(response) if response.request == request && response.answer == answer
     )));
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.id == *id && stored.state == ChatInteractionState::Answered
-    )));
+    )))
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -2312,7 +2314,9 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     f.host.resume_queue(&f.chat.id).await.unwrap();
     let stopped = tokio::time::timeout(Duration::from_secs(10), async {
         while !f.host.live().get(&f.chat.id).is_some_and(|live| {
-            !live.running && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
+            !live.running
+                && !live.saving
+                && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
         }) {
             changed.changed().await.unwrap();
         }
@@ -2320,7 +2324,7 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     .await;
     assert!(
         stopped.is_ok(),
-        "the guide read failure should close the runtime without another command"
+        "the guide read failure should close the runtime and settle the attempt without another command"
     );
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     let recorded = f.message(&first.id);

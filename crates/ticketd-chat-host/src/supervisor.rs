@@ -907,20 +907,6 @@ impl Supervisor {
         match self.persistence.accept(self.workspace_generation, batch) {
             Ok(position) => {
                 self.accepted = position;
-                if !self.subscribers.is_empty() {
-                    let visible = preview
-                        .iter()
-                        .filter(
-                            |item| !matches!(item, ChatItem::Message(message) if !message.complete),
-                        )
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if !visible.is_empty() {
-                        for subscriber in &self.subscribers {
-                            subscriber.push(ChatUpdate::Preview(visible.clone()));
-                        }
-                    }
-                }
                 if let Some(history) = &mut self.attached_history {
                     history.accepted(&preview);
                 }
@@ -3749,7 +3735,10 @@ impl Supervisor {
         };
         // Told with this message, whether or not it gets through: a resend carries the
         // stored note again.
-        self.write(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        // On failure the caller records that the submission never went out before
+        // marking storage failed, which stops accepting observations.
+        self.core(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        self.unpublished = true;
         Ok(Some(note))
     }
 
@@ -5304,7 +5293,7 @@ impl Supervisor {
         self.publish_live(live);
     }
 
-    /// Publishes committed changes since the last call, then live state if it changed.
+    /// Publishes history and changes to live state since the last call.
     fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
@@ -5318,6 +5307,30 @@ impl Supervisor {
             if self.attached_history.is_none() {
                 return;
             }
+        }
+        let waiting_through = {
+            let report = self.confirmations.borrow();
+            (self.accepted > report.committed
+                && (report.waiting_for_workspace || report.failure.is_some()))
+            .then_some(report.committed)
+        };
+        if let Some(committed) = waiting_through.filter(|_| !self.subscribers.is_empty()) {
+            // Ordinary saves already produce the authoritative item. Show the journal
+            // records separately when a Workspace save has to wait or has failed.
+            self.publish_live(live);
+            for items in self.preview.for_feed(committed) {
+                let visible = items
+                    .iter()
+                    .filter(|item| !matches!(item, ChatItem::Message(message) if !message.complete))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !visible.is_empty() {
+                    for subscriber in &self.subscribers {
+                        subscriber.push(ChatUpdate::Preview(visible.clone()));
+                    }
+                }
+            }
+            return;
         }
         let chat = self.chat_id.clone();
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
@@ -5655,6 +5668,7 @@ mod tests {
             outcome: DispatchOutcome::Written,
         });
 
+        supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();
         supervisor.pump();
         assert_eq!(
@@ -5738,6 +5752,7 @@ mod tests {
         }
         tokio::time::advance(WAKE_SETTLE).await;
         supervisor.on_timer();
+        supervisor.wait_for_save().await.unwrap();
         supervisor.pump();
     }
 
@@ -5810,6 +5825,7 @@ mod tests {
             supervisor.on_dispatched(DispatchOutcome::Written);
             tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
             supervisor.on_timer();
+            supervisor.wait_for_save().await.unwrap();
             supervisor.request_resend(input.id.clone()).await.unwrap();
             supervisor.pump();
             assert!(supervisor.dispatching.is_some());
@@ -5826,6 +5842,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Written);
         tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
         supervisor.on_timer();
+        supervisor.wait_for_save().await.unwrap();
         supervisor.set_session_context("edited links".to_owned());
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
@@ -5842,6 +5859,7 @@ mod tests {
             },
         }));
 
+        supervisor.wait_for_save().await.unwrap();
         let workspace = Workspace::open(&path).unwrap();
         let items = workspace.chat_snapshot(&chat.id, 100).unwrap().items;
         let first = items
@@ -5877,6 +5895,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Acknowledged {
             turn: NativeTurnId::new("second"),
         });
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(
             workspace
                 .chat_latest_tool_input(&chat.id, CONTEXT_RECORD_NAME)
@@ -5905,6 +5924,7 @@ mod tests {
             supervisor.on_timer();
             assert!(supervisor.unconfirmed_start.is_none());
 
+            supervisor.wait_for_save().await.unwrap();
             supervisor.session_context = Some("edited links".into());
             supervisor
                 .send(None, "second", SendMode::Auto, &[], None)
@@ -5940,6 +5960,7 @@ mod tests {
                         submissions: vec![SubmissionId(later_attempt.clone())],
                     },
                 }));
+                supervisor.wait_for_save().await.unwrap();
                 assert_eq!(latest(), "edited links");
             }
             supervisor.on_event(Some(RuntimeEvent {
@@ -5952,6 +5973,7 @@ mod tests {
                 },
             }));
             supervisor.on_event(ended(first));
+            supervisor.wait_for_save().await.unwrap();
             if newer_first {
                 assert_eq!(latest(), "edited links");
             } else {
@@ -5961,6 +5983,7 @@ mod tests {
                     later_attempt
                 );
                 supervisor.on_dispatched(DispatchOutcome::Acknowledged { turn: later });
+                supervisor.wait_for_save().await.unwrap();
                 assert_eq!(latest(), "edited links");
             }
             let items = Workspace::open(&path)
@@ -6046,6 +6069,7 @@ mod tests {
             start_child(&mut supervisor, generation, "child", None);
 
             let result = supervisor.stop_sub_agents_at_rest().await;
+            supervisor.wait_for_save().await.unwrap();
 
             if confirmed {
                 assert!(result.is_ok());
@@ -6090,6 +6114,7 @@ mod tests {
             start_child(&mut supervisor, generation, "child", None);
 
             let unconfirmed = supervisor.stop_runtime(StopReason::TurnedOff).await;
+            supervisor.wait_for_save().await.unwrap();
 
             assert_eq!(unconfirmed.is_none(), confirmed);
             assert_eq!(
@@ -6223,7 +6248,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        let mut update = |input: serde_json::Value| {
+        let update = |supervisor: &mut Supervisor, input: serde_json::Value| {
             supervisor.on_event(Some(RuntimeEvent {
                 generation,
                 kind: EventKind::SubAgentToolUpdated {
@@ -6238,13 +6263,16 @@ mod tests {
         };
 
         // First seen with no command yet: no window.
-        update(serde_json::json!({}));
+        update(&mut supervisor, serde_json::json!({}));
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 0);
         // The update that supplies the command opens it, once.
         let command = serde_json::json!({"command": "ticketd activity add T-KQ1 --brief x"});
-        update(command.clone());
+        update(&mut supervisor, command.clone());
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 1);
-        update(command);
+        update(&mut supervisor, command);
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 1);
     }
 
@@ -6351,6 +6379,7 @@ mod tests {
         .await;
 
         let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff).await;
+        supervisor.wait_for_save().await.unwrap();
 
         // The retained handle was closed, found not to have exited, and nothing claims
         // the child stopped.
