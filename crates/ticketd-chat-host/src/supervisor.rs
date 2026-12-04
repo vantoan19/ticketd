@@ -33,7 +33,7 @@ use crate::host::{
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
 use crate::persistence::{Confirmation, MAX_PENDING_BYTES, Persistence};
-use crate::preview::{AttachedHistory, Preview};
+use crate::preview::{AttachedHistory, Preview, assistant_message};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
     ReasoningRecord,
@@ -370,10 +370,20 @@ struct TextBuffer {
     message_id: String,
     turn_id: String,
     text: String,
+    /// Accepted history that precedes the first fragment of this response.
+    follows: u64,
     /// Bytes already sent to views.
     shown: usize,
     /// Bytes already checkpointed.
     saved: usize,
+}
+
+struct AttachedView {
+    publisher: Publisher,
+    /// Locally accepted observations already represented by the attached snapshot.
+    preview_through: u64,
+    /// Committed changes already represented by the attached snapshot.
+    changes_through: i64,
 }
 
 /// What ticketd tells the harness along with the person's next message when sub-agents lost
@@ -494,7 +504,7 @@ pub(crate) struct Supervisor {
     pending_runtime_loss: Option<PendingRuntimeLoss>,
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<(String, ChatObservationBatch)>,
-    subscribers: Vec<Publisher>,
+    subscribers: Vec<AttachedView>,
     cursor: i64,
     last_live: Option<ChatLive>,
     show_text_at: Option<Instant>,
@@ -1537,46 +1547,108 @@ impl Supervisor {
         self.record(Vec::new());
         self.publish();
         let chat = self.chat_id.clone();
-        let committed = self.confirmations.borrow().committed;
-        let mut snapshot = match self
-            .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
-        {
-            Ok(snapshot) => {
-                // A commit may have landed after publish. Existing views still
-                // need its change records, even if this snapshot includes them.
-                if self.subscribers.is_empty() {
-                    self.preview.retire_committed(
-                        committed,
-                        |id| self.interactions.contains_key(id),
-                        None,
-                    );
-                    self.cursor = snapshot.sequence;
-                }
-                self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
-                snapshot
-            }
-            Err(error)
-                if error.kind() == FailureKind::WorkspaceLocked
-                    && !load_earlier
-                    && (self.runtime.is_some() || self.saving())
-                    && self
-                        .lifecycle
-                        .serves_workspace_generation(self.workspace_generation)
-                    && !self.persistence.needs_rebind()? =>
+        let (committed, workspace_waiting) = {
+            let report = self.confirmations.borrow();
+            (report.committed, report.waiting_for_workspace)
+        };
+        let cached = if workspace_waiting && !load_earlier {
+            self.cached_snapshot(start)?
+        } else {
+            None
+        };
+        let mut snapshot = if let Some(snapshot) = cached {
+            snapshot
+        } else {
+            match self
+                .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
             {
-                self.attached_history
-                    .as_ref()
-                    .and_then(|history| history.window(start))
-                    .ok_or(error)?
+                Ok(snapshot) => {
+                    // A commit may have landed after publish. Existing views still
+                    // need its change records, even if this snapshot includes them.
+                    if self.subscribers.is_empty() {
+                        self.preview.retire_committed(
+                            committed,
+                            |id| self.interactions.contains_key(id),
+                            None,
+                        );
+                        self.cursor = snapshot.sequence;
+                    }
+                    self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
+                    snapshot
+                }
+                Err(error)
+                    if error.kind() == FailureKind::WorkspaceLocked
+                        && !load_earlier
+                        && (self.runtime.is_some() || self.saving()) =>
+                {
+                    self.cached_snapshot(start)?.ok_or(error)?
+                }
+                Err(error) => return Err(error.into()),
             }
-            Err(error) => return Err(error.into()),
         };
         self.preview.overlay(&mut snapshot);
+        if start.is_none() && !load_earlier {
+            self.restore_streaming_responses(&mut snapshot);
+        }
         let (publisher, subscription) = subscription::channel();
         let live = self.live();
         self.publish_live(live.clone());
-        self.subscribers.push(publisher);
+        self.subscribers.push(AttachedView {
+            publisher,
+            preview_through: self.accepted,
+            changes_through: snapshot.sequence,
+        });
         Ok((ChatView { snapshot, live }, subscription))
+    }
+
+    fn cached_snapshot(
+        &self,
+        start: Option<i64>,
+    ) -> Result<Option<ticketd_core::ChatSnapshot>, HostError> {
+        if let Some(snapshot) = self
+            .attached_history
+            .as_ref()
+            .and_then(|history| history.window(start))
+            && self
+                .lifecycle
+                .serves_workspace_generation(self.workspace_generation)
+            && !self.persistence.needs_rebind()?
+        {
+            return Ok(Some(snapshot));
+        }
+        Ok(None)
+    }
+
+    fn restore_streaming_responses(&self, snapshot: &mut ticketd_core::ChatSnapshot) {
+        if !snapshot.earlier || self.storage_failed.is_some() {
+            return;
+        }
+        // The latest page can leave an active response behind. Keep its full live
+        // prefix without changing the first visible position used to page backward.
+        let position = snapshot
+            .items
+            .first()
+            .map_or(snapshot.sequence, ChatItem::position);
+        let missing = self
+            .text
+            .iter()
+            .filter(|buffer| {
+                buffer.saved > 0 && !snapshot.items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message) if message.id == buffer.message_id)
+            })
+            })
+            .map(|buffer| {
+                ChatItem::Message(assistant_message(
+                    position,
+                    &buffer.message_id,
+                    Some(buffer.turn_id.clone()),
+                    ChatOwner::Main,
+                    &buffer.text[..buffer.saved],
+                    false,
+                ))
+            })
+            .collect::<Vec<_>>();
+        snapshot.items.splice(..0, missing);
     }
 
     fn send(
@@ -4432,6 +4504,7 @@ impl Supervisor {
                         message_id,
                         turn_id,
                         text,
+                        follows: self.accepted,
                         shown: 0,
                         saved: 0,
                     }),
@@ -5185,18 +5258,40 @@ impl Supervisor {
     /// Sends views the streamed text they have not seen, coalesced since the last call.
     fn show_text(&mut self) {
         self.show_text_at = None;
-        for buffer in &mut self.text {
-            if buffer.shown < buffer.text.len() {
-                let update = ChatUpdate::Text {
-                    message_id: buffer.message_id.clone(),
-                    turn_id: buffer.turn_id.clone(),
-                    delta: buffer.text[buffer.shown..].to_owned(),
-                };
-                buffer.shown = buffer.text.len();
-                for subscriber in &self.subscribers {
-                    subscriber.push(update.clone());
-                }
+        for index in 0..self.text.len() {
+            let buffer = &self.text[index];
+            if buffer.shown >= buffer.text.len() {
+                continue;
             }
+            if buffer.shown == 0 {
+                self.publish_before_text(buffer.follows);
+            }
+            let buffer = &mut self.text[index];
+            let update = ChatUpdate::Text {
+                message_id: buffer.message_id.clone(),
+                turn_id: buffer.turn_id.clone(),
+                delta: buffer.text[buffer.shown..].to_owned(),
+            };
+            buffer.shown = buffer.text.len();
+            for subscriber in &self.subscribers {
+                subscriber.publisher.push(update.clone());
+            }
+        }
+    }
+
+    fn publish_before_text(&mut self, through: u64) {
+        if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
+            return;
+        }
+        let (committed, workspace_waiting) = {
+            let report = self.confirmations.borrow();
+            (report.committed, report.waiting_for_workspace)
+        };
+        if !workspace_waiting && self.accepted <= committed && self.publish_changes(true) {
+            self.preview
+                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
+        } else {
+            self.publish_previews_through(through);
         }
     }
 
@@ -5343,13 +5438,14 @@ impl Supervisor {
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.subscribers.retain(Publisher::open);
-        let (committed, workspace_waiting) = {
+        self.subscribers
+            .retain(|subscriber| subscriber.publisher.open());
+        let (committed, workspace_waiting, preview_available) = {
             let report = self.confirmations.borrow();
             (
                 report.committed,
-                self.accepted > report.committed
-                    && (report.waiting_for_workspace || report.failure.is_some()),
+                report.waiting_for_workspace,
+                report.waiting_for_workspace || report.failure.is_some(),
             )
         };
         if self.subscribers.is_empty() {
@@ -5369,25 +5465,19 @@ impl Supervisor {
         // A later batch can be blocked even when an earlier batch already committed.
         // Keep that prefix available to the preview feed until views can read it.
         let new_commits = committed > self.preview.retired_through();
-        if self.accepted <= committed && self.publish_changes(new_commits) {
+        if !workspace_waiting && self.accepted <= committed && self.publish_changes(new_commits) {
             self.preview
                 .retire_committed(committed, |id| self.interactions.contains_key(id), None);
         }
         self.publish_live(live);
         if !self.subscribers.is_empty() {
-            let through = if workspace_waiting {
+            let through = if preview_available {
                 Some(self.accepted)
             } else {
                 self.preview.should_flush(committed).then_some(committed)
             };
             if let Some(through) = through {
-                for items in self.preview.for_feed(through) {
-                    if !items.is_empty() {
-                        for subscriber in &self.subscribers {
-                            subscriber.push(ChatUpdate::Preview(items.clone()));
-                        }
-                    }
-                }
+                self.publish_previews_through(through);
             }
         }
         let retire_through = if self.subscribers.is_empty() {
@@ -5401,6 +5491,20 @@ impl Supervisor {
                 |id| self.interactions.contains_key(id),
                 self.attached_history.as_mut(),
             );
+        }
+    }
+
+    fn publish_previews_through(&mut self, through: u64) {
+        for (position, items) in self.preview.for_feed(through) {
+            if !items.is_empty() {
+                for subscriber in &self.subscribers {
+                    if position > subscriber.preview_through {
+                        subscriber
+                            .publisher
+                            .push(ChatUpdate::Preview(items.clone()));
+                    }
+                }
+            }
         }
     }
 
@@ -5437,7 +5541,14 @@ impl Supervisor {
                     }
                     if !changes.is_empty() {
                         for subscriber in &self.subscribers {
-                            subscriber.push(ChatUpdate::Changes(changes.clone()));
+                            let first = changes.partition_point(|change| {
+                                change.sequence <= subscriber.changes_through
+                            });
+                            if first < changes.len() {
+                                subscriber
+                                    .publisher
+                                    .push(ChatUpdate::Changes(changes[first..].to_vec()));
+                            }
                         }
                     }
                     self.unpublished = more;
@@ -5445,7 +5556,7 @@ impl Supervisor {
                 Ok(ticketd_core::ChatCatchUp::Resync) => {
                     self.attached_history = None;
                     for subscriber in self.subscribers.drain(..) {
-                        subscriber.resync();
+                        subscriber.publisher.resync();
                     }
                     return true;
                 }
@@ -5462,7 +5573,9 @@ impl Supervisor {
     fn publish_live(&mut self, live: ChatLive) {
         if self.last_live.as_ref() != Some(&live) {
             for subscriber in &self.subscribers {
-                subscriber.push(ChatUpdate::Live(Box::new(live.clone())));
+                subscriber
+                    .publisher
+                    .push(ChatUpdate::Live(Box::new(live.clone())));
             }
             self.last_live = Some(live);
         }
@@ -5546,6 +5659,201 @@ mod tests {
             lifecycle,
         );
         (supervisor, chat)
+    }
+
+    fn observed_tool(id: &str, state: ChatToolState) -> ChatObservation {
+        ChatObservation::Tool {
+            tool_id: id.into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: id.into(),
+            input: String::new(),
+            state,
+            output: None,
+        }
+    }
+
+    fn queue_preview(supervisor: &mut Supervisor, observations: Vec<ChatObservation>) {
+        let batch = ChatObservationBatch::new(supervisor.chat_id.clone(), observations);
+        let items = supervisor.preview.observe(&batch, supervisor.cursor);
+        supervisor.accepted += 1;
+        supervisor.preview.accepted(supervisor.accepted, items);
+    }
+
+    #[tokio::test]
+    async fn a_first_streamed_fragment_stays_between_its_earlier_and_later_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("first", ChatToolState::Completed)],
+        );
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        supervisor.text.push(TextBuffer {
+            message_id: "message".into(),
+            turn_id: "turn".into(),
+            text: "response".into(),
+            follows: supervisor.accepted,
+            shown: 0,
+            saved: 0,
+        });
+        let batch =
+            supervisor.observation_batch(vec![observed_tool("second", ChatToolState::Completed)]);
+        queue_preview(&mut supervisor, batch);
+        supervisor.publish();
+
+        let mut shown = Vec::new();
+        while shown.len() < 3 {
+            match timeout(Duration::from_secs(1), updates.next())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ChatUpdate::Text { delta, .. } => shown.push(delta),
+                ChatUpdate::Preview(items) => {
+                    shown.extend(items.into_iter().filter_map(|item| match item {
+                        ChatItem::Tool(tool) => Some(tool.id),
+                        _ => None,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(shown, ["first", "response", "second"]);
+    }
+
+    #[tokio::test]
+    async fn a_late_subscriber_skips_preview_and_change_records_already_in_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, _earlier) = supervisor.attach(None, false).unwrap();
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("committed", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("step", ChatToolState::Running)],
+        );
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("step", ChatToolState::Completed)],
+        );
+        let (late, mut updates) = supervisor.attach(None, false).unwrap();
+        assert!(late.snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.id == "step" && tool.state == ChatToolState::Completed
+        )));
+        supervisor.publish_previews_through(2);
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("step", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
+        let report = Confirmation {
+            committed: 2,
+            ..Confirmation::default()
+        };
+        let (_confirmation, receiver) = watch::channel(report.clone());
+        supervisor.confirmations = receiver;
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        supervisor.subscribers[1].publisher.push(ChatUpdate::Resync);
+
+        let mut changed = Vec::new();
+        let mut previewed = 0;
+        loop {
+            match timeout(Duration::from_secs(1), updates.next())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ChatUpdate::Preview(items) => previewed += items.len(),
+                ChatUpdate::Changes(changes) => {
+                    changed.extend(
+                        changes
+                            .into_iter()
+                            .filter_map(|change| match change.record {
+                                ticketd_core::ChatRecord::Item(ChatItem::Tool(tool)) => {
+                                    Some(tool.id)
+                                }
+                                _ => None,
+                            }),
+                    );
+                }
+                ChatUpdate::Resync => break,
+                _ => {}
+            }
+        }
+        assert_eq!(previewed, 0);
+        assert_eq!(changed, ["step"]);
+    }
+
+    #[tokio::test]
+    async fn the_latest_cached_view_keeps_a_streamed_response_older_than_its_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (view, _updates) = supervisor.attach(None, false).unwrap();
+        let mut snapshot = view.snapshot;
+        snapshot.earlier = true;
+        supervisor.attached_history = Some(AttachedHistory::new(snapshot));
+        let text = "older prefix and new text";
+        supervisor.text.push(TextBuffer {
+            message_id: "old-response".into(),
+            turn_id: "turn".into(),
+            text: text.into(),
+            follows: 0,
+            shown: text.len(),
+            saved: text.len(),
+        });
+        queue_preview(
+            &mut supervisor,
+            vec![ChatObservation::AssistantTextAppend {
+                message_id: "old-response".into(),
+                turn_id: "turn".into(),
+                offset: "older prefix".len(),
+                text: " and new text".into(),
+            }],
+        );
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            committed: 1,
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        let checkout_attempted = Arc::new(AtomicBool::new(false));
+        let checkout = checkout_attempted.clone();
+        supervisor.open_workspace = Arc::new(move || {
+            checkout.store(true, Ordering::SeqCst);
+            Err(Error::NoDataDirectory)
+        });
+        supervisor.unpublished = true;
+        let (late, _) = supervisor.attach(None, false).unwrap();
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
+        let mut messages = late
+            .snapshot
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Message(message) => Some(message.text),
+                _ => None,
+            });
+        assert_eq!(
+            messages.next().as_deref(),
+            Some("older prefix and new text")
+        );
+        assert_eq!(messages.next(), None);
     }
 
     #[tokio::test]
@@ -5654,6 +5962,7 @@ mod tests {
         assert_eq!(supervisor.preview.retired_through(), 1);
         let cursor = supervisor.cursor;
         let (late, _) = supervisor.attach(None, false).unwrap();
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
         assert_eq!(late.snapshot.sequence, cursor);
         assert!(late.snapshot.items.iter().any(|item| matches!(
             item, ChatItem::Message(message) if message.id == "response" && message.text == "étail"

@@ -114,9 +114,19 @@ impl Preview {
         false
     }
 
+    pub(crate) fn has_unpublished_through(&self, through: u64) -> bool {
+        let after = self.retired_through.max(self.published_through);
+        let first = self
+            .history
+            .partition_point(|batch| batch.position <= after);
+        self.history
+            .get(first)
+            .is_some_and(|batch| batch.position <= through)
+    }
+
     /// Text checkpoints reach attached views as deltas. Other local history retains order,
     /// including a committed prefix when a later save still holds up Workspace reads.
-    pub(crate) fn for_feed(&mut self, through: u64) -> impl Iterator<Item = Vec<ChatItem>> {
+    pub(crate) fn for_feed(&mut self, through: u64) -> impl Iterator<Item = (u64, Vec<ChatItem>)> {
         let after = self.retired_through.max(self.published_through);
         self.published_through = after.max(through);
         let first = self
@@ -126,14 +136,15 @@ impl Preview {
             .history
             .partition_point(|batch| batch.position <= through.max(after));
         self.history.range(first..last).map(|batch| {
-            batch
+            let items = batch
                 .items
                 .iter()
                 .filter_map(|projection| match &projection.item {
                     ChatItem::Message(message) if !message.complete => None,
                     item => Some(item.clone()),
                 })
-                .collect()
+                .collect();
+            (batch.position, items)
         })
     }
 
@@ -390,7 +401,7 @@ impl Projection {
     }
 }
 
-fn assistant_message(
+pub(crate) fn assistant_message(
     position: i64,
     message_id: &str,
     turn_id: Option<String>,
