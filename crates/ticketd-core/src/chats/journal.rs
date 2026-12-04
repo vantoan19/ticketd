@@ -24,6 +24,9 @@ const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limi
 const WORKSPACE_REPLACED: &str =
     "The Workspace was replaced. Pending Chat history stays with the Workspace that accepted it.";
 const WORKSPACE_APPEARED: &str = "The Workspace appeared while starting the backup. Retry the backup to include its accepted Chat history.";
+const LEGACY_STATE_TABLE: &str = "chat_pending_state";
+const STATE_TABLE: &str = "chat_pending_journals";
+const LEGACY_BTRFS_TAIL: &str = "This Workspace has pending Chat history from an older development build whose Btrfs file identity cannot be verified. Open the original Workspace with the build that saved it, let the history finish saving, then retry.";
 
 fn journal_path(path: &Path) -> PathBuf {
     sibling(path, ".chat-journal.sqlite3")
@@ -103,8 +106,106 @@ fn workspace_generation(connection: &Connection) -> Result<String, Error> {
     )?)
 }
 
-fn generation_for(file: &FileIdentity, generation: &str) -> Result<String, Error> {
-    Ok(serde_json::to_string(&(file, generation))?)
+struct JournalKey {
+    value: String,
+    btrfs: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(serde::Serialize)]
+struct BtrfsJournalKey<'a> {
+    filesystem_id: u64,
+    inode: u64,
+    created: Option<std::time::SystemTime>,
+    workspace_generation: &'a str,
+}
+
+impl JournalKey {
+    fn for_workspace(_path: &Path, file: &FileIdentity, generation: &str) -> Result<Self, Error> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+
+            let handle = File::open(_path)?;
+            let metadata = handle.metadata()?;
+            if FileIdentity::from_unix_metadata(&metadata) != *file {
+                return Err(journal_error(WORKSPACE_REPLACED));
+            }
+            let fs = rustix::fs::fstatfs(&handle).map_err(std::io::Error::from)?;
+            if fs.f_type as u32 == 0x9123_683e {
+                // Btrfs assigns an anonymous st_dev when loading the subvolume.
+                // Its filesystem ID includes the on-disk subvolume ID instead.
+                let fs_id = rustix::fs::fstatvfs(&handle)
+                    .map_err(std::io::Error::from)?
+                    .f_fsid;
+                return Self::btrfs(fs_id, metadata.ino(), metadata.created().ok(), generation);
+            }
+        }
+        Ok(Self {
+            value: serde_json::to_string(&(file, generation))?,
+            btrfs: false,
+        })
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn btrfs(
+        filesystem_id: u64,
+        inode: u64,
+        created: Option<std::time::SystemTime>,
+        generation: &str,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            value: serde_json::to_string(&BtrfsJournalKey {
+                filesystem_id,
+                inode,
+                created,
+                workspace_generation: generation,
+            })?,
+            btrfs: true,
+        })
+    }
+
+    fn verify_legacy(&self, connection: &Connection, table: &str) -> Result<(), Error> {
+        // A v1 key cannot distinguish a remount from a different Btrfs subvolume
+        // holding a copy of the same inode and generation. Never guess which
+        // file owns that tail, even when the anonymous device numbers agree.
+        if self.btrfs
+            && connection.query_row(
+                &format!(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM {table} WHERE settled < accepted
+                        AND json_extract(generation, '$[0].physical.Unix.inode') = json_extract(?1, '$.inode')
+                        AND json_extract(generation, '$[1]') = json_extract(?1, '$.workspace_generation')
+                        AND (json_extract(generation, '$[0].created') IS NULL
+                             OR json_extract(?1, '$.created') IS NULL
+                             OR json_extract(generation, '$[0].created') = json_extract(?1, '$.created'))
+                    )"
+                ),
+                [&self.value],
+                |row| row.get(0),
+            )?
+        {
+            return Err(journal_error(LEGACY_BTRFS_TAIL));
+        }
+        Ok(())
+    }
+}
+
+fn state_table(connection: &Connection) -> Result<Option<&'static str>, Error> {
+    let (version, empty): (i64, bool) = connection.query_row(
+        "SELECT (SELECT user_version FROM pragma_user_version),
+                NOT EXISTS (SELECT 1 FROM sqlite_schema)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    match version {
+        0 if empty => Ok(None),
+        1 => Ok(Some(LEGACY_STATE_TABLE)),
+        2 => Ok(Some(STATE_TABLE)),
+        _ => Err(journal_error(
+            "This version of ticketd cannot read the local Chat journal. Open it with the version that wrote it.",
+        )),
+    }
 }
 
 fn needs_rollback(error: &Error) -> bool {
@@ -118,27 +219,22 @@ fn needs_rollback(error: &Error) -> bool {
 fn read_cutoff(
     journal: &Path,
     flags: OpenFlags,
-    key: &str,
+    key: &JournalKey,
 ) -> Result<Option<(String, u64)>, Error> {
     let mut connection = open_sqlite(journal, flags)?;
     let snapshot = connection.transaction()?;
     // Version and schema are published together, before any admission.
-    let uninitialized: bool = snapshot.query_row(
-        "SELECT (SELECT user_version FROM pragma_user_version) = 0
-             AND NOT EXISTS (SELECT 1 FROM sqlite_schema)",
-        [],
-        |row| row.get(0),
-    )?;
-    let state = if uninitialized {
-        None
-    } else {
+    let state = if let Some(table) = state_table(&snapshot)? {
+        key.verify_legacy(&snapshot, table)?;
         snapshot
             .query_row(
-                "SELECT journal_id, accepted FROM chat_pending_state WHERE generation = ?1",
-                [key],
+                &format!("SELECT journal_id, accepted FROM {table} WHERE generation = ?1"),
+                [&key.value],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?
+    } else {
+        None
     };
     snapshot.commit()?;
     Ok(state)
@@ -222,14 +318,17 @@ impl ChatJournalCutoff {
                 return Ok(cutoff);
             }
             let generation = workspace_generation(&database)?;
-            let key = generation_for(file, &generation)?;
+            let key = JournalKey::for_workspace(&cutoff.path, file, &generation)?;
             let state = match read_cutoff(&journal, OpenFlags::SQLITE_OPEN_READ_ONLY, &key) {
                 Err(error) if needs_rollback(&error) => {
                     // Only SQLite's rollback needs a writable sidecar. Read the
                     // restored cutoff in a fresh snapshot, without creating files.
                     read_cutoff(&journal, OpenFlags::SQLITE_OPEN_READ_WRITE, &key).map_err(
-                        |source| Error::ChatJournalBackupRecovery {
-                            source: Box::new(source),
+                        |source| match source {
+                            Error::ChatJournal(_) => source,
+                            source => Error::ChatJournalBackupRecovery {
+                                source: Box::new(source),
+                            },
                         },
                     )?
                 }
@@ -332,12 +431,16 @@ impl ChatJournalCutoff {
         let Some(journal) = &self.journal else {
             return Ok(true);
         };
-        let connection = open_sqlite(&journal_path(&self.path), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let settled: u64 = connection.query_row(
-            "SELECT settled FROM chat_pending_state WHERE journal_id = ?1",
+        let mut connection =
+            open_sqlite(&journal_path(&self.path), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let snapshot = connection.transaction()?;
+        let table = state_table(&snapshot)?.ok_or_else(|| journal_error(WORKSPACE_REPLACED))?;
+        let settled: u64 = snapshot.query_row(
+            &format!("SELECT settled FROM {table} WHERE journal_id = ?1"),
             [journal],
             |row| row.get(0),
         )?;
+        snapshot.commit()?;
         Ok(settled >= self.accepted)
     }
 
@@ -471,6 +574,8 @@ impl ChatJournal {
 
     fn open_for(workspace: &Workspace, max_bytes: usize) -> Result<Self, Error> {
         let workspace = JournalWorkspace::from_workspace(workspace)?;
+        let key =
+            JournalKey::for_workspace(&workspace.path, &workspace.file, &workspace.generation)?;
         let owner = OpenOptions::new()
             .read(true)
             .write(true)
@@ -507,12 +612,22 @@ impl ChatJournal {
             })?;
         connection.pragma_update(None, "synchronous", "EXTRA")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => {
+        Self::prepare_schema(&mut connection, &key)?;
+        Ok(Self {
+            connection,
+            _owner: owner,
+            workspace,
+            key: key.value,
+            max_bytes,
+        })
+    }
+
+    fn prepare_schema(connection: &mut Connection, key: &JournalKey) -> Result<(), Error> {
+        match state_table(connection)? {
+            None => {
                 let transaction = connection.transaction()?;
                 transaction.execute_batch(
-                    "CREATE TABLE chat_pending_state (
+                    "CREATE TABLE chat_pending_journals (
                         generation TEXT PRIMARY KEY NOT NULL,
                         journal_id TEXT UNIQUE NOT NULL,
                         accepted INTEGER NOT NULL DEFAULT 0,
@@ -520,30 +635,32 @@ impl ChatJournal {
                     );
                     CREATE TABLE chat_pending_observations (
                         position INTEGER PRIMARY KEY AUTOINCREMENT,
-                        generation TEXT NOT NULL REFERENCES chat_pending_state(generation),
+                        generation TEXT NOT NULL REFERENCES chat_pending_journals(generation),
                         batch_id TEXT UNIQUE NOT NULL,
                         payload BLOB NOT NULL
                     );
                     CREATE INDEX chat_pending_generation ON chat_pending_observations(generation, position);
-                    PRAGMA user_version = 1;",
+                    PRAGMA user_version = 2;",
                 )?;
                 transaction.commit()?;
             }
-            1 => {}
-            _ => {
-                return Err(journal_error(
-                    "This version of ticketd cannot read the local Chat journal. Open it with the version that wrote it.",
-                ));
+            Some(LEGACY_STATE_TABLE) => {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                key.verify_legacy(&transaction, LEGACY_STATE_TABLE)?;
+                // The old backup reader did not check the version. Rename the
+                // table so it rejects this journal instead of reading position zero.
+                transaction.execute_batch(
+                    "ALTER TABLE chat_pending_state RENAME TO chat_pending_journals;
+                     PRAGMA user_version = 2;",
+                )?;
+                transaction.commit()?;
+            }
+            Some(table) => {
+                key.verify_legacy(connection, table)?;
             }
         }
-        let key = generation_for(&workspace.file, &workspace.generation)?;
-        Ok(Self {
-            connection,
-            _owner: owner,
-            workspace,
-            key,
-            max_bytes,
-        })
+        Ok(())
     }
 
     /// A supported restore always stages a different database file before installation.
@@ -558,7 +675,9 @@ impl ChatJournal {
         if next.path != self.workspace.path {
             return Err(journal_error(WORKSPACE_REPLACED));
         }
-        self.key = generation_for(&next.file, &next.generation)?;
+        let key = JournalKey::for_workspace(&next.path, &next.file, &next.generation)?;
+        key.verify_legacy(&self.connection, STATE_TABLE)?;
+        self.key = key.value;
         self.workspace = next;
         Ok(())
     }
@@ -574,7 +693,7 @@ impl ChatJournal {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
         Self::ensure_generation(&transaction, &self.key)?;
-        // The optional table lets older journal owners still read this format.
+        // Touch a page on every probe without advancing the cutoff.
         transaction.execute_batch(
             "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -605,7 +724,7 @@ impl ChatJournal {
             |row| row.get(0),
         )?;
         transaction.execute(
-            "UPDATE chat_pending_state SET accepted = ?2 WHERE generation = ?1",
+            "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
             params![self.key, position],
         )?;
         transaction.commit()?;
@@ -633,7 +752,7 @@ impl ChatJournal {
 
     fn ensure_generation(connection: &Connection, key: &str) -> Result<(), Error> {
         connection.execute(
-            "INSERT INTO chat_pending_state (generation, journal_id) VALUES (?1, ?2)
+            "INSERT INTO chat_pending_journals (generation, journal_id) VALUES (?1, ?2)
              ON CONFLICT (generation) DO NOTHING",
             params![key, Uuid::new_v4().to_string()],
         )?;
@@ -689,7 +808,7 @@ impl ChatJournal {
             return Err(journal_error("Chat history was confirmed out of order."));
         }
         transaction.execute(
-            "UPDATE chat_pending_state SET settled = ?2 WHERE generation = ?1",
+            "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
             params![self.key, position],
         )?;
         transaction.commit()?;
@@ -700,7 +819,44 @@ impl ChatJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ChatObservation, NewChat};
+    use crate::{Chat, ChatObservation, NewChat};
+
+    fn workspace_with_chat(path: &Path) -> (Workspace, Chat) {
+        let mut workspace = Workspace::open(path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: path.parent().unwrap().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        (workspace, chat)
+    }
+
+    fn notice_batch(chat: Chat) -> ChatObservationBatch {
+        ChatObservationBatch::new(
+            chat.id,
+            vec![ChatObservation::Notice {
+                notice_id: "accepted-notice".into(),
+                text: "Accepted prefix".into(),
+                from_harness: true,
+            }],
+        )
+    }
+
+    fn restore_development_schema(connection: &Connection) {
+        connection
+            .execute_batch(
+                "ALTER TABLE chat_pending_journals RENAME TO chat_pending_state;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+    }
 
     #[test]
     fn backup_reads_the_empty_prefix_during_journal_initialization() {
@@ -735,30 +891,9 @@ mod tests {
     fn backup_recovers_a_hot_rollback_before_reading_the_accepted_prefix() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
-        let mut workspace = Workspace::open(&path).unwrap();
-        let chat = workspace
-            .create_chat(
-                None,
-                NewChat {
-                    title: None,
-                    harness: "codex".into(),
-                    execution_folder: dir.path().display().to_string(),
-                    folder_managed: false,
-                    links: Vec::new(),
-                },
-            )
-            .unwrap();
+        let (mut workspace, chat) = workspace_with_chat(&path);
         let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
-        let position = journal
-            .accept(ChatObservationBatch::new(
-                chat.id,
-                vec![ChatObservation::Notice {
-                    notice_id: "before-crash".into(),
-                    text: "Saved before the rollback".into(),
-                    from_harness: true,
-                }],
-            ))
-            .unwrap();
+        let position = journal.accept(notice_batch(chat)).unwrap();
         workspace
             .apply_journaled_chat_batch(&journal.first().unwrap().unwrap())
             .unwrap();
@@ -781,7 +916,10 @@ mod tests {
             .unwrap();
         let transaction = connection.transaction().unwrap();
         transaction
-            .execute("UPDATE chat_pending_state SET accepted = accepted + 1", [])
+            .execute(
+                "UPDATE chat_pending_journals SET accepted = accepted + 1",
+                [],
+            )
             .unwrap();
         transaction
             .execute("UPDATE write_probe SET bytes = randomblob(4096)", [])
@@ -797,7 +935,7 @@ mod tests {
         let reader =
             Connection::open_with_flags(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let error: Error = reader
-            .query_row("SELECT accepted FROM chat_pending_state", [], |row| {
+            .query_row("SELECT accepted FROM chat_pending_journals", [], |row| {
                 row.get::<_, u64>(0)
             })
             .unwrap_err()
@@ -812,6 +950,136 @@ mod tests {
         let destination = dir.path().join("backup.sqlite3");
         Workspace::backup_file(&path, &destination).unwrap();
         assert!(destination.is_file());
+    }
+
+    #[test]
+    fn a_legacy_backup_cutoff_survives_the_journal_owner_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut workspace, chat) = workspace_with_chat(&path);
+        let identity = JournalWorkspace::from_workspace(&workspace).unwrap();
+        let key = JournalKey::for_workspace(&identity.path, &identity.file, &identity.generation)
+            .unwrap();
+        if key.btrfs {
+            // The v1 key is only safe to reopen on filesystems with stable device identity.
+            return;
+        }
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let position = journal.accept(notice_batch(chat)).unwrap();
+        restore_development_schema(&journal.connection);
+        drop(journal);
+
+        let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(cutoff.accepted(), position);
+        assert!(!cutoff.settled().unwrap());
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        assert_eq!(state_table(&journal.connection).unwrap(), Some(STATE_TABLE));
+        let entry = journal.first().unwrap().unwrap();
+        assert_eq!(entry.position(), position);
+        workspace.apply_journaled_chat_batch(&entry).unwrap();
+        journal.confirm(position).unwrap();
+        assert!(cutoff.settled().unwrap());
+        assert!(
+            journal
+                .connection
+                .prepare("SELECT accepted FROM chat_pending_state")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_btrfs_tail_remains_fenced_after_the_journal_upgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (workspace, chat) = workspace_with_chat(&path);
+        let identity = JournalWorkspace::from_workspace(&workspace).unwrap();
+        let detected =
+            JournalKey::for_workspace(&identity.path, &identity.file, &identity.generation)
+                .unwrap();
+        let on_btrfs = detected.btrfs;
+        let (key, legacy_key) = if on_btrfs {
+            (
+                detected,
+                serde_json::to_string(&(&identity.file, &identity.generation)).unwrap(),
+            )
+        } else {
+            (
+                JournalKey::btrfs(17, 42, None, &identity.generation).unwrap(),
+                serde_json::json!([
+                    {"created": null, "physical": {"Unix": {"device": 13, "inode": 42}}},
+                    identity.generation
+                ])
+                .to_string(),
+            )
+        };
+        let sidecar = journal_path(&identity.path);
+        let mut connection = Connection::open(&sidecar).unwrap();
+        ChatJournal::prepare_schema(&mut connection, &key).unwrap();
+        restore_development_schema(&connection);
+        connection
+            .execute(
+                "INSERT INTO chat_pending_state (generation, journal_id, accepted) VALUES (?1, 'old-owner', 1)",
+                [&legacy_key],
+            )
+            .unwrap();
+        let payload = serde_json::to_vec(&notice_batch(chat)).unwrap();
+        connection
+            .execute(
+                "INSERT INTO chat_pending_observations (generation, batch_id, payload) VALUES (?1, 'pending', ?2)",
+                params![legacy_key, payload],
+            )
+            .unwrap();
+
+        assert!(matches!(
+            ChatJournal::prepare_schema(&mut connection, &key),
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+        ));
+        assert_eq!(state_table(&connection).unwrap(), Some(LEGACY_STATE_TABLE));
+        assert!(matches!(
+            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+        ));
+
+        // On Btrfs, exercise both complete entry points as well as the shared
+        // sidecar paths, which also run on other test filesystems.
+        if on_btrfs {
+            assert!(matches!(
+                ChatJournal::open(&workspace, 1024 * 1024),
+                Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+            ));
+            let backup = dir.path().join("backup.sqlite3");
+            assert!(matches!(
+                Workspace::backup_file(&path, &backup),
+                Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+            ));
+            assert!(!backup.exists());
+        }
+
+        // A replacement can upgrade the journal. Returning the old file must
+        // still fail closed, with the accepted payload and receipt untouched.
+        let replacement = JournalKey::btrfs(19, 42, None, "replacement").unwrap();
+        ChatJournal::prepare_schema(&mut connection, &replacement).unwrap();
+        assert_eq!(state_table(&connection).unwrap(), Some(STATE_TABLE));
+        assert!(
+            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &replacement)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            read_cutoff(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY, &key),
+            Err(Error::ChatJournal(detail)) if detail == LEGACY_BTRFS_TAIL
+        ));
+        let retained = connection
+            .query_row(
+                "SELECT o.payload FROM chat_pending_observations o
+                 JOIN chat_pending_journals j ON j.generation = o.generation
+                 WHERE j.journal_id = 'old-owner' AND j.accepted = 1 AND j.settled = 0
+                   AND o.batch_id = 'pending'",
+                [],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .unwrap();
+        assert_eq!(retained, payload);
     }
 
     #[test]

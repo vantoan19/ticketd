@@ -162,6 +162,21 @@ enum PhysicalFile {
     Windows { volume: u64, id: u128 },
 }
 
+#[cfg(unix)]
+impl FileIdentity {
+    pub(crate) fn from_unix_metadata(metadata: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+
+        Self {
+            created: metadata.created().ok(),
+            physical: PhysicalFile::Unix {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            },
+        }
+    }
+}
+
 pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> {
     let metadata = match path.metadata() {
         Ok(metadata) => metadata,
@@ -169,13 +184,7 @@ pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> 
         Err(error) => return Err(error.into()),
     };
     #[cfg(unix)]
-    let physical = {
-        use std::os::unix::fs::MetadataExt;
-        PhysicalFile::Unix {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    };
+    let identity = FileIdentity::from_unix_metadata(&metadata);
     #[cfg(windows)]
     let physical = match file_id::get_file_id(path)? {
         file_id::FileId::HighRes {
@@ -199,10 +208,12 @@ pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> 
             .into());
         }
     };
-    Ok(Some(FileIdentity {
+    #[cfg(windows)]
+    let identity = FileIdentity {
         created: metadata.created().ok(),
         physical,
-    }))
+    };
+    Ok(Some(identity))
 }
 
 struct Warm {
