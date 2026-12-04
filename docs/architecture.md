@@ -106,6 +106,13 @@ Turn waits for the preceding history to commit and has its own submission
 attempt recorded before it reaches the harness. Stop uses the live runtime's
 generation and holds dispatch while the queue pause waits to save.
 
+A device-local SQLite journal retains accepted batches independently of the
+Workspace. The Workspace commits each batch with its replay receipt. After a
+process exit, the host checks that it has the same Workspace instance and
+replays accepted observations before reconciling the previous Harness or
+releasing new work. See
+[ADR 0039](adr/0039-retain-accepted-chat-observations.md).
+
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
 failure, that an unattended session's allowed tools denied something, that a command

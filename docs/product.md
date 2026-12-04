@@ -1065,6 +1065,8 @@ shows its setup and skill status with usage marked “Not reported.”
 - **Retention and recovery.** History and queued input are saved automatically.
   While the Workspace is temporarily busy, an active Chat still shows its progress
   and responds to Stop. Queued turns wait for the preceding history to save.
+  If ticketd exits while a save is pending, the desktop recovers accepted history
+  on startup. Live text can be ahead of its most recent saved checkpoint.
   Long Chats open on recent history. Load earlier messages at the top of the
   transcript reveals older saved messages and work. Archive
   hides a Chat while work continues; trash stops work and is recoverable. Complete
