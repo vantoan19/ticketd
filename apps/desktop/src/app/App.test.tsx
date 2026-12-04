@@ -14626,6 +14626,65 @@ test("Capture saves before its exit, retains the closing editor and reopens empt
   }
 });
 
+test("narrowing the window keeps Main Chat and its open file tabs usable", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "resize-chat", title: "Review the example" }),
+        items: [
+          {
+            id: "sent-example",
+            at: "2026-12-04T10:00:00Z",
+            kind: "user",
+            text: "Review this file",
+            delivery: "delivered",
+            attachments: [
+              { id: "example", name: "example.html", media_type: "text/html" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Review the example/ }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "example.html" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
+
+  // The WebView can flush a render between media-query change callbacks.
+  narrowViewport = true;
+  for (const listener of [...viewportListeners]) act(listener);
+
+  expect(
+    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("tab", { name: "example.html", selected: false }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const sheet = screen.getByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Close navigation" }),
+  );
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "example.html" }));
+  expect(
+    screen.getByRole("tab", { name: "example.html", selected: true }),
+  ).toBeTruthy();
+});
+
 test("a responsive navigation sheet hands focus to the visible sidebar when its focused row unmounts", async () => {
   narrowViewport = true;
   bridge.invoke.mockImplementation(bridgeDefault);
