@@ -1014,9 +1014,9 @@ struct View {
     sequence: u64,
     /// The item last sent under each id, so an unchanged one is not sent again.
     sent: HashMap<String, Value>,
-    /// What the workspace said around the Chat, until the Chat's own records or
-    /// state move; `None` reads it again.
-    around: Option<Surroundings>,
+    /// Last known Workspace data, also used to project live state during contention.
+    around: Surroundings,
+    around_stale: bool,
 }
 
 /// The overview's rows as last built, kept between wakes.
@@ -2349,11 +2349,12 @@ impl Chats {
         }
     }
 
-    fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> Outcome<ChatState> {
-        let around = match view.around.take() {
-            Some(around) => around,
-            None => {
-                let workspace = self.lend(lent)?;
+    fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> ChatState {
+        // Retain the last surroundings if a pending refresh cannot read the Workspace.
+        // Live controls and storage status still need to reach the attached view.
+        if view.around_stale
+            && !view.live.saving
+            && let Ok(around) = self.lend(lent).and_then(|workspace| {
                 let mut around = surroundings(
                     workspace,
                     &view.chat,
@@ -2365,12 +2366,13 @@ impl Chats {
                 // Read again with the surroundings, so a branch switched outside shows
                 // by the turn's end.
                 around.branch = folder_probe::branch(Path::new(&view.chat.execution_folder));
-                around
-            }
-        };
-        let state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &around);
-        view.around = Some(around);
-        Ok(state)
+                Ok(around)
+            })
+        {
+            view.around = around;
+            view.around_stale = false;
+        }
+        chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around)
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -2403,6 +2405,7 @@ impl Chats {
             }
             Err(failure) => return Err(failure.clone()),
         };
+        let around_stale = stored.is_none();
         let around = if let Some(workspace) = stored {
             let mut around = surroundings(
                 workspace,
@@ -2479,7 +2482,8 @@ impl Chats {
             state: state.clone(),
             sequence: 0,
             sent,
-            around: Some(around),
+            around,
+            around_stale,
         };
         let chats = self.clone();
         tokio::spawn(async move {
@@ -2566,19 +2570,16 @@ impl Chats {
             let records = match update {
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
-                    if let Some(around) = &mut view.around {
-                        refresh_project_surroundings(around, &view.chat, &projects);
-                    }
+                    refresh_project_surroundings(&mut view.around, &view.chat, &projects);
                     Vec::new()
                 }
                 Update::Workspace => {
-                    if let Some(around) = &mut view.around
-                        && around.workflow_guide.is_some()
+                    if view.around.workflow_guide.is_some()
                         && let Ok(guide) = self.workspace().and_then(|workspace| {
                             Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
                         })
                     {
-                        around.workflow_guide = guide;
+                        view.around.workflow_guide = guide;
                     }
                     Vec::new()
                 }
@@ -2601,7 +2602,7 @@ impl Chats {
                             ChatRecord::SubAgent(_) => {}
                             ChatRecord::Chat(chat) => {
                                 view.chat = chat;
-                                view.around = None;
+                                view.around_stale = true;
                             }
                             ChatRecord::Item(item) => {
                                 // A turn starting or ending changes no Chat record, so the
@@ -2619,7 +2620,7 @@ impl Chats {
                                 // A tool call leaves the surroundings as they were; input,
                                 // turns and the rest can move the queue or the branch.
                                 if !matches!(item, ChatItem::Tool(_)) {
-                                    view.around = None;
+                                    view.around_stale = true;
                                 }
                                 view.tracker.note(&item);
                                 // A run that moved changes how the Steps it ran read.
@@ -2689,7 +2690,7 @@ impl Chats {
                         // While observations wait to save, use the surroundings already
                         // shown. Committed changes can refresh them when storage returns.
                         if !view.live.saving {
-                            view.around = None;
+                            view.around_stale = true;
                         }
                         // Whether a stored request can still be answered is live state.
                         let mut records = view.tracker.dependents();
@@ -2779,11 +2780,8 @@ impl Chats {
             if hidden {
                 break;
             }
-            // If the workspace cannot be read the view keeps what it shows; the next
-            // change tries again.
-            if let Ok(state) = self.state(&mut view, &mut lent)
-                && state != view.state
-            {
+            let state = self.state(&mut view, &mut lent);
+            if state != view.state {
                 view.state = state;
                 let change = json!({ "kind": "chat", "chat": view.state });
                 batch.push(number(&mut view, change));

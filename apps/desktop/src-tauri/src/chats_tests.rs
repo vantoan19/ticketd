@@ -2591,8 +2591,39 @@ async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
-    let (_, seen) = f.open(&id).await;
+    f.chats
+        .send(&id, "A queued follow-up", SendMode::Queue)
+        .await
+        .unwrap();
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let (opened, seen) = f.open(&id).await;
+    assert!(!opened.snapshot.chat.saving_history);
+    assert_eq!(opened.snapshot.chat.queue[0].text, "A queued follow-up");
     f.storage_locked.store(true, Ordering::SeqCst);
+    // A live change can require a surroundings refresh before any observations
+    // are waiting to save. The failed refresh must leave the cached queue usable.
+    f.emit(EventKind::CommandsListed(vec![
+        ticketd_chat_host::HarnessCommand {
+            name: "review".into(),
+            description: None,
+        },
+    ]))
+    .await;
+    wait_until(
+        "the live command reaches the view during checkout contention",
+        || {
+            seen.lock().unwrap().iter().any(|update| {
+                update["kind"] == "chat"
+                    && update["chat"]["commands"][0]["name"] == "review"
+                    && update["chat"]["queue"][0]["text"] == "A queued follow-up"
+            })
+        },
+    )
+    .await;
     let prefix = "Streamed before the checkpoint";
     f.emit(EventKind::TextDelta {
         turn: turn(),
@@ -2601,10 +2632,11 @@ async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
     })
     .await;
     wait_until("the attached view is told history is saving", || {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true)
+        seen.lock().unwrap().iter().any(|update| {
+            update["kind"] == "chat"
+                && update["chat"]["saving_history"] == true
+                && update["chat"]["queue"][0]["text"] == "A queued follow-up"
+        })
     })
     .await;
     let response_id = |item: &Value| {
@@ -2641,7 +2673,18 @@ async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
         },
     )
     .await;
+    f.core()
+        .withdraw_chat_input(&id, &opened.snapshot.chat.queue[0].id)
+        .unwrap();
     f.storage_locked.store(false, Ordering::SeqCst);
+    wait_until("the view refreshes the queue after saving", || {
+        seen.lock().unwrap().iter().any(|update| {
+            update["kind"] == "chat"
+                && update["chat"]["saving_history"] != true
+                && update["chat"]["queue"] == json!([])
+        })
+    })
+    .await;
 }
 
 #[tokio::test]
