@@ -7,6 +7,7 @@ import {
   type OpenRequest,
   type Stopping,
 } from "@/features/chats/client";
+import { createChatFileTabs } from "./chat-file-tabs";
 import { stoppingText } from "@/features/chats/model";
 import {
   ChatFeatureContext,
@@ -31,6 +32,7 @@ function quitText({ chats, runs }: Stopping) {
  */
 export function ChatProvider({ children }: { children: ReactNode }) {
   const client = useChatClient();
+  const [fileTabs, setFileTabs] = useState(createChatFileTabs);
   const [overview, setOverview] = useState<ChatOverview>(NO_CHAT_OVERVIEW);
   const [revision, setRevision] = useState(0);
   const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
@@ -101,11 +103,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       overview,
       revision,
       workspaceGeneration,
+      fileTabs,
       openRequest,
       chatRequest,
       replaceWorkspace: () => {
         currentWorkspace.current += 1;
         discardChatDrafts(client);
+        setFileTabs(createChatFileTabs());
         setOverview(NO_CHAT_OVERVIEW);
         setWorkspaceGeneration(currentWorkspace.current);
         setOpenRequest(null);
@@ -114,7 +118,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       requestChat: (request: ChatRequest) =>
         setChatRequest((last) => ({ request, n: (last?.n ?? 0) + 1 })),
     }),
-    [client, overview, revision, workspaceGeneration, openRequest, chatRequest],
+    [
+      client,
+      overview,
+      revision,
+      workspaceGeneration,
+      fileTabs,
+      openRequest,
+      chatRequest,
+    ],
   );
   const answerQuit = (quit: boolean) => {
     setQuitting(null);

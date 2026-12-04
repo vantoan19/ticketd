@@ -54,7 +54,7 @@ function createTabStore() {
       };
     },
     open(file: ChatFileTarget) {
-      const key = keyFor(file);
+      const key = encodeURIComponent(keyFor(file));
       if (state.active === key) return key;
       const open = state.open.some((tab) => tab.key === key)
         ? state.open

@@ -396,6 +396,10 @@ function PdfPages({
                   if (event.key === "Enter") {
                     event.preventDefault();
                     commitDraft();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setDraft(null);
+                    scrollerRef.current?.focus({ preventScroll: true });
                   }
                 }}
               />

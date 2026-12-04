@@ -1,6 +1,8 @@
 import {
   useCallback,
+  memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -86,12 +88,12 @@ function InsetStage({
 
 function FileAction({
   label,
+  verb,
   onClick,
-  disabled,
 }: {
   label: string;
+  verb: string;
   onClick: () => Promise<void>;
-  disabled?: boolean;
 }) {
   const [failure, setFailure] = useState<FailureDescription>();
   const [busy, setBusy] = useState(false);
@@ -101,22 +103,18 @@ function FileAction({
         type="button"
         variant="ghost"
         size="compact"
-        disabled={busy || disabled}
+        disabled={busy}
         onClick={() => {
           setBusy(true);
           setFailure(undefined);
           void onClick()
-            .catch((error: unknown) =>
-              setFailure(
-                describeFailure(error, label.toLowerCase().replace("…", "")),
-              ),
-            )
+            .catch((error: unknown) => setFailure(describeFailure(error, verb)))
             .finally(() => setBusy(false));
         }}
       >
         {label}
       </Button>
-      {failure && <FailureState failure={failure} />}
+      {failure && <FailureState size="inline" failure={failure} />}
     </div>
   );
 }
@@ -165,6 +163,7 @@ function WorkspaceStage({
       )}
       <PreviewStage
         stageRef={stage}
+        stageTabIndex={0}
         preview={preview}
         renaming={false}
         onReplace={undefined}
@@ -187,6 +186,13 @@ function SnapshotStage({
   retry: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (
+      scroller?.closest("[data-chat-file-preview]") === document.activeElement
+    )
+      scroller?.focus({ preventScroll: true });
+  }, []);
   const keysRef: StageKeys = useRef(null);
   const [broken, setBroken] = useState(false);
   const onError = () => setBroken(true);
@@ -266,6 +272,7 @@ function SentStage({
       action={
         <FileAction
           label="Export…"
+          verb={`export “${tab.file.name}”`}
           onClick={() => client.exportAttachment(chatId, tab.file)}
         />
       }
@@ -304,6 +311,7 @@ function DiffStage({
       action={
         <FileAction
           label="Open externally"
+          verb={`open “${tab.title}”`}
           onClick={() => client.openFile(chatId, tab.path)}
         />
       }
@@ -356,7 +364,7 @@ function OutputStage({
   );
 }
 
-export function ChatFileStage({
+export const ChatFileStage = memo(function ChatFileStage({
   chatId,
   tab,
 }: {
@@ -384,4 +392,4 @@ export function ChatFileStage({
         </InsetStage>
       );
   }
-}
+});

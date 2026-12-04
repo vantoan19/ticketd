@@ -375,7 +375,7 @@ function TextLines({
   useEffect(() => {
     // The stage hands every key it hears to the format showing in it.
     keysRef.current = (event: KeyboardEvent) => {
-      if (event.altKey) return;
+      if (event.altKey || event.defaultPrevented) return;
       const inField =
         event.target instanceof HTMLElement &&
         event.target.closest("input, textarea, select, [contenteditable]");
@@ -383,6 +383,9 @@ function TextLines({
         if (inField && event.key === "/") return;
         event.preventDefault();
         openFind();
+      } else if (finding && event.key === "Escape") {
+        event.preventDefault();
+        closeFind();
       } else if (
         !inField &&
         (event.metaKey || event.ctrlKey) &&
@@ -692,7 +695,10 @@ function ViewBarFind({
                   if (event.key === "Enter") {
                     event.preventDefault();
                     onStep(event.shiftKey ? -1 : 1);
-                  } else if (event.key === "Escape") onClose();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    onClose();
+                  }
                 }}
               />
             </span>

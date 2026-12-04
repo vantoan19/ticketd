@@ -27,19 +27,20 @@ export function ChatFileTabs({
   conversation,
   store,
   onReturn,
+  belowTabs,
   children,
 }: {
   chatId: string;
   conversation: string;
   store: ChatFileTabStore;
   onReturn: () => void;
+  belowTabs?: ReactNode;
   children: ReactNode;
 }) {
   const { open, active } = useSyncExternalStore(
     store.subscribe,
     store.snapshot,
   );
-  const selected = open.find((tab) => tab.key === active);
   const stage = useRef<HTMLDivElement>(null);
   const conversationTab = useRef<HTMLButtonElement>(null);
   const prior = useRef(active);
@@ -48,8 +49,12 @@ export function ChatFileTabs({
       active &&
       prior.current !== active &&
       !document.activeElement?.closest('[role="tablist"]')
-    )
-      stage.current?.focus({ preventScroll: true });
+    ) {
+      const content = stage.current?.querySelector<HTMLElement>(
+        ".attachment-preview-stage",
+      );
+      (content ?? stage.current)?.focus({ preventScroll: true });
+    }
     prior.current = active;
   }, [active]);
   function close(key: string) {
@@ -75,6 +80,7 @@ export function ChatFileTabs({
             className={tabClass}
             ref={conversationTab}
             value={CONVERSATION}
+            onClick={() => store.select(null)}
           >
             <span className="max-w-40 truncate">{conversation}</span>
           </Tabs.Trigger>
@@ -88,6 +94,7 @@ export function ChatFileTabs({
               >
                 <Tabs.Trigger
                   value={tab.key}
+                  onClick={() => store.select(tab.key)}
                   className={tabClass}
                   aria-keyshortcuts="Delete"
                   onKeyDown={(event) => {
@@ -113,6 +120,7 @@ export function ChatFileTabs({
           })}
         </Tabs.List>
       )}
+      {belowTabs}
       {/* Both panels occupy the same grid cell. Keeping the transcript laid out
           preserves its reading anchor while changes arrive behind a preview. */}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1">
@@ -130,15 +138,20 @@ export function ChatFileTabs({
         >
           {children}
         </Tabs.Content>
-        {selected && (
+        {open.map((tab) => (
           <Tabs.Content
-            value={selected.key}
-            ref={stage}
-            className="col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col"
+            key={tab.key}
+            value={tab.key}
+            ref={active === tab.key ? stage : undefined}
+            data-chat-file-preview={active === tab.key ? "" : undefined}
+            forceMount
+            aria-hidden={active !== tab.key || undefined}
+            inert={active !== tab.key}
+            className="col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col aria-hidden:invisible"
           >
-            <ChatFileStage chatId={chatId} tab={selected} />
+            <ChatFileStage chatId={chatId} tab={tab} />
           </Tabs.Content>
-        )}
+        ))}
       </div>
     </Tabs.Root>
   );
