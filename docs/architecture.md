@@ -1157,7 +1157,7 @@ Cards use `Workspace::attachment_card_preview` and the static
 `Workspace::attachment_html` read with an 8 MiB HTML limit. Sanitized markup
 renders in a `srcdoc` iframe with an empty sandbox and a policy limited to inline
 styles, data images and data fonts. Cards never start a listener or inspect a
-ZIP for live preview. See [ADR 0039](adr/0039-isolate-html-previews-on-loopback.md).
+ZIP for live preview. See [ADR 0040](adr/0040-isolate-html-previews-on-loopback.md).
 
 ## Document editing
 

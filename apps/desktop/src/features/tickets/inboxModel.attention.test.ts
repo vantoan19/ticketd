@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
+import type { ChatStatus } from "@/features/chats/client";
 import {
   attentionGroup,
-  approvalChats,
+  waitingChats,
   needsYou,
   type Entry,
 } from "./inboxModel";
@@ -75,18 +76,23 @@ test("only read entries before today move to Earlier", () => {
   );
   expect(attentionGroup(review, now)).toBe("Updates");
 });
-test("approvals use ranked status and preserve linked-ticket order and Chat identity", () => {
-  const approval = {
-    id: "chat1",
-    status: { rank: "approval" },
-    tickets: [{ reference: "T-KQ2" }, { reference: "T-KQ1" }],
-  };
+test("waiting Chats are the ones the Chat overview counts, in list order", () => {
+  const ranks: ChatStatus["rank"][] = [
+    "approval",
+    "working",
+    "question",
+    "done",
+    "failed",
+    "idle",
+  ];
   expect(
-    approvalChats([
-      { ...approval, id: "question", status: { rank: "question" } },
-      approval,
-    ]),
-  ).toEqual([approval]);
+    waitingChats(
+      ranks.map((rank) => ({
+        id: rank,
+        status: { rank, unseen: false, word: rank },
+      })),
+    ).map((entry) => entry.id),
+  ).toEqual(["approval", "question", "failed"]);
 });
 
 test("a historical agent review does not reactivate after a later local transition to In review", () => {

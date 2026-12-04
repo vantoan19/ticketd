@@ -5,7 +5,6 @@ import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Bell,
   ChevronDown,
   ChevronUp,
@@ -100,13 +99,22 @@ export function TicketHeader({
   onAdjacent,
   projects = [],
   returnLabel = "All tickets",
+  backTo = returnLabel,
   scrolled = false,
   narrow = false,
+  compactCopy = narrow,
 }: {
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
+  /**
+   * What the way back names where the ticket replaced a pane (narrow windows)
+   * or filled the window: the list, the Flow or the Chat it was opened from.
+   */
+  backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
+  /** Hides the header Copy button below 480px even when no list position is shown. */
+  compactCopy?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
   projects?: Project[];
   /** The selected ticket's place in the visible list, across pages. */
@@ -275,18 +283,14 @@ export function TicketHeader({
             {selected && <ShellLeading navOnly />}
 
             {selected && expanded && (
-              // The list it came from, by name (P14), not a hard-coded "All tickets".
-              <ReturnCrumb
-                origin={returnLabel}
-                label="Return to ticket list"
-                onReturn={onReturn}
-              />
+              // The place it came from, by name (P14), not a hard-coded "All tickets".
+              <ReturnCrumb origin={backTo} onReturn={onReturn} />
             )}
             {selected && !expanded && (
+              // Shown only where the ticket replaced a pane (styles.css): names
+              // the list or origin the ticket belongs to ("← web-app / T-BI1").
               <span className="return-to-list">
-                <IconButton label="Return to ticket list" onClick={onReturn}>
-                  <ArrowLeft size={16} />
-                </IconButton>
+                <ReturnCrumb origin={backTo} onReturn={onReturn} />
               </span>
             )}
             <h2
@@ -296,7 +300,7 @@ export function TicketHeader({
             >
               {selected ?? "Ticket details"}
             </h2>
-            {selected && !narrow && (
+            {selected && (!narrow || (!onAdjacent && !compactCopy)) && (
               <CopyButton
                 label="Copy reference"
                 text={selected}

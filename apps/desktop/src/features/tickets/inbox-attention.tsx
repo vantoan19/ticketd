@@ -19,13 +19,13 @@ import { useChatFeature } from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useNow } from "@/lib/use-now";
 import { describeFailure } from "@/lib/api/describe-failure";
-import { approvalChats, needsYou, sameTransition } from "./inboxModel";
+import { waitingChats, needsYou, sameTransition } from "./inboxModel";
 
 type InboxRead = Omit<Attention, "needsCount" | "reload">;
 
 const emptyInbox: InboxRead = {
   entries: [],
-  approvals: [],
+  waitingChats: [],
   chats: [],
   statuses: new Map(),
   reminders: new Map(),
@@ -112,14 +112,19 @@ export function InboxAttentionProvider({
           ),
         ),
         // An Inbox mounted on its own has no Chat client.
+        // The Chat overview counts active and archived Chats, never Trash.
         (chats === unavailableChatClient
-          ? Promise.resolve<ChatSummary[]>([])
-          : chats.listChats("active")
+          ? Promise.resolve<ChatSummary[][]>([[], []])
+          : Promise.all([
+              chats.listChats("active"),
+              chats.listChats("archived"),
+            ])
         ).then(
-          (summaries) => ({ summaries, error: null }),
+          ([active, archived]) => ({ active, archived, error: null }),
           (reason: unknown) => ({
-            summaries: null,
-            error: describeFailure(reason, "load Chat approvals"),
+            active: null,
+            archived: null,
+            error: describeFailure(reason, "load waiting Chats"),
           }),
         ),
         Promise.all(
@@ -165,7 +170,10 @@ export function InboxAttentionProvider({
         current.length !== saved.length
       )
         writeReviewRestorations(workspaceId, current);
-      const summaries = chatRead.summaries ?? previous().chats;
+      const summaries = chatRead.active ?? previous().chats;
+      const waiting = chatRead.archived
+        ? waitingChats([...summaries, ...chatRead.archived])
+        : previous().waitingChats;
       return {
         entries,
         restoredReviews: new Map(
@@ -178,7 +186,7 @@ export function InboxAttentionProvider({
           ),
         ),
         reminders: new Map(reminders),
-        approvals: approvalChats(summaries),
+        waitingChats: waiting,
         chats: summaries,
         loading: false,
         error: chatRead.error,
@@ -220,7 +228,7 @@ export function InboxAttentionProvider({
     };
   }, [change, revision, attempt, chatRevision, chats, scope]);
   const needsCount =
-    state.approvals.length +
+    state.waitingChats.length +
     state.entries.filter((entry) => needsYou(entry, state, new Date(now)))
       .length;
   return (
@@ -235,7 +243,7 @@ export function InboxAttentionProvider({
           return {
             ...fresh,
             needsCount:
-              fresh.approvals.length +
+              fresh.waitingChats.length +
               fresh.entries.filter((entry) =>
                 needsYou(entry, fresh, new Date()),
               ).length,

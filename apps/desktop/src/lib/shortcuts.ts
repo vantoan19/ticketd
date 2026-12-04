@@ -36,6 +36,8 @@ export type Shortcut = {
   /** Alternatives of ordered chords (G, then I); never simultaneous keys. */
   sequences?: readonly (readonly (readonly string[])[])[];
   scope: ShortcutScope | UnlistedScope;
+  /** The keys on macOS, where they differ from `keys`. */
+  macKeys?: string[][];
   /**
    * The keys Settings shows when fewer than every alternative reads better
    * (Zoom in shows ⌘ + only). The spoken label and the handlers keep `keys`.
@@ -88,7 +90,6 @@ export const SHORTCUTS = [
         ["Mod", "Enter"],
         "Run the Inbox entry’s suggested action",
       ],
-      ["inbox-open", ["Enter"], "Open the approval in Chat"],
       ["inbox-read", ["E"], "Mark the Inbox entry read or unread"],
       ["inbox-reply", ["R"], "Reply to the Inbox entry on its Ticket"],
       ["inbox-remind", ["H"], "Snooze or remind me about the Inbox Ticket"],
@@ -101,6 +102,22 @@ export const SHORTCUTS = [
     scope: "Lists" as const,
     label,
   })),
+  {
+    id: "history-back",
+    keys: [["Alt", "←"]],
+    macKeys: [["Mod", "["]],
+    scope: "Everywhere",
+    label: "Back to the previous place",
+    note: "The mouse Back button does the same. Not while typing.",
+  },
+  {
+    id: "history-forward",
+    keys: [["Alt", "→"]],
+    macKeys: [["Mod", "]"]],
+    scope: "Everywhere",
+    label: "Forward again after going back",
+    note: "The mouse Forward button does the same. Not while typing.",
+  },
   {
     id: "command-palette",
     keys: [["Mod", "K"]],
@@ -505,6 +522,14 @@ export const SHORTCUTS = [
 
 export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
 
+/** The keys that work on this platform: `macKeys` on macOS when the entry has them. */
+export function shortcutKeys(
+  entry: Pick<Shortcut, "keys" | "macKeys">,
+  mac = isMacPlatform(),
+): string[][] {
+  return (mac && entry.macKeys) || entry.keys;
+}
+
 /** The registry entry for an id. */
 export function shortcut(id: ShortcutId): Shortcut {
   const found = SHORTCUTS.find((item) => item.id === id);
@@ -543,7 +568,7 @@ export function shortcutLabel(id: ShortcutId, mac = isMacPlatform()): string {
   const sequence = entry.sequences?.[0];
   if (sequence)
     return sequence.map((chord) => chordLabel(chord, mac)).join(" then ");
-  const [first = []] = entry.shown ?? entry.keys;
+  const [first = []] = entry.shown ?? shortcutKeys(entry, mac);
   return chordLabel(first, mac);
 }
 
@@ -559,8 +584,8 @@ const ARIA_NAMES: Record<string, string> = {
 
 /** The `aria-keyshortcuts` value for this platform: "Meta+Shift+N" on macOS. */
 export function ariaKeyShortcuts(id: ShortcutId, mac = isMacPlatform()) {
-  return shortcut(id)
-    .keys.map((chord) =>
+  return shortcutKeys(shortcut(id), mac)
+    .map((chord) =>
       chord
         .map((key) =>
           key === "Mod"
@@ -618,7 +643,7 @@ export function matchesShortcut(
   id: ShortcutId,
   mac = isMacPlatform(),
 ): boolean {
-  return shortcut(id).keys.some((chord) => {
+  return shortcutKeys(shortcut(id), mac).some((chord) => {
     const mod = chord.includes("Mod");
     const wantMeta = mod && mac;
     const wantCtrl = mod && !mac;

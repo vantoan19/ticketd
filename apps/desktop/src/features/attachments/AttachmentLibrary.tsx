@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { PlaceStore } from "@/app/navigation";
 import {
   Archive,
   CloudDownload,
@@ -71,6 +72,11 @@ import {
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
 } from "@/features/tags/library-tags";
+import {
+  FILES_PLACE_KEY,
+  freshFilesPlace,
+  type FilesPlace,
+} from "./files-place";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -130,14 +136,21 @@ type Selection = {
 export function AttachmentLibrary({
   onCommandsChange,
   onOpenPlan,
+  places,
 }: {
   onCommandsChange?: (commands: AttachmentCommands | null) => void;
   onOpenPlan?: (id: string) => void;
+  /** Where Files keeps its place for the session, as it unmounts on leave. */
+  places?: PlaceStore;
 }) {
   return (
     <div className="attachment-library-host">
       <StatusLineRegion>
-        <Library onCommandsChange={onCommandsChange} onOpenPlan={onOpenPlan} />
+        <Library
+          onCommandsChange={onCommandsChange}
+          onOpenPlan={onOpenPlan}
+          places={places}
+        />
       </StatusLineRegion>
     </div>
   );
@@ -146,28 +159,47 @@ export function AttachmentLibrary({
 function Library({
   onCommandsChange,
   onOpenPlan,
+  places,
 }: {
   onCommandsChange: ((commands: AttachmentCommands | null) => void) | undefined;
   onOpenPlan: ((id: string) => void) | undefined;
+  places: PlaceStore | undefined;
 }) {
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
-  const [view, setView] = useState<"current" | "recent">("current");
-  const [search, setSearch] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [sort, setSort] = useState<AttachmentBrowseSort>("added");
-  const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
-  const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
+  const [start] = useState(
+    () => places?.recall("attachments", FILES_PLACE_KEY) ?? freshFilesPlace,
+  );
+  const [view, setView] = useState(start.view);
+  const [search, setSearch] = useState(start.search);
+  const [searching, setSearching] = useState(start.searching);
+  const [sort, setSort] = useState<AttachmentBrowseSort>(start.sort);
+  const [fileType, setFileType] = useState<AttachmentBrowseType>(
+    start.fileType,
+  );
+  const [tagFilter, setTagFilter] = useState(start.tagFilter);
   const filtersKey = JSON.stringify([fileType, tagFilter]);
-  const [groupedByTag, setGroupedByTag] = useState(false);
-  const [quarantined, setQuarantined] = useState(false);
-  const [limit, setLimit] = useState(ATTACHMENT_PAGE);
+  const [groupedByTag, setGroupedByTag] = useState(start.groupedByTag);
+  const [quarantined, setQuarantined] = useState(start.quarantined);
+  const [limit, setLimit] = useState(start.limit);
   const [picker, setPicker] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [cleanup, setCleanup] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(
+    start.open
+      ? {
+          kind: "file",
+          file: start.open,
+          anchor: start.open.id,
+          ...(start.openOpeningRow && { openingRow: start.openOpeningRow }),
+          ...(start.openStackId && { stackId: start.openStackId }),
+          ...(start.openContactSet && { contactSet: start.openContactSet }),
+          renameRequest: 0,
+        }
+      : null,
+  );
   const chosenFile = selection?.kind === "file" ? selection : null;
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
@@ -314,6 +346,60 @@ function Library({
     onCommandsChange?.(commands);
     return () => onCommandsChange?.(null);
   }, [commands, onCommandsChange]);
+  // Files unmounts when you leave, so the place is written as the person works.
+  const scrolled = useRef(start.scroll);
+  const scrollRestored = useRef(false);
+  const restoringScroll = useRef(false);
+  const sawRestoreScroll = useRef(false);
+  const clampedRestore = useRef<number | null>(null);
+  const browseQueryKey = JSON.stringify([
+    fileType,
+    sort,
+    quarantined,
+    tagFilter ?? null,
+  ]);
+  const restoredBrowseKey = useRef(browseQueryKey);
+  const wantedBrowsePages = useRef(start.browsePages ?? 1);
+  const browsePagesNow = useRef(start.browsePages ?? 1);
+  const openOpeningRow = chosenFile?.openingRow;
+  const openStackId = chosenFile?.stackId;
+  const openContactSet = chosenFile?.contactSet;
+  useEffect(() => {
+    places?.remember("attachments", FILES_PLACE_KEY, {
+      view,
+      searching,
+      search,
+      open: selected,
+      ...(openOpeningRow && { openOpeningRow }),
+      ...(openStackId && { openStackId }),
+      ...(openContactSet && { openContactSet }),
+      sort,
+      fileType,
+      ...(tagFilter && { tagFilter }),
+      groupedByTag,
+      quarantined,
+      limit,
+      ...(browsePagesNow.current > 1 && {
+        browsePages: browsePagesNow.current,
+      }),
+      scroll: scrolled.current,
+    });
+  }, [
+    places,
+    view,
+    searching,
+    search,
+    selected,
+    openOpeningRow,
+    openStackId,
+    openContactSet,
+    sort,
+    fileType,
+    tagFilter,
+    groupedByTag,
+    quarantined,
+    limit,
+  ]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const wrote = useWrote();
@@ -372,6 +458,33 @@ function Library({
     holdLiveChanges,
     countRead.current ? counts?.[fileType] : undefined,
   );
+  // Remember how many browse pages are loaded, and reload them on return if
+  // the shared read cache evicted earlier pages before scroll restores.
+  useEffect(() => {
+    if (!showBrowse || !browse.loaded) return;
+    if (browseQueryKey !== restoredBrowseKey.current) {
+      wantedBrowsePages.current = 1;
+      restoredBrowseKey.current = browseQueryKey;
+    }
+    const loadedPages = Math.max(
+      1,
+      Math.ceil(browse.rows.length / ATTACHMENT_PAGE),
+    );
+    if (loadedPages < wantedBrowsePages.current && browse.more > 0) {
+      if (!browse.loadingMore && !browse.failure) browse.showMore();
+      return;
+    }
+    if (loadedPages >= wantedBrowsePages.current || browse.more === 0)
+      wantedBrowsePages.current = 1;
+    browsePagesNow.current = loadedPages;
+    const place = places?.recall("attachments", FILES_PLACE_KEY);
+    if (place && (place.browsePages ?? 1) !== loadedPages) {
+      const rest: FilesPlace = { ...place };
+      if (loadedPages > 1) rest.browsePages = loadedPages;
+      else delete rest.browsePages;
+      places?.remember("attachments", FILES_PLACE_KEY, rest);
+    }
+  }, [showBrowse, browse, browseQueryKey, places]);
   // Visits are device-local. Refresh only the active sort that uses them,
   // after the user leaves the list so an open file cannot jump under the pointer.
   const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());
@@ -1092,6 +1205,30 @@ function Library({
     : showBrowse
       ? browse.loaded
       : known;
+  // The list scrolls back once, when its rows can reach the saved offset: the
+  // browser clamps a higher one, and the clamped position would then be saved
+  // over it. Until then (or the last page is in) the saved offset stays.
+  const moreRows = showCurrent ? false : showBrowse ? browse.more > 0 : more;
+  useLayoutEffect(() => {
+    const scroller = list.current;
+    if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
+      return;
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (moreRows && max < scrolled.current) return;
+    scrollRestored.current = true;
+    const target = scrolled.current;
+    restoringScroll.current = true;
+    sawRestoreScroll.current = false;
+    scroller.scrollTop = target;
+    restoringScroll.current = false;
+    // In real browsers the programmatic scroll event fires asynchronously;
+    // if the browser clamped the offset, ignore that one event so the saved
+    // offset is not overwritten.
+    clampedRestore.current =
+      !sawRestoreScroll.current && scroller.scrollTop !== target
+        ? scroller.scrollTop
+        : null;
+  });
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
@@ -1275,7 +1412,31 @@ function Library({
             )}
           </div>
         )}
-        <div className="attachment-list-scroll" ref={list}>
+        <div
+          className="attachment-list-scroll"
+          ref={list}
+          onScroll={(event) => {
+            if (restoringScroll.current) {
+              sawRestoreScroll.current = true;
+              return;
+            }
+            const top = event.currentTarget.scrollTop;
+            if (clampedRestore.current !== null) {
+              const ignored = clampedRestore.current;
+              clampedRestore.current = null;
+              if (top === ignored) return;
+            }
+            // Moving the list before the restore means the person took over.
+            scrollRestored.current = true;
+            scrolled.current = top;
+            const place = places?.recall("attachments", FILES_PLACE_KEY);
+            if (place)
+              places?.remember("attachments", FILES_PLACE_KEY, {
+                ...place,
+                scroll: scrolled.current,
+              });
+          }}
+        >
           {countRead.failure && (
             <FailureAlert
               failure={countRead.failure}
@@ -1372,6 +1533,14 @@ function Library({
                   : undefined
               }
               onClose={closePreview}
+              onMissing={() => setSelection(null)}
+              onRenamed={(file) =>
+                setSelection((previous) =>
+                  previous?.kind === "file" && previous.file.id === file.id
+                    ? { ...previous, file }
+                    : previous,
+                )
+              }
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
               menuItems={fileActions(selected, true)}
