@@ -300,7 +300,7 @@ pub(super) fn read_changes(
         && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
     let missing_end = end_payload.is_none()
         && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
-    let mut earlier_submission: Option<(String, FeedHeads)> = None;
+    let mut earliest_exact_submission: Option<(FeedHeads, String)> = None;
     let mut first_unavailable_start = observed_start.clone();
     let mut submissions = connection.prepare(
         "SELECT a.recorded_at, w.history_number
@@ -317,9 +317,9 @@ pub(super) fn read_changes(
             Some(heads) => {
                 // Both feeds only advance, so the smaller pair precedes the other.
                 start = start.map(|other| other.min(heads));
-                if missing_start && at < observed_start {
-                    let submission = (at.clone(), heads);
-                    earlier_submission = Some(match earlier_submission {
+                if missing_start {
+                    let submission = (heads, at.clone());
+                    earliest_exact_submission = Some(match earliest_exact_submission {
                         Some(first) => first.min(submission),
                         None => submission,
                     });
@@ -333,9 +333,9 @@ pub(super) fn read_changes(
         }
         attributed_start = attributed_start.min(at);
     }
-    // An exact submission can anchor attribution only if it preceded every
-    // boundary for which timestamp evidence is all we have.
-    if let Some((at, heads)) = earlier_submission
+    // Choose among exact submissions by feed order, even if the clock moved
+    // backward. Across boundaries without exact evidence we still need time.
+    if let Some((heads, at)) = earliest_exact_submission
         && at < first_unavailable_start
     {
         start = Some(heads);
@@ -543,13 +543,24 @@ mod tests {
     #[test]
     fn an_exact_submission_anchors_an_unavailable_start_only_when_earlier() {
         const SUBMITTED_AT: &str = "2026-01-01T00:00:00.001Z";
-        for (observed_at, expected) in [
-            ("2026-01-01T00:00:00.002Z", &["After submission"][..]),
+        for (observed_at, steer_at, expected) in [
+            ("2026-01-01T00:00:00.002Z", None, &["After submission"][..]),
             (
                 "2026-01-01T00:00:00.000Z",
+                None,
                 &["Before submission", "After submission"][..],
             ),
-            ("2026-01-01T00:00:00.001Z", &[][..]),
+            ("2026-01-01T00:00:00.001Z", None, &[][..]),
+            (
+                "2026-01-01T00:00:00.002Z",
+                Some("2026-01-01T00:00:00.000Z"),
+                &["After submission"][..],
+            ),
+            (
+                "2026-01-01T00:00:00.001Z",
+                Some("2026-01-01T00:00:00.000Z"),
+                &["Before submission", "After submission"][..],
+            ),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -596,20 +607,42 @@ mod tests {
                     [SUBMITTED_AT],
                 )
                 .unwrap();
-            let mut batch = ChatObservationBatch::new(
-                chat.id.clone(),
-                vec![
-                    ChatObservation::TurnStarted {
-                        turn_id: "turn".into(),
-                        native_turn_id: None,
-                        origin: None,
-                    },
-                    ChatObservation::SubmissionProcessing {
-                        attempt_id: "attempt".into(),
-                        turn_id: "turn".into(),
-                    },
-                ],
-            );
+            let mut observations = vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+            ];
+            if let Some(steer_at) = steer_at {
+                let steer = workspace
+                    .save_chat_input(None, &chat.id, "Follow-up")
+                    .unwrap();
+                workspace
+                    .record_chat_submission(
+                        &chat.id,
+                        &steer.id,
+                        "steer",
+                        ChatSubmissionIntent::Steer,
+                    )
+                    .unwrap();
+                workspace
+                    .connection
+                    .execute(
+                        "UPDATE chat_submission_attempts SET recorded_at = ?1 WHERE id = 'steer'",
+                        [steer_at],
+                    )
+                    .unwrap();
+                observations.push(ChatObservation::SubmissionProcessing {
+                    attempt_id: "steer".into(),
+                    turn_id: "turn".into(),
+                });
+            }
+            let mut batch = ChatObservationBatch::new(chat.id.clone(), observations);
             batch.turn_start = Some(ChatTurnReceipt {
                 turn_id: "turn".into(),
                 end: Some(EndBoundary {
@@ -627,7 +660,10 @@ mod tests {
                     excerpt: (*excerpt).into(),
                 })
                 .collect();
-            assert_eq!(changes, expected, "Turn observed at {observed_at}");
+            assert_eq!(
+                changes, expected,
+                "Turn observed at {observed_at}, steer recorded at {steer_at:?}"
+            );
         }
     }
 
