@@ -5400,6 +5400,134 @@ fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_exp
         }]
     );
 
+    // Unkeyed sub-agent write while a main-agent window covers an unrelated target must NOT
+    // link the Ticket to the parent Chat when a sub-agent is running.
+    let t_unkeyed_late = host.create_ticket("Unkeyed late sub-agent write").unwrap();
+    let t_main_unrelated = host.create_ticket("Unrelated main target").unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-main-unrelated".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-main-unrelated".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Activity,
+                    references: vec![t_main_unrelated.reference.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_unkeyed_late = Workspace::open(&path).unwrap();
+    cli_unkeyed_late.act_for_chat(&chat.id).unwrap();
+    cli_unkeyed_late
+        .add_activity(
+            &t_unkeyed_late.reference,
+            "Unkeyed write while sub-agent running",
+            None,
+        )
+        .unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-sa2-late".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-2".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa2-late".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Activity,
+                    references: vec![t_unkeyed_late.reference.clone()],
+                }],
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-sa2-late".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-2".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-main-unrelated".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+        ],
+    )
+    .unwrap();
+    assert!(
+        !host
+            .chat(&chat.id)
+            .unwrap()
+            .links
+            .iter()
+            .any(|link| link.id == t_unkeyed_late.id),
+        "unkeyed write while a sub-agent runs must not leak onto the parent Chat"
+    );
+
+    // When no sub-agent is running, an unkeyed write inside a main-agent window still links the parent Chat.
+    let solo_chat = host.create_chat(None, new_chat()).unwrap();
+    let t_main_solo = host.create_ticket("Solo main target").unwrap();
+    host.record_chat_observations(
+        &solo_chat.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-solo-main".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-solo-main".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Other,
+                    references: vec![t_main_unrelated.reference.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_solo = Workspace::open(&path).unwrap();
+    cli_solo.act_for_chat(&solo_chat.id).unwrap();
+    cli_solo
+        .add_activity(&t_main_solo.reference, "Solo main write", None)
+        .unwrap();
+    assert!(
+        host.chat(&solo_chat.id)
+            .unwrap()
+            .links
+            .iter()
+            .any(|link| link.id == t_main_solo.id),
+        "main-agent unkeyed write must still link when no sub-agent is running"
+    );
+
     // Overlapping shell windows disambiguated by ChatPlannedWriteKind (TicketChange vs Evidence).
     let t_overlap_a = host.create_ticket("Overlap A").unwrap();
     let t_overlap_b = host.create_ticket("Overlap B").unwrap();

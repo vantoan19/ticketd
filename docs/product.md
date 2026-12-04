@@ -1052,8 +1052,10 @@ shows its setup and skill status with usage marked “Not reported.”
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
 - **Autonomous and explicit links.** Qualifying `ticketd` CLI writes inside a hosted
-  Chat (`TICKETD_CHAT_ID`) link touched records automatically across Claude Code, Codex,
-  Antigravity, and Automation Chats. Main-agent writes link Plans (`plan create`,
+  Chat (`TICKETD_CHAT_ID`) link touched records automatically when attribution is
+  unambiguous across Claude Code, Codex, Antigravity, and Automation Chats; when
+  concurrent Steps make attribution ambiguous, the write is skipped and left unlinked
+  rather than assigned to a Chat or sub-agent. Main-agent writes link Plans (`plan create`,
   `plan rename`, `plan purpose`, `plan spec`, `plan document`, `plan add`) and
   standalone tickets (`create` without a Plan, `change`, `activity add`/`edit`,
   `evidence add`/`edit`, `batch`, `write`) to the Chat, with **Plan-batch restraint**:

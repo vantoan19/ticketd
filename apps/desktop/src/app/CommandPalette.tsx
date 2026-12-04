@@ -760,7 +760,7 @@ export function CommandPalette({
                         <MessagesSquare aria-hidden="true" />
                         <span className="flex-1">
                           {item.sub_agent
-                            ? `Open sub-agent, “${item.sub_agent.title}”`
+                            ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
                             : `Open its Chat, “${item.title}”`}
                         </span>
                         <CommandShortcut>

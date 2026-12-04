@@ -604,6 +604,72 @@ export function createMockChatClient(
       ),
     });
   seed.chats?.forEach(store);
+  const resolveSeededTicket = (ticketId: string): SubAgentLinkedTicket => {
+    const fromRecord = (seed.records ?? []).find(
+      (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+        record.kind === "ticket" && record.id === ticketId,
+    );
+    if (fromRecord) {
+      return {
+        id: fromRecord.id,
+        reference: fromRecord.reference,
+        title: fromRecord.title,
+        status: fromRecord.status,
+        trashed: false,
+      };
+    }
+    for (const entry of chats.values()) {
+      const fromLink = entry.chat.links.find(
+        (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+          record.kind === "ticket" && record.id === ticketId,
+      );
+      if (fromLink) {
+        return {
+          id: fromLink.id,
+          reference: fromLink.reference,
+          title: fromLink.title,
+          status: fromLink.status,
+          trashed: false,
+        };
+      }
+    }
+    return {
+      id: ticketId,
+      reference: ticketId,
+      title: ticketId,
+      status: "Todo",
+      trashed: false,
+    };
+  };
+  for (const entry of chats.values()) {
+    for (const agent of entry.chat.sub_agents) {
+      for (const ticket of agent.linked_tickets ?? []) {
+        knownSubAgentTickets.set(ticket.id, ticket);
+      }
+    }
+  }
+  for (const item of seed.subAgentLinks ?? []) {
+    const entry = chats.get(item.chatId);
+    if (!entry) continue;
+    const ticket = resolveSeededTicket(item.ticketId);
+    knownSubAgentTickets.set(ticket.id, ticket);
+    entry.chat = {
+      ...entry.chat,
+      sub_agents: entry.chat.sub_agents.map((agent) => {
+        if (
+          agent.id !== item.subAgentId &&
+          agent.native_id !== item.subAgentId
+        ) {
+          return agent;
+        }
+        const existing = agent.linked_tickets ?? [];
+        if (existing.some((linked) => linked.id === ticket.id)) {
+          return agent;
+        }
+        return { ...agent, linked_tickets: [...existing, ticket] };
+      }),
+    };
+  }
 
   const get = (id: string) => {
     const found = chats.get(id);
@@ -1448,19 +1514,11 @@ export function createMockChatClient(
             }
           }
         }
-        for (const item of seed.subAgentLinks ?? []) {
-          if (item.ticketId !== link.id) continue;
-          const entry = chats.get(item.chatId);
-          if (!entry || entry.chat.retention === "trashed") continue;
-          const agent = entry.chat.sub_agents.find(
-            (one) =>
-              one.id === item.subAgentId || one.native_id === item.subAgentId,
-          );
-          if (agent) pushSubAgent(entry, agent);
-        }
       }
       const seen = new Set<string>();
       const order = rankSchema.options;
+      const compareCodepoint = (a: string, b: string) =>
+        a < b ? -1 : a > b ? 1 : 0;
       return [...direct, ...subRows]
         .filter((row) => {
           const key = `${row.id}\0${row.sub_agent?.id ?? ""}`;
@@ -1471,7 +1529,10 @@ export function createMockChatClient(
         .sort(
           (a, b) =>
             order.indexOf(a.status.rank) - order.indexOf(b.status.rank) ||
-            b.updated_at.localeCompare(a.updated_at),
+            b.updated_at.localeCompare(a.updated_at) ||
+            compareCodepoint(a.id, b.id) ||
+            (a.sub_agent ? 1 : 0) - (b.sub_agent ? 1 : 0) ||
+            compareCodepoint(a.sub_agent?.id ?? "", b.sub_agent?.id ?? ""),
         );
     },
     folderFiles: async (_folder, query) =>
@@ -1729,7 +1790,12 @@ export function createMockChatClient(
       const matchesAgent = (agent: ChatState["sub_agents"][number]) =>
         (agent.native_id ?? agent.id) === subAgentId || agent.id === subAgentId;
       const target = entry.chat.sub_agents.find(matchesAgent);
-      if (!target) return;
+      if (!target) {
+        throw new ChatError(
+          "failed",
+          `No sub-agent ${subAgentId} in Chat ${chatId}.`,
+        );
+      }
       const agentKey = target.native_id ?? target.id;
       const suppressionKey = `${chatId}:${agentKey}:${ticketId}`;
       for (const ticket of target.linked_tickets ?? []) {

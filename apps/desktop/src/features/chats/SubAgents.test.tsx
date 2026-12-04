@@ -515,14 +515,14 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
 
   const group = screen.getByRole("group", { name: "Linked tickets" });
   const ticketLink = within(group).getByRole("button", {
-    name: "Open T-UB471 Add OAuth PKCE callback",
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
   });
   expect(ticketLink.querySelector("button")).toBeNull();
   expect(within(ticketLink).getByText("T-UB471")).toBeTruthy();
   expect(within(ticketLink).getByText("Add OAuth PKCE callback")).toBeTruthy();
 
   const trashedLink = within(group).getByRole("button", {
-    name: "Open T-UB472 Old trashed ticket (in Trash)",
+    name: "Open T-UB472 Old trashed ticket, Todo (in Trash)",
   });
   expect(within(trashedLink).getByText("(in Trash)")).toBeTruthy();
   expect(trashedLink.closest(".chat-chip")?.hasAttribute("data-trashed")).toBe(
@@ -547,7 +547,7 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   await waitFor(() =>
     expect(
       within(group).queryByRole("button", {
-        name: "Open T-UB471 Add OAuth PKCE callback",
+        name: "Open T-UB471 Add OAuth PKCE callback, In progress",
       }),
     ).toBeNull(),
   );
@@ -566,7 +566,7 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   );
   expect(
     await within(group).findByRole("button", {
-      name: "Open T-UB471 Add OAuth PKCE callback",
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
     }),
   ).toBeTruthy();
 });
@@ -612,7 +612,7 @@ test("SubAgentView immediately displays an unlinked Ticket again if re-added via
   await waitFor(() =>
     expect(
       within(group).queryByRole("button", {
-        name: "Open T-UB471 Add OAuth PKCE callback",
+        name: "Open T-UB471 Add OAuth PKCE callback, In progress",
       }),
     ).toBeNull(),
   );
@@ -634,7 +634,7 @@ test("SubAgentView immediately displays an unlinked Ticket again if re-added via
 
   expect(
     await within(group).findByRole("button", {
-      name: "Open T-UB471 Add OAuth PKCE callback",
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
     }),
   ).toBeTruthy();
   expect(
@@ -744,7 +744,7 @@ test("SubAgentView serializes Undo behind an in-flight unlink so backend order s
   expect(calls).toEqual([{ present: false }]);
   expect(
     within(group).getByRole("button", {
-      name: "Open T-UB471 Add OAuth PKCE callback",
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
     }),
   ).toBeTruthy();
 
@@ -759,7 +759,7 @@ test("SubAgentView serializes Undo behind an in-flight unlink so backend order s
   );
   expect(
     await within(group).findByRole("button", {
-      name: "Open T-UB471 Add OAuth PKCE callback",
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
     }),
   ).toBeTruthy();
   const opened = await client.openChat(
@@ -825,7 +825,7 @@ test("SubAgentView restores focus to the reappearing control when unlink or Undo
     name: "Linked tickets",
   });
   const restoredChip = within(restoredGroup).getByRole("button", {
-    name: "Open T-UB471 Add OAuth PKCE callback",
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
   });
   expect(document.activeElement).toBe(restoredChip);
 
@@ -912,7 +912,7 @@ test("SubAgentView keeps Ticket chip visible and free of suppression notice when
     name: "Linked tickets",
   });
   const restoredChip = within(restoredGroup).getByRole("button", {
-    name: "Open T-UB471 Add OAuth PKCE callback",
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
   });
   expect(document.activeElement).toBe(restoredChip);
   expect(screen.queryByText(/Auto-relink suppressed/)).toBeNull();
@@ -979,14 +979,180 @@ test("SubAgentView marks the Ticket chip open beside the Chat with aria-current"
   const group = screen.getByRole("group", { name: "Linked tickets" });
   expect(
     within(group)
-      .getByRole("button", { name: "Open T-UB471 Add OAuth PKCE callback" })
+      .getByRole("button", {
+        name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+      })
       .getAttribute("aria-current"),
   ).toBe("true");
   expect(
     within(group)
       .getByRole("button", {
-        name: "Open T-UB472 Old trashed ticket (in Trash)",
+        name: "Open T-UB472 Old trashed ticket, Todo (in Trash)",
       })
       .getAttribute("aria-current"),
   ).toBeNull();
+});
+
+test("SubAgentView does not resurrect a failed-unlink chip after the Chat removes the Ticket", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  let failOnce = true;
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    async (chatId, subAgentId, ticketId, present) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("Unlink failed while linked");
+      }
+      await originalSet(chatId, subAgentId, ticketId, present);
+    },
+  );
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  expect(await screen.findByText("Unlink failed while linked")).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  // Now the Chat actually removes T-UB471; no stale rollback chip may reappear.
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-1", false);
+  });
+
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", {
+        name: /^Open T-UB471/,
+      }),
+    ).toBeNull(),
+  );
+});
+
+test("SubAgentView keeps a newer Ticket's Undo action intact when an older Undo fails", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  let rejectUndoA!: (reason: unknown) => void;
+  const undoAPromise = new Promise<void>((_, reject) => {
+    rejectUndoA = reject;
+  });
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    async (chatId, subAgentId, ticketId, present) => {
+      if (ticketId === "t-1" && present) {
+        return undoAPromise;
+      }
+      await originalSet(chatId, subAgentId, ticketId, present);
+    },
+  );
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  // 1. Unlink A, then click Undo A (stays in flight).
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  const undoAButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+  fireEvent.click(undoAButton);
+
+  // 2. While Undo A waits, unlink B cleanly -> B owns the Undo banner and focus.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB472 Persist named credentials",
+    }),
+  );
+  const undoBButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB472",
+  });
+  expect(document.activeElement).toBe(undoBButton);
+
+  // 3. Reject Undo A: A's chip hides independently while B's Undo banner and focus stay intact.
+  await act(async () => {
+    rejectUndoA(new Error("Undo A failed"));
+    await undoAPromise.catch(() => undefined);
+  });
+
+  expect(await screen.findByText("Undo A failed")).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", {
+        name: /^Open T-UB471/,
+      }),
+    ).toBeNull(),
+  );
+  const survivingUndoB = screen.getByRole("button", {
+    name: "Undo removing link to T-UB472",
+  });
+  expect(document.activeElement).toBe(survivingUndoB);
+
+  fireEvent.click(survivingUndoB);
+  expect(
+    await screen.findByRole("button", {
+      name: "Open T-UB472 Persist named credentials, Todo",
+    }),
+  ).toBeTruthy();
 });

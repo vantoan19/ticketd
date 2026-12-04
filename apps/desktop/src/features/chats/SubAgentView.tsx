@@ -141,7 +141,9 @@ function SubAgentLinkedTickets({
   const openTicket = useContext(TicketNavigation);
   const beside = useContext(BesideTicket);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
-  const [restored, setRestored] = useState<SubAgentLinkedTicket | null>(null);
+  const [restoredTickets, setRestoredTickets] = useState<
+    SubAgentLinkedTicket[]
+  >([]);
   const [undone, setUndone] = useState<SubAgentLinkedTicket | null>(null);
   const [error, setError] = useState<string | null>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -150,7 +152,9 @@ function SubAgentLinkedTickets({
   const focusUndo = useRef(false);
   const writeChains = useRef(new Map<string, Promise<void>>());
   const writeSeq = useRef(new Map<string, number>());
+  const undoOwnerSeq = useRef(0);
   const confirmedPresent = useRef(new Map<string, boolean>());
+  const latestTickets = useRef(tickets);
   const [prevTicketIds, setPrevTicketIds] = useState<string[]>(() =>
     tickets.map((ticket) => ticket.id),
   );
@@ -166,15 +170,16 @@ function SubAgentLinkedTickets({
     setHiddenIds((current) =>
       current.filter((id) => currentIds.includes(id) && !addedIds.includes(id)),
     );
-    if (restored && currentIds.includes(restored.id)) {
-      setRestored(null);
-    }
+    setRestoredTickets((current) =>
+      current.filter((item) => !currentIds.includes(item.id)),
+    );
     if (undone && addedIds.includes(undone.id)) {
       setUndone(null);
     }
   }
 
   useEffect(() => {
+    latestTickets.current = tickets;
     const presentSet = new Set(tickets.map((ticket) => ticket.id));
     const prefix = `${chatId}:${agentId}:`;
     for (const id of presentSet) {
@@ -194,10 +199,12 @@ function SubAgentLinkedTickets({
 
   const visibleTickets = (() => {
     const base = tickets.filter((ticket) => !hiddenIds.includes(ticket.id));
-    if (restored && !base.some((ticket) => ticket.id === restored.id)) {
-      return [...base, restored];
-    }
-    return base;
+    const extras = restoredTickets.filter(
+      (ticket) =>
+        !hiddenIds.includes(ticket.id) &&
+        !base.some((existing) => existing.id === ticket.id),
+    );
+    return extras.length > 0 ? [...base, ...extras] : base;
   })();
 
   useLayoutEffect(() => {
@@ -228,7 +235,7 @@ function SubAgentLinkedTickets({
     if (!confirmedPresent.current.has(key)) {
       confirmedPresent.current.set(
         key,
-        tickets.some((item) => item.id === ticketId),
+        latestTickets.current.some((item) => item.id === ticketId),
       );
     }
     const seq = (writeSeq.current.get(key) ?? 0) + 1;
@@ -241,7 +248,7 @@ function SubAgentLinkedTickets({
         if (writeSeq.current.get(key) === seq) {
           const confirmed =
             confirmedPresent.current.get(key) ??
-            tickets.some((item) => item.id === ticketId);
+            latestTickets.current.some((item) => item.id === ticketId);
           onError(reason, confirmed);
         }
       }
@@ -261,33 +268,54 @@ function SubAgentLinkedTickets({
   const reconcileRollback = (
     ticket: SubAgentLinkedTicket,
     confirmed: boolean,
+    stripSeq: number,
     reason: unknown,
     fallbackMessage: string,
   ) => {
+    const ownsUndo = undoOwnerSeq.current === stripSeq;
     if (confirmed) {
-      focusUndo.current = false;
-      chipFocusId.current = ticket.id;
       setHiddenIds((current) => current.filter((id) => id !== ticket.id));
-      setRestored(ticket);
+      if (!latestTickets.current.some((item) => item.id === ticket.id)) {
+        setRestoredTickets((current) =>
+          current.some((item) => item.id === ticket.id)
+            ? current
+            : [...current, ticket],
+        );
+      } else {
+        setRestoredTickets((current) =>
+          current.filter((item) => item.id !== ticket.id),
+        );
+      }
       setUndone((current) => (current?.id === ticket.id ? null : current));
+      if (ownsUndo) {
+        focusUndo.current = false;
+        chipFocusId.current = ticket.id;
+      }
     } else {
-      chipFocusId.current = null;
-      setRestored((current) => (current?.id === ticket.id ? null : current));
+      setRestoredTickets((current) =>
+        current.filter((item) => item.id !== ticket.id),
+      );
       setHiddenIds((current) =>
         current.includes(ticket.id) ? current : [...current, ticket.id],
       );
-      focusUndo.current = true;
-      setUndone(ticket);
+      if (ownsUndo) {
+        chipFocusId.current = null;
+        focusUndo.current = true;
+        setUndone(ticket);
+      }
     }
     setError(reason instanceof Error ? reason.message : fallbackMessage);
   };
 
   const unlink = (ticket: SubAgentLinkedTicket) => {
     setError(null);
+    const stripSeq = ++undoOwnerSeq.current;
     setHiddenIds((current) =>
       current.includes(ticket.id) ? current : [...current, ticket.id],
     );
-    setRestored((current) => (current?.id === ticket.id ? null : current));
+    setRestoredTickets((current) =>
+      current.filter((item) => item.id !== ticket.id),
+    );
     chipFocusId.current = null;
     focusUndo.current = true;
     setUndone(ticket);
@@ -295,6 +323,7 @@ function SubAgentLinkedTickets({
       reconcileRollback(
         ticket,
         confirmed,
+        stripSeq,
         reason,
         `Couldn't unlink ${ticket.reference}.`,
       ),
@@ -303,8 +332,15 @@ function SubAgentLinkedTickets({
 
   const undo = (ticket: SubAgentLinkedTicket) => {
     setError(null);
+    const stripSeq = ++undoOwnerSeq.current;
     setHiddenIds((current) => current.filter((id) => id !== ticket.id));
-    setRestored(ticket);
+    if (!latestTickets.current.some((item) => item.id === ticket.id)) {
+      setRestoredTickets((current) =>
+        current.some((item) => item.id === ticket.id)
+          ? current
+          : [...current, ticket],
+      );
+    }
     setUndone(null);
     focusUndo.current = false;
     chipFocusId.current = ticket.id;
@@ -312,6 +348,7 @@ function SubAgentLinkedTickets({
       reconcileRollback(
         ticket,
         confirmed,
+        stripSeq,
         reason,
         `Couldn't restore link to ${ticket.reference}.`,
       ),
@@ -345,7 +382,7 @@ function SubAgentLinkedTickets({
                       else chipButtons.current.delete(ticket.id);
                     }}
                     type="button"
-                    aria-label={`Open ${name}`}
+                    aria-label={`Open ${ticket.reference} ${ticket.title}, ${ticket.status}${gone}`}
                     aria-current={
                       ticket.reference === beside ? "true" : undefined
                     }

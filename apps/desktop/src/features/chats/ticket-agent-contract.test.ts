@@ -130,4 +130,113 @@ describe("the ticket agents contract", () => {
       status: "completed",
     });
   });
+
+  it("normalizes seed.subAgentLinks into sub-agent linked_tickets, sorts ties deterministically, and rejects unknown sub-agents", async () => {
+    const subAgent = (id: string, title: string) => ({
+      id,
+      title,
+      status: "completed" as const,
+      started_at: "2026-11-10T10:00:00Z",
+      ended_at: "2026-11-10T10:02:00Z",
+      runs: 1,
+      capabilities: {
+        brief: true,
+        text: true,
+        reasoning: true,
+        model: true,
+        end: true,
+        stop: true,
+        resume: true,
+      },
+    });
+    const client = createMockChatClient({
+      chats: [
+        {
+          chat: chatState({
+            id: "chat-b",
+            title: "Second by id",
+            links: [
+              {
+                kind: "ticket",
+                id: "t-tie",
+                reference: "T-TIE1",
+                title: "Tie test",
+                status: "Todo",
+              },
+            ],
+            sub_agents: [
+              subAgent("sa-2", "Sub Two"),
+              subAgent("sa-1", "Sub One"),
+            ],
+          }),
+          updated_at: "2026-11-10T10:02:00Z",
+        },
+        {
+          chat: chatState({
+            id: "chat-a",
+            title: "First by id",
+            links: [
+              {
+                kind: "ticket",
+                id: "t-tie",
+                reference: "T-TIE1",
+                title: "Tie test",
+                status: "Todo",
+              },
+            ],
+            sub_agents: [subAgent("sa-a", "Sub A")],
+          }),
+          updated_at: "2026-11-10T10:02:00Z",
+        },
+      ],
+      subAgentLinks: [
+        { chatId: "chat-b", subAgentId: "sa-2", ticketId: "t-tie" },
+        { chatId: "chat-b", subAgentId: "sa-1", ticketId: "t-tie" },
+        { chatId: "chat-a", subAgentId: "sa-a", ticketId: "t-tie" },
+      ],
+    });
+
+    // Ordering matches host: chat-a (main, sa-a) before chat-b (main, sa-1, sa-2).
+    const linked = await client.linkedTo({ kind: "ticket", id: "t-tie" });
+    expect(
+      linked.map((row) => `${row.id}:${row.sub_agent?.id ?? "main"}`),
+    ).toEqual([
+      "chat-a:main",
+      "chat-a:sa-a",
+      "chat-b:main",
+      "chat-b:sa-1",
+      "chat-b:sa-2",
+    ]);
+
+    // Seeded subAgentLinks populates snapshot linked_tickets and supports unlink -> Undo round-trip without seed.records.
+    const opened = await client.openChat(
+      "chat-a",
+      new AbortController().signal,
+    );
+    expect(opened.chat.sub_agents[0]?.linked_tickets?.map((t) => t.id)).toEqual(
+      ["t-tie"],
+    );
+
+    await client.setSubAgentTicketLink("chat-a", "sa-a", "t-tie", false);
+    expect(
+      (await client.linkedTo({ kind: "ticket", id: "t-tie" })).some(
+        (row) => row.id === "chat-a" && row.sub_agent?.id === "sa-a",
+      ),
+    ).toBe(false);
+    expect(
+      (await client.openChat("chat-a", new AbortController().signal)).chat
+        .sub_agents[0]?.linked_tickets,
+    ).toEqual([]);
+
+    await client.setSubAgentTicketLink("chat-a", "sa-a", "t-tie", true);
+    expect(
+      (
+        await client.openChat("chat-a", new AbortController().signal)
+      ).chat.sub_agents[0]?.linked_tickets?.map((t) => t.id),
+    ).toEqual(["t-tie"]);
+
+    await expect(
+      client.setSubAgentTicketLink("chat-a", "missing-sa", "t-tie", true),
+    ).rejects.toThrow("No sub-agent missing-sa in Chat chat-a.");
+  });
 });

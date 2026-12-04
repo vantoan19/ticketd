@@ -337,7 +337,7 @@ fn deleting_a_chat_deletes_the_shell_windows_that_credit_its_writes() {
     };
     assert_eq!(windows(&workspace), 1);
 
-    delete_where(&workspace.connection, "1 = 1").unwrap();
+    delete_where(&workspace.connection, "1 = 1", &[]).unwrap();
 
     assert_eq!(windows(&workspace), 0);
 }
@@ -484,7 +484,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         assert_eq!(count, 1, "{table}.{column}");
     }
 
-    delete_where(&workspace.connection, &format!("id = '{}'", chat.id)).unwrap();
+    delete_where(&workspace.connection, "id = ?1", &[&chat.id]).unwrap();
 
     for table in [
         "chat_sub_agent_links",
@@ -515,7 +515,29 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
 
 #[test]
 fn chat_summaries_batches_pending_observation_resolution_in_constant_queries() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::cell::Cell;
+
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+    thread_local! {
+        static EXECUTED_SELECTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn count_executed_select(event: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(stmt, _) = event {
+            let sql = stmt.sql();
+            let trimmed = sql.trim_start();
+            let is_select = trimmed
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("SELECT"))
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("WITH"));
+            if is_select {
+                EXECUTED_SELECTS.with(|count| count.set(count.get() + 1));
+            }
+        }
+    }
 
     fn count_summary_selects(
         chat_count: usize,
@@ -578,18 +600,28 @@ fn chat_summaries_batches_pending_observation_resolution_in_constant_queries() {
 
         let reader = Workspace::open(&path).unwrap();
         reader.connection.set_prepared_statement_cache_capacity(0);
-        let selects = Arc::new(AtomicUsize::new(0));
-        let selects_counter = Arc::clone(&selects);
-        reader
-            .connection
-            .authorizer(Some(move |context: AuthContext<'_>| {
-                if matches!(context.action, AuthAction::Select) {
-                    selects_counter.fetch_add(1, Ordering::SeqCst);
-                }
-                Authorization::Allow
-            }));
-        let summaries = reader.chat_summaries(ChatListFilter::Active).unwrap();
-        (selects.load(Ordering::SeqCst), summaries, pairs)
+        EXECUTED_SELECTS.with(|count| count.set(0));
+        reader.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(count_executed_select),
+        );
+        {
+            let mut probe = reader.connection.prepare("SELECT 1").unwrap();
+            for _ in 0..4 {
+                let value: i64 = probe.query_row([], |row| row.get(0)).unwrap();
+                assert_eq!(value, 1);
+            }
+        }
+        assert_eq!(
+            EXECUTED_SELECTS.with(Cell::get),
+            4,
+            "trace_v2 probe must count each execution of a reused prepared SELECT"
+        );
+        EXECUTED_SELECTS.with(|count| count.set(0));
+        let summaries = reader.chat_summaries(ChatListFilter::Active);
+        reader.connection.trace_v2(TraceEventCodes::empty(), None);
+        let summaries = summaries.unwrap();
+        (EXECUTED_SELECTS.with(Cell::get), summaries, pairs)
     }
 
     let (s1, pending_1, _) = count_summary_selects(1, false);

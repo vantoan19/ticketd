@@ -3354,6 +3354,10 @@ impl Chats {
         Ok(host.links_changed(chat_id).await?)
     }
 
+    pub fn sub_agent_link_digest(&self) -> Outcome<Vec<(String, String, String)>> {
+        Ok(self.workspace()?.all_sub_agent_link_pairs()?)
+    }
+
     pub async fn set_sub_agent_ticket_link(
         &self,
         chat_id: &str,

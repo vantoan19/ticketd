@@ -231,6 +231,7 @@ pub fn watch_overview(app: &AppHandle) {
         // The ticket labels as last announced: a label appears, changes and goes with
         // the overview event, which lists and labels fetch again on.
         let mut labels = LabelWatch::new(None);
+        let mut sub_agent_links = chats.sub_agent_link_digest().ok();
         let mut notifier = Notifier::default();
         let mut project_retry = chats
             .refresh_projects()
@@ -278,12 +279,31 @@ pub fn watch_overview(app: &AppHandle) {
                 };
             if refresh_projects && !projects_changed {
                 // A credited write on a ticket can bring an agent onto its label with no
-                // Chat record changing.
+                // Chat record changing, and a sub-agent link change can happen without
+                // changing parent Chat summaries.
+                let current = read_labels(&chats);
+                let current_sub_links = chats.sub_agent_link_digest().ok();
+                let sub_links_changed =
+                    current_sub_links.is_some() && current_sub_links != sub_agent_links;
+                let mut emitted = false;
                 labels.announce(
-                    read_labels(&chats),
+                    current.clone(),
                     || chats.overview().ok(),
-                    |counts, current| emit_overview(&app, counts, Some(current)),
+                    |counts, current| {
+                        emitted = true;
+                        emit_overview(&app, counts, Some(current))
+                    },
                 );
+                if sub_links_changed {
+                    if !emitted {
+                        if let Ok(counts) = chats.overview() {
+                            emit_overview(&app, counts, current.as_ref());
+                            sub_agent_links = current_sub_links;
+                        }
+                    } else {
+                        sub_agent_links = current_sub_links;
+                    }
+                }
                 label_retry = labels
                     .retry_due()
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
@@ -311,13 +331,19 @@ pub fn watch_overview(app: &AppHandle) {
             };
             notify(&app, &chats, &mut notifier, &rows);
             let current = read_labels(&chats);
+            let current_sub_links = chats.sub_agent_link_digest().ok();
+            let sub_links_changed =
+                current_sub_links.is_some() && current_sub_links != sub_agent_links;
             let announced = labels.changed(&current);
             let digest = (rows, trashed);
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
             let mut sent = None;
-            if shown.as_ref() != Some(&digest) || announced {
+            if shown.as_ref() != Some(&digest) || announced || sub_links_changed {
                 shown = Some(digest);
+                if current_sub_links.is_some() {
+                    sub_agent_links = current_sub_links;
+                }
                 update_tray(&app, &overview);
                 set_badge(&app, overview.app_icon);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));

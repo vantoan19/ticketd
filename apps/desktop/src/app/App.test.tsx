@@ -4298,9 +4298,34 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
           ],
         }),
       },
+      {
+        chat: chatState({
+          id: "c-oauth",
+          title: "OAuth cleanup",
+          sub_agents: [
+            {
+              id: "sa-check-2",
+              title: "Review callback",
+              status: "running",
+              started_at: "2026-11-10T09:05:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+          ],
+        }),
+      },
     ],
     subAgentLinks: [
       { chatId: "c-auth", subAgentId: "sa-check", ticketId: ticket.id },
+      { chatId: "c-oauth", subAgentId: "sa-check-2", ticketId: ticket.id },
     ],
   });
   render(
@@ -4317,7 +4342,12 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
   fireEvent.change(input, { target: { value: "sub-agent" } });
   expect(
     await screen.findByRole("option", {
-      name: /Open sub-agent, “Review callback”/,
+      name: /Open sub-agent, “Review callback” in “Auth flow”/,
+    }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByRole("option", {
+      name: /Open sub-agent, “Review callback” in “OAuth cleanup”/,
     }),
   ).toBeTruthy();
 });

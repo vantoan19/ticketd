@@ -2894,7 +2894,11 @@ fn lose_contact(
 
 /// Removes the Chats matching `filter` (a condition on `chats`) with every record
 /// they hold. Only run retention deletes a Chat; a person's Chats are trashed.
-pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), Error> {
+pub(crate) fn delete_where(
+    connection: &Connection,
+    filter: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<(), Error> {
     // Children before the rows they reference.
     for table in [
         "chat_link_observations",
@@ -2917,10 +2921,10 @@ pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), 
     ] {
         connection.execute(
             &format!("DELETE FROM {table} WHERE chat_id IN (SELECT id FROM chats WHERE {filter})"),
-            [],
+            params,
         )?;
     }
-    connection.execute(&format!("DELETE FROM chats WHERE {filter}"), [])?;
+    connection.execute(&format!("DELETE FROM chats WHERE {filter}"), params)?;
     Ok(())
 }
 
@@ -4801,6 +4805,22 @@ impl Workspace {
     ) -> Result<Vec<ChatAgentChange>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             receipt::read_changes(connection, chat_id, turn_id, false)
+        })
+    }
+
+    /// All materialized `(chat_id, sub_agent_id, ticket_id)` links, sorted deterministically
+    /// for desktop overview change detection.
+    pub fn all_sub_agent_link_pairs(&self) -> Result<Vec<(String, String, String)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT chat_id, sub_agent_id, ticket_id
+                 FROM chat_sub_agent_links
+                 ORDER BY chat_id, sub_agent_id, ticket_id",
+            )?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
         })
     }
 

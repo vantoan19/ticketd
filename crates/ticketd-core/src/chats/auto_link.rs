@@ -308,16 +308,18 @@ pub(crate) fn resolve_cli_caller(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let sub_agent_active = has_running_sub_agent(connection, chat_id)?;
     let window_refs: Vec<&LinkWindow> = open.iter().collect();
     if window_refs.is_empty() {
-        let sub_agent_active = has_running_sub_agent(connection, chat_id)?;
         return Ok(caller_from_windows(&window_refs, sub_agent_active, |_| {
             false
         }));
     }
-    Ok(caller_from_windows(&window_refs, false, |window| {
-        window.could_run_cli_link(command)
-    }))
+    Ok(caller_from_windows(
+        &window_refs,
+        sub_agent_active,
+        |window| window.could_run_cli_link(command),
+    ))
 }
 
 fn has_running_sub_agent(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
@@ -415,6 +417,9 @@ fn caller_from_windows(
         };
     }
     if let Some(owner) = consensus_owner(windows.iter().copied()) {
+        if owner.is_none() && sub_agent_active && !windows.iter().any(|w| matches(w)) {
+            return Caller::Ambiguous;
+        }
         return caller_from_owner(owner);
     }
     if let Some(owner) = consensus_owner(windows.iter().copied().filter(|w| matches(w))) {

@@ -6527,3 +6527,50 @@ async fn set_sub_agent_ticket_link_reports_committed_write_when_host_notificatio
         }]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn set_sub_agent_ticket_link_updates_sub_agent_link_digest_for_completed_sub_agent() {
+    let f = Fixture::new().await;
+    let ticket = f
+        .core()
+        .create_ticket("Completed sub-agent link ticket")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-digest",
+        json!({ "description": "Sub-agent completes with linked ticket" }),
+    )
+    .await;
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, true)
+            .await
+            .unwrap()
+    );
+    f.end_sub_agent("sa-digest").await;
+
+    let before_overview = f.chats.overview_digest().unwrap().1;
+    let before_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        before_digest,
+        vec![(chat_id.clone(), "sa-digest".to_owned(), ticket.id.clone())]
+    );
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, false)
+            .await
+            .unwrap()
+    );
+
+    let after_overview = f.chats.overview_digest().unwrap().1;
+    let after_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        after_overview, before_overview,
+        "removing a sub-agent link need not change parent Chat summaries"
+    );
+    assert!(
+        after_digest.is_empty(),
+        "sub_agent_link_digest must change so chat-overview refreshes Ticket linked Chats"
+    );
+}
