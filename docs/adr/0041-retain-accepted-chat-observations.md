@@ -20,8 +20,10 @@ replay safe across an exit between the two commits.
   own committed evidence. Automation execution limits use the observed ending.
 - Pending storage is bounded. Text checkpoints append newly accepted text, and
   a final response replaces its streamed text. Material observations stay in
-  order. If local recording fails, hold further dispatch and keep the accepted
-  prefix for recovery. The bound applies to work admitted for the active
+  order. A temporary journal lock queues observations in a bounded memory buffer
+  until SQLite commits their append. Backups count accepted journal entries.
+  If local recording fails, hold further dispatch and keep the accepted prefix
+  for recovery. The bound applies to work admitted for the active
   Workspace generation. Pending tails from replaced generations stay on the
   device and can replay only into the Workspace that accepted them.
 - A complete backup waits for the accepted position captured at its request,

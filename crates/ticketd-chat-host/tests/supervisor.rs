@@ -964,6 +964,184 @@ async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
+    use std::sync::Mutex;
+    use ticketd_core::{ChatJournalCutoff, ChatObservation};
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let second_harness = FakeAdapter::new(
+        &ticketd_core::harnesses::CLAUDE_CODE,
+        Capabilities {
+            steering: Capability::Unknown {
+                reason: "no steering in this test".into(),
+            },
+        },
+    );
+    let second = new_chat(
+        &mut f.core(),
+        second_harness.harness().key.as_str(),
+        f._dir.path(),
+    );
+    let (ready, reading) = tokio::sync::oneshot::channel();
+    let ready = Mutex::new(Some(ready));
+    let sidecar = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    f.host = chat_host_before_journal_cleanup(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone()), Arc::new(second_harness.clone())],
+        move |batch| {
+            if batch.observations.iter().any(|observation| {
+                matches!(
+                    observation,
+                    ChatObservation::AssistantText { text, .. } if text == "Hold retirement"
+                )
+            }) && let Some(ready) = ready.lock().unwrap().take()
+            {
+                let reader = rusqlite::Connection::open(&sidecar).unwrap();
+                reader.execute_batch("BEGIN").unwrap();
+                reader
+                    .query_row(
+                        "SELECT count(*) FROM chat_pending_observations",
+                        [],
+                        |row| row.get::<_, usize>(0),
+                    )
+                    .unwrap();
+                assert!(ready.send(reader).is_ok());
+            }
+        },
+    )
+    .unwrap();
+
+    f.send("first Chat").await;
+    f.host
+        .send(&second.id, None, "second Chat", SendMode::Auto)
+        .await
+        .unwrap();
+    eventually(|| {
+        f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
+            && f.core().chat(&second.id).unwrap().active_turn.is_some()
+            && ChatJournalCutoff::capture(&f.path)
+                .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    })
+    .await;
+    let (_, mut view) = f.host.attach(&second.id).await.unwrap();
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("hold"),
+        text: "Hold retirement".into(),
+    })
+    .await;
+    let reader = tokio::time::timeout(Duration::from_secs(3), reading)
+        .await
+        .expect("the first accepted batch should reach retirement")
+        .unwrap();
+    let cutoff = ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
+    assert!(second_harness.emit(text_delta("before the Step")).await);
+    assert!(
+        second_harness
+            .emit(EventKind::ToolUpdated {
+                turn: turn_1(),
+                item: NativeItemId::new("step"),
+                title: "Build check".into(),
+                status: ToolStatus::Succeeded,
+                output: Some("Passed".into()),
+                detail: None,
+            })
+            .await
+    );
+    assert!(second_harness.emit(text_delta(" and after it")).await);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta.contains("after it")) {}
+    })
+    .await
+    .expect("live text should continue while the local journal is busy");
+    tokio::time::sleep(Duration::from_millis(350)).await;
+
+    // Ordinary Queue input and Stop must both leave the actor available while
+    // the earlier history still cannot be admitted.
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        f.host
+            .send(&second.id, None, "keep queued", SendMode::Queue),
+    )
+    .await
+    .expect("Queue should return before the journal can accept history")
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&second.id))
+        .await
+        .expect("Stop should reach the live Harness before the reader releases")
+        .unwrap();
+    eventually(|| {
+        second_harness.written().iter().any(|written| {
+            matches!(
+                written,
+                Written::Interrupt(request) if request.expected_turn == turn_1()
+            )
+        })
+    })
+    .await;
+    assert!(
+        second_harness
+            .emit(turn_ended(turn_1(), TurnOutcome::Interrupted))
+            .await
+    );
+    eventually(|| {
+        let live = &f.host.live()[&second.id];
+        live.saving && live.activity == Activity::Idle && live.problem.is_none()
+    })
+    .await;
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    assert_eq!(
+        f.core().chat_queue(&second.id).unwrap()[0].text,
+        "keep queued"
+    );
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_) | Written::Interrupt(_)))
+    );
+    assert!(
+        second_harness
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_)))
+    );
+
+    reader.execute_batch("COMMIT").unwrap();
+    eventually(|| !f.host.live()[&second.id].saving).await;
+    assert!(cutoff.settled().unwrap());
+    assert!(f.core().chat(&second.id).unwrap().queue_paused);
+    assert_eq!(
+        f.core().chat_queue(&second.id).unwrap()[0].text,
+        "keep queued"
+    );
+    let snapshot = f.core().chat_snapshot(&second.id, 500).unwrap();
+    let saved = snapshot
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Turn(turn) => Some(format!("{:?}", TurnEnding::of(&turn))),
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message.text),
+            ChatItem::Tool(tool) if tool.name == "Build check" => tool.output,
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved,
+        [
+            "Some(StoppedByPerson)",
+            "before the Step and after it",
+            "Passed",
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
@@ -997,11 +1175,16 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
     assert!(!cutoff.settled().unwrap());
 
-    // The source of failure is external to ChatHost, just as an unavailable or busy
-    // local journal would be. The Workspace's own writer remains independently held.
+    // A durable write error, unlike a temporary SQLite lock, must stop
+    // admission before any new observation can be acknowledged.
     let journal_path = f.path.with_extension("sqlite3.chat-journal.sqlite3");
     let journal_writer = rusqlite::Connection::open(journal_path).unwrap();
-    journal_writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    journal_writer
+        .execute_batch(
+            "CREATE TRIGGER reject_observations BEFORE INSERT ON chat_pending_observations
+             BEGIN SELECT RAISE(ABORT, 'test failure writing the journal'); END",
+        )
+        .unwrap();
     f.emit(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("rejected"),
@@ -1014,7 +1197,9 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     )).await;
     assert_eq!(f.submits().len(), 1);
 
-    journal_writer.execute_batch("ROLLBACK").unwrap();
+    journal_writer
+        .execute_batch("DROP TRIGGER reject_observations")
+        .unwrap();
     writer.execute_batch("ROLLBACK").unwrap();
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
     f.host.recover_storage(&f.chat.id).await.unwrap();

@@ -756,10 +756,10 @@ impl Supervisor {
                         }
                         let keep_automation_recovery = why == StopReason::RunEnded
                             && self.unattended.is_some()
-                            && self.pending_ending.is_some();
+                            && (self.pending_ending.is_some() || !self.deferred.is_empty());
                         if keep_automation_recovery {
-                            // The run has stopped. Keep its observed ending available
-                            // to Retry storage after releasing the unattended settings.
+                            // The run has stopped. Keep its retained observations
+                            // available to Retry storage after releasing unattended settings.
                             self.unattended = None;
                         }
                         self.publish();
@@ -993,7 +993,9 @@ impl Supervisor {
             self.record_admission(&batch, ending, position);
             return Ok(());
         }
-        let budget = self.persistence.reserve_deferred(&batch)?;
+        let budget = self
+            .persistence
+            .reserve_deferred(self.workspace_generation, &batch)?;
         self.deferred.push_back(DeferredObservation {
             batch,
             ending: ending.map(str::to_owned),
@@ -2097,7 +2099,13 @@ impl Supervisor {
     }
 
     async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
-        if self.storage_failed.is_some() && self.awaiting_confirmation() {
+        if self.storage_failed.is_none() {
+            self.persistence
+                .retry_admission()
+                .map_err(HostError::StorageFailed)?;
+            return self.recover_storage();
+        }
+        if self.awaiting_confirmation() {
             if self.confirmations.borrow().failure.is_some() {
                 self.persistence.retry();
             }
@@ -2122,9 +2130,6 @@ impl Supervisor {
             .await
             .map_err(|_| HostError::Working)??;
         }
-        if self.storage_failed.is_none() {
-            return self.recover_storage();
-        }
         self.recover_storage()?;
         if self.saving() {
             self.wait_for_save_bounded().await?;
@@ -2135,6 +2140,9 @@ impl Supervisor {
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
+        if !self.deferred.is_empty() {
+            return Err(HostError::Working);
+        }
         if self.saving() && self.queue_paused {
             if !matches!(
                 self.problem,

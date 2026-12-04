@@ -371,10 +371,14 @@ impl Persistence {
 
     pub(crate) fn reserve_deferred(
         self: &Arc<Self>,
+        generation: u64,
         batch: &ChatObservationBatch,
     ) -> Result<DeferredObservationBudget, String> {
         let bytes = batch_bytes(batch).map_err(|error| error.to_string())?;
         let mut state = self.state();
+        if generation != self.lifecycle.workspace_generation() {
+            return Err(WORKSPACE_CHANGED.into());
+        }
         if state.deferred_batches >= MAX_PENDING_BATCHES
             || bytes > MAX_PENDING_BYTES - state.deferred_bytes
         {
