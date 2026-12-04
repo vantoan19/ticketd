@@ -86,6 +86,9 @@ function TicketListBody({
   onOpen,
   onCreate,
   filtersMenu: sharedFiltersMenu,
+  planHeader,
+  hidden,
+  visible = true,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -96,6 +99,12 @@ function TicketListBody({
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
   filtersMenu?: FiltersMenuState;
+  /** The Plan's header, when it sits over this pane beside an open ticket. */
+  planHeader?: ReactNode;
+  /** The Plan's Flow is shown in its place; the list stays mounted. */
+  hidden?: boolean;
+  /** False when covered by another view, expanded detail, or stacked narrow detail. */
+  visible?: boolean;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -433,6 +442,7 @@ function TicketListBody({
   return (
     <section
       className="ticket-list"
+      hidden={hidden}
       ref={listRef}
       tabIndex={-1}
       aria-labelledby="tickets-heading"
@@ -440,7 +450,9 @@ function TicketListBody({
         lastFocused.current = event.target;
       }}
     >
-      {/* A Plan's own header, above both panes, holds its controls. */}
+      {/* A Plan's own header holds its controls: above both panes, or over this
+          one when a ticket is open beside it. */}
+      {planHeader}
       {!scopedPlan && (
         <PaneHeader
           title={scopeName}
@@ -543,6 +555,9 @@ function TicketListBody({
               <TicketBoard
                 key="board"
                 workspace={workspace}
+                visible={visible && !hidden}
+                reveal={workspace.reveal}
+                onRevealed={workspace.clearReveal}
                 empty={
                   !boardEmpty ? null : planState.view?.members.length === 0 ? (
                     <PlanEmptyState
@@ -564,6 +579,9 @@ function TicketListBody({
               <m.div
                 key="list"
                 className="ticket-scroll"
+                onScroll={(event) =>
+                  workspace.rememberScroll(event.currentTarget.scrollTop)
+                }
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
@@ -619,6 +637,9 @@ function TicketListBody({
                       ])}
                       cascade={cascade}
                       onCascaded={cascaded}
+                      visible={visible && !hidden}
+                      reveal={workspace.reveal}
+                      onRevealed={workspace.clearReveal}
                       tickets={visibleTickets}
                       hideSharedContext={Boolean(scopedPlan)}
                       empty={emptyView}

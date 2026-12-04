@@ -17,6 +17,7 @@ import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { AttachmentLibrary } from "./AttachmentLibrary";
+import { freshFilesPlace } from "./files-place";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 
@@ -737,3 +738,417 @@ function browseCounts(pdfs: number) {
     quarantined: 0,
   };
 }
+
+test("Files comes back with the sort it was left on", async () => {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments")
+      return [file("Follow-up plan.pdf", addedOn(0))];
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  vi.mocked(invoke).mockClear();
+  await choose("Sort by", "Name");
+  await waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      "browse_attachments",
+      expect.objectContaining({ sort: "name" }),
+    ),
+  );
+  first.unmount();
+
+  vi.mocked(invoke).mockClear();
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      "browse_attachments",
+      expect.objectContaining({ sort: "name" }),
+    ),
+  );
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(
+    "browse_attachments",
+    expect.objectContaining({ sort: "added" }),
+  );
+});
+
+test("renaming the open file updates the name its place keeps for Settings' way back", async () => {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  const row = file("Old name.pdf", addedOn(0));
+  let current = row.attachment;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return [row];
+    if (command === "rename_attachment") {
+      current = { ...current, display_name: "New name.pdf" };
+      return current;
+    }
+    if (command === "attachment_preview")
+      return {
+        attachment: current,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Old name.pdf" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
+  fireEvent.change(
+    await screen.findByRole("textbox", { name: "Display name" }),
+    { target: { value: "New name.pdf" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await waitFor(() =>
+    expect(stored.get("attachments/files")).toMatchObject({
+      open: { display_name: "New name.pdf" },
+    }),
+  );
+});
+
+function memoryPlaces() {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  return { stored, places };
+}
+
+test("Files comes back with the type filter its scroll offset was measured over", async () => {
+  const { stored, places } = memoryPlaces();
+  const pdf = file("Report.pdf", addedOn(0));
+  const archive = file("Archive.zip", addedOn(0));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts") return browseCounts(1);
+    const rows =
+      (args as { fileType?: string } | undefined)?.fileType === "pdfs"
+        ? [pdf]
+        : [pdf, archive];
+    if (command === "browse_attachments") return rows;
+    if (command === "attachment_stack_page") return { rows, next_offset: null };
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Archive.zip" });
+  const menu = await filesMenu();
+  fireEvent.click(
+    within(within(menu).getByRole("group", { name: "Type" })).getByRole(
+      "menuitemradio",
+      { name: /^PDFs\s*1$/ },
+    ),
+  );
+  await screen.findByRole("button", { name: "Remove filter PDFs" });
+  fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
+    target: { scrollTop: 120 },
+  });
+  expect(stored.get("attachments/files")).toMatchObject({
+    fileType: "pdfs",
+    scroll: 120,
+  });
+  first.unmount();
+
+  vi.mocked(invoke).mockClear();
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Remove filter PDFs" });
+  await screen.findByRole("button", { name: "Report.pdf" });
+  expect(screen.queryByRole("button", { name: "Archive.zip" })).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) =>
+        ["browse_attachments", "attachment_stack_page"].includes(command),
+      )
+      .every(([, args]) => (args as { fileType?: string }).fileType === "pdfs"),
+  ).toBe(true);
+  await waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+});
+
+test("Files restores Previous and Next preview navigation for a file opened from a filtered stack", async () => {
+  const { stored, places } = memoryPlaces();
+  const pdfs = [1, 2, 3, 4].map((index) =>
+    file(`Shot ${index}.pdf`, addedOn(0), true),
+  );
+  const archive: AttachmentBrowseRow = {
+    ...file("Extra.zip", addedOn(0), true),
+    family: "archive",
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return { ...browseCounts(4), all: 5, archives: 1 };
+    if (command === "browse_attachments") {
+      return (args as { fileType?: string } | undefined)?.fileType === "pdfs"
+        ? pdfs
+        : [...pdfs, archive];
+    }
+    if (command === "attachment_stack_page") {
+      const rows =
+        (args as { fileType?: string } | undefined)?.fileType === "pdfs"
+          ? pdfs
+          : [...pdfs, archive];
+      return { rows, next_offset: null };
+    }
+    if (command === "attachment_contact_sheet") {
+      const ids = (args as { ids?: string[] } | undefined)?.ids;
+      return ids
+        ? pdfs.filter((r) => ids.includes(r.attachment.id))
+        : [...pdfs, archive];
+    }
+    if (command === "attachment_preview") {
+      const id = (args as { id: string }).id;
+      const found = pdfs.find((r) => r.attachment.id === id) ?? pdfs[0]!;
+      return {
+        attachment: found.attachment,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Release evidence, 5 files" });
+  const menu = await filesMenu();
+  fireEvent.click(
+    within(within(menu).getByRole("group", { name: "Type" })).getByRole(
+      "menuitemradio",
+      { name: /^PDFs\s*4$/ },
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Release evidence, 4 files" }),
+  );
+  const tiles = await screen.findByRole("list", {
+    name: "Contact sheet files",
+  });
+  fireEvent.click(within(tiles).getByRole("button", { name: "Shot 1.pdf" }));
+  await screen.findByRole("button", { name: "Next file" });
+  expect(stored.get("attachments/files")).toMatchObject({
+    openContactSet: {
+      ids: ["Shot 1.pdf", "Shot 2.pdf", "Shot 3.pdf", "Shot 4.pdf"],
+    },
+  });
+  first.unmount();
+
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  expect(await screen.findByRole("button", { name: "Next file" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Previous file" })).toBeTruthy();
+});
+
+test("Files reloads remembered Recent browse pages on a fresh cache before applying scroll", async () => {
+  const { places } = memoryPlaces();
+  const page1 = Array.from({ length: 50 }, (_, index) =>
+    file(`File-${index + 1}.pdf`, addedOn(0)),
+  );
+  const page2 = Array.from({ length: 10 }, (_, index) =>
+    file(`File-${index + 51}.pdf`, addedOn(2)),
+  );
+  places.remember("attachments", "files", {
+    ...freshFilesPlace,
+    view: "recent",
+    scroll: 340,
+    browsePages: 2,
+  });
+  let page2Started = false;
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>((resolve) => {
+    releasePage2 = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return browseCounts(page1.length + page2.length);
+    if (command === "browse_attachments") {
+      const { offset = 0 } = (args as { offset?: number } | undefined) ?? {};
+      if (offset === 0) return page1;
+      page2Started = true;
+      await page2Gate;
+      return page2;
+    }
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  const scroller = document.querySelector(".attachment-list-scroll")!;
+  let top = 0;
+  const writes: number[] = [];
+  Object.defineProperty(scroller, "clientHeight", {
+    configurable: true,
+    get: () => 200,
+  });
+  Object.defineProperty(scroller, "scrollHeight", {
+    configurable: true,
+    get: () => (scroller.textContent?.includes("File-51.pdf") ? 900 : 400),
+  });
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => {
+      writes.push(value);
+      top = Math.min(value, scroller.scrollHeight - scroller.clientHeight);
+    },
+  });
+
+  await screen.findByRole("button", { name: "File-50.pdf" });
+  await waitFor(() => expect(page2Started).toBe(true));
+  expect(writes).toEqual([]);
+  expect(scroller.scrollTop).toBe(0);
+
+  releasePage2();
+  await screen.findByRole("button", { name: "File-51.pdf" });
+  await waitFor(() => expect(scroller.scrollTop).toBe(340));
+  expect(writes).toEqual([340]);
+});
+
+test("leaving Files while a remembered Recent browse page is still loading keeps browsePages for the next return", async () => {
+  const { stored, places } = memoryPlaces();
+  const page1 = Array.from({ length: 50 }, (_, index) =>
+    file(`Delayed-${index + 1}.pdf`, addedOn(0)),
+  );
+  const page2 = Array.from({ length: 10 }, (_, index) =>
+    file(`Delayed-${index + 51}.pdf`, addedOn(2)),
+  );
+  places.remember("attachments", "files", {
+    ...freshFilesPlace,
+    view: "recent",
+    scroll: 340,
+    browsePages: 2,
+  });
+  let delayPage2 = true;
+  let page2Started = false;
+  const pendingPage2: Array<() => void> = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return browseCounts(page1.length + page2.length);
+    if (command === "browse_attachments") {
+      const { offset = 0 } = (args as { offset?: number } | undefined) ?? {};
+      if (offset === 0) return page1;
+      page2Started = true;
+      if (delayPage2) {
+        await new Promise<void>((resolve) => {
+          pendingPage2.push(resolve);
+        });
+      }
+      return page2;
+    }
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  await waitFor(() => expect(page2Started).toBe(true));
+  // Leaving while page 2 is still in flight must NOT drop browsePages from the place.
+  expect(stored.get("attachments/files")).toMatchObject({ browsePages: 2 });
+  first.unmount();
+  pendingPage2.forEach((resolve) => resolve());
+
+  // Returning on a fresh cache still reloads page 2 and restores the scroll offset.
+  delayPage2 = false;
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Delayed-51.pdf" });
+  await waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      340,
+    ),
+  );
+});
+
+test("Files restores focus to the tag group occurrence that opened the file after returning", async () => {
+  const { places } = memoryPlaces();
+  const tagged: AttachmentBrowseRow = {
+    ...file("dual-tag.pdf", addedOn(0)),
+    tags: ["alpha", "beta"],
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_browse_counts") return browseCounts(1);
+    if (command === "browse_attachments") return [tagged];
+    if (command === "attachment_preview")
+      return {
+        attachment: tagged.attachment,
+        status: "unsupported",
+        home: null,
+        message: null,
+        media_type: "application/pdf",
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "dual-tag.pdf" });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Group by tag" }),
+  );
+  const rows = await screen.findAllByRole("button", { name: "dual-tag.pdf" });
+  expect(rows).toHaveLength(2);
+  // Open from the second tag group ("beta").
+  fireEvent.click(rows[1]!);
+  await within(screen.getByRole("region", { name: "File preview" })).findByRole(
+    "heading",
+    { name: "dual-tag.pdf" },
+  );
+  expect(places.recall("attachments", "files")?.openOpeningRow).toBeTruthy();
+  first.unmount();
+
+  // Remount from saved Place and close preview: focus must return to the second occurrence.
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  const heading = await within(
+    await screen.findByRole("region", { name: "File preview" }),
+  ).findByRole("heading", { name: "dual-tag.pdf" });
+  fireEvent.keyDown(heading, { key: "Escape" });
+  await waitFor(() => {
+    const restoredRows = screen.getAllByRole("button", {
+      name: "dual-tag.pdf",
+    });
+    expect(restoredRows).toHaveLength(2);
+    expect(document.activeElement).toBe(restoredRows[1]);
+  });
+});

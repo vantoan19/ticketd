@@ -5,7 +5,8 @@ import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { AttentionContext } from "./inboxModel";
 export type Attention = AttentionContext & {
   entries: Entry[];
-  approvals: ChatSummary[];
+  /** Every Chat the Chat overview counts as needing you, active or archived. */
+  waitingChats: ChatSummary[];
   /** Active summaries shared by ticket state lanes; no per-row queries. */
   chats: ChatSummary[];
   needsCount: number;
