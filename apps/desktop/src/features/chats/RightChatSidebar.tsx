@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { cardWorkspace } from "@/features/attachments/card-preview";
 import {
   ATTACHMENT_LINK_PREFIX,
@@ -31,7 +32,11 @@ import {
   type AgentTreeState,
 } from "@/features/chats/SubAgentTree";
 import type { Attachment } from "@/lib/api/attachments";
-import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
+import {
+  focusChatFilePreview,
+  type ChatFileTarget,
+  type OpenChatFile,
+} from "./chat-file-tabs";
 import { FileRow, PlanSteps } from "@/features/chats/TurnReports";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import { localChatImagePath } from "./files";
@@ -383,11 +388,15 @@ export function RightChatSidebar({
         onCloseAutoFocus={(event) => {
           if (!previewFromDrawer.current) return;
           previewFromDrawer.current = false;
-          event.preventDefault();
-          returnFocus.current
+          const preview = returnFocus.current
             ?.closest(".chat-layout")
-            ?.querySelector<HTMLElement>("[data-chat-file-preview]")
-            ?.focus({ preventScroll: true });
+            ?.querySelector<HTMLElement>("[data-chat-file-preview]");
+          if (!preview) return;
+          if (document.activeElement !== preview && preserveNewerFocus(event)) {
+            return;
+          }
+          event.preventDefault();
+          focusChatFilePreview(preview);
         }}
         aria-describedby={undefined}
       >

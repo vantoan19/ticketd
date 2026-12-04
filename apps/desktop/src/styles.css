@@ -3535,6 +3535,14 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   *::after {
     transition-duration: var(--dur-instant) !important;
     transition-delay: var(--dur-instant) !important;
+  }
+  /* A sheet already leaving must keep its animation name so Radix Presence
+     can release it. This preference sets the exit duration to zero. */
+  :where(
+    :not(:is(.ui-sheet, [data-slot="sheet-overlay"])[data-state="closed"])
+  ),
+  *::before,
+  *::after {
     animation: none !important;
   }
 }

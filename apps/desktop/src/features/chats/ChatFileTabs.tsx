@@ -8,7 +8,11 @@ import { File, FileDiff, Image, Terminal, X } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatFileStage } from "./ChatFileStage";
-import type { ChatFileTabStore, ChatFileTarget } from "./chat-file-tabs";
+import {
+  focusChatFilePreview,
+  type ChatFileTabStore,
+  type ChatFileTarget,
+} from "./chat-file-tabs";
 
 const CONVERSATION = "conversation";
 const icons = {
@@ -52,10 +56,7 @@ export function ChatFileTabs({
       prior.current !== active &&
       !document.activeElement?.closest('[role="tablist"]')
     ) {
-      const content = stage.current?.querySelector<HTMLElement>(
-        ".attachment-preview-stage",
-      );
-      (content ?? stage.current)?.focus({ preventScroll: true });
+      focusChatFilePreview(stage.current);
     }
     prior.current = active;
   }, [active]);

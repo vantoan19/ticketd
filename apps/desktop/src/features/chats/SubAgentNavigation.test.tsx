@@ -19,6 +19,7 @@ import { ChatsView } from "@/features/chats/ChatsView";
 import { useChatFeature } from "@/features/chats/use-chats";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import {
+  chatState,
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
@@ -451,6 +452,59 @@ test("Chat details opens as a drawer at 460 px, and Escape closes it before leav
   expect(
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
+});
+
+test("opening a text preview from the Chat details drawer puts keyboard focus in the preview", async () => {
+  const user = userEvent.setup();
+  const chat = chatState({ id: "release", title: "Release notes" });
+  const client = show(
+    {
+      chat,
+      items: [
+        {
+          id: "sent-file",
+          kind: "user",
+          at: "2026-12-04T12:00:00Z",
+          text: "Read these notes",
+          delivery: "delivered",
+          attachments: [
+            { id: "notes", name: "notes.txt", media_type: "text/plain" },
+          ],
+        },
+      ],
+    },
+    { kind: "open", chatId: chat.id, retention: "active" },
+  );
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "Notes from the team",
+  });
+  resize(document.querySelector(".plan-workspace")!, 460);
+  await ask(chat.title);
+
+  const sentFile = await screen.findByRole("button", { name: "notes.txt" });
+  await user.click(sentFile);
+  await screen.findByText("Notes from the team");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(sentFile));
+
+  const toggle = screen.getByRole("button", { name: "Show Chat details" });
+  await user.click(toggle);
+  const drawer = await screen.findByRole("dialog", { name: "Chat details" });
+  await user.click(within(drawer).getByRole("button", { name: "notes.txt" }));
+  await waitFor(() => expect(drawer.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "notes.txt" }),
+  );
+  await user.keyboard("/");
+  expect(
+    screen.getByRole("textbox", { name: "Find in the text" }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}{Escape}");
+  expect(
+    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
 });
 
 test("a simple Chat has only the lower dock and a manual collapse overrides new sub-agents", async () => {

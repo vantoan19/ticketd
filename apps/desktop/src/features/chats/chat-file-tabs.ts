@@ -17,6 +17,11 @@ export type OpenChatFile = (
 ) => void;
 export type ChatFileTab = ChatFileTarget & { key: string };
 
+export function focusChatFilePreview(panel: HTMLElement | null) {
+  const reader = panel?.querySelector<HTMLElement>(".attachment-preview-stage");
+  (reader ?? panel)?.focus({ preventScroll: true });
+}
+
 type Snapshot = { open: readonly ChatFileTab[]; active: string | null };
 const EMPTY: Snapshot = { open: [], active: null };
 
