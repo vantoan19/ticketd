@@ -2,7 +2,10 @@
 //! ran: through the whole host, from harness traffic to what the Chat's history, its row and
 //! the next message say.
 
+use std::time::Duration;
+
 use super::{HostScript, fixture};
+use crate::ChatProblem;
 use crate::attention::Rank;
 use ticketd_core::{ChatItem, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState};
 
@@ -251,8 +254,21 @@ async fn a_message_whose_restart_note_cannot_be_kept_is_not_sent() {
         )
         .unwrap();
     let words = "Pick the two reviews back up.";
+    let mut changed = h.host.changed();
     h.send(words).await;
     h.play_all().await;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !h.host.live().get(h.chat_id()).is_some_and(|live| {
+            !live.running
+                && !live.saving
+                && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
+        }) {
+            changed.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the storage failure should close the runtime and finish saving");
 
     // It never reached the harness: the fixture holds no input for it, and the stored
     // attempt says so instead of leaving the message as possibly sent.
