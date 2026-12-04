@@ -19,7 +19,7 @@ use ticketd_core::{
     ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
     ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 use tracing::Instrument;
@@ -444,6 +444,7 @@ pub(crate) struct Supervisor {
     finished_open: mpsc::UnboundedReceiver<FinishedOpen>,
     generations: u64,
     runtime: Option<Runtime>,
+    retired_cleanup: Option<watch::Receiver<()>>,
     opening: Option<Opening>,
     dispatching: Option<Dispatch>,
     /// A new turn that was written with no acknowledgment or turn seen yet.
@@ -558,6 +559,15 @@ async fn sleep_until_some(deadline: Option<Instant>) {
     }
 }
 
+async fn wait_for_retired_cleanup(cleanup: &mut Option<watch::Receiver<()>>) {
+    match cleanup {
+        Some(closed) => {
+            let _ = closed.changed().await;
+        }
+        None => pending().await,
+    }
+}
+
 pub(crate) async fn bounded_close(handle: &dyn HarnessRuntime) -> Option<String> {
     match timeout(CLOSE_TIMEOUT, handle.close()).await {
         Ok(CloseOutcome::Confirmed { .. }) => None,
@@ -635,6 +645,7 @@ impl Supervisor {
             finished_open,
             generations: 0,
             runtime: None,
+            retired_cleanup: None,
             opening: None,
             dispatching: None,
             unconfirmed_start: None,
@@ -750,6 +761,7 @@ impl Supervisor {
                 event = next_event(&mut self.runtime), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_event(event));
                 }
+                () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_timer());
                 }
@@ -1458,14 +1470,13 @@ impl Supervisor {
         // Views already attached get everything up to here, so the cursor can move to
         // the snapshot; the new view's snapshot then includes all streamed text.
         self.record(Vec::new());
-        self.publish();
+        let live = self.publish();
         let chat = self.chat_id.clone();
         let snapshot =
             self.core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))?;
         self.cursor = snapshot.sequence;
         let (publisher, subscription) = subscription::channel();
         self.subscribers.push(publisher);
-        let live = self.live();
         self.last_live = Some(live.clone());
         Ok((ChatView { snapshot, live }, subscription))
     }
@@ -2360,8 +2371,10 @@ impl Supervisor {
         self.wake_until = None;
         self.unreported.clear();
         self.wake_after = None;
-        let retrying_cleanup = self.lifecycle.has_retired_permission_runtime(&self.chat_id);
-        if self.sub_agents.is_empty() && !pending_child && !retrying_cleanup {
+        if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
+            return self.confirm_permission_restart_cleanup().await;
+        }
+        if self.sub_agents.is_empty() && !pending_child {
             return Ok(());
         }
         let running = if main_at_rest {
@@ -2369,7 +2382,7 @@ impl Supervisor {
         } else {
             0
         };
-        if self.runtime.is_none() && !retrying_cleanup {
+        if self.runtime.is_none() {
             self.end_sub_agents_stopped(&mut Vec::new(), Some(running));
             return Ok(());
         }
@@ -2383,14 +2396,7 @@ impl Supervisor {
                 self.notice(format!("Stopping the harness was not confirmed: {reason}"));
                 Err(HostError::SubAgentNotStopped(reason))
             }
-            None => {
-                if retrying_cleanup
-                    && matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. }))
-                {
-                    self.problem = None;
-                }
-                Ok(())
-            }
+            None => Ok(()),
         }
     }
 
@@ -3047,11 +3053,11 @@ impl Supervisor {
         }
         self.runtime_gone(ending, false);
         if let Some(reason) = &unconfirmed {
-            if permission_restart
+            let retired = permission_restart
                 || self.stopping_for_person.is_some()
                 || self.unattended.is_some()
-                || worktree_use.is_some()
-            {
+                || worktree_use.is_some();
+            if retired {
                 self.lifecycle.retire_runtime(
                     &self.chat_id,
                     handle,
@@ -3064,7 +3070,9 @@ impl Supervisor {
                     "ticketd could not confirm that the previous harness exited during the permission restart. Tools it started may still be running."
                         .to_owned(),
                 );
-            } else {
+            } else if !retired || self.unattended.is_some() {
+                // A retained runtime is reported from the lifecycle until it exits.
+                // The Automation also needs its own failure to finish its step.
                 self.problem = Some(ChatProblem::CleanupUnconfirmed {
                     reason: reason.clone(),
                 });
@@ -5263,7 +5271,9 @@ impl Supervisor {
         !self.unreported.is_empty() && !self.queue_paused
     }
 
-    fn live(&self) -> ChatLive {
+    fn live(&mut self) -> ChatLive {
+        self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
+        let can_retry_stop = self.retired_cleanup.is_some();
         let sub_agent_starting = self.has_pending_sub_agent_start();
         let working = self.active.is_some()
             || !self.sub_agents.is_empty()
@@ -5315,15 +5325,14 @@ impl Supervisor {
                 })
                 .collect(),
             stop: self.stop,
+            can_retry_stop,
             problem: match &self.storage_failed {
                 Some(detail) => Some(ChatProblem::StorageFailed {
                     detail: detail.clone(),
                 }),
                 // The Automation still reports the reason it lost its own run.
                 // A replacement supervisor reports the pending cleanup instead.
-                None if self.unattended.is_none()
-                    && self.lifecycle.has_retired_permission_runtime(&self.chat_id) =>
-                {
+                None if self.unattended.is_none() && can_retry_stop => {
                     Some(ChatProblem::CleanupUnconfirmed {
                         reason: HostError::PermissionRestartCleanupUnconfirmed.to_string(),
                     })
@@ -5353,15 +5362,15 @@ impl Supervisor {
         }
     }
 
-    /// Publishes committed changes since the last call, then live state if it changed.
-    fn publish(&mut self) {
+    /// Publishes committed changes since the last call, then returns the live state it reported.
+    fn publish(&mut self) -> ChatLive {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
         self.subscribers.retain(Publisher::open);
         if self.subscribers.is_empty() {
-            return;
+            return live;
         }
         let chat = self.chat_id.clone();
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
@@ -5385,7 +5394,7 @@ impl Supervisor {
                     for subscriber in self.subscribers.drain(..) {
                         subscriber.resync();
                     }
-                    return;
+                    return live;
                 }
                 // Storage trouble is reported by the write that hits it.
                 Err(_) => {
@@ -5398,8 +5407,9 @@ impl Supervisor {
             for subscriber in &self.subscribers {
                 subscriber.push(ChatUpdate::Live(Box::new(live.clone())));
             }
-            self.last_live = Some(live);
+            self.last_live = Some(live.clone());
         }
+        live
     }
 }
 
@@ -6086,6 +6096,13 @@ mod tests {
                 assert!(!supervisor.lifecycle.has_runtime_cleanup(&chat.id));
                 continue;
             }
+            let live = supervisor.live();
+            assert_eq!(live.activity, Activity::Idle);
+            assert!(live.can_retry_stop);
+            assert!(matches!(
+                live.problem,
+                Some(ChatProblem::CleanupUnconfirmed { .. })
+            ));
 
             let (send, mut reply) = oneshot::channel();
             supervisor.open(
@@ -6104,13 +6121,15 @@ mod tests {
             supervisor.on_command(Command::Stop(send)).await;
             assert!(matches!(
                 reply.await.unwrap(),
-                Err(HostError::SubAgentNotStopped(_))
+                Err(HostError::PermissionRestartCleanupUnconfirmed)
             ));
             fake.set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
             let (send, reply) = oneshot::channel();
             supervisor.on_command(Command::Stop(send)).await;
             assert!(reply.await.unwrap().is_ok());
-            assert!(!supervisor.lifecycle.has_runtime_cleanup(&chat.id));
+            let live = supervisor.live();
+            assert!(!live.can_retry_stop);
+            assert_eq!(live.problem, None);
         }
     }
 

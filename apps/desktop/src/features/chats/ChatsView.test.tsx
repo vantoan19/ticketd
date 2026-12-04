@@ -573,6 +573,34 @@ test("Stop waits while stopping and is the retry once the stop is not confirmed"
   expect(button("Stop")).toHaveProperty("disabled", false);
 });
 
+test("Stop retries a pending harness shutdown after the Chat goes idle", async () => {
+  const stop = vi.fn(async () => {
+    client.patch("c1", { problem: null, can_retry_stop: false });
+  });
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "working" }),
+    undefined,
+    { wrapClient: (client) => ({ ...client, stop }) },
+  );
+  expect(button("Stop")).toBeTruthy();
+  act(() =>
+    client.patch("c1", {
+      activity: "idle",
+      problem: { kind: "stop_unconfirmed" },
+      can_retry_stop: true,
+    }),
+  );
+  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(working()).toBeUndefined();
+  fireEvent.click(button("Stop"));
+  expect(stop).toHaveBeenCalledWith("c1");
+  await waitFor(() => noButton("Stop"));
+
+  act(() => client.patch("c1", { problem: { kind: "stop_unconfirmed" } }));
+  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  noButton("Stop");
+});
+
 test("Send now sends one queued message and keeps the other held for editing", async () => {
   const client = await open(
     one({

@@ -890,6 +890,8 @@ export const chatStateSchema = z.object({
   }),
   /** Stop was asked for and the turn has not ended; Stop waits. Not set once unconfirmed. */
   stopping: z.boolean().default(false),
+  /** The harness still has a retained shutdown to retry after the Chat goes idle. */
+  can_retry_stop: z.boolean().default(false),
   links: z.array(linkedRecordSchema),
   queue: z.array(
     z.object({

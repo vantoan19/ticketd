@@ -1347,7 +1347,7 @@ function Conversation({
                   !hasAttachments && {
                     onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
                   })}
-                {...(isLive(chat) && { onStop: stop })}
+                {...((isLive(chat) || chat.can_retry_stop) && { onStop: stop })}
                 stopLabel={stopWords(chat)}
                 stopKey={turnRuns(chat)}
                 stopping={chat.stopping || unconfirmedStart}

@@ -232,6 +232,8 @@ pub struct ChatLive {
     pub prepared_queue_edits: HashSet<String>,
     pub interactions: Vec<LiveInteraction>,
     pub stop: Option<StopState>,
+    /// Stop can retry cleanup of a retained harness even if the Chat has gone idle.
+    pub can_retry_stop: bool,
     pub problem: Option<ChatProblem>,
     /// The live session's last context report; a new session starts without one.
     pub context: Option<ContextReport>,
@@ -260,6 +262,7 @@ impl ChatLive {
             prepared_queue_edits: HashSet::new(),
             interactions: Vec::new(),
             stop: None,
+            can_retry_stop: false,
             problem: None,
             context: None,
             settings: None,
@@ -464,6 +467,7 @@ struct RetiredRuntime {
     blocks_restore: bool,
     _worktree_use: Option<ManagedWorktreeUse>,
     closing: Arc<AsyncMutex<()>>,
+    closed: watch::Sender<()>,
 }
 
 /// Eligibility and process cleanup outlive any one supervisor.
@@ -537,6 +541,14 @@ impl HostLifecycle {
         self.retired_permission_runtimes().contains_key(chat_id)
     }
 
+    pub(crate) fn watch_retired_runtime_cleanup(
+        &self,
+        chat_id: &str,
+    ) -> Option<watch::Receiver<()>> {
+        let retired = self.retired_permission_runtimes();
+        Some(retired.get(chat_id)?.closed.subscribe())
+    }
+
     pub(crate) fn has_runtime_cleanup(&self, chat_id: &str) -> bool {
         // A late open retires its handle before releasing the pending-open hold.
         self.has_pending_open_cleanup(chat_id) || self.has_retired_permission_runtime(chat_id)
@@ -558,6 +570,7 @@ impl HostLifecycle {
                 blocks_restore,
                 _worktree_use: worktree_use,
                 closing: Arc::clone(&closing),
+                closed: watch::channel(()).0,
             },
         );
         if observe_exit {
@@ -646,6 +659,7 @@ impl HostLifecycle {
                 .is_some_and(|current| Arc::ptr_eq(&current.closing, &previous.closing))
             {
                 retired.remove(chat_id);
+                previous.closed.send_replace(());
             }
         }
         unconfirmed

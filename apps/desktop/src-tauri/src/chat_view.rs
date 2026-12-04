@@ -562,6 +562,9 @@ pub struct ChatState {
     /// Stop was asked for and the harness has not ended the turn; Stop waits. Not set
     /// once the wait ran out unconfirmed, so Stop can be asked for again.
     pub stopping: bool,
+    /// Stop can retry cleanup after the Chat goes idle.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_retry_stop: bool,
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
@@ -2964,6 +2967,7 @@ pub fn chat_state(
             live.stop,
             Some(StopState::Requested | StopState::Acknowledged)
         ),
+        can_retry_stop: live.can_retry_stop,
         links: around.links.clone(),
         queue: around.queue.clone(),
         queue_paused: chat.queue_paused

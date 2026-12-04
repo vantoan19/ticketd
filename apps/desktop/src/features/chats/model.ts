@@ -1628,7 +1628,7 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "stop_unconfirmed":
-      // Stop stays enabled as the retry, so the notice offers nothing else.
+      // A retry, when available, is the composer's Stop.
       return {
         tone: "attention",
         title: problem.title,
