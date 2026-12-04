@@ -3585,18 +3585,22 @@ async fn closing_an_idle_runtime_leaves_no_problem_behind() {
 async fn resuming_the_queue_with_no_session_opens_one_and_sends_in_queue_order() {
     let f = Fixture::new(FakeAdapter::codex());
     f.queue("older").await;
+    let core = f.core();
     f.host.stop(&f.chat.id).await.unwrap();
+    // Stop accepts the pause before the background writer commits it.
+    eventually(|| core.chat(&f.chat.id).unwrap().queue_paused).await;
     f.queue("old").await;
-    settle().await;
     assert!(f.fake.opens().is_empty(), "queueing starts nothing");
 
     f.host.resume_queue(&f.chat.id).await.unwrap();
-    settle().await;
+    let texts =
+        |submissions: Vec<Submission>| submissions.into_iter().map(|s| s.text).collect::<Vec<_>>();
+    assert_eq!(texts(f.wait_for_submissions(1).await), ["older"]);
     assert_eq!(f.fake.opens().len(), 1);
-    let texts = |f: &Fixture| f.submits().into_iter().map(|s| s.text).collect::<Vec<_>>();
-    assert_eq!(texts(&f), ["older"]);
+    // The fake records the submission before the supervisor commits the active turn.
+    eventually(|| core.chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    assert_eq!(texts(&f), ["older", "old"]);
+    assert_eq!(texts(f.wait_for_submissions(2).await), ["older", "old"]);
 }
 
 /// L6: a message sent while older input waits in a queue that is not paused goes after
