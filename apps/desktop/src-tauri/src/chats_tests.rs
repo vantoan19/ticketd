@@ -88,12 +88,12 @@ async fn probes_a_third_registered_adapter_and_exposes_its_declared_reach() {
     );
 }
 
-/// Lets every task run until all of them wait. The clock is paused.
+/// Gives spawned tasks a chance to run, advancing the clock in paused tests.
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
-/// Waits for an observable result from the real storage worker.
+/// Waits for an observable result from a spawned task or the storage worker.
 async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while !ready() {
@@ -2701,30 +2701,31 @@ async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
 async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress() {
     let f = Fixture::new().await;
     let id = f.chat().await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !f
-            .core()
-            .chat_latest_turn(&id)
-            .unwrap()
-            .is_some_and(|turn| turn.state == ChatTurnState::Active)
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.chats
         .send(&id, "A genuine queue entry", SendMode::Queue)
         .await
         .unwrap();
     let (initial, _) = f.open(&id).await;
     f.chats.close(initial.subscription);
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
     f.storage_locked.store(true, Ordering::SeqCst);
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("streaming"),
         text: "Progress while checkout is busy".into(),
     })
+    .await;
+    // The delta is the only new observation. The host reports saving once its
+    // checkpoint is accepted while the Workspace checkout is still held.
+    wait_until(
+        "the streamed checkpoint is accepted before reopening",
+        || host.live().get(&id).is_some_and(|live| live.saving),
+    )
     .await;
     let (reopened, seen) = f.open(&id).await;
     assert!(reopened.snapshot.chat.saving_history);

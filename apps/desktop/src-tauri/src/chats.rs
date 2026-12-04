@@ -2638,7 +2638,7 @@ impl Chats {
                                 view.chat = chat;
                                 view.around_stale = true;
                             }
-                            ChatRecord::Item(item) => {
+                            ChatRecord::Item(mut item) => {
                                 // A turn starting or ending changes no Chat record, so the
                                 // Chat's active turn is followed from the turn itself.
                                 if let ChatItem::Turn(turn) = &item {
@@ -2656,7 +2656,7 @@ impl Chats {
                                 if !matches!(item, ChatItem::Tool(_)) {
                                     view.around_stale = true;
                                 }
-                                view.tracker.note(&item);
+                                view.tracker.note_for_feed(&mut item);
                                 // A run that moved changes how the Steps it ran read.
                                 if let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
@@ -2674,11 +2674,11 @@ impl Chats {
                     records
                 }
                 Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
-                    for item in &records {
+                    for item in &mut records {
                         if let ChatItem::Turn(turn) = item {
                             view.chat.active_turn = Some(turn.clone());
                         }
-                        view.tracker.note(item);
+                        view.tracker.note_for_feed(item);
                     }
                     records.extend(view.tracker.refolded());
                     records

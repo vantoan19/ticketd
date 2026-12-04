@@ -969,14 +969,24 @@ impl Tracker {
                 self.touch(Some(message.created_at.as_str()));
                 if message.complete {
                     self.open.remove(&message.id);
+                    self.last_response = Some(message.text.clone());
                 } else {
-                    self.open.insert(message.id.clone(), message.clone());
+                    let mut checkpoint = message.clone();
+                    if let Some(streamed) = self.open.get(&message.id)
+                        && streamed.turn_id == message.turn_id
+                        && !message.text.starts_with(&streamed.text)
+                    {
+                        // A committed checkpoint can arrive after a newer live delta.
+                        // Take its record metadata and keep the text already shown.
+                        checkpoint.text.clone_from(&streamed.text);
+                    }
+                    self.last_response = Some(checkpoint.text.clone());
+                    self.open.insert(message.id.clone(), checkpoint);
                 }
                 // A change from an earlier turn is not what the Chat last did.
                 if message.turn_id != self.changes_turn {
                     self.changes.clear();
                 }
-                self.last_response = Some(message.text.clone());
             }
             ChatItem::Interaction(interaction) => {
                 self.touch(interaction.asked_at.as_deref());
@@ -1172,6 +1182,18 @@ impl Tracker {
     #[cfg(test)]
     fn updated_at(&self) -> Option<&str> {
         self.updated_at.as_deref()
+    }
+
+    /// Note the record and forward the same response text the tracker will project later.
+    pub fn note_for_feed(&mut self, item: &mut ChatItem) {
+        self.note(item);
+        if let ChatItem::Message(message) = item
+            && !message.complete
+            && let Some(kept) = self.open.get(&message.id)
+            && message.text != kept.text
+        {
+            message.text.clone_from(&kept.text);
+        }
     }
 
     /// Keep the text the view has seen so a live state change can project it again.
@@ -4711,6 +4733,51 @@ mod tests {
         // One long word has no word to cut at.
         let one = "x".repeat(120);
         assert_eq!(super::cut_at_word(&one, 80), format!("{}…", "x".repeat(79)));
+    }
+
+    #[test]
+    fn a_delayed_checkpoint_keeps_the_streamed_response_in_the_feed() {
+        use ticketd_core::{ChatMessage, ChatRole};
+
+        let mut tracker = Tracker::default();
+        assert!(tracker.stream_text("m", "turn", "Read the handler"));
+        let chat = chat(Some("turn"));
+        let show = |tracker: &mut Tracker, text: &str, complete| {
+            let mut record = ChatItem::Message(ChatMessage {
+                id: "m".to_owned(),
+                position: 2,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                owner: ChatOwner::Main,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-25T09:30:00.000Z".to_owned(),
+            });
+            tracker.note_for_feed(&mut record);
+            view_of(&record, tracker, &chat)
+        };
+
+        let checkpoint = show(&mut tracker, "Read the", false);
+        assert_eq!(checkpoint[0]["text"], "Read the handler");
+        assert_eq!(checkpoint[0]["at"], "2026-11-25T09:30:00.000Z");
+
+        assert!(!tracker.stream_text("m", "turn", " and tests"));
+        let response = view_of(&tracker.dependents()[0], &tracker, &chat);
+        assert_eq!(response[0]["text"], "Read the handler and tests");
+
+        let advanced = show(&mut tracker, "Read the handler and tests.", false);
+        assert_eq!(advanced[0]["text"], "Read the handler and tests.");
+
+        let final_response = show(&mut tracker, "Done.", true);
+        assert_eq!(final_response[0]["text"], "Done.");
+        assert_eq!(final_response[0]["state"], "complete");
+        assert!(tracker.dependents().is_empty());
     }
 
     #[test]
