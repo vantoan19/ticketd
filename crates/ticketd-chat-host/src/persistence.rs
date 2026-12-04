@@ -521,7 +521,7 @@ impl Persistence {
                                     wait_ms = started.elapsed().as_millis(),
                                     pending_batches =
                                         state.accepted.saturating_sub(entry.position()),
-                                    "chat save caught up"
+                                    "chat save resumed"
                                 )
                             });
                         }
