@@ -677,3 +677,166 @@ test("Main Chat linked chips render Plans and Tickets uniformly without auto bad
     id: "t-1",
   });
 });
+
+test("SubAgentView serializes Undo behind an in-flight unlink so backend order stays consistent", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  let resolveFirstUnlink!: () => void;
+  const firstUnlinkGate = new Promise<void>((resolve) => {
+    resolveFirstUnlink = resolve;
+  });
+  const calls: Array<{ present: boolean }> = [];
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    async (chatId, subAgentId, ticketId, present) => {
+      calls.push({ present });
+      if (!present && calls.length === 1) {
+        await firstUnlinkGate;
+      }
+      await originalSet(chatId, subAgentId, ticketId, present);
+    },
+  );
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const group = screen.getByRole("group", { name: "Linked tickets" });
+
+  fireEvent.click(
+    within(group).getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  const undoButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+
+  // Undo clicked while unlink is still in flight must NOT dispatch `true` yet.
+  fireEvent.click(undoButton);
+  expect(calls).toEqual([{ present: false }]);
+  expect(
+    within(group).getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback",
+    }),
+  ).toBeTruthy();
+
+  // Once the first unlink finishes, the queued Undo runs after it and stays linked.
+  await act(async () => {
+    resolveFirstUnlink();
+    await Promise.resolve();
+  });
+
+  await waitFor(() =>
+    expect(calls).toEqual([{ present: false }, { present: true }]),
+  );
+  expect(
+    await within(group).findByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback",
+    }),
+  ).toBeTruthy();
+  const opened = await client.openChat(
+    chat.chat.id,
+    new AbortController().signal,
+  );
+  const subAgent = opened.chat.sub_agents.find(
+    (agent) => agent.id === "sa-bypass",
+  );
+  expect(subAgent?.linked_tickets?.map((ticket) => ticket.id)).toEqual(["t-1"]);
+});
+
+test("SubAgentView restores focus to the reappearing control when unlink or Undo fails", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  let failNextWrite: string | null = "Unlink failed";
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    async (chatId, subAgentId, ticketId, present) => {
+      if (failNextWrite) {
+        const message = failNextWrite;
+        failNextWrite = null;
+        throw new Error(message);
+      }
+      await originalSet(chatId, subAgentId, ticketId, present);
+    },
+  );
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const initialGroup = screen.getByRole("group", { name: "Linked tickets" });
+
+  // 1. Failing unlink restores the chip and focuses it.
+  fireEvent.click(
+    within(initialGroup).getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  const restoredGroup = await screen.findByRole("group", {
+    name: "Linked tickets",
+  });
+  const restoredChip = within(restoredGroup).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback",
+  });
+  expect(document.activeElement).toBe(restoredChip);
+
+  // 2. Successful unlink then failing Undo restores Undo and focuses it.
+  fireEvent.click(
+    within(restoredGroup).getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  const undoButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+  failNextWrite = "Undo failed";
+  fireEvent.click(undoButton);
+
+  expect(await screen.findByText("Undo failed")).toBeTruthy();
+  const restoredUndo = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+  expect(document.activeElement).toBe(restoredUndo);
+});

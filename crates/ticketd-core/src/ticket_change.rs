@@ -588,6 +588,7 @@ pub(crate) fn record_patch_auto_link(
     patch: &TicketPatch,
     has_activities: bool,
 ) -> Result<(), Error> {
+    let plan_id = patch.plan_id.as_ref().and_then(|plan| plan.as_deref());
     let has_ticket_field = patch.title.is_some()
         || patch.body.is_some()
         || patch.status.is_some()
@@ -599,10 +600,10 @@ pub(crate) fn record_patch_auto_link(
             crate::ChatLinkKind::Ticket,
             &ticket.id,
             Some(&ticket.reference),
-            false,
-            None,
+            plan_id.is_some(),
+            plan_id,
         )?;
-    } else if let Some(Some(plan_id)) = &patch.plan_id {
+    } else if let Some(plan_id) = plan_id {
         // Assigning an existing Ticket to a Plan (`plan add`) links the Plan only, not the Ticket.
         crate::chats::auto_link::record_write(
             scope,
@@ -669,10 +670,11 @@ impl Workspace {
     /// Change a ticket on its own. Leaving Duplicate clears the duplicate link.
     pub fn change_ticket(&mut self, reference: &str, patch: TicketPatch) -> Result<Ticket, Error> {
         patch.title.as_deref().map(non_empty_title).transpose()?;
-        commit(&self.connection, reference, |scope| {
+        write_scope::run(&self.connection, |scope| {
             edit(scope, reference, &patch, Mode::Single)?;
             let ticket = read_ticket(scope, reference)?;
-            record_patch_auto_link(scope, &ticket, &patch, false)
+            record_patch_auto_link(scope, &ticket, &patch, false)?;
+            Ok(ticket)
         })
     }
 

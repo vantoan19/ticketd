@@ -4840,6 +4840,16 @@ fn main_agent_cli_writes_auto_link_qualifying_plans_and_tickets_with_suppression
     restored_host
         .add_chat_links(&chat.id, std::slice::from_ref(&solo_link))
         .unwrap();
+    let suppression_count: i64 = rusqlite::Connection::open(&restored_path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM chat_link_suppressions
+             WHERE chat_id = ?1 AND kind = 'ticket' AND target_id = ?2",
+            rusqlite::params![&chat.id, &solo.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(suppression_count, 0);
     assert!(
         restored_host
             .chat(&chat.id)
@@ -5947,4 +5957,149 @@ fn cli_chat_link_unlink_and_links_route_sub_agents_refuse_non_tickets_and_reject
         workspace.cli_chat_links(&chat.id, None),
         Err(Error::Chat(_))
     ));
+}
+
+#[test]
+fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut host = Workspace::open(&path).unwrap();
+
+    let chat_a = host.create_chat(None, new_chat()).unwrap();
+    let chat_b = host.create_chat(None, new_chat()).unwrap();
+    host.record_chat_observations(
+        &chat_a.id,
+        vec![start_sub_agent("sa-a", Some("run-a"), None)],
+    )
+    .unwrap();
+
+    // 1. Validation rejects unknown or another Chat's sub-agent native ID (both link & unlink).
+    let ticket_a = host.create_ticket("Target A").unwrap();
+    assert!(matches!(
+        host.set_sub_agent_ticket_link(&chat_a.id, "missing-sa", &ticket_a.id, true),
+        Err(Error::Chat(_))
+    ));
+    assert!(matches!(
+        host.set_sub_agent_ticket_link(&chat_b.id, "sa-a", &ticket_a.id, true),
+        Err(Error::Chat(_))
+    ));
+    assert!(matches!(
+        host.set_sub_agent_ticket_link(&chat_b.id, "sa-a", &ticket_a.id, false),
+        Err(Error::Chat(_))
+    ));
+
+    // 2. Patch with both title and plan_id links the Plan only, not the Ticket.
+    let chat_patch = host.create_chat(None, new_chat()).unwrap();
+    let plan = host.create_plan("Combined Patch Plan").unwrap();
+    let patched = host.create_ticket("Before retitling").unwrap();
+    let mut cli_patch = Workspace::open(&path).unwrap();
+    cli_patch.act_for_chat(&chat_patch.id).unwrap();
+    cli_patch
+        .change_ticket(
+            &patched.reference,
+            TicketPatch {
+                title: Some("After retitling".into()),
+                plan_id: Some(Some(plan.id.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        host.chat(&chat_patch.id).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id.clone(),
+        }]
+    );
+
+    // 3. Pending unresolved observations across multiple Chats resolve cleanly in list_chat_summaries
+    //    and unrelated Ticket/Plan pending observations stay excluded from ticket_linked_sub_agents.
+    let ticket_b = host.create_ticket("Target B").unwrap();
+    host.record_chat_observations(
+        &chat_a.id,
+        vec![ChatObservation::Tool {
+            tool_id: "call-pend-a".into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        }],
+    )
+    .unwrap();
+    host.record_chat_observations(
+        &chat_b.id,
+        vec![ChatObservation::Tool {
+            tool_id: "call-pend-b".into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        }],
+    )
+    .unwrap();
+    let mut cli_b = Workspace::open(&path).unwrap();
+    cli_b
+        .act_for_chat_call(&chat_b.id, Some("pending-call-b"))
+        .unwrap();
+    cli_b
+        .add_activity(&ticket_b.reference, "Pending update B", None)
+        .unwrap();
+    let mut cli_a = Workspace::open(&path).unwrap();
+    cli_a
+        .act_for_chat_call(&chat_a.id, Some("pending-call-a"))
+        .unwrap();
+    cli_a
+        .add_activity(&ticket_a.reference, "Pending update A", None)
+        .unwrap();
+
+    // Still unresolved: deliver Tool records for both, and check batched chat_summaries + reverse lookup.
+    host.record_chat_observations(
+        &chat_a.id,
+        vec![ChatObservation::Tool {
+            tool_id: "pending-call-a".into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        }],
+    )
+    .unwrap();
+    host.record_chat_observations(
+        &chat_b.id,
+        vec![ChatObservation::Tool {
+            tool_id: "pending-call-b".into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Bash".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        }],
+    )
+    .unwrap();
+
+    let summaries = host.chat_summaries(ChatListFilter::Active).unwrap();
+    let sum_a = summaries.iter().find(|s| s.chat.id == chat_a.id).unwrap();
+    let sum_b = summaries.iter().find(|s| s.chat.id == chat_b.id).unwrap();
+    assert!(sum_a.chat.links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: ticket_a.id.clone(),
+    }));
+    assert!(sum_b.chat.links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: ticket_b.id.clone(),
+    }));
+
+    let unrelated = host.create_ticket("Completely unrelated").unwrap();
+    assert!(
+        host.ticket_linked_sub_agents(&unrelated.id)
+            .unwrap()
+            .is_empty()
+    );
 }

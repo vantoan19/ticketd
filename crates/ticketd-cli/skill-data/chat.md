@@ -39,10 +39,11 @@ the focus changes substantially.
 Qualifying writes inside a Chat automatically link the touched record to the
 acting agent, so do not run a redundant `ticketd chat link` after writing:
 
-- **Main agent writes** automatically link Plans (`plan *` and creating member
-  Tickets inside a Plan) and standalone Tickets (`create`, `change`, `activity`,
-  `evidence`, `batch`, `write`). Creating member Tickets inside a Plan links the
-  Plan only rather than flooding the Chat header with each member Ticket.
+- **Main agent writes** automatically link Plans (`plan create`, `rename`,
+  `purpose`, `spec`, `document`, `add`, and creating member Tickets inside a
+  Plan) and standalone Tickets (`create`, `change`, `activity`, `evidence`,
+  `batch`, `write`). Creating member Tickets inside a Plan links the Plan only
+  rather than flooding the Chat header with each member Ticket.
 - **Sub-agent writes** (`create`, `change`, `activity`, `evidence`, `batch`,
   `write`) automatically link the touched Ticket to that Sub-agent.
 - Reads (`show`, `context`, `list`, `search`), tags, dependencies, reminders,

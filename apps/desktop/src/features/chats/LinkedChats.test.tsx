@@ -331,3 +331,45 @@ test("hideEmpty hides LinkedChats when no Chats or sub-agents are linked", async
   ).toBeNull();
   expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
 });
+
+test("hideEmpty keeps read failures visible and Retryable", async () => {
+  const client = createMockChatClient({ chats: [] });
+  let shouldFail = true;
+  const linkedSpy = vi
+    .spyOn(client, "linkedTo")
+    .mockImplementation(async () => {
+      if (shouldFail) {
+        throw new Error("Chats storage temporarily unavailable");
+      }
+      return [];
+    });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Requests />
+        <LinkedChats
+          ticket={{
+            id: "t1",
+            reference: "T-KQ12",
+            title: "Login rate limits",
+            status: "In progress",
+            trashed: false,
+          }}
+          folder="/work/api"
+          hideEmpty
+        />
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByText("Couldn't load Chats")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Chat about this ticket" }),
+  ).toBeNull();
+  shouldFail = false;
+  const callsBeforeRetry = linkedSpy.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(linkedSpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+});

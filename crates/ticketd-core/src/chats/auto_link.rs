@@ -1,7 +1,7 @@
 //! Autonomous Chat and sub-agent linking engine and deterministic observation
 //! materialization (format 123).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -831,8 +831,40 @@ pub(crate) fn resolve_sub_agent_links_in_memory(
     Ok(())
 }
 
+fn existing_targets_by_kind(
+    connection: &Connection,
+    candidates: &HashMap<ChatLinkKind, Vec<String>>,
+) -> Result<HashSet<(ChatLinkKind, String)>, Error> {
+    let mut existing = HashSet::new();
+    for (kind, ids) in candidates {
+        if ids.is_empty() {
+            continue;
+        }
+        let sql = match kind {
+            ChatLinkKind::Ticket => {
+                "SELECT id FROM tickets WHERE id IN (SELECT value FROM json_each(?1))"
+            }
+            ChatLinkKind::Plan => {
+                "SELECT id FROM plans WHERE id IN (SELECT value FROM json_each(?1))"
+            }
+            ChatLinkKind::Document => {
+                "SELECT id FROM documents WHERE id IN (SELECT value FROM json_each(?1))"
+            }
+            ChatLinkKind::Project => {
+                "SELECT id FROM projects WHERE id IN (SELECT value FROM json_each(?1))"
+            }
+        };
+        let ids_json = serde_json::to_string(ids)?;
+        let mut statement = connection.prepare_cached(sql)?;
+        for found in statement.query_map([&ids_json], |row| row.get::<_, String>(0))? {
+            existing.insert((*kind, found?));
+        }
+    }
+    Ok(existing)
+}
+
 /// Overlay unresolved observations onto a batch of Chats for `chat_summaries` without
-/// executing any SQLite writes.
+/// executing any SQLite writes, keeping query count fixed regardless of Chat count.
 pub(crate) fn resolve_summaries_links_in_memory(
     connection: &Connection,
     chats: &mut [Chat],
@@ -851,9 +883,169 @@ pub(crate) fn resolve_summaries_links_in_memory(
     if pending.is_empty() {
         return Ok(());
     }
-    for chat in chats {
-        if pending.contains(&chat.id) {
-            resolve_chat_links_in_memory(connection, &chat.id, &mut chat.links)?;
+
+    let pending_vec: Vec<&str> = pending.iter().map(String::as_str).collect();
+    let pending_json = serde_json::to_string(&pending_vec)?;
+
+    let mut suppressions_by_chat: HashMap<String, HashSet<(ChatLinkKind, String)>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT chat_id, kind, target_id FROM chat_link_suppressions
+             WHERE chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&pending_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                named(row, 1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })? {
+            let (chat_id, kind, target_id) = row?;
+            suppressions_by_chat
+                .entry(chat_id)
+                .or_default()
+                .insert((kind, target_id));
+        }
+    }
+
+    let mut observations_by_chat: HashMap<String, Vec<Observation>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT chat_id, seq, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id
+             FROM chat_link_observations
+             WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))
+             ORDER BY chat_id, seq",
+        )?;
+        for row in statement.query_map([&pending_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Observation {
+                    seq: row.get(1)?,
+                    call_id: row.get(2)?,
+                    action: row.get(3)?,
+                    kind: named(row, 4)?,
+                    target_id: row.get(5)?,
+                    target_reference: row.get(6)?,
+                    in_plan_batch: row.get(7)?,
+                    plan_id: row.get(8)?,
+                },
+            ))
+        })? {
+            let (chat_id, obs) = row?;
+            observations_by_chat.entry(chat_id).or_default().push(obs);
+        }
+    }
+
+    let mut windows_by_chat: HashMap<String, Vec<LinkWindow>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT w.chat_id, t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
+             FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id
+             WHERE w.chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&pending_json], |row| {
+            let writes: String = row.get(5)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                LinkWindow {
+                    owner: row.get(1)?,
+                    link_obs: (row.get(2)?, row.get(3)?),
+                    open: row.get(4)?,
+                    writes: serde_json::from_str(&writes).unwrap_or_default(),
+                },
+            ))
+        })? {
+            let (chat_id, window) = row?;
+            windows_by_chat.entry(chat_id).or_default().push(window);
+        }
+    }
+
+    let mut steps_by_chat: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT chat_id, id, sub_agent_id FROM chat_tools
+             WHERE chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&pending_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?),
+            ))
+        })? {
+            let (chat_id, step) = row?;
+            steps_by_chat.entry(chat_id).or_default().push(step);
+        }
+    }
+
+    let mut active_sub_agents: HashSet<String> = HashSet::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT chat_id FROM chat_sub_agent_runs
+             WHERE state = 'running' AND chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&pending_json], |row| row.get::<_, String>(0))? {
+            active_sub_agents.insert(row?);
+        }
+    }
+
+    let mut added_by_chat: Vec<(usize, Vec<ChatLink>)> = Vec::new();
+    let mut candidates_by_kind: HashMap<ChatLinkKind, HashSet<String>> = HashMap::new();
+
+    for (index, chat) in chats.iter_mut().enumerate() {
+        if !pending.contains(&chat.id) {
+            continue;
+        }
+        let Some(observations) = observations_by_chat.remove(&chat.id) else {
+            continue;
+        };
+        let mut state = AutoLinkState {
+            chat_links: std::mem::take(&mut chat.links),
+            chat_suppressions: suppressions_by_chat.remove(&chat.id).unwrap_or_default(),
+            sub_agent_links: Vec::new(),
+            sub_agent_suppressions: HashSet::new(),
+        };
+        let ctx = AttributionContext {
+            windows: windows_by_chat.remove(&chat.id).unwrap_or_default(),
+            steps: steps_by_chat.remove(&chat.id).unwrap_or_default(),
+            sub_agent_active: active_sub_agents.contains(&chat.id),
+        };
+        let mut added = Vec::new();
+        for obs in observations {
+            let caller = match attribute_observation(&ctx, &obs, true) {
+                Attribution::Settled(caller) => caller,
+                Attribution::Pending => Caller::Ambiguous,
+            };
+            if let Some(event) = observation_to_event(obs) {
+                let outcome = AutoLinkEngine::transition(&mut state, &caller, event);
+                if let Some(link) = outcome.chat_link_added {
+                    candidates_by_kind
+                        .entry(link.kind)
+                        .or_default()
+                        .insert(link.id.clone());
+                    added.push(link);
+                }
+            }
+        }
+        chat.links = state.chat_links;
+        if !added.is_empty() {
+            added_by_chat.push((index, added));
+        }
+    }
+
+    if !added_by_chat.is_empty() {
+        let lookup: HashMap<ChatLinkKind, Vec<String>> = candidates_by_kind
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect();
+        let existing = existing_targets_by_kind(connection, &lookup)?;
+        for (index, added) in added_by_chat {
+            let missing: Vec<ChatLink> = added
+                .into_iter()
+                .filter(|link| !existing.contains(&(link.kind, link.id.clone())))
+                .collect();
+            if !missing.is_empty() {
+                chats[index].links.retain(|link| !missing.contains(link));
+            }
         }
     }
     Ok(())

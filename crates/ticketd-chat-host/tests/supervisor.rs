@@ -6427,6 +6427,37 @@ fn fixture_with_detailed_link_context(
     (f, read_rx)
 }
 
+async fn notify_changed_and_wait_for_silent_context(
+    f: &Fixture,
+    reads: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
+) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let mut changed = f.host.changed();
+            let live = f.live().await;
+            changed.changed().await.unwrap();
+            if live.activity == Activity::Idle {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut changed = f.host.changed();
+    let base = *changed.borrow_and_update();
+
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), reads.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), changed.wait_for(|&v| v >= base + 2))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[tokio::test]
 async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
@@ -6464,12 +6495,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
         )
         .unwrap();
     }
-    f.host.notify_changed(&f.chat.id).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), reads.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    notify_changed_and_wait_for_silent_context(&f, &mut reads).await;
 
     f.send("quiet after unlink").await;
     f.wait_for_submissions(2).await;
@@ -6580,12 +6606,7 @@ async fn agent_autolink_syncs_live_link_context_so_later_ui_unlink_refreshes() {
         cli.act_for_chat(&f.chat.id).unwrap();
         cli.create_ticket("Ticket Two").unwrap()
     };
-    f.host.notify_changed(&f.chat.id).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), reads.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    notify_changed_and_wait_for_silent_context(&f, &mut reads).await;
 
     // 3. Human unlinks T-2 in UI; next turn must receive refreshed [T-1] context.
     f.core()
@@ -6608,6 +6629,67 @@ async fn agent_autolink_syncs_live_link_context_so_later_ui_unlink_refreshes() {
         [
             format!("linked ids: {}\n\nfirst", t1.id),
             format!("linked ids: {}\n\nafter ui unlink t2", t1.id),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn silent_read_after_human_link_write_before_links_changed_still_delivers() {
+    let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    let t2 = f.core().create_ticket("Ticket Two").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Live session starts with [T-1].
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Human adds T-2 in SQLite, then an unrelated notify_changed triggers Done::SilentContext
+    // which sees [T-1, T-2] before LinksChanged arrives.
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t2.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    notify_changed_and_wait_for_silent_context(&f, &mut reads).await;
+
+    // 3. Human calls links_changed; next turn must still deliver [T-1, T-2].
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after delayed links_changed").await;
+    f.wait_for_submissions(2).await;
+
+    let mut expected_ids = [t1.id.clone(), t2.id];
+    expected_ids.sort();
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!(
+                "linked ids: {}\n\nafter delayed links_changed",
+                expected_ids.join(",")
+            ),
         ]
     );
 }

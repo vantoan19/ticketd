@@ -167,12 +167,48 @@ fn push_reference_word(out: &mut Vec<String>, word: &str) {
     }
 }
 
+fn is_boolean_write_flag(name: &str) -> bool {
+    matches!(
+        name,
+        "clear-project"
+            | "clear-title"
+            | "clear-reminder"
+            | "remove"
+            | "all"
+            | "unlinked"
+            | "preview"
+            | "no-remote"
+            | "clear-remote"
+            | "bodies"
+            | "untagged"
+            | "attach"
+            | "not-created"
+            | "no-search"
+            | "accept-different"
+            | "include-support"
+    )
+}
+
 fn non_flag_words(arguments: &[String]) -> Vec<String> {
     let mut out = Vec::new();
-    for word in arguments {
-        if !word.starts_with('-') {
-            push_reference_word(&mut out, word);
+    let mut words = arguments.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            for rest in words {
+                push_reference_word(&mut out, rest);
+            }
+            break;
         }
+        if let Some(long) = word.strip_prefix("--") {
+            if !long.contains('=') && !is_boolean_write_flag(long) {
+                let _ = words.next();
+            }
+            continue;
+        }
+        if word.starts_with('-') {
+            continue;
+        }
+        push_reference_word(&mut out, word);
     }
     out
 }
@@ -244,6 +280,22 @@ mod tests {
         let status_eq = writes("ticketd change T-UB237 --status=Done").unwrap();
         assert_eq!(status_eq[0].kind, ChatPlannedWriteKind::Status);
         assert!(status_eq[0].references.contains(&"T-UB237".to_owned()));
+
+        // Option values (such as --title T-KQ2) must not be extracted as target references,
+        // while boolean flags (such as --clear-project) do not swallow positional arguments.
+        let titled = writes("ticketd change T-KQ1 --title T-KQ2").unwrap();
+        assert_eq!(titled[0].kind, ChatPlannedWriteKind::TicketChange);
+        assert_eq!(titled[0].references, ["T-KQ1"]);
+
+        let cleared = writes("ticketd change --clear-project T-KQ1 --status Done").unwrap();
+        assert_eq!(cleared[0].kind, ChatPlannedWriteKind::Status);
+        assert_eq!(cleared[0].references, ["T-KQ1"]);
+
+        let evidenced =
+            writes("ticketd evidence add T-KQ1 --kind verification --name T-KQ2 --value pass")
+                .unwrap();
+        assert_eq!(evidenced[0].kind, ChatPlannedWriteKind::Evidence);
+        assert_eq!(evidenced[0].references, ["T-KQ1"]);
 
         // A change with qualifying non-status edits classifies as TicketChange.
         let edited = writes("ticketd change T-UB237 --title Renamed").unwrap();

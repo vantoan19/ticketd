@@ -119,7 +119,12 @@ fn the_chat_guide_documents_autonomous_and_explicit_linking() {
     let dir = tempfile::tempdir().unwrap();
     let guide = run(dir.path(), &["skills", "get", "chat"]);
     for expected in [
-        "plan *",
+        "plan create",
+        "rename",
+        "purpose",
+        "spec",
+        "document",
+        "add",
         "create",
         "change",
         "activity",
@@ -137,6 +142,7 @@ fn the_chat_guide_documents_autonomous_and_explicit_linking() {
             "missing {expected:?} in:\n{guide}"
         );
     }
+    assert!(!guide.contains("plan *"));
 }
 
 #[test]

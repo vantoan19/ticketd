@@ -4308,6 +4308,70 @@ async fn a_ticket_lists_linked_sub_agents_durably_without_polluting_parent_chat_
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn linked_to_skips_unrelated_chat_snapshots() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Linked lookup scope").unwrap();
+    let other_ticket = f.core().create_ticket("Unlinked lookup scope").unwrap();
+
+    let unrelated_active = f
+        .chats
+        .create(f.input("Unrelated active"))
+        .await
+        .unwrap()
+        .chat_id;
+    let unrelated_archived = f
+        .chats
+        .create(f.input("Unrelated archived"))
+        .await
+        .unwrap()
+        .chat_id;
+    let parent_chat = f
+        .chats
+        .create(f.input("Parent with sub-agent"))
+        .await
+        .unwrap()
+        .chat_id;
+    settle().await;
+    assert_ne!(unrelated_active, unrelated_archived);
+
+    f.chats
+        .set_retention(&unrelated_archived, Retention::Archive)
+        .await
+        .unwrap();
+    f.start_sub_agent("sa-linked", json!({ "description": "Inspect target" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&parent_chat, "sa-linked", &ticket.id, true)
+        .unwrap();
+
+    // Unlinked record builds zero Chat summaries even when active and archived Chats exist.
+    let before_unlinked = f.chats.rows_built.load(Ordering::SeqCst);
+    assert!(
+        f.chats
+            .linked_to(&LinkRef {
+                kind: LinkKind::Ticket,
+                id: other_ticket.id,
+            })
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst), before_unlinked);
+
+    // Linked sub-agent builds a summary only for its parent Chat.
+    let before_linked = f.chats.rows_built.load(Ordering::SeqCst);
+    let rows = f
+        .chats
+        .linked_to(&LinkRef {
+            kind: LinkKind::Ticket,
+            id: ticket.id,
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, parent_chat);
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - before_linked, 1);
+}
+
 #[test]
 fn a_program_or_script_is_shown_in_its_folder_instead_of_run() {
     let dir = tempfile::tempdir().unwrap();

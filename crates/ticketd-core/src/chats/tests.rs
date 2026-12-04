@@ -424,35 +424,49 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
             },
         )
         .unwrap();
+    let retained = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: "/work/retained".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
 
-    workspace
-        .connection
-        .execute(
-            "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
-            params![chat.id, ticket.id],
-        )
-        .unwrap();
-    workspace
-        .connection
-        .execute(
-            "INSERT INTO chat_link_suppressions (chat_id, kind, target_id) VALUES (?1, 'ticket', ?2)",
-            params![chat.id, ticket.id],
-        )
-        .unwrap();
-    workspace
-        .connection
-        .execute(
-            "INSERT INTO chat_sub_agent_link_suppressions (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
-            params![chat.id, ticket.id],
-        )
-        .unwrap();
-    workspace
-        .connection
-        .execute(
-            "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source) VALUES (?1, 'auto_write', 'ticket', ?2, 'cli')",
-            params![chat.id, ticket.id],
-        )
-        .unwrap();
+    for c in [&chat, &retained] {
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_link_suppressions (chat_id, kind, target_id) VALUES (?1, 'ticket', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_sub_agent_link_suppressions (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source) VALUES (?1, 'auto_write', 'ticket', ?2, 'cli')",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+    }
 
     for (table, column) in [
         ("chat_step_windows", "link_obs_start"),
@@ -469,7 +483,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         assert_eq!(count, 1, "{table}.{column}");
     }
 
-    delete_where(&workspace.connection, "1 = 1").unwrap();
+    delete_where(&workspace.connection, &format!("id = '{}'", chat.id)).unwrap();
 
     for table in [
         "chat_sub_agent_links",
@@ -477,12 +491,23 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         "chat_sub_agent_link_suppressions",
         "chat_link_observations",
     ] {
-        let remaining: i64 = workspace
+        let expired: i64 = workspace
             .connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE chat_id = ?1"),
+                [&chat.id],
+                |row| row.get(0),
+            )
             .unwrap();
-        assert_eq!(remaining, 0, "{table} should be empty after delete_where");
+        assert_eq!(expired, 0, "{table} should be empty for deleted Chat");
+        let survived: i64 = workspace
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE chat_id = ?1"),
+                [&retained.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(survived, 1, "{table} must preserve retained Chat rows");
     }
 }

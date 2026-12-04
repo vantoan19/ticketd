@@ -729,7 +729,7 @@ test("one running sub-agent pill displays its primary Ticket reference without n
   };
   await open(chat);
   const pill = screen.getByRole("button", {
-    name: /^Find limiter bypasses, working, 2m \d+s$/,
+    name: /^Find limiter bypasses, working, 2m \d+s, T-UB471 In progress$/,
   });
   expect(pill.querySelector("button")).toBeNull();
   expect(within(pill).getByText("T-UB471")).toBeTruthy();

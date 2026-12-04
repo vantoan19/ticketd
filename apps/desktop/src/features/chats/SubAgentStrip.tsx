@@ -108,7 +108,7 @@ export function SubAgentStrip({
         type="button"
         className="chat-plan-pill chat-subagent-pill"
         data-sub-agent={STRIP_OPENER}
-        aria-label={`${agent.title}, working${time && `, ${time}`}`}
+        aria-label={`${agent.title}, working${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onOpen(agent)}
       >

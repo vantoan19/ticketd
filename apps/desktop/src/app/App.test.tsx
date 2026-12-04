@@ -3805,6 +3805,75 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
   },
 );
 
+test("command palette finds a linked sub-agent entry when filtering by 'sub-agent'", async () => {
+  const ticket = bulkTicket(1, {
+    reference: "T-FV11",
+    title: "Callback routing",
+  });
+  bridge.invoke.mockImplementation(
+    (command: string, args?: { reference?: string }) => {
+      if (command === "search_tickets" || command === "find_tickets") {
+        return [ticket];
+      }
+      if (command === "show_ticket" && args?.reference === "T-FV11") {
+        return ticket;
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { chatState, createMockChatClient } =
+    await import("@/features/chats/mock-client");
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-auth",
+          title: "Auth flow",
+          sub_agents: [
+            {
+              id: "sa-check",
+              title: "Review callback",
+              status: "running",
+              started_at: "2026-11-10T09:00:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+          ],
+        }),
+      },
+    ],
+    subAgentLinks: [
+      { chatId: "c-auth", subAgentId: "sa-check", ticketId: ticket.id },
+    ],
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByText("T-FV11"));
+  await screen.findByRole("textbox", { name: "Title" }, { timeout: 3000 });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "sub-agent" } });
+  expect(
+    await screen.findByRole("option", {
+      name: /Open sub-agent, “Review callback”/,
+    }),
+  ).toBeTruthy();
+});
+
 test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
   "palette opens over %s and Enter goes to Ready",
   async (view) => {

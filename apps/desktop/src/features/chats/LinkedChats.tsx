@@ -60,7 +60,7 @@ export function LinkedChats({
   const { list, retry } = useLinkedChats({ kind: "ticket", id: ticket.id });
   const chatAbout = useChatAboutTicket(ticket, folder);
   const chats = list?.chats ?? [];
-  if (hideEmpty && (!list || list.error || chats.length === 0)) return null;
+  if (hideEmpty && (!list || (!list.error && chats.length === 0))) return null;
   const top = topChat(chats);
   const action = chatAbout && (
     <Button variant="ghost" size="sm" onClick={chatAbout}>
@@ -206,13 +206,14 @@ export function LinkedChats({
   ) : list.error ? (
     <FailureState size="inline" failure={list.error} onRetry={retry} />
   ) : null;
+  const showStandaloneAction = hideEmpty && list?.error ? null : action;
   // A ticket in Trash with no Chats has nothing to show: no orphan label.
-  if (!state && !menu && !action) return null;
+  if (!state && !menu && !showStandaloneAction) return null;
   if (chip)
     return (
       <>
         {menu || state}
-        {!menu && action}
+        {!menu && showStandaloneAction}
       </>
     );
   return (
@@ -220,7 +221,7 @@ export function LinkedChats({
       <div className="linked-chats">
         {state}
         {menu}
-        {action}
+        {showStandaloneAction}
       </div>
     </RailSection>
   );

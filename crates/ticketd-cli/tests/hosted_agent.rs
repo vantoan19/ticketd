@@ -766,9 +766,50 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
         serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
     };
 
-    // Plan lifecycle + Plan-batch restraint via CLI.
+    // Separate initially-unlinked targets prove each CLI auto-link trigger independently.
+    let pre_change = workspace.create_ticket("Preexisting for change").unwrap();
+    let pre_act_add = workspace
+        .create_ticket("Preexisting for activity add")
+        .unwrap();
+    let pre_act_edit = workspace
+        .create_ticket("Preexisting for activity edit")
+        .unwrap();
+    let pre_act_edit_saved = workspace
+        .add_activity(&pre_act_edit.reference, "Before chat edit", None)
+        .unwrap();
+    let pre_ev_add = workspace
+        .create_ticket("Preexisting for evidence add")
+        .unwrap();
+    let pre_ev_edit = workspace
+        .create_ticket("Preexisting for evidence edit")
+        .unwrap();
+    let pre_ev_edit_saved = workspace
+        .add_evidence(
+            &pre_ev_edit.reference,
+            ticketd_core::EvidenceInput {
+                kind: ticketd_core::EvidenceKind::Verification,
+                name: "pre".into(),
+                value: "ok".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let pre_plan_rename = workspace.create_plan("Pre Rename Plan").unwrap();
+    let pre_plan_purpose = workspace.create_plan("Pre Purpose Plan").unwrap();
+    let pre_plan_spec = workspace.create_plan("Pre Spec Plan").unwrap();
+    let pre_plan_doc = workspace.create_plan("Pre Doc Plan").unwrap();
+    let pre_doc_for_spec = workspace.create_document(None, "# Spec").unwrap();
+    let pre_doc_for_link = workspace.create_document(None, "# Guide").unwrap();
+    let pre_plan_add = workspace.create_plan("Pre Add Plan").unwrap();
+    let pre_ticket_for_add = workspace.create_ticket("Existing for plan add").unwrap();
+
+    // Plan lifecycle + Plan-batch restraint via CLI, verifying each initially-unlinked target directly.
     let created_plan = run_chat(&chat.id, None, &["plan", "create", "Autonomous Plan"]);
     let plan_id = created_plan["id"].as_str().unwrap().to_owned();
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: plan_id.clone(),
+    }));
     let member = run_chat(
         &chat.id,
         None,
@@ -781,37 +822,118 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
         &["document", "create", "--title", "Notes", "--body", "Body"],
     );
     let doc_id = doc["id"].as_str().unwrap().to_owned();
-    run_chat(&chat.id, None, &["plan", "spec", &plan_id, &doc_id]);
-    run_chat(&chat.id, None, &["plan", "purpose", &plan_id, "Goal"]);
-    run_chat(&chat.id, None, &["plan", "rename", &plan_id, "Renamed"]);
+    run_chat(
+        &chat.id,
+        None,
+        &["plan", "rename", &pre_plan_rename.id, "Renamed"],
+    );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: pre_plan_rename.id.clone(),
+    }));
+    run_chat(
+        &chat.id,
+        None,
+        &["plan", "purpose", &pre_plan_purpose.id, "Goal"],
+    );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: pre_plan_purpose.id.clone(),
+    }));
+    run_chat(
+        &chat.id,
+        None,
+        &["plan", "spec", &pre_plan_spec.id, &pre_doc_for_spec.id],
+    );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: pre_plan_spec.id.clone(),
+    }));
+    run_chat(
+        &chat.id,
+        None,
+        &["plan", "document", &pre_plan_doc.id, &pre_doc_for_link.id],
+    );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: pre_plan_doc.id.clone(),
+    }));
+    run_chat(
+        &chat.id,
+        None,
+        &[
+            "plan",
+            "add",
+            &pre_plan_add.id,
+            &pre_ticket_for_add.reference,
+        ],
+    );
+    let links_after_add = workspace.chat(&chat.id).unwrap().links;
+    assert!(links_after_add.contains(&ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: pre_plan_add.id.clone(),
+    }));
+    assert!(
+        !links_after_add
+            .iter()
+            .any(|l| l.id == pre_ticket_for_add.id)
+    );
 
-    // Standalone Ticket create + change + activity add/edit + evidence add/edit + batch/write.
+    // Standalone Ticket create + change + activity add/edit + evidence add/edit on separate targets.
     let solo = run_chat(&chat.id, None, &["create", "Standalone"]);
-    let solo_ref = solo["reference"].as_str().unwrap().to_owned();
     let solo_id = solo["id"].as_str().unwrap().to_owned();
+    let solo_ref = solo["reference"].as_str().unwrap().to_owned();
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: solo_id.clone(),
+    }));
     run_chat(
         &chat.id,
         None,
-        &["change", &solo_ref, "--status", "In progress"],
+        &["change", &pre_change.reference, "--status", "In progress"],
     );
-    let act = run_chat(
-        &chat.id,
-        None,
-        &["activity", "add", &solo_ref, "--brief", "Started"],
-    );
-    let act_id = act["id"].as_str().unwrap().to_owned();
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: pre_change.id.clone(),
+    }));
     run_chat(
         &chat.id,
         None,
-        &["activity", "edit", &solo_ref, &act_id, "--brief", "Updated"],
+        &[
+            "activity",
+            "add",
+            &pre_act_add.reference,
+            "--brief",
+            "Started",
+        ],
     );
-    let ev = run_chat(
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: pre_act_add.id.clone(),
+    }));
+    run_chat(
+        &chat.id,
+        None,
+        &[
+            "activity",
+            "edit",
+            &pre_act_edit.reference,
+            &pre_act_edit_saved.id,
+            "--brief",
+            "Updated",
+        ],
+    );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: pre_act_edit.id.clone(),
+    }));
+    run_chat(
         &chat.id,
         None,
         &[
             "evidence",
             "add",
-            &solo_ref,
+            &pre_ev_add.reference,
             "--kind",
             "verification",
             "--name",
@@ -820,15 +942,18 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
             "pass",
         ],
     );
-    let ev_id = ev["id"].as_str().unwrap().to_owned();
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: pre_ev_add.id.clone(),
+    }));
     run_chat(
         &chat.id,
         None,
         &[
             "evidence",
             "edit",
-            &solo_ref,
-            &ev_id,
+            &pre_ev_edit.reference,
+            &pre_ev_edit_saved.id,
             "--kind",
             "verification",
             "--name",
@@ -837,6 +962,10 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
             "all green",
         ],
     );
+    assert!(workspace.chat(&chat.id).unwrap().links.contains(&ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: pre_ev_edit.id.clone(),
+    }));
 
     let batch_plan = workspace.create_plan("CLI Batch Plan").unwrap();
     let batch_file = path.join("batch.json");
@@ -885,8 +1014,48 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
                 id: plan_id,
             },
             ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: pre_plan_rename.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: pre_plan_purpose.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: pre_plan_spec.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: pre_plan_doc.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: pre_plan_add.id,
+            },
+            ChatLink {
                 kind: ChatLinkKind::Ticket,
                 id: solo_id.clone(),
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: pre_change.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: pre_act_add.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: pre_act_edit.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: pre_ev_add.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: pre_ev_edit.id,
             },
             ChatLink {
                 kind: ChatLinkKind::Plan,
@@ -896,6 +1065,9 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
     );
     assert!(!links.iter().any(|l| l.id == member_id));
     assert!(!links.iter().any(|l| l.id == doc_id));
+    assert!(!links.iter().any(|l| l.id == pre_doc_for_spec.id));
+    assert!(!links.iter().any(|l| l.id == pre_doc_for_link.id));
+    assert!(!links.iter().any(|l| l.id == pre_ticket_for_add.id));
     assert!(!links.iter().any(|l| l.id == batch_ticket_id));
     assert!(!links.iter().any(|l| l.id == unrelated.id));
 

@@ -715,7 +715,9 @@ export function CommandPalette({
                   {linkedChats?.chats
                     .filter((item) =>
                       matches(
-                        `open chat ${item.sub_agent ? `${item.sub_agent.title} ${item.title}` : item.title}`,
+                        item.sub_agent
+                          ? `open sub-agent chat ${item.sub_agent.title} ${item.title}`
+                          : `open chat ${item.title}`,
                       ),
                     )
                     .map((item) => (

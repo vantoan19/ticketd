@@ -3107,7 +3107,7 @@ impl Workspace {
     }
 
     pub fn chat(&self, id: &str) -> Result<Chat, Error> {
-        read_chat(&self.connection, id)
+        crate::read_scope::run(&self.connection, |connection| read_chat(connection, id))
     }
 
     /// The Chat's most recent turn, whatever its state.
@@ -4622,6 +4622,12 @@ impl Workspace {
         }
         self.chat_write(|connection| {
             read_chat(connection, chat_id)?;
+            let record_id = sub_agents::record_id(chat_id, native_id);
+            if !owned(connection, "chat_sub_agents", chat_id, &record_id)? {
+                return Err(invalid(format!(
+                    "sub-agent '{native_id}' does not belong to Chat '{chat_id}'"
+                )));
+            }
             mutate_sub_agent_ticket_link(connection, chat_id, native_id, ticket_id, present, true)
         })
     }
@@ -4641,6 +4647,7 @@ impl Workspace {
                  SELECT DISTINCT o.chat_id FROM chat_link_observations o
                  JOIN chats c ON c.id = o.chat_id
                  WHERE c.trashed = 0 AND o.resolved = 0
+                   AND o.kind = 'ticket' AND o.target_id = ?1
                  ORDER BY 1",
             )?;
             let chat_ids = statement
