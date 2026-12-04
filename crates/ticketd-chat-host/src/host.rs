@@ -2485,8 +2485,11 @@ mod tests {
         else {
             panic!("the run did not start its second agent");
         };
-        let first_gate = host.begin_take_over(&first, &run_id).unwrap();
-        let mut second_gate = host.begin_take_over(&next.chat_id, &run_id).unwrap();
+        let generation = host.workspace_generation();
+        let first_gate = host.begin_take_over(&first, &run_id, generation).unwrap();
+        let mut second_gate = host
+            .begin_take_over(&next.chat_id, &run_id, generation)
+            .unwrap();
         {
             let _chats = host.chats();
             second_gate.cover_steps(&workspace.automation_run(&run_id).unwrap());
