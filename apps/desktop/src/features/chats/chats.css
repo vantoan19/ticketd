@@ -1982,3 +1982,45 @@
 .chat-needs-elsewhere .chat-spacer {
   flex: 1;
 }
+
+/* A ticket opened from the Chat's chip sits beside it: the list steps aside
+   (data-single) and both panes share the detail panel, their 48px header lines
+   at one height. Below the two panes' minimums the ticket takes the pane. */
+.chat-beside {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.chat-beside-chat,
+.chat-beside-ticket {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.chat-beside-chat > .chat-pane {
+  flex: 1 1 0;
+  height: auto;
+}
+.chat-beside-ticket {
+  overflow: hidden;
+  border-inline-start: 1px solid var(--border);
+}
+.chat-beside[data-beside="stacked"] .chat-beside-chat {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.chat-beside[data-beside="stacked"] .chat-beside-ticket {
+  border-inline-start: 0;
+}
+/* The ticket took the Chat's place: its header names the Chat it goes back to. */
+.chat-beside[data-beside="stacked"] .return-to-list {
+  display: inline-flex;
+}
+.chat-beside[data-beside="stacked"] .expand-ticket {
+  display: none;
+}

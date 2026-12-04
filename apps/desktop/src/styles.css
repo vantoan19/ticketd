@@ -2721,6 +2721,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   overflow: hidden;
 }
+.ticket-list[hidden] {
+  display: none;
+}
 .ticket-list > :not(.ticket-scroll) {
   flex-shrink: 0;
 }
@@ -2798,7 +2801,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
-  box-shadow: 0 1px 0 0 var(--header-boundary);
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2920,12 +2923,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 /* !important here and in the narrow block: the panel library sets flex and
    size inline on #list and #detail, so only !important wins. */
-.ticket-workspace.expanded:not([data-pane-leaving="list"])
+.ticket-workspace:is(.expanded, [data-chat-beside]):not(
+    [data-pane-leaving="list"]
+  )
   :is(#list, [data-view-id="list"]),
-.ticket-workspace.expanded .split-handle {
+.ticket-workspace:is(.expanded, [data-chat-beside]) .split-handle {
   display: none !important;
 }
-.ticket-workspace.expanded :is(#detail, [data-view-id="detail"]) {
+.ticket-workspace:is(.expanded, [data-chat-beside])
+  :is(#detail, [data-view-id="detail"]) {
   flex: 1 1 0 !important;
 }
 /* One content gutter for the management pages (Projects, Plans, Documents):
@@ -4350,7 +4356,10 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Documents use the shared pane, navigator and reading roles (S13). */
 .documents-list-view {
-  box-shadow: inset -1px 0 0 var(--border);
+  border-inline-end: 1px solid var(--border);
+}
+:where([data-width~="max-879"]) .documents-list-view {
+  border-inline-end: 0;
 }
 .documents-group {
   color: var(--muted-foreground);
@@ -4401,7 +4410,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-segment);
 }
 .document-bar {
-  box-shadow: 0 1px 0 var(--header-boundary);
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -4689,7 +4698,10 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Library navigator and file-preview visual variants (S13/S14). */
 .attachment-list-pane {
-  box-shadow: 1px 0 0 var(--border);
+  border-inline-end: 1px solid var(--border);
+}
+.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
+  border-inline-end: 0;
 }
 .attachment-mrow-main {
   border: 0;

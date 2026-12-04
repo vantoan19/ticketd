@@ -22,9 +22,9 @@ const destinations: Record<string, GoTo> = {
   "go-settings": "settings",
   "go-trash": "trash",
 };
-const typing =
+export const typing =
   "input, textarea, select, [contenteditable]:not([contenteditable=false])";
-const overlays =
+export const overlays =
   "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-slot=popover-content]";
 
 /** The shell owns navigation; sequences never escape typing or overlay contexts. */

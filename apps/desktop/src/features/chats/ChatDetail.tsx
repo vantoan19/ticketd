@@ -13,7 +13,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bot,
   ChevronDown,
@@ -146,6 +145,7 @@ import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
+import { useBackLayer } from "@/lib/back-layers";
 import {
   STRIP_OPENER,
   subAgentView,
@@ -154,6 +154,7 @@ import {
   type ViewStep,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
+import { BesideTicket } from "@/features/tickets/navigation";
 
 /**
  * Sets `code spans` of a notice's sentence in mono. A span that is `path` reads
@@ -1443,8 +1444,12 @@ export function ChatDetail({
   onRequestsAnswered,
   title,
   target,
+  returnLabel = "Chats",
+  visible = true,
 }: {
   id: string;
+  /** Where a narrow window's way back goes: the list this Chat replaced. */
+  returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
@@ -1464,8 +1469,13 @@ export function ChatDetail({
   onRequestsAnswered?: () => void;
   /** Asked from outside: open this sub-agent's view, or leave any view for the Chat. */
   target?: ViewTarget;
+  /** The Chat is on screen. A hidden Chat holds no Back layer. */
+  visible?: boolean;
 }) {
   const client = useChatClient();
+  // A ticket beside the Chat takes the list's place: the Chat has no list to
+  // return to, and Expand and Close belong to the ticket's pane.
+  const beside = useContext(BesideTicket) !== null;
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -1513,6 +1523,10 @@ export function ChatDetail({
     setSteps(path.slice(0, to));
   };
   const depth = path.length;
+  // The window's Back closes a sub-agent's view before it leaves the Chat, but not
+  // while a ticket is beside the Chat: that step closes first, and stacked, the
+  // Chat is not on screen.
+  useBackLayer(visible && !beside && depth > 0, () => back(depth - 1));
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
@@ -1581,10 +1595,12 @@ export function ChatDetail({
           ) : (
             <>
               {crumb}
-              {!crumb && single && !expanded && (
-                <IconButton label="Back to Chats" onClick={onReturn}>
-                  <ArrowLeft aria-hidden />
-                </IconButton>
+              {!crumb && single && !expanded && !beside && (
+                <ReturnCrumb
+                  origin={returnLabel}
+                  separator={false}
+                  onReturn={onReturn}
+                />
               )}
               {chat && (
                 <HarnessMark
@@ -1652,20 +1668,23 @@ export function ChatDetail({
               />
             </>
           )}
-          {expanded ? (
-            <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
-            </IconButton>
-          ) : (
-            !single && (
-              <IconButton label="Expand Chat" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+          {!beside &&
+            (expanded ? (
+              <IconButton label="Show beside the list" onClick={onReturn}>
+                <Minimize2 aria-hidden />
               </IconButton>
-            )
+            ) : (
+              !single && (
+                <IconButton label="Expand Chat" onClick={onExpand}>
+                  <Maximize2 aria-hidden />
+                </IconButton>
+              )
+            ))}
+          {!beside && (
+            <IconButton label="Close Chat" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
           )}
-          <IconButton label="Close Chat" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
         </div>
         {failure && (
           <FailureAlert
