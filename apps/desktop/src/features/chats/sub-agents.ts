@@ -10,9 +10,6 @@ import {
   type TranscriptPart,
 } from "@/features/chats/model";
 
-/** One step of the path into a sub-agent's view: the sub-agent, and the row that opened it. */
-export type ViewStep = { agent: string; row: string };
-
 /** How a sub-agent's last run ended, when it did not simply finish or fail. */
 export type Ending =
   | { kind: "stopped"; by: SubAgent["stopped_by"]; reason: string | null }
@@ -33,36 +30,6 @@ export type SubAgentViewData = {
   /** ticketd's note on what the harness does not report. */
   limits: boolean;
 };
-
-/** The path into a sub-agent's view from outside: its parents outermost first, then it; none when the Chat does not know it. */
-export function targetSteps(
-  chat: Pick<ChatState, "sub_agents">,
-  agent: string,
-): ViewStep[] {
-  const chain: string[] = [];
-  for (
-    let one = chat.sub_agents.find((other) => other.id === agent);
-    one && chain.length < 16;
-    one = one.parent
-      ? chat.sub_agents.find((other) => other.id === one?.parent)
-      : undefined
-  )
-    chain.unshift(one.id);
-  return chain[chain.length - 1] === agent
-    ? chain.map((id) => ({ agent: id, row: "" }))
-    : [];
-}
-
-/** The sub-agents whose view is open, in order, dropping any the Chat no longer knows. */
-export function viewPath(
-  chat: Pick<ChatState, "sub_agents">,
-  steps: readonly ViewStep[],
-) {
-  const known = (step: ViewStep) =>
-    chat.sub_agents.some((agent) => agent.id === step.agent);
-  const end = steps.findIndex((step) => !known(step));
-  return end < 0 ? [...steps] : steps.slice(0, end);
-}
 
 /** The sub-agent's own items split by run, oldest first, in the order each run began. */
 function runsOf(items: TranscriptItem[]) {
@@ -85,20 +52,11 @@ export function subAgentView(
   items: TranscriptItem[],
   id: string,
   now = Date.now(),
+  path = agentBranches(chat.sub_agents, []).pathTo(id),
 ): SubAgentViewData | undefined {
-  const agent = chat.sub_agents.find((one) => one.id === id);
+  const agent = path.at(-1);
   if (!agent) return undefined;
-  const ancestors: SubAgent[] = [];
-  for (
-    let parent = agent.parent
-      ? chat.sub_agents.find((one) => one.id === agent.parent)
-      : undefined;
-    parent && ancestors.length < 16;
-    parent = parent.parent
-      ? chat.sub_agents.find((one) => one.id === parent?.parent)
-      : undefined
-  )
-    ancestors.unshift(parent);
+  const ancestors = path.slice(0, -1);
   const own = items.filter((item) => item.owner === id);
   const running = agent.status === "running";
   const started = own.some((item) => item.kind !== "turn");
@@ -127,9 +85,7 @@ export function subAgentView(
       });
     parts.push(...turns(run, viewChat, now, words));
   });
-  const parent = agent.parent
-    ? chat.sub_agents.find((one) => one.id === agent.parent)
-    : undefined;
+  const parent = ancestors.at(-1);
   const asked =
     agent.brief?.source === "sub_agent" || agent.parent
       ? `Asked by the sub-agent ${parent?.title ?? "that started it"}`
@@ -168,24 +124,94 @@ export function subAgentView(
 /** The `data-sub-agent` value of the pill: going back from a view it opened returns focus here. */
 export const STRIP_OPENER = "strip";
 
-/** The sub-agents that run now, each parent before the ones it started (one level in). */
+/** The running sub-agents, each parent before the ones it started. */
 export function runningTree(agents: readonly SubAgent[]) {
-  const running = agents.filter((agent) => agent.status === "running");
-  const ids = new Set(running.map((agent) => agent.id));
-  const list: { agent: SubAgent; depth: 0 | 1 }[] = [];
-  for (const agent of running) {
-    if (agent.parent && ids.has(agent.parent)) continue;
-    list.push({ agent, depth: 0 });
-    for (const child of running)
-      if (child.parent === agent.id) list.push({ agent: child, depth: 1 });
+  const list: { agent: SubAgent; depth: number }[] = [];
+  function append(branch: AgentBranch, depth: number) {
+    if (!branch.live) return;
+    const running = branch.agent.status === "running";
+    if (running) list.push({ agent: branch.agent, depth });
+    for (const child of branch.children)
+      append(child, running ? depth + 1 : depth);
   }
-  // A sub-agent whose chain of parents does not reach a running root still shows.
-  for (const agent of running)
-    if (!list.some((one) => one.agent === agent))
-      list.push({ agent, depth: 1 });
+  for (const branch of agentBranches(agents, []).branches) append(branch, 0);
   return list;
 }
 
 /** "N sub-agents running". */
 export const runningWords = (count: number) =>
   `${count} ${count === 1 ? "sub-agent" : "sub-agents"} running`;
+
+export type AgentBranch = {
+  agent: SubAgent;
+  depth: number;
+  children: AgentBranch[];
+  approval: boolean;
+  needsApproval: boolean;
+  live: boolean;
+};
+
+/** The Chat's reported parent tree and the pending approvals on its branches. */
+export function agentBranches(
+  agents: readonly SubAgent[],
+  items: readonly TranscriptItem[],
+) {
+  const approvals = items.filter(
+    (item) =>
+      item.kind === "request" &&
+      item.request === "approval" &&
+      item.state === "pending",
+  );
+  const owners = new Set(approvals.map((item) => item.owner));
+  const ids = new Set(agents.map((agent) => agent.id));
+  const childrenOf = new Map<string, SubAgent[]>();
+  const roots: SubAgent[] = [];
+  for (const agent of agents) {
+    const parent = agent.parent;
+    if (!parent || !ids.has(parent) || parent === agent.id) {
+      roots.push(agent);
+      continue;
+    }
+    const children = childrenOf.get(parent) ?? [];
+    children.push(agent);
+    childrenOf.set(parent, children);
+  }
+  const visited = new Map<string, { agent: SubAgent; parent: string | null }>();
+  function makeBranch(
+    agent: SubAgent,
+    depth: number,
+    parent: string | null,
+  ): AgentBranch {
+    visited.set(agent.id, { agent, parent });
+    const children: AgentBranch[] = [];
+    for (const child of childrenOf.get(agent.id) ?? []) {
+      if (!visited.has(child.id))
+        children.push(makeBranch(child, depth + 1, agent.id));
+    }
+    const approval = owners.has(agent.id);
+    return {
+      agent,
+      depth,
+      children,
+      approval,
+      needsApproval: approval || children.some((child) => child.needsApproval),
+      live: agent.status === "running" || children.some((child) => child.live),
+    };
+  }
+  const branches: AgentBranch[] = [];
+  // If a report gives us a loop, show the agents once with a usable path.
+  for (const agent of [...roots, ...agents]) {
+    if (!visited.has(agent.id)) branches.push(makeBranch(agent, 1, null));
+  }
+  function pathTo(id: string) {
+    const path: SubAgent[] = [];
+    for (
+      let node = visited.get(id);
+      node;
+      node = node.parent ? visited.get(node.parent) : undefined
+    )
+      path.push(node.agent);
+    return path.reverse();
+  }
+  return { branches, approvalCount: approvals.length, pathTo };
+}

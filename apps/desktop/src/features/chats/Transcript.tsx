@@ -240,11 +240,13 @@ function SentText({ text }: { text: string }) {
   );
 }
 
-function SentAttachment({
+export function SentAttachment({
   file,
+  variant = "secondary",
   exportAttachment,
 }: {
   file: ChatAttachment;
+  variant?: "secondary" | "ghost";
   exportAttachment: TranscriptActions["exportAttachment"];
 }) {
   const [save, setSave] = useState<
@@ -254,7 +256,7 @@ function SentAttachment({
   return (
     <li className="flex max-w-full min-w-0 flex-col items-end">
       <Button
-        variant="secondary"
+        variant={variant}
         size="xs"
         aria-label={`Save ${file.name}`}
         aria-describedby={save?.status === "failed" ? errorId : undefined}
@@ -271,7 +273,7 @@ function SentAttachment({
           );
         }}
       >
-        <Download aria-hidden /> {file.name}
+        <Download aria-hidden /> <span className="truncate">{file.name}</span>
       </Button>
       {save?.status === "failed" && (
         <p id={errorId} role="alert" className="chat-caption wrap-anywhere">

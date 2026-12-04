@@ -567,7 +567,9 @@ test("when the strip leaves, focus goes to the message box", async () => {
 test("a pill that leaves under focus hands focus to the message box", async () => {
   const chat = fixtures().one;
   const client = await open(chat);
-  const pill = screen.getByRole("button", {
+  const pill = within(
+    screen.getByRole("region", { name: chat.chat.title }),
+  ).getByRole("button", {
     name: /^Check limiter test coverage|^Find limiter bypasses/,
   });
   pill.focus();
