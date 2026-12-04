@@ -506,8 +506,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_selected_chat_file_accepts_directory_aliases_and_refuses_links_and_pipes() {
-        use rustix::fs::{CWD, Mode, mkfifoat};
+    fn a_selected_chat_file_accepts_directory_aliases_and_refuses_final_links() {
         use std::{fs, os::unix::fs::symlink};
 
         let directory = tempfile::tempdir().unwrap();
@@ -519,9 +518,6 @@ mod tests {
         fs::write(&regular, b"hello").unwrap();
         let link = folder.join("link.txt");
         symlink(&regular, &link).unwrap();
-        let pipe = folder.join("pipe.txt");
-        mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
-
         assert_eq!(
             ChatAttachmentContent::from_selected_file(&alias.join("notes.txt"), 5)
                 .unwrap()
@@ -529,6 +525,17 @@ mod tests {
             b"hello",
         );
         assert!(ChatAttachmentContent::from_selected_file(&link, 5).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_selected_chat_pipe_is_refused_without_waiting_for_a_writer() {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+
+        let directory = tempfile::tempdir().unwrap();
+        let pipe = directory.path().join("pipe.txt");
+        mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
+
         assert!(ChatAttachmentContent::from_selected_file(&pipe, 5).is_err());
     }
 
