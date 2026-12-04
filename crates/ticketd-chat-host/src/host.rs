@@ -399,6 +399,9 @@ impl Board {
     }
 }
 
+/// In-flight Prompt write fences by Workspace generation and Automation run ID.
+type PromptFences = HashMap<(u64, String), Weak<AsyncMutex<()>>>;
+
 struct Inner {
     open_workspace: WorkspaceOpener,
     persistence: Arc<crate::persistence::Persistence>,
@@ -410,7 +413,7 @@ struct Inner {
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
     unattended: Mutex<HashMap<String, Arc<UnattendedChat>>>,
-    prompt_fences: Mutex<HashMap<(u64, String), Weak<AsyncMutex<()>>>>,
+    prompt_fences: Mutex<PromptFences>,
     taking_over: Mutex<HashMap<String, Vec<watch::Receiver<bool>>>>,
     closing_agents: Mutex<HashMap<String, watch::Receiver<Option<Closed>>>>,
     lifecycle: Arc<HostLifecycle>,
