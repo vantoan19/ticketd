@@ -1858,7 +1858,9 @@ impl ChatHost {
             .inner
             .persistence
             .workspace_opener(workspace_generation);
-        let chat = open()?.chat(chat_id)?;
+        let opened = open();
+        self.check_route_workspace(workspace_generation)?;
+        let chat = opened?.chat(chat_id)?;
         let adapter = self.inner.adapters.get(chat.harness.as_str()).cloned();
         let mut chats = self.chats();
         // Checked again under the lock `stop_all` uses, so a request racing shutdown
