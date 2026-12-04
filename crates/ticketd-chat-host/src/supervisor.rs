@@ -32,7 +32,9 @@ use crate::host::{
     SNAPSHOT_ITEMS, SendMode, SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
-use crate::persistence::{Confirmation, MAX_PENDING_BYTES, Persistence};
+use crate::persistence::{
+    Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
+};
 use crate::preview::{AttachedHistory, Preview, assistant_message};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
@@ -80,6 +82,7 @@ const WAKE_SETTLE: Duration = Duration::from_millis(500);
 const FINISHED_REPORT_LIMIT: usize = 1_500;
 
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
+const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 const LINK_CONTEXT_RETRY: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONTEXTS: usize = 64;
 const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
@@ -423,6 +426,12 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+struct DeferredObservation {
+    batch: ChatObservationBatch,
+    ending: Option<String>,
+    _budget: DeferredObservationBudget,
+}
+
 pub(crate) struct Supervisor {
     chat_id: String,
     /// This supervisor's number on the board.
@@ -514,6 +523,9 @@ pub(crate) struct Supervisor {
     problem: Option<ChatProblem>,
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
+    /// Batches waiting for the journal itself. Only the oldest can be admitted next.
+    deferred: VecDeque<DeferredObservation>,
+    admission_retry_at: Option<Instant>,
     /// At most one rejected Stop checkpoint survives runtime cleanup for Retry storage.
     pending_stop_pause: Option<PendingStopPause>,
     /// One rejected ending can be retried while this supervisor remains alive.
@@ -549,8 +561,8 @@ pub(crate) struct Supervisor {
     /// explicitly chooses a fresh session. The restriction survives failed opens.
     permission_restart_pending: bool,
     lifecycle: Arc<HostLifecycle>,
-    /// The latest settings accepted for this Chat, including permission choices.
-    /// Shared with the next session even while the Workspace save is pending.
+    /// The latest observed settings for this Chat, including permission choices.
+    /// Shared with the next session after local admission.
     recorded_settings: Option<String>,
 }
 
@@ -636,6 +648,8 @@ impl Supervisor {
             confirmations: persistence.confirmations(),
             persistence,
             accepted: 0,
+            deferred: VecDeque::new(),
+            admission_retry_at: None,
             turn_start: None,
             preview: Preview::default(),
             attached_history: None,
@@ -714,6 +728,9 @@ impl Supervisor {
                     let report = self.confirmations.borrow_and_update().clone();
                     self.on_confirmation(report);
                 }
+                () = sleep_until_some(self.admission_retry_at), if self.storage_failed.is_none() => {
+                    let _ = self.retry_deferred();
+                }
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
@@ -721,13 +738,18 @@ impl Supervisor {
                             && self.runtime.is_none()
                             && self.opening.is_none();
                         let unconfirmed = self.stop_runtime(why).await;
-                        if let Some(unattended) = &self.unattended {
-                            let _ = unattended.shutdown_save.set(
-                                self.storage_failed.clone().map_or(Ok(self.accepted), Err),
-                            );
-                        }
                         if self.saving() {
-                            let _ = timeout(CLOSE_TIMEOUT, self.wait_for_save()).await;
+                            let _ = self.wait_for_save_bounded().await;
+                        }
+                        if let Some(unattended) = &self.unattended {
+                            let save = self.storage_failed.clone().or_else(|| {
+                                (!self.deferred.is_empty()).then(|| {
+                                    "Chat history is still waiting for the local journal.".into()
+                                })
+                            });
+                            let _ = unattended
+                                .shutdown_save
+                                .set(save.map_or(Ok(self.accepted), Err));
                         }
                         if why == StopReason::TurnedOff && self.unattended.is_some() {
                             self.finish_unattended_shutdown(why);
@@ -797,7 +819,9 @@ impl Supervisor {
                 }
             }
             self.stop_if_storage_failed().await;
-            if let Some(value) = self.reopen_for_permission.take() {
+            if self.deferred.is_empty()
+                && let Some(value) = self.reopen_for_permission.take()
+            {
                 self.reopen_for_permission(value).await;
             }
             // Before the queue can start another turn, so held changes apply to it.
@@ -938,23 +962,90 @@ impl Supervisor {
     }
 
     fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
+        self.stage_batch(batch, None)
+    }
+
+    fn stage_batch(
+        &mut self,
+        batch: ChatObservationBatch,
+        ending: Option<&str>,
+    ) -> Result<(), String> {
         if let Some(error) = self.storage_failed.clone() {
             if !batch.observations.is_empty() || batch.turn_start.is_some() {
                 self.lose_stop_checkpoint_prefix();
             }
             return Err(error);
         }
-        let preview = self.preview.observe(&batch, self.cursor);
-        match self.persistence.accept(self.workspace_generation, batch) {
-            Ok(position) => {
-                self.accepted = position;
-                self.preview.accepted(position, preview);
+        self.admit_or_defer(batch, ending)
+            .inspect_err(|error| self.storage_failed = Some(error.clone()))
+    }
+
+    fn admit_or_defer(
+        &mut self,
+        batch: ChatObservationBatch,
+        ending: Option<&str>,
+    ) -> Result<(), String> {
+        if self.deferred.is_empty()
+            && let Admission::Accepted(position) = self
+                .persistence
+                .try_accept(self.workspace_generation, &batch)?
+        {
+            self.record_admission(&batch, ending, position);
+            return Ok(());
+        }
+        let budget = self.persistence.reserve_deferred(&batch)?;
+        self.deferred.push_back(DeferredObservation {
+            batch,
+            ending: ending.map(str::to_owned),
+            _budget: budget,
+        });
+        self.admission_retry_at
+            .get_or_insert_with(|| Instant::now() + ADMISSION_RETRY);
+        Ok(())
+    }
+
+    fn retry_deferred(&mut self) -> Result<(), String> {
+        self.admission_retry_at = None;
+        let Some(deferred) = self.deferred.pop_front() else {
+            return Ok(());
+        };
+        match self
+            .persistence
+            .try_accept(self.workspace_generation, &deferred.batch)
+        {
+            Ok(Admission::Accepted(position)) => {
+                self.record_admission(&deferred.batch, deferred.ending.as_deref(), position);
+                // Yield to incoming events and controls between successful admissions.
+                self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
                 Ok(())
             }
-            Err(detail) => {
-                self.storage_failed = Some(detail.clone());
-                Err(detail)
+            Ok(Admission::Busy) => {
+                self.deferred.push_front(deferred);
+                self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
+                Ok(())
             }
+            Err(error) => {
+                self.deferred.push_front(deferred);
+                self.storage_failed = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn record_admission(
+        &mut self,
+        batch: &ChatObservationBatch,
+        ending: Option<&str>,
+        position: u64,
+    ) {
+        let preview = self.preview.observe(batch, self.cursor);
+        self.preview.accepted(position, preview);
+        self.accepted = position;
+        if let Some(unattended) = &self.unattended
+            && let Some(observed) = unattended.ending.get()
+            && ending == Some(observed.turn_id.as_str())
+        {
+            let _ = observed.position.set(position);
         }
     }
 
@@ -972,14 +1063,7 @@ impl Supervisor {
     }
 
     fn stage_ending(&mut self, batch: ChatObservationBatch, turn_id: &str) -> Result<(), String> {
-        self.stage(batch)?;
-        if let Some(unattended) = &self.unattended
-            && let Some(observed) = unattended.ending.get()
-            && observed.turn_id == turn_id
-        {
-            let _ = observed.position.set(self.accepted);
-        }
-        Ok(())
+        self.stage_batch(batch, Some(turn_id))
     }
 
     fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
@@ -1027,6 +1111,10 @@ impl Supervisor {
     }
 
     fn saving(&self) -> bool {
+        !self.deferred.is_empty() || self.awaiting_confirmation()
+    }
+
+    fn awaiting_confirmation(&self) -> bool {
         self.accepted > self.confirmations.borrow().committed
     }
 
@@ -1039,7 +1127,25 @@ impl Supervisor {
         }
     }
 
+    async fn wait_for_admission(&mut self) -> Result<(), HostError> {
+        while !self.deferred.is_empty() {
+            sleep_until(self.admission_retry_at.unwrap_or_else(Instant::now)).await;
+            self.retry_deferred().map_err(HostError::StorageFailed)?;
+        }
+        Ok(())
+    }
+
     async fn wait_for_save(&mut self) -> Result<(), HostError> {
+        if !self.deferred.is_empty() {
+            if let Some(detail) = &self.storage_failed {
+                return Err(HostError::StorageFailed(detail.clone()));
+            }
+            self.wait_for_admission().await?;
+        }
+        self.wait_for_confirmation().await
+    }
+
+    async fn wait_for_confirmation(&mut self) -> Result<(), HostError> {
         let accepted = self.accepted;
         let confirmation = self
             .confirmations
@@ -1991,21 +2097,15 @@ impl Supervisor {
     }
 
     async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
-        if self.storage_failed.is_none() {
-            self.persistence
-                .retry_admission()
-                .map_err(HostError::StorageFailed)?;
-            return self.recover_storage();
-        }
-        if self.saving() {
+        if self.storage_failed.is_some() && self.awaiting_confirmation() {
             if self.confirmations.borrow().failure.is_some() {
                 self.persistence.retry();
             }
-            let saved = timeout(CLOSE_TIMEOUT, self.wait_for_save()).await;
-            if matches!(saved, Ok(Err(_))) && self.saving() {
+            let saved = timeout(CLOSE_TIMEOUT, self.wait_for_confirmation()).await;
+            if matches!(saved, Ok(Err(_))) && self.awaiting_confirmation() {
                 // The drain may have reported failure just as storage returned.
                 self.persistence.retry();
-                timeout(CLOSE_TIMEOUT, self.wait_for_save())
+                timeout(CLOSE_TIMEOUT, self.wait_for_confirmation())
                     .await
                     .map_err(|_| HostError::Working)??;
             }
@@ -2013,11 +2113,21 @@ impl Supervisor {
         self.persistence
             .retry_admission()
             .map_err(HostError::StorageFailed)?;
+        if !self.deferred.is_empty() {
+            // Settle the retained prefix before the recovery records that follow it.
+            timeout(CLOSE_TIMEOUT, async {
+                self.wait_for_admission().await?;
+                self.wait_for_confirmation().await
+            })
+            .await
+            .map_err(|_| HostError::Working)??;
+        }
+        if self.storage_failed.is_none() {
+            return self.recover_storage();
+        }
         self.recover_storage()?;
         if self.saving() {
-            timeout(CLOSE_TIMEOUT, self.wait_for_save())
-                .await
-                .map_err(|_| HostError::Working)??;
+            self.wait_for_save_bounded().await?;
         }
         Ok(())
     }
@@ -2994,6 +3104,14 @@ impl Supervisor {
             }
             if let Some(reply) = reply {
                 let _ = reply.send(Err(error));
+            }
+            return;
+        }
+        if !self.deferred.is_empty() {
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(HostError::Working));
+            } else if self.permission_restart_pending {
+                self.reopen_for_permission = self.start_settings.permission.clone();
             }
             return;
         }
@@ -5783,7 +5901,7 @@ mod tests {
     }
 
     impl PendingStore for AdmissionGate {
-        fn accept(&mut self, generation: u64, batch: ChatObservationBatch) -> Result<u64, Error> {
+        fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
             self.check_writable()?;
             self.store.accept(generation, batch)
         }
