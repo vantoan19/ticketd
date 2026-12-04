@@ -31,6 +31,7 @@ const TEXT_LINE_START_WINDOW: usize = 64 * 1024;
 const PDF_MARKER_WINDOW: usize = 1024;
 /// The length of `%PDF-1.7`.
 const PDF_HEADER_BYTES: usize = 8;
+pub(crate) const PDF_PROBE_BYTES: usize = PDF_MARKER_WINDOW + PDF_HEADER_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -316,7 +317,7 @@ impl Workspace {
             return false;
         };
         let mut head = Vec::new();
-        file.take((PDF_MARKER_WINDOW + PDF_HEADER_BYTES) as u64)
+        file.take(PDF_PROBE_BYTES as u64)
             .read_to_end(&mut head)
             .is_ok()
             && has_pdf_marker(&head)
@@ -507,7 +508,7 @@ fn text_excerpt_of(file: &File) -> Result<Option<TextExcerpt>, Error> {
 /// A PDF version header (`%PDF-1.7`) within the first kilobyte, which is where readers look
 /// for it. The bare token is not enough: a log that quotes `%PDF-` is still text.
 pub(crate) fn has_pdf_marker(bytes: &[u8]) -> bool {
-    let window = &bytes[..bytes.len().min(PDF_MARKER_WINDOW + PDF_HEADER_BYTES)];
+    let window = &bytes[..bytes.len().min(PDF_PROBE_BYTES)];
     window.windows(PDF_HEADER_BYTES).any(|w| {
         w.starts_with(b"%PDF-") && w[5].is_ascii_digit() && w[6] == b'.' && w[7].is_ascii_digit()
     })
