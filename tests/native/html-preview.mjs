@@ -627,7 +627,7 @@ try {
     },
   );
   await click(browser, 'button[aria-label="Close find"]');
-  await inPreview(browser, "native-bundle.zip", async () => {
+  await inPreview(browser, "native-bundle.zip", async (iframe) => {
     await (await browser.$("#bundle")).waitForDisplayed({ timeout: 10000 });
     await browser.waitUntil(
       () =>
