@@ -17,6 +17,10 @@ pub(super) fn preview_link(target: &str) -> Option<tauri::Url> {
 
     let (_, suffix) = target.split_once(':')?;
     let url = tauri::Url::parse(target).ok()?;
+    // The trusted confirmation shows the exact destination passed to the opener.
+    if url.as_str() != target {
+        return None;
+    }
     let allowed = match url.scheme() {
         "https" => {
             suffix
@@ -38,6 +42,33 @@ pub(super) fn preview_link(target: &str) -> Option<tauri::Url> {
 #[cfg(test)]
 mod tests {
     use super::preview_link;
+
+    #[test]
+    fn external_preview_links_require_the_serialized_destination() {
+        for (original, confirmed) in [
+            (
+                "HTTPS://Example.test:443/group/../report",
+                "https://example.test/report",
+            ),
+            (
+                "https://café.test/résumé",
+                "https://xn--caf-dma.test/r%C3%A9sum%C3%A9",
+            ),
+            (
+                "MAILTO:reader@example.test?subject=Résumé",
+                "mailto:reader@example.test?subject=R%C3%A9sum%C3%A9",
+            ),
+        ] {
+            assert!(
+                preview_link(original).is_none(),
+                "accepted an unnormalized destination: {original}"
+            );
+            assert_eq!(
+                preview_link(confirmed).as_ref().map(tauri::Url::as_str),
+                Some(confirmed)
+            );
+        }
+    }
 
     #[test]
     fn external_preview_links_accept_only_valid_https_and_mailto_targets() {

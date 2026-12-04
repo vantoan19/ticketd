@@ -29,6 +29,40 @@ fn one_origin_cannot_consume_the_shared_connection_budget() {
 }
 
 #[tokio::test]
+async fn external_links_require_a_live_preview() {
+    let host = PreviewHost::default();
+    let session = host
+        .open(
+            || Ok(("index.html".into(), Vec::new())),
+            std::sync::Arc::new(|_| unreachable!("link authorization does not read attachments")),
+            "tauri://localhost".into(),
+        )
+        .await
+        .unwrap();
+    tokio::time::pause();
+
+    let expired = "This HTML preview has expired.";
+    assert_eq!(
+        host.authorize_external_link("unknown").unwrap_err().message,
+        expired
+    );
+    host.authorize_external_link(&session.token).unwrap();
+    assert_eq!(
+        host.authorize_external_link(&session.token)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    host.close(&session.token);
+    assert_eq!(
+        host.authorize_external_link(&session.token)
+            .unwrap_err()
+            .message,
+        expired
+    );
+}
+
+#[tokio::test]
 async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");
