@@ -792,10 +792,22 @@ test("a write made during initial replay reaches the subscriber after the backlo
 
 test("the overview counts Chats that need the person and Chats at work", async () => {
   const client = working({ activity: "waiting" });
+  // A Chat waiting on the person is counted once, as needing them.
   expect(await client.overview()).toEqual({
     needs_you: 1,
     unread: 0,
     app_icon: 1,
+    working: 0,
+  });
+  const running = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c2", title: "Busy", activity: "working" }) },
+    ],
+  });
+  expect(await running.overview()).toEqual({
+    needs_you: 0,
+    unread: 0,
+    app_icon: 0,
     working: 1,
   });
   const seen: unknown[] = [];

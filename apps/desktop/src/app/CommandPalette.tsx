@@ -186,7 +186,8 @@ export function CommandPalette({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   go: (target: GoTo) => void;
-  ticket: (reference: string) => void;
+  /** Jump to a ticket; `trashed` tells where it lives. */
+  ticket: (reference: string, trashed: boolean) => void;
 }) {
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
@@ -793,7 +794,9 @@ export function CommandPalette({
                     <CommandItem
                       key={result.reference}
                       value={result.reference}
-                      onSelect={() => run(() => ticket(result.reference))}
+                      onSelect={() =>
+                        run(() => ticket(result.reference, result.trashed))
+                      }
                     >
                       <StatusIcon status={result.status} decorative />
                       <Reference>

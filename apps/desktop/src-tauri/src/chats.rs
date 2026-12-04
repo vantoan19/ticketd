@@ -392,6 +392,7 @@ pub struct Overview {
     pub unread: usize,
     /// Waiting Chats that are not muted: the app-icon count.
     pub app_icon: usize,
+    /// Chats running without waiting on the person: no Chat is in both counts.
     pub working: usize,
 }
 
@@ -3675,7 +3676,8 @@ pub fn overview_of(rows: &[Summary]) -> Overview {
         overview.needs_you += usize::from(needs_you);
         overview.app_icon += usize::from(needs_you && !row.muted);
         overview.unread += usize::from(row.status.unread());
-        overview.working += usize::from(matches!(row.activity, "working" | "waiting"));
+        // A Chat waiting on the person is counted as needing them, not as working.
+        overview.working += usize::from(row.status.rank == Rank::Working);
     }
     overview
 }

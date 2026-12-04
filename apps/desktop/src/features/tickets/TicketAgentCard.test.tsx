@@ -216,7 +216,7 @@ function open(
         <InboxAttentionContext
           value={{
             entries: [],
-            approvals: [],
+            waitingChats: [],
             chats: projected,
             statuses: new Map(),
             reminders: new Map(),

@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import type { FlowPlace } from "@/features/tickets/tickets-place";
 import { plansClient, type PlanFlowSnapshot } from "@/lib/api/plans";
 import {
   describeFailure,
@@ -71,22 +72,54 @@ const FIRST_TICKET_STEPS = 2;
 export function PlanFlow({
   id,
   revision,
+  active = true,
+  openTicket = null,
+  readPlace,
+  onPlaceChange,
   emptyPlan,
   onOpen,
 }: {
   id: string;
   revision: number;
+  active?: boolean;
+  /** The ticket currently open beside Flow, if any; keeps its card highlighted. */
+  openTicket?: string | null;
+  readPlace?: () => FlowPlace | undefined;
+  onPlaceChange?: (place: FlowPlace) => void;
   emptyPlan?: ReactNode;
   onOpen: (reference: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(
+    () => openTicket ?? readPlace?.()?.selected ?? null,
+  );
+  const [seenOpenTicket, setSeenOpenTicket] = useState<string | null>(
+    openTicket,
+  );
+  if (seenOpenTicket !== openTicket) {
+    setSeenOpenTicket(openTicket);
+    if (openTicket) setSelected(openTicket);
+  }
   const version = useWorkspaceChange();
   const graphNavigation = useContext(ContextGraphNavigation);
   const openGraph = workspaceGraphEnabled ? graphNavigation : null;
   const hasFullGraph = openGraph !== null;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const restored = useRef(false);
+  const selectedRef = useRef(selected);
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+  const selectCard = (reference: string) => {
+    setSelected(reference);
+    selectedRef.current = reference;
+    onPlaceChange?.({
+      selected: reference,
+      scroll: scrollRef.current?.scrollTop ?? readPlace?.()?.scroll ?? 0,
+    });
+  };
   const frame = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const remeasure = useRef(() => {});
@@ -142,6 +175,21 @@ export function PlanFlow({
   }, [snapshot, work]);
   const hasLater = Boolean(flow.lanes[2]?.length);
   const ordered = flow.lanes.flat();
+  const shownSelected =
+    selected &&
+    (!snapshot || snapshot.members.some((item) => item.reference === selected))
+      ? selected
+      : null;
+  useLayoutEffect(() => {
+    if (!active) {
+      restored.current = false;
+      return;
+    }
+    if (!snapshot || restored.current) return;
+    restored.current = true;
+    const saved = readPlace?.();
+    if (scrollRef.current && saved) scrollRef.current.scrollTop = saved.scroll;
+  }, [active, snapshot, readPlace]);
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
@@ -184,7 +232,9 @@ export function PlanFlow({
             {
               key: `${edge.blocker}:${edge.dependent}`,
               d: flowLinkPath(relative(source), relative(target), between),
-              hot: edge.blocker === selected || edge.dependent === selected,
+              hot:
+                edge.blocker === shownSelected ||
+                edge.dependent === shownSelected,
             },
           ];
         }),
@@ -197,7 +247,7 @@ export function PlanFlow({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [flow, selected]);
+  }, [flow, shownSelected]);
   if (snapshot?.members.length === 0 && emptyPlan)
     return (
       <section aria-label="Plan Flow" className="overflow-auto">
@@ -210,7 +260,17 @@ export function PlanFlow({
       aria-label="Plan Flow"
       aria-busy={!snapshot && !failure}
     >
-      <div className="plan-flow-scroll">
+      <div
+        className="plan-flow-scroll"
+        ref={scrollRef}
+        onScroll={(event) => {
+          if (!restored.current) return;
+          onPlaceChange?.({
+            selected: selectedRef.current,
+            scroll: event.currentTarget.scrollTop,
+          });
+        }}
+      >
         <div
           className="plan-flow-lanes"
           data-has-later={hasLater || undefined}
@@ -276,7 +336,7 @@ export function PlanFlow({
                   >
                     <GraphNodeCard
                       variant="flow"
-                      aria-pressed={selected === ticket.reference}
+                      aria-pressed={shownSelected === ticket.reference}
                       ref={(node) => {
                         if (node) cards.current.set(ticket.reference, node);
                         else cards.current.delete(ticket.reference);
@@ -290,8 +350,8 @@ export function PlanFlow({
                       }
                       aria-description={ticket.reason}
                       reason={ticket.reason}
-                      selected={selected === ticket.reference}
-                      onClick={() => setSelected(ticket.reference)}
+                      selected={shownSelected === ticket.reference}
+                      onClick={() => selectCard(ticket.reference)}
                       onKeyDown={(event) => {
                         if (event.metaKey || event.ctrlKey || event.altKey)
                           return;
@@ -303,6 +363,7 @@ export function PlanFlow({
                           openGraph(id, { workspacePlan: id });
                         } else if (matchesShortcut(event, "flow-open")) {
                           event.preventDefault();
+                          selectCard(ticket.reference);
                           onOpen(ticket.reference);
                         } else if (matchesShortcut(event, "flow-move")) {
                           event.preventDefault();
@@ -327,7 +388,7 @@ export function PlanFlow({
                               )
                             ];
                           if (next) {
-                            setSelected(next.reference);
+                            selectCard(next.reference);
                             cards.current.get(next.reference)?.focus();
                           }
                         }
@@ -367,8 +428,8 @@ export function PlanFlow({
           A ticket moves left as its blockers finish.
           {flow.undrawn > 0 &&
             ` ${flow.undrawn === 1 ? "1 link inside a lane isn’t" : `${flow.undrawn} links inside a lane aren’t`} drawn; each card says what it waits on.`}
-          {selected
-            ? ` Selected: ${selected} and the links into and out of it.`
+          {shownSelected
+            ? ` Selected: ${shownSelected} and the links into and out of it.`
             : ` ${shortcutLabel("flow-move")} to select; Enter to open.`}
         </span>
         {openGraph && (

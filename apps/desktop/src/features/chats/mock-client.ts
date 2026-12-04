@@ -633,7 +633,8 @@ export function createMockChatClient(
           (row.status.rank === "done" || row.status.rank === "idle"),
       ).length,
       app_icon: rows.filter((row) => row.needs_you && !row.muted).length,
-      working: all.filter((entry) => live(entry.chat)).length,
+      // As the host: a Chat waiting on the person is not also working.
+      working: rows.filter((row) => row.status.rank === "working").length,
       ...(seed.ticketAgents !== undefined || ticketAgents.size > 0
         ? {
             ticket_agents: [...ticketAgents].filter(
@@ -1145,7 +1146,12 @@ export function createMockChatClient(
       });
     },
     requestQuit() {
-      const stopping = { chats: overview().working, runs: client.runsGoing };
+      const stopping = {
+        chats: [...chats.values()].filter(
+          (entry) => entry.chat.retention !== "trashed" && live(entry.chat),
+        ).length,
+        runs: client.runsGoing,
+      };
       for (const listener of [...quitListeners]) listener(stopping);
     },
 

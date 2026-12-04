@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { client, type FindFilter, type Ticket } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
@@ -52,6 +59,7 @@ export function useTicketBoard(
   filter: FindFilter,
   active: boolean,
   refreshTick: number,
+  desiredLimits?: () => Record<string, number> | undefined,
 ) {
   // List pagination is deliberately absent: a column has its own loaded extent.
   const key = JSON.stringify({ ...filter, offset: 0, limit: BATCH_SIZE });
@@ -69,6 +77,10 @@ export function useTicketBoard(
   const shown = useRef<Shown>({ key, ids: new Set(), settled: false });
   const generation = useRef(0);
   const loadingMore = useRef(new Set<TicketStatus>());
+  const limitsRef = useRef(desiredLimits);
+  useLayoutEffect(() => {
+    limitsRef.current = desiredLimits;
+  });
 
   const read = useCallback(
     async (status: TicketStatus, limit: number) => {
@@ -132,12 +144,17 @@ export function useTicketBoard(
       previous.map((column) => ({ ...column, loading: true, error: "" })),
       noFresh,
     );
+    const desired = limitsRef.current?.();
     await Promise.all(
       previous.map(async (column) => {
         try {
           const result = await read(
             column.status,
-            Math.max(BATCH_SIZE, column.tickets.length),
+            Math.max(
+              BATCH_SIZE,
+              column.tickets.length,
+              desired?.[column.status] ?? 0,
+            ),
           );
           if (request !== generation.current) return;
           const columns = saved.current.columns.map((current) =>

@@ -119,7 +119,10 @@ export function SettingsNav({
             onBack();
           }}
         >
-          <ArrowLeft size={16} aria-hidden="true" /> {`Back to ${origin}`}
+          <ArrowLeft size={16} aria-hidden="true" />
+          <Tooltip content={`Back to ${origin}`} overflowOnly>
+            <span className="settings-nav-label">{`Back to ${origin}`}</span>
+          </Tooltip>
         </button>
         {mobile && (
           <SheetClose asChild>
