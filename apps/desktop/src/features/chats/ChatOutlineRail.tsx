@@ -129,6 +129,9 @@ function Outline({
             chosen.current = false;
           }}
         >
+          <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
+            Turn Outline
+          </div>
           <ul className="m-0 flex max-h-64 list-none flex-col overflow-auto p-0">
             {ticks.map((turn) => (
               <li key={turn.id}>

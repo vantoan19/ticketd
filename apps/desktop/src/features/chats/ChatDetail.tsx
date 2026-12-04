@@ -2037,7 +2037,7 @@ export function ChatDetail({
       )}
       {drop.over && (
         <div
-          className="pointer-events-none absolute inset-2 grid place-items-center rounded-lg bg-accent/85 text-accent-foreground outline-2 outline-dashed outline-ring"
+          className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg bg-accent/85 text-accent-foreground outline-2 outline-dashed outline-ring"
           role="status"
         >
           Drop files to attach
