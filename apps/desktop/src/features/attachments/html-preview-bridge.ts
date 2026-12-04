@@ -191,11 +191,12 @@ export function useHtmlPreviewBridge(
       document.activeElement === frame && document.hasFocus();
     switch (data.type) {
       case "open-external": {
-        // Input in the desktop shell can also set transient activation.
+        // WebKitGTK can retain shell focus during a report click. The private
+        // proof is issued by the report bridge for a genuine link activation.
         const now = performance.now();
         if (
           data.linkNonce !== session.linkNonce ||
-          !focused() ||
+          !document.hasFocus() ||
           frame.closest("[inert]") ||
           !navigator.userActivation?.isActive ||
           now - lastExternal.current < EXTERNAL_LINK_INTERVAL

@@ -308,46 +308,6 @@ async function readTrustedAttachments(browser, useFallback = false) {
   }, useFallback);
 }
 
-async function clickReportLink(browser, iframe, label) {
-  await browser.switchFrame(iframe);
-  let point;
-  try {
-    const link = await browser.$(`a=${label}`);
-    await link.waitForDisplayed({ timeout: 10000 });
-    point = await browser.execute((anchor) => {
-      anchor.scrollIntoView({ block: "nearest", inline: "nearest" });
-      const box = anchor.getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-    }, link);
-  } finally {
-    await browser.switchFrame(null);
-  }
-  // Switch back before the pointer gesture. WebKit's WebDriver can update
-  // window focus on a context switch while the report's message is pending.
-  const target = await browser.execute(
-    (frame, point) => {
-      const box = frame.getBoundingClientRect();
-      const x = Math.round(
-        box.left + (point.x * box.width) / frame.clientWidth,
-      );
-      const y = Math.round(
-        box.top + (point.y * box.height) / frame.clientHeight,
-      );
-      if (document.elementFromPoint(x, y) !== frame)
-        throw new Error("The report frame is not under the link's click point");
-      return { x, y };
-    },
-    iframe,
-    point,
-  );
-  await browser
-    .action("pointer")
-    .move({ origin: "viewport", ...target })
-    .down()
-    .up()
-    .perform();
-}
-
 async function checkExternalLinks(browser, iframe, expectedAttachments) {
   const [, , token] = new URL(await iframe.getAttribute("src")).pathname.split(
     "/",
@@ -473,7 +433,12 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
         timeout: 2000,
         interval: 50,
       });
-      await clickReportLink(browser, iframe, label);
+      await browser.switchFrame(iframe);
+      try {
+        await click(browser, `a=${label}`);
+      } finally {
+        await browser.switchFrame(null);
+      }
       nextActivationAt = performance.now() + 1000;
       const confirmation = await browser.$(prompt);
       await confirmation.waitForDisplayed({ timeout: 10000 });
