@@ -1038,7 +1038,11 @@ async function projectInstructions(page, capture) {
   assert.equal(await button(page, "Edit").count(), 0);
   await capture("Project-Archived-topic");
 
-  if (narrow) await button(page, "Back to Documents").click();
+  if (narrow) {
+    await button(page, "Back to Documents").click();
+    await openNavigation(page);
+    await button(page, "Documents").click();
+  }
   const currentWork = named(page, "region", "Current work");
   const archived = currentWork.getByRole("button", {
     name: /^Finished work\s*1$/,
