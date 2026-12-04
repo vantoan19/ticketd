@@ -3337,7 +3337,9 @@ impl Supervisor {
             || self.saving()
             || {
                 let report = self.confirmations.borrow();
-                report.failure.is_some() || report.admission_failure.is_some()
+                report.waiting_for_workspace
+                    || report.failure.is_some()
+                    || report.admission_failure.is_some()
             }
             || self.dispatching.is_some()
             || self.opening.is_some()
@@ -5847,6 +5849,7 @@ mod tests {
             Err(Error::NoDataDirectory)
         });
         supervisor.unpublished = true;
+        supervisor.pump();
         let (late, _) = supervisor.attach(None, false).unwrap();
         let start = late.snapshot.items.first().unwrap().position();
         let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
