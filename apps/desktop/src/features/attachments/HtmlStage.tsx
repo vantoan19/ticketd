@@ -255,6 +255,7 @@ function HtmlReport({
     responsiveOverflow: number;
     triedBreakpoint: boolean;
     shrinkRevision: number;
+    fromNaturalWidthProbe: boolean;
   } | null>(null);
   const lastRemeasure = useRef(-Infinity);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
@@ -341,6 +342,7 @@ function HtmlReport({
           responsiveOverflow: 0,
           triedBreakpoint: false,
           shrinkRevision,
+          fromNaturalWidthProbe: true,
         };
         return;
       }
@@ -371,15 +373,18 @@ function HtmlReport({
         responsiveOverflow,
         triedBreakpoint,
         shrinkRevision,
+        fromNaturalWidthProbe: false,
       };
       if (
         canRemeasure &&
         overflow === 0 &&
         previous &&
+        !previous.fromNaturalWidthProbe &&
         previous.shrinkRevision !== shrinkRevision
       ) {
-        // A collapse may arrive in the first measurement at the wider frame
-        // width, which still masks the new natural width.
+        // The first measurement after widening can already reflect a collapse.
+        // Restoring a probed width can itself trigger the report's resize
+        // handlers, so establish a fresh baseline after each probe.
         if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
           startRemeasure();
         else setRemeasurePending(true);

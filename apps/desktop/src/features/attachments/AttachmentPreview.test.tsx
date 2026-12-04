@@ -1291,9 +1291,19 @@ test.each([
   },
 );
 
-test.each([false, true])(
-  "HTML Fit keeps a cooldown invalidation pending until it can run or the page changes (%s)",
-  async (changePage) => {
+test.each([
+  { scenario: "remeasures after the cooldown" },
+  {
+    scenario: "clears a pending remeasurement when the page changes",
+    changePage: true,
+  },
+  {
+    scenario: "keeps its width after a probe triggers a resize handler",
+    mutatesOnRestore: true,
+  },
+])(
+  "HTML Fit $scenario",
+  async ({ changePage = false, mutatesOnRestore = false }) => {
     const next = "second.html";
     const session = { ...reportSession, pages: ["index.html", next] };
     serveReport(() => session);
@@ -1333,7 +1343,15 @@ test.each([false, true])(
       metrics(1680, 1680, 1);
       expect(frame.style.width).toBe("1168px");
       metrics(1680, 1168, 1);
-      metrics(1680, 1680, 1);
+      metrics(1680, 1680, mutatesOnRestore ? 2 : 1);
+
+      if (mutatesOnRestore) {
+        await act(() => vi.advanceTimersByTimeAsync(250));
+        expect(frame.style.width).toBe("1680px");
+        metrics(1680, 1680, 3);
+        expect(frame.style.width).toBe("1168px");
+        return;
+      }
 
       await act(() => vi.advanceTimersByTimeAsync(100));
       metrics(1680, 1680, 2);
