@@ -19,8 +19,8 @@ use ticketd_core::{
     AgentHarness, Automation, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
     AutomationNotification, AutomationRun, AutomationRunStatus, AutomationStepStatus,
     ChatAttachmentContent, ChatDelivery, ChatInputStanding, ChatItem, ChatLink, ChatLinkKind,
-    ChatListFilter, ChatQueueEdit, Error, NotifyTarget, Schedule, Step, StepAction, Ticket,
-    Trigger, Workspace, WorkspaceSession,
+    ChatListFilter, ChatQueueEdit, ChatTurnState, Error, NotifyTarget, Schedule, Step, StepAction,
+    Ticket, Trigger, Workspace, WorkspaceSession,
     sync::{
         AttachmentDownload,
         remote::{FakeRemote, RemoteStorage},
@@ -576,6 +576,13 @@ async fn a_turn_finished_before_its_deadline_waits_for_commit_then_runs_the_next
     add_notification_step(&f);
     let ticket = f.agent_working().await;
     let chat = f.chat();
+    eventually(|| {
+        f.core()
+            .chat_latest_turn(&chat)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
     assert!(f.first_turn_ending().is_none());
     f.core()
         .change_ticket(
