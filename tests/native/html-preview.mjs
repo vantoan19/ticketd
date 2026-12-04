@@ -337,7 +337,7 @@ async function checkExternalLinks(browser, iframe, expectedAttachments) {
   }, !windows);
 
   const prompt =
-    '//section[@aria-label="File preview"]//section[@aria-labelledby and .//*[normalize-space(text())="Open external link?"]]';
+    '//section[@aria-label="File preview"]//h3[normalize-space(.)="Open external link?"]/ancestor::section[@aria-labelledby][1]';
   const openRequests = () =>
     browser.execute(() => window.ticketdSmokeExternalLinks.calls);
   async function verifyTransport() {
