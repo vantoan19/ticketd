@@ -178,11 +178,11 @@ export function useHtmlPreviewBridge(
       document.activeElement === frame && document.hasFocus();
     switch (data.type) {
       case "open-external": {
-        // Focus and activation limit which requests can show a confirmation.
-        // A script in the attachment can still issue its own link requests.
+        // WebKitGTK can activate the focused host on a report click without
+        // updating its activeElement. This request only shows a confirmation.
         const now = performance.now();
         if (
-          !focused() ||
+          !document.hasFocus() ||
           frame.closest("[inert]") ||
           !navigator.userActivation?.isActive ||
           now - lastExternal.current < EXTERNAL_LINK_INTERVAL

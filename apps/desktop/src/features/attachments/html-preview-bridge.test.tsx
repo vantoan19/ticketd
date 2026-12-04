@@ -89,9 +89,6 @@ test("an external link prompt requires an eligible request from the active previ
     focus.mockReturnValue(false);
     send(message);
     focus.mockReturnValue(true);
-    screen.getByRole("button", { name: "Viewer control" }).focus();
-    send(message);
-    frame.focus();
     send(message, { source: window });
     send(message, { origin: "https://example.test" });
     send(message, { data: { ...message, nonce: "c".repeat(64) } });
@@ -105,6 +102,8 @@ test("an external link prompt requires an eligible request from the active previ
     frame.removeAttribute("inert");
     expect(requestExternalLink).not.toHaveBeenCalled();
 
+    // WebKitGTK can retain the shell's active element during a report click.
+    screen.getByRole("button", { name: "Viewer control" }).focus();
     send(message);
     send(message);
     expect(requestExternalLink).toHaveBeenCalledExactlyOnceWith(url);
