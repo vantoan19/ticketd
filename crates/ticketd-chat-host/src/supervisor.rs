@@ -5508,6 +5508,7 @@ mod tests {
                 turn_limit: 1,
             },
             Arc::new(tokio::sync::Mutex::new(())),
+            supervisor.workspace_generation,
         ));
         let opener = std::mem::replace(
             &mut supervisor.open_workspace,
@@ -5807,6 +5808,7 @@ mod tests {
                 turn_limit: 1,
             },
             Arc::new(tokio::sync::Mutex::new(())),
+            automation.workspace_generation,
         ));
         let generation = open(&mut automation, &chat).await;
         sub_agent_finishes_at_rest(&mut automation, generation).await;
