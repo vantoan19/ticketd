@@ -5,6 +5,7 @@
     "target/**",
     "**/dist/**",
     "apps/docs/build/**",
+    "vendor/wry-0.57.1/**",
     ".local/**",
   ],
   "config": {

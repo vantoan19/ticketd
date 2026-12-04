@@ -564,12 +564,7 @@ function RecoveredTicketEditor({
     ? ` by ${ticket.source.provider_name}`
     : "";
   const notice = conflict && (
-    <Alert
-      tone="attention"
-      size="compact"
-      role="status"
-      className="editor-conflict"
-    >
+    <Alert tone="attention" role="status" className="editor-conflict">
       <AlertDescription>
         {titleConflict && bodyConflict
           ? "The saved title and description"
@@ -584,37 +579,51 @@ function RecoveredTicketEditor({
           </>
         )}
       </AlertDescription>
-      <AlertActions>
-        {confirmSaved ? (
-          <>
+      <AlertActions
+        leading={
+          confirmSaved ? (
             <span className="editor-conflict-question">
               Discard your draft?
             </span>
+          ) : (
             <Button
               variant="ghost"
               size="sm"
               type="button"
-              onClick={() => {
-                setConfirmSaved(false);
-                focusEditor();
-              }}
+              onClick={() =>
+                draftHasText ? setConfirmSaved(true) : adoptSaved()
+              }
             >
-              Cancel
+              Use saved text
             </Button>
+          )
+        }
+        trailing={
+          confirmSaved ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={() => {
+                  setConfirmSaved(false);
+                  focusEditor();
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                type="button"
+                onClick={() => adoptSaved()}
+                autoFocus
+              >
+                Discard draft
+              </Button>
+            </>
+          ) : (
             <Button
-              variant="destructive"
-              size="sm"
-              type="button"
-              onClick={() => adoptSaved()}
-              autoFocus
-            >
-              Discard draft
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              variant="outline"
               size="sm"
               type="button"
               onClick={() => {
@@ -626,19 +635,9 @@ function RecoveredTicketEditor({
             >
               Keep my draft
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              onClick={() =>
-                draftHasText ? setConfirmSaved(true) : adoptSaved()
-              }
-            >
-              Use saved text
-            </Button>
-          </>
-        )}
-      </AlertActions>
+          )
+        }
+      />
     </Alert>
   );
   function edit(next: Content) {

@@ -4,6 +4,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -64,6 +65,7 @@ import {
 } from "@/features/chats/quotes";
 import { chatStartPrompt, type ChatStart } from "@/features/chats/ticket-chat";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
+import { BesideTicket } from "@/features/tickets/navigation";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
 import { Suggestions } from "@/features/chats/Suggestions";
 import { NewChatGuide } from "@/features/chats/NewChatGuide";
@@ -138,6 +140,7 @@ export function NewChat({
   crumb?: ReactNode;
 }) {
   const client = useChatClient();
+  const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
@@ -612,7 +615,7 @@ export function NewChat({
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
       <div className="detail-header">
         <div className="detail-title-group">
-          {!crumb && single && !expanded && (
+          {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>
               <ArrowLeft aria-hidden />
             </IconButton>
@@ -623,18 +626,19 @@ export function NewChat({
           </h2>
         </div>
         <div className="detail-actions">
-          {expanded ? (
-            <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
-            </IconButton>
-          ) : (
-            !single && (
-              <IconButton label="Expand Chat" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+          {!beside &&
+            (expanded ? (
+              <IconButton label="Show beside the list" onClick={onReturn}>
+                <Minimize2 aria-hidden />
               </IconButton>
-            )
-          )}
-          {!resting && (
+            ) : (
+              !single && (
+                <IconButton label="Expand Chat" onClick={onExpand}>
+                  <Maximize2 aria-hidden />
+                </IconButton>
+              )
+            ))}
+          {!resting && !beside && (
             <IconButton label="Close New Chat" onClick={onClose}>
               <X aria-hidden />
             </IconButton>

@@ -42,6 +42,7 @@ function PopoverContent({
   variant?:
     | "form"
     | "form-footer"
+    | "confirm"
     | "compact-form"
     | "workspace"
     | "list"
@@ -65,8 +66,8 @@ function PopoverContent({
         collisionBoundary={collisionBoundary ?? boundary}
         className={cn(
           "ui-popover z-50 origin-(--radix-popover-content-transform-origin) outline-hidden",
-          (variant === "form" || variant === "workspace") && "w-72 p-4",
-          variant === "form-footer" && "w-72",
+          variant === "form" && "w-72 p-4",
+          (variant === "form-footer" || variant === "workspace") && "w-72",
           className,
         )}
         {...props}
@@ -134,3 +135,7 @@ export {
   PopoverTitle,
   PopoverDescription,
 };
+export {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";

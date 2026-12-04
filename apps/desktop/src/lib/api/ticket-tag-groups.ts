@@ -10,18 +10,12 @@ export const ticketTagColors = [
   "teal",
   "purple",
 ] as const;
-export const ticketTagGlyphs = [
-  "bug",
-  "pen_tool",
-  "sparkles",
-  "flask_conical",
-  "wrench",
-] as const;
 export const ticketTagLooks = ["dot", "outline", "tint", "solid"] as const;
 const colorSchema = z.enum(ticketTagColors);
 const lookSchema = z.enum(ticketTagLooks);
 
-const glyphSchema = z.enum(ticketTagGlyphs);
+/** A built-in glyph's stored name. Rust validates it; newer versions may add names this one cannot draw. */
+const glyphSchema = z.string();
 const iconSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("builtin"), glyph: glyphSchema }),
   z.object({ kind: z.literal("image"), png: z.string() }),
@@ -68,7 +62,6 @@ const removalSchema = z.object({
 });
 
 export type TicketTag = z.infer<typeof tagSchema>;
-export type TicketTagGlyph = z.infer<typeof glyphSchema>;
 export type TicketTagIcon = z.infer<typeof iconSchema>;
 export type TicketTagColor = z.infer<typeof colorSchema>;
 export type TicketTagLook = z.infer<typeof lookSchema>;

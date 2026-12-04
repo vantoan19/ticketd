@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, expect, test } from "vitest";
-import { HarnessPicker } from "@/features/chats/ComposerControls";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  ComposerControls,
+  HarnessPicker,
+} from "@/features/chats/ComposerControls";
 
 afterEach(cleanup);
 
@@ -121,4 +131,65 @@ test("the bars replace the effort's word below 460px, and show nowhere else", ()
   expect(narrow?.[1]).toMatch(
     /\.chat-control-effort \{\s*display: none;[\s\S]*\.effort-glyph \{\s*display: block;/,
   );
+});
+
+test("PermissionPicker gives every permission mode a leading icon and marks the active choice", async () => {
+  const onChange = vi.fn();
+  render(
+    <ComposerControls
+      chat={
+        {
+          id: "c1",
+          harness: { id: "claude-code", name: "Claude Code" },
+          settings: {
+            permission: {
+              current: "ask",
+              changeable: true,
+              options: [
+                {
+                  id: "ask",
+                  label: "Ask before edits",
+                  description: "Asks before changing files",
+                  is_default: true,
+                  allowed: true,
+                  permission: "ask",
+                },
+                {
+                  id: "full",
+                  label: "Full access",
+                  description: "Runs without asking",
+                  is_default: false,
+                  allowed: true,
+                  permission: "full_access",
+                },
+              ],
+            },
+          },
+        } as never
+      }
+      onChange={onChange}
+      inputRef={createRef<HTMLTextAreaElement>()}
+      openers={{
+        model: createRef<(() => void) | null>(),
+        permission: createRef<(() => void) | null>(),
+      }}
+    />,
+  );
+
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: "Permissions: Ask before edits" }),
+    { key: "Enter" },
+  );
+  await act(async () => {});
+
+  const menu = screen.getByRole("menu");
+  const items = within(menu).getAllByRole("menuitemradio");
+  expect(items).toHaveLength(2);
+  expect(items[0]?.getAttribute("aria-checked")).toBe("true");
+  expect(items[1]?.getAttribute("aria-checked")).toBe("false");
+  for (const item of items) {
+    expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  }
+  fireEvent.click(items[1]!);
+  expect(onChange).toHaveBeenCalledWith("permission", "full");
 });

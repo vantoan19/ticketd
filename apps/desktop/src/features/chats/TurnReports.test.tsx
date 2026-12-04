@@ -148,14 +148,21 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   client.patch("c1", { activity: "idle" });
   const card = await screen.findByRole("region", { name: "Plan, 1 of 2 done" });
   expect(within(card).getByText("Not finished")).toBeTruthy();
-  expect(within(card).getByRole("img", { name: "Done" })).toBeTruthy();
+  const doneIcon = within(card).getByRole("img", { name: "Done" });
+  expect(doneIcon.getAttribute("width")).toBe("14");
+  expect(doneIcon.getAttribute("height")).toBe("14");
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /1 of 2 done/ })).toBeNull(),
   );
 
-  fireEvent.click(
-    within(card).getAllByRole("button", { name: /Save as Document/ })[0]!,
-  );
+  const saveButton = within(card).getByRole("button", {
+    name: "Save as Document",
+  });
+  expect(saveButton.getAttribute("data-size")).toBe("compact");
+  expect(
+    saveButton.closest('[data-slot="card-footer-trailing"]'),
+  ).not.toBeNull();
+  fireEvent.click(saveButton);
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("only finished steps are checked");
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

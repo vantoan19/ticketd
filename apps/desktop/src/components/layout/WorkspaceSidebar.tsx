@@ -21,6 +21,7 @@ import {
   Rows3,
   Search,
   LoaderCircle,
+  X,
 } from "lucide-react";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -49,6 +50,7 @@ import {
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
+import { SheetClose } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
@@ -291,20 +293,22 @@ export function WorkspaceSidebar({
   const needsCount = attention?.needsCount ?? 0;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount
-    ? `Inbox, ${needsCount} ${needsCount === 1 ? "entry needs" : "entries need"} you`
+    ? `Inbox, ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
     : unread
       ? `Inbox, ${counts?.unread_inbox} unread`
       : "Inbox";
   const chat = useChatFeature();
-  // Waiting for the person (a request, uncertain delivery, an unseen failure),
-  // then finished turns not yet seen. Working never counts.
-  const waiting = chat.overview.needs_you;
+  // Chats shows what runs and what finished unseen. Chats waiting on the person
+  // are counted once, in the Inbox.
   const unreadChats = chat.overview.unread;
+  // Said politely whatever the view. The Chats count the host keeps (an
+  // approval, a question or a failure) is the source, not the Inbox badge: the
+  // badge also counts reminders and agent reviews, so it is not "Chats waiting".
+  const waitingChats = chat.overview.needs_you;
   const working = chat.overview.working;
   const chatCounts = [
-    waiting > 0 && `${waiting} waiting`,
+    working > 0 && `${working} working`,
     unreadChats > 0 && `${unreadChats} unread`,
-    waiting === 0 && unreadChats === 0 && working > 0 && `${working} working`,
   ].filter((part): part is string => Boolean(part));
   const chatsLabel = ["Chats", ...chatCounts].join(" · ");
   const chatsName = ["Chats", ...chatCounts].join(", ");
@@ -408,6 +412,13 @@ export function WorkspaceSidebar({
               <SquarePen aria-hidden="true" />
             </Button>
           </Tooltip>
+          {isMobile && (
+            <SheetClose asChild>
+              <IconButton label="Close navigation" tooltipSide="bottom">
+                <X aria-hidden="true" />
+              </IconButton>
+            </SheetClose>
+          )}
         </div>
         <div className="sidebar-nav sidebar-jump">
           <Tooltip
@@ -504,22 +515,16 @@ export function WorkspaceSidebar({
               >
                 <MessagesSquare size={16} />{" "}
                 <span className="sidebar-label">Chats</span>
-                {(waiting > 0 || working > 0 || unreadChats > 0) && (
+                {(working > 0 || unreadChats > 0) && (
                   <span className="sidebar-count" aria-hidden="true">
-                    {waiting === 0 && working > 0 ? (
+                    {working > 0 && (
                       <LoaderCircle
                         className="sidebar-working animate-spin"
                         aria-hidden="true"
                       />
-                    ) : (
-                      <StatusDot
-                        tone={waiting > 0 ? "attention" : "unread"}
-                        size={6}
-                      />
                     )}
-                    {(waiting > 0 || working > 0) && (
-                      <span>{waiting > 0 ? waiting : working}</span>
-                    )}
+                    {working > 0 && <span>{working}</span>}
+                    {unreadChats > 0 && <StatusDot tone="unread" size={6} />}
                   </span>
                 )}
               </SidebarMenuButton>
@@ -547,12 +552,12 @@ export function WorkspaceSidebar({
           {unread ? "Unread inbox items" : ""}
         </span>
         <span role="status" className="sr-only">
-          {waiting > 0
-            ? `${waiting} ${waiting === 1 ? "Chat" : "Chats"} waiting`
-            : ""}
+          {runsWaiting > 0 ? automationsLabel : ""}
         </span>
         <span role="status" className="sr-only">
-          {runsWaiting > 0 ? automationsLabel : ""}
+          {waitingChats > 0
+            ? `${waitingChats} ${waitingChats === 1 ? "Chat" : "Chats"} waiting`
+            : ""}
         </span>
         <div className="sidebar-scroll">
           <ArrivingGroup present={projects.length > 0 || hasTickets}>

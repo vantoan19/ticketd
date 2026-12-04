@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import { useContext, useEffect } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import { ReadingPlaceContext } from "./reading-place";
 import { type Project, type Ticket } from "@/lib/api/client";
 import { OpenTicket, useKnownTicket, useTicket } from "./open-ticket";
 import { hasTicketDraft } from "./ticket-draft";
@@ -58,6 +59,7 @@ export function TicketDetails({
   position = null,
   onAdjacent,
   returnLabel,
+  backTo,
   outsideResults = false,
   readReviewQueue,
   leaving = false,
@@ -73,6 +75,8 @@ export function TicketDetails({
   position?: TicketListPosition | null;
   /** The list's name, for the expanded view's return crumb. */
   returnLabel?: string;
+  /** What the way back names, when it is not the list: the Flow or a Chat. */
+  backTo?: string;
   /** Open the ticket before (-1) or after (1) the selected one in the list. */
   onAdjacent?: (direction: 1 | -1) => void;
   selected: string | null;
@@ -117,7 +121,9 @@ export function TicketDetails({
     setBoundary(node);
   }, []);
   const narrowHeader = useNarrowPane(pane, 560);
+  const compactCopy = useNarrowPane(pane, 480);
   const scroller = useRef<HTMLDivElement>(null);
+  const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
@@ -187,6 +193,7 @@ export function TicketDetails({
                 ticket={ticket}
                 scrolled={selected !== null && scrolledReference === selected}
                 narrow={narrowHeader}
+                compactCopy={compactCopy}
                 expanded={expanded}
                 onExpand={onExpand}
                 onReturn={onReturn}
@@ -196,6 +203,7 @@ export function TicketDetails({
                 outsideResults={outsideResults}
                 projects={projects}
                 {...(returnLabel && { returnLabel })}
+                {...(backTo && { backTo })}
                 {...(onAdjacent && { onAdjacent })}
               />
               <div
@@ -214,6 +222,7 @@ export function TicketDetails({
                   setScrolledReference(
                     scroller.scrollTop > titleBottom ? selected : null,
                   );
+                  if (selected) place?.remember(selected, scroller.scrollTop);
                 }}
               >
                 {agentLoading && (

@@ -249,7 +249,7 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
         && icon.validate().is_ok()
     {
         return match icon {
-            TicketTagIcon::Builtin { glyph } => (format!("{glyph:?}"), None),
+            TicketTagIcon::Builtin { glyph } => (glyph.as_str().into(), None),
             TicketTagIcon::Image { png } => ("Uploaded image".into(), Some(png)),
         };
     }

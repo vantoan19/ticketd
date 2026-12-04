@@ -1,6 +1,8 @@
+import { RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,6 +10,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ReadingPlaceContext } from "./reading-place";
+import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
@@ -138,9 +142,10 @@ export function TicketPage({
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
+  const place = useContext(ReadingPlaceContext);
   useLayoutEffect(() => {
     const content = page.current;
-    if (!active || !content) return;
+    if (!active || !reading || !content) return;
     for (const node of [
       content.parentElement,
       content,
@@ -148,7 +153,10 @@ export function TicketPage({
     ]) {
       if (node) node.scrollTop = 0;
     }
-  }, [active]);
+    // Back where a recalled place left the reader, else at the top.
+    if (content.parentElement)
+      content.parentElement.scrollTop = place?.of(ticket.reference) ?? 0;
+  }, [active, reading, place, ticket.reference]);
   const source = externalSource(ticket);
   // The source owns the title and description, so they are read, never edited.
   const contentLocked = Boolean(source?.content_locked);
@@ -217,6 +225,7 @@ export function TicketPage({
           <DropdownMenuItem
             onSelect={() => setEvidenceRequest((count) => count + 1)}
           >
+            <CheckCheck aria-hidden="true" />
             Evidence…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -224,6 +233,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "file", key: Date.now() })
             }
           >
+            <Paperclip aria-hidden="true" />
             File…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -231,6 +241,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "document", key: Date.now() })
             }
           >
+            <FileText aria-hidden="true" />
             Document…
           </DropdownMenuItem>
         </>
@@ -349,20 +360,22 @@ export function TicketPage({
       <div className="detail-document" ref={readingColumn}>
         {/* One notice for the whole state; the header and rail keep their shape. */}
         {ticket.trashed && (
-          <Alert size="compact" role="status" className="mb-6">
+          <Alert role="status" className="mb-6">
             <AlertDescription>
               In Trash. Relationships are kept.
             </AlertDescription>
-            <AlertActions>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={trash.pending}
-                onClick={() => void trash.setTrashed(ticket.reference, false)}
-              >
-                Restore
-              </Button>
-            </AlertActions>
+            <AlertActions
+              trailing={
+                <Button
+                  size="sm"
+                  disabled={trash.pending}
+                  onClick={() => void trash.setTrashed(ticket.reference, false)}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  Restore
+                </Button>
+              }
+            />
           </Alert>
         )}
         {active && (

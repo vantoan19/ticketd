@@ -30,6 +30,7 @@ import {
 import { afterEach, expect, test, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import { MotionProvider } from "@/components/ui/motion";
 // The views App loads on first visit, loaded up front so a visit renders at once.
 import "@/features/documents/ContextGraph";
 import "@/features/documents/WorkspaceGraph";
@@ -42,6 +43,9 @@ import {
   unknownCommands,
 } from "@/test/bridge-defaults";
 import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
+import { freezeMotionClock } from "@/test/motion-clock";
+import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
+import { applyTokens } from "@/test/motion-tokens";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -418,9 +422,7 @@ test("refreshes clean content and preserves a draft when saved content changes",
     "value",
     "My draft",
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
     "My draft",
@@ -919,17 +921,185 @@ test('a new Workspace shows neither placeholders nor "No tickets yet" while it i
 });
 
 test("Settings' way back names the view it returns to", async () => {
-  vi.useFakeTimers();
-  bridge.invoke.mockImplementation(bridgeDefault);
-  render(<App />);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
+  const user = userEvent.setup();
+  const file = {
+    id: "login-file",
+    display_name: "login-form.html",
+    original_filename: "login-form.html",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/login",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Login preview", truncated: false },
+        usage: { total: 0, legacy_drafts_pending: false, entries: [] },
+      };
+    return bridgeDefault(command, args);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.
-  fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
-  expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Files" }),
+  );
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(
+    await screen.findByRole("button", { name: "login-form.html" }),
+  );
+  await screen.findByText("Login preview");
+  fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
+    target: { scrollTop: 120 },
+  });
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  // With a record open it names the record, not the destination.
+  await user.click(
+    await screen.findByRole("button", { name: "Back to login-form.html" }),
+  );
+
+  expect(
+    screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    await screen.findByRole("region", { name: "login-form.html" }),
+  ).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+});
+
+test("Settings' way back names the open Document, or the sidebar name of where you were", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "back-doc",
+    title: "Release notes",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to All tickets" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Release notes" }),
+  );
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+});
+
+test("Settings' way back names the Project scope it was opened from", async () => {
+  const user = userEvent.setup();
+  const project = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const tickets = [bulkTicket(1, { project_id: "project-a" })];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    if (command === "find_tickets") return tickets;
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Place A" }),
+  );
+  expect(
+    sidebar
+      .getByRole("button", { name: "Place A" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
+test("Back to a Documents step shows the Document opened there from the list", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "a",
+    title: "Document A",
+    body: "Body of a",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents" || command === "search_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await user.click(screen.getByRole("button", { name: "Back to Documents" }));
+  await screen.findByRole("button", { name: "Search Documents" });
+
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Files" });
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+});
+
+test("Settings' way back names the open ticket and reopens it", async () => {
+  const user = userEvent.setup();
+  const tickets = [bulkTicket(1, { title: "Kept row" })];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket")
+      return tickets.find(
+        ({ reference }) =>
+          reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  await screen.findByRole("heading", { name: tickets[0]!.reference });
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: `Back to ${tickets[0]!.reference}`,
+    }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: tickets[0]!.reference }),
+  ).toBeTruthy();
 });
 
 test("C opens New ticket from anywhere, but not while typing", async () => {
@@ -1338,9 +1508,7 @@ test("moves focus to the visible pane when expanding and returning", async () =>
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "T-KQ1" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(document.activeElement).toBe(row);
 });
 
@@ -1377,9 +1545,7 @@ test("moves focus into the ticket on narrow screens and back to the row", async 
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "T-KQ1" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(document.activeElement).toBe(row);
 });
 
@@ -1776,7 +1942,7 @@ test("a Drive download that replaces the Workspace drops the old selection and a
   );
   for (let i = 0; i < 4; i += 1) await turn();
   expect(downloaded).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   for (let i = 0; i < 2; i += 1) await turn();
 
   // The old selection and the batch it sent belong to the replaced Workspace.
@@ -2282,13 +2448,11 @@ test("opens a ticket from the list at full width when Open tickets says so", asy
   });
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
   expect(container.querySelector(".ticket-workspace.expanded")).not.toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
 });
 
-test("opening a linked ticket from Chat goes straight to full width from the Board", async () => {
+test("a ticket opened from a Chat's chip opens beside it, and Escape brings the Chats list back with the draft", async () => {
   await import("@/features/chats/ChatsView");
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -2306,19 +2470,15 @@ test("opening a linked ticket from Chat goes straight to full width from the Boa
     chats: [
       {
         chat: chatState({
-          id: "board-chat",
+          id: "beside-chat",
           title: "Discuss the first ticket",
           links: [link],
         }),
       },
     ],
   });
-  setPreference("ticketLayout", "board");
   bridge.invoke.mockImplementation(async (command, args) => {
-    if (command === "find_tickets")
-      return !args?.filter?.status || args.filter.status === ticket.status
-        ? [ticket]
-        : [];
+    if (command === "find_tickets") return [ticket];
     if (command === "show_ticket") return ticket;
     return bridgeDefault(command, args);
   });
@@ -2327,28 +2487,274 @@ test("opening a linked ticket from Chat goes straight to full width from the Boa
       <App />
     </ChatClientContext>,
   );
-  const boardCard = await screen.findByRole("button", { name: /T-KQ1.*First/ });
-  fireEvent.click(boardCard);
-  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(chats);
   fireEvent.click(
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
-  const linkedTicket = await screen.findByRole("button", {
-    name: "Open T-KQ1 First",
-  });
-  linkedTicket.focus();
-  fireEvent.click(linkedTicket);
+  const draft = (await screen.findByLabelText(
+    /^Message /,
+  )) as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
+  chip.focus();
+  fireEvent.click(chip);
 
-  expect(container.querySelector(".ticket-workspace.expanded")).toBeTruthy();
-  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeNull();
-  const heading = screen.getByRole("heading", { name: "T-KQ1" });
+  // The ticket opens in the detail pane; the Chat takes the list's place.
+  const heading = await screen.findByRole("heading", { name: "T-KQ1" });
   expect(document.activeElement).toBe(heading);
+  const workspace = container.querySelector(".chats-workspace");
+  expect(workspace?.getAttribute("data-single")).toBe("detail");
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  expect(chip.getAttribute("aria-current")).toBe("true");
+  // No Expand or Close on the Chat; no list position on the ticket.
+  expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Position in the list" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
+  expect(draft.value).toBe("Keep this draft");
+
   fireEvent.keyDown(heading, { key: "Escape" });
-  expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
-  fireEvent.click(boardCard);
-  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(workspace?.getAttribute("data-single")).toBeNull();
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  expect(chip.getAttribute("aria-current")).toBeNull();
+  expect(document.activeElement).toBe(chip);
+  // The same Chat pane stays mounted: its draft was never lost.
+  expect(draft.isConnected).toBe(true);
+  expect(draft.value).toBe("Keep this draft");
+  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+});
+
+test("a notification for the Chat already open beside a ticket closes the ticket and shows the Chat", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "notified-beside",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  act(() =>
+    client.requestOpen({ chat_id: "notified-beside", retention: "active" }),
+  );
+  // The Chat it names is already open, but the ticket must not keep it hidden.
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+});
+
+test("narrow windows: a ticket opened from a list replaces it and its header names the list to go back to", async () => {
+  narrowViewport = true;
+  const ticket = bulkTicket(1);
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  const { container } = render(<App />);
+  const row = await screen.findByRole("button", { name: /First/ });
+  fireEvent.click(row);
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
+  // The unnamed arrow is gone: the leading slot says where Back goes.
+  expect(
+    screen.queryByRole("button", { name: "Return to ticket list" }),
+  ).toBeNull();
+  const back = screen.getByRole("button", { name: "Back to All tickets" });
+  expect(back.textContent).toBe("All tickets");
+  expect(back.closest('[data-slot="return-crumb"]')?.textContent).toContain(
+    "/",
+  );
+  fireEvent.click(back);
+  expect(container.querySelector(".narrow-detail")).toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+test("narrow windows: a ticket opened from a Plan's Flow replaces it and names the Flow", async () => {
+  narrowViewport = true;
+  const plan = { id: "P-narrow", name: "Narrow flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+    bulkTicket(2, { title: "Second", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1", "T-KQ2"], [], []]);
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  const { container } = render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open navigation/ }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Narrow flow/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
+  fireEvent.keyDown(card, { key: "Enter" });
+  await screen.findByRole("heading", { name: "T-KQ2" });
+  const back = screen.getByRole("button", { name: "Back to Flow" });
+  expect(back.textContent).toBe("Flow");
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
+  fireEvent.click(back);
+  // The Flow is the pane again, with the card still selected.
+  expect(container.querySelector(".narrow-detail")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "T-KQ2 Second" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
+test("narrow windows: a Chat names Chats, and a ticket opened from it names the Chat", async () => {
+  narrowViewport = true;
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "narrow-chat",
+          title: "Alert on-call when logins spike",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open navigation/ }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Chats/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /^Alert on-call when logins spike/,
+    }),
+  );
+  const toChats = await screen.findByRole("button", { name: "Back to Chats" });
+  expect(toChats.textContent).toBe("Chats");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  const back = screen.getByRole("button", {
+    name: "Back to Alert on-call when logins spike",
+  });
+  expect(back.textContent).toBe("Alert on-call when logins spike");
+  fireEvent.click(back);
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back to Chats" })).toBeTruthy();
+});
+
+test("narrow windows: a Chat opened from the Inbox names the Inbox, and the navigation button counts what needs you there", async () => {
+  narrowViewport = true;
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "broke",
+          title: "Failed Chat",
+          activity: "failed",
+        }),
+        items: [],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open navigation, 1 needs you in Inbox",
+    }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Inbox, 1 needs you" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Failed Chat/ }));
+  const back = await screen.findByRole("button", { name: "Back to Inbox" });
+  expect(back.textContent).toBe("Inbox");
 });
 
 test("the narrow navigation trigger sits in the view's header and gets focus back when the sheet closes", async () => {
@@ -2369,6 +2775,17 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   // Focus lands on a row whose rail tooltip is not mounted in the sheet, so
   // the first Escape closes the sheet (shell SH-17).
   fireEvent.keyDown(document, { key: "Escape" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  const sheet = screen.getByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Close navigation" }),
+  );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10);
   });
@@ -2483,7 +2900,7 @@ test("Settings reads fresh data on every visit, checks the CLI at startup and ag
       .getByRole("region", { name: "Location" })
       .querySelector(".settings-list-footer-text")?.textContent,
   ).toContain("1 ticket ");
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Settings" }),
   );
@@ -2504,7 +2921,7 @@ test("Settings reads fresh data on every visit, checks the CLI at startup and ag
   ).toContain("7 tickets");
 });
 
-test("the update notice stays hidden while About shows the update itself", async () => {
+test("the update prompt card stays hidden while About shows the update itself, and coexists with transient StatusLine toasts", async () => {
   bridge.invoke.mockImplementation(
     async (command: string, args?: { id?: string }) => {
       if (command === "list_projects" || command === "list_plans") return [];
@@ -2519,6 +2936,9 @@ test("the update notice stays hidden while About shows the update itself", async
     },
   );
   // The updater only exists in the packaged app; this is a fake one.
+  const platformStub = vi
+    .spyOn(navigator, "platform", "get")
+    .mockReturnValue("Win32");
   const uninstall = installNativeZoomBridge();
   const listen = vi.spyOn(updateClient, "listen").mockResolvedValue(() => {});
   const state = vi.spyOn(updateClient, "state").mockResolvedValue({
@@ -2533,20 +2953,38 @@ test("the update notice stays hidden while About shows the update itself", async
       upgrades_workspace: true,
     },
   });
-  render(<App />);
-  const notice = () => screen.queryByRole("button", { name: "Dismiss" });
-  await screen.findAllByText("ticketd 0.3.0 is ready");
-  expect(notice()).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(await screen.findByRole("button", { name: "About" }));
-  await screen.findByRole("heading", { level: 1, name: "ticketd" });
-  expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
-  expect(notice()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  await waitFor(() => expect(notice()).toBeTruthy());
-  listen.mockRestore();
-  state.mockRestore();
-  uninstall();
+  try {
+    render(<App />);
+    const prompt = () => screen.queryByRole("region", { name: "Update ready" });
+    const card = await screen.findByRole("region", { name: "Update ready" });
+    expect(within(card).getByText("v0.3.0")).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "What’s new" }),
+    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Restart" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+
+    // Trigger a transient StatusLine while the FloatingPromptCard is open: both stay visible.
+    fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
+    const zoomText = await screen.findByText("Zoom 110%");
+    const statusLine = zoomText.closest('[role="status"]');
+    expect(statusLine).toBeTruthy();
+    expect(prompt()).toBeTruthy();
+    expect(statusLine?.contains(prompt())).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
+    await screen.findByRole("heading", { level: 1, name: "ticketd" });
+    expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
+    expect(prompt()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+  } finally {
+    listen.mockRestore();
+    state.mockRestore();
+    uninstall();
+    platformStub.mockRestore();
+  }
 });
 
 test("a selection ends when the filters change, and the bar can be skipped to", async () => {
@@ -3705,6 +4143,16 @@ test("command palette opens with navigation and returns focus on Escape", async 
   );
   expect(document.activeElement).toBe(input);
   expect(screen.getByRole("option", { name: /Inbox/ })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("option", { name: "New ticket" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut C");
+  expect(
+    screen
+      .getByRole("option", { name: "Settings" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut G then S");
   await vi.waitFor(() =>
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy(),
   );
@@ -4666,6 +5114,16 @@ test.each(["palette", "chip"])(
       ).toHaveProperty("disabled", true);
       fireEvent.change(field, { target: { value: "2030-01-01T11:00" } });
       const submit = screen.getByRole("button", { name: "Set reminder" });
+      if (route === "chip") {
+        const reminder = screen.getByRole("dialog", {
+          name: "Reminder choices",
+        });
+        expect(
+          reminder
+            .querySelector('[data-slot="popover-footer-trailing"]')
+            ?.contains(submit),
+        ).toBe(true);
+      }
       expect(submit).toHaveProperty("disabled", false);
       now.mockReturnValue(new Date(2030, 0, 1, 12).getTime());
       fireEvent.click(submit);
@@ -5081,7 +5539,7 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
     },
   });
   const inbox = screen.getByRole("button", {
-    name: "Inbox, 1 entry needs you",
+    name: "Inbox, 1 needs you",
   });
   expect(inbox.querySelector('[data-tone="attention"]')).toBeTruthy();
   fireEvent.click(inbox);
@@ -5102,7 +5560,7 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
   });
   expect(read).toBe(false);
   expect(
-    screen.getByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeTruthy();
   fireEvent.keyDown(row, { key: "h" });
   await act(async () => {
@@ -5937,6 +6395,36 @@ test("Plan keeps its view switch in the header and summarizes all members on Ove
   expect(row.closest("li")?.textContent).not.toContain("Board polish");
 });
 
+test("the sidebar announces the waiting-Chat count politely from any view", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  const client = createMockChatClient();
+  let publish: (needsYou: number) => void = () => {};
+  vi.spyOn(client, "subscribeOverview").mockImplementation((listener) => {
+    publish = (needs_you) =>
+      listener({ needs_you, unread: 0, app_icon: 0, working: 0 });
+    return () => {};
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  const announced = () =>
+    screen
+      .getAllByRole("status")
+      .map((line) => line.textContent)
+      .filter((text) => /Chats? waiting/.test(text ?? ""));
+  expect(announced()).toEqual([]);
+  act(() => publish(1));
+  await waitFor(() => expect(announced()).toEqual(["1 Chat waiting"]));
+  act(() => publish(3));
+  await waitFor(() => expect(announced()).toEqual(["3 Chats waiting"]));
+  act(() => publish(0));
+  await waitFor(() => expect(announced()).toEqual([]));
+});
+
 test("ticket state lanes join ranked linked Chats without changing unrelated rows", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
@@ -6688,7 +7176,24 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "T-KQ14" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  // The Plan stays on Flow with the card selected: its views are a menu that
+  // reads "Flow", and the ticket sits beside the lanes.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Flow" })).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^T-KQ14 / })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  // Escape returns to the full Flow with the card still selected and focused.
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ14" })).toBeNull(),
+  );
+  const returned = screen.getByRole("button", { name: /^T-KQ14 / });
+  expect(returned.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  await vi.waitFor(() => expect(document.activeElement).toBe(returned));
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -6733,6 +7238,56 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
     }),
   );
   rect.mockRestore();
+});
+
+test("A Flow card opens beside the Flow, and the close button returns to the full Flow", async () => {
+  const plan = { id: "P-beside", name: "Beside flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+    bulkTicket(2, { title: "Second", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1", "T-KQ2"], [], []]);
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Beside flow/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
+  // Enter alone opens it, and the card shows which ticket is beside the Flow.
+  fireEvent.keyDown(card, { key: "Enter" });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+  // No list to walk: the ticket shows no position or Previous and Next.
+  expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+  );
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "T-KQ2 Second" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 test("Flow refuses to invent lanes when a Plan exceeds its bounded member window", async () => {
@@ -7407,7 +7962,7 @@ test.each([
         await within(approval).findByText("npm test -- board"),
       ).toBeTruthy();
       expect(
-        await screen.findByRole("button", { name: "Chats, 1 waiting" }),
+        await screen.findByRole("button", { name: "Inbox, 1 needs you" }),
       ).toBeTruthy();
       // The host owns background gating and delivery; the strip must not send a second notification.
       expect(client.notify).toBe(true);
@@ -7416,7 +7971,7 @@ test.each([
       fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
       expect(
         await screen.findByRole("button", {
-          name: /Approval needed in.*Strip Chat/,
+          name: /^Strip Chat/,
         }),
       ).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /All tickets/ }));
@@ -7471,7 +8026,7 @@ test.each([
       await vi.waitFor(() =>
         expect(
           screen.queryByRole("button", {
-            name: /Approval needed in.*Strip Chat/,
+            name: /^Strip Chat/,
           }),
         ).toBeNull(),
       );
@@ -8706,18 +9261,25 @@ test("Files folds search in its header and shares the Documents navigator keys a
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
   fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    within(reopened)
+      .getByRole("button", { name: "Rename…" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe(".");
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
   );
-  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const name = await within(reopened).findByRole("textbox", {
+    name: "Display name",
+  });
+  expect(document.activeElement).toBe(name);
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(within(reopened).queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reopened);
-  fireEvent.keyDown(
-    within(reopened).getByRole("heading", { name: "notes.txt" }),
-    { key: "Escape" },
-  );
+  const rename = within(reopened).getByRole("button", { name: "Rename…" });
+  expect(document.activeElement).toBe(rename);
+  fireEvent.keyDown(rename, { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(
     screen.queryByText(/Drop files anywhere on a ticket or Document/),
@@ -9507,18 +10069,20 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   expect(due).toBe("2020-01-01T00:00:00Z");
 });
 
-test.each([
+test.for([
   ["1", "title"],
   ["2", "title"],
   ["3", "title"],
   ["1", "choice"],
   ["1", "retry"],
   ["1", "multiple"],
+  ["1", "move during exit"],
   ["1", "typing"],
 ] as const)(
   "Inbox approval %s from %s keeps keyboard triage through the next review",
-  async (choice, mode) => {
+  async ([choice, mode], { onTestFinished }) => {
     const user = userEvent.setup();
+    const multiple = mode === "multiple" || mode === "move during exit";
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
@@ -9554,10 +10118,6 @@ test.each([
         },
       ],
     });
-    let releaseContext = () => {};
-    const loadingContext = new Promise<null>((resolve) => {
-      releaseContext = () => resolve(null);
-    });
     bridge.invoke.mockImplementation(
       (
         command: string,
@@ -9565,7 +10125,6 @@ test.each([
       ) => {
         if (command === "find_tickets") return [ticket];
         if (command === "show_ticket") return ticket;
-        if (command === "latest_update") return loadingContext;
         if (command === "change_ticket") {
           ticket = { ...ticket, status: args?.patch?.status ?? ticket.status };
           return ticket;
@@ -9575,11 +10134,12 @@ test.each([
         return bridgeDefault(command, args);
       },
     );
-    render(
+    const app = (
       <ChatClientContext value={chats}>
         <App />
-      </ChatClientContext>,
+      </ChatClientContext>
     );
+    render(multiple ? <MotionProvider>{app}</MotionProvider> : app);
     act(() =>
       chats.push("triage-chat", {
         kind: "request",
@@ -9599,25 +10159,16 @@ test.each([
     );
     fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
     const approval = await screen.findByRole("button", {
-      name: /Approval needed in.*Triage Chat/,
+      name: /^Triage Chat/,
     });
-    fireEvent.click(approval);
-    expect(
-      await screen.findByRole("region", { name: "Inbox triage" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Triage Chat" })).toBeNull();
-    // The approval stays actionable while the linked Ticket waits for its agent context.
-    expect(
-      await screen.findByRole("status", {
-        name: "Loading ticket agent context",
-      }),
-    ).toBeTruthy();
     const queue = document.querySelector(".inbox");
+    if (multiple) onTestFinished(applyTokens({ "--dur-exit": `${EXIT_MS}ms` }));
     approval.focus();
+    // A Chat entry opens its Chat at the decision, with no triage card first.
     await user.keyboard("{Enter}");
     const heading = await screen.findByRole("heading", { name: "Triage Chat" });
     expect(heading.closest("#detail")).toBeTruthy();
-    act(() => releaseContext());
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
     expect(document.querySelector(".inbox")).toBe(queue);
     expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
     const answerChat = chats.answer.bind(chats);
@@ -9638,7 +10189,7 @@ test.each([
         "true",
       );
     }
-    if (mode === "multiple")
+    if (multiple)
       act(() =>
         chats.push("triage-chat", {
           kind: "request",
@@ -9663,6 +10214,11 @@ test.each([
         await waiting;
         await answerChat(...args);
       });
+    }
+    const exit = multiple ? freezeMotionClock() : null;
+    if (exit) {
+      onTestFinished(exit.restore);
+      await exit.restInput();
     }
     if (mode === "choice")
       await user.click(screen.getByRole("button", { name: "Allow once" }));
@@ -9725,10 +10281,27 @@ test.each([
       expect(document.querySelector(".inbox")).toBe(queue);
       return;
     }
-    if (mode === "multiple") {
+    if (exit) {
+      await exit.advance(10);
+      expect(requestTitle.isConnected).toBe(true);
+      expect(
+        requestTitle.closest("[data-request]")?.hasAttribute("inert"),
+      ).toBe(true);
+      expect(
+        screen.queryByRole("heading", { name: "wants another command" }),
+      ).toBeNull();
+      const composer = screen.getByRole("textbox", { name: /Codex/ });
+      if (mode === "move during exit") act(() => composer.focus());
+      await exit.advance(SETTLED_MS);
+      exit.restore();
       const nextRequest = await screen.findByRole("heading", {
         name: "wants another command",
       });
+      if (mode === "move during exit") {
+        expect(document.activeElement).toBe(composer);
+        expect(answer).toHaveBeenCalledTimes(1);
+        return;
+      }
       await vi.waitFor(() => expect(document.activeElement).toBe(nextRequest));
       expect(screen.getByRole("heading", { name: "Triage Chat" })).toBeTruthy();
       await user.keyboard("1");
@@ -9761,9 +10334,7 @@ test.each([
         outcome: `You chose "${label}"`,
       }),
     );
-    expect(
-      screen.getByRole("button", { name: /Approval needed in.*Triage Chat/ }),
-    ).toBe(approval);
+    expect(screen.getByRole("button", { name: /^Triage Chat/ })).toBe(approval);
     act(() =>
       chats.push("triage-chat", {
         kind: "response",
@@ -9781,9 +10352,7 @@ test.each([
       within(next).getByRole("button", { name: /Move to Done/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Triage Chat" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Approval needed in.*Triage Chat/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Triage Chat/ })).toBeNull();
     expect(document.querySelector(".inbox")).toBe(queue);
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(await screen.findByText("Moved T-KQ1 to Done")).toBeTruthy();
@@ -10034,7 +10603,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
   expect(first.status).toBe("In review");
   expect(transition.editing_agent).toBe("local-person");
   expect(
-    screen.getByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeTruthy();
   fireEvent.keyDown(row, { key: "j" });
   await flush();
@@ -10066,7 +10635,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
   });
   expect(screen.getByText("You're all caught up")).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.queryByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeNull();
   expect(screen.getByRole("button", { name: /T-KQ2.*Second/ })).toBeTruthy();
 });
@@ -10139,7 +10708,7 @@ test("Undo of a review with no agent reports the restored status at once and nev
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-test("Inbox unlinked approvals keep Chat review available and mark all read sends only real Inbox IDs", async () => {
+test("Inbox opens an unlinked Chat directly and mark all read sends only real Inbox IDs", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -10200,24 +10769,8 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   await chats.markUnread("unlinked-approval");
   fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
   const approval = await screen.findByRole("button", {
-    name: /Approval needed in.*Unlinked approval/,
+    name: /^Unlinked approval/,
   });
-  fireEvent.click(approval);
-  const card = await screen.findByRole("region", { name: "Inbox triage" });
-  expect(
-    within(card).getByText("This Chat has no linked Ticket."),
-  ).toBeTruthy();
-  expect(
-    (within(card).getByRole("button", { name: /Reply/ }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  expect(
-    (
-      within(card).getByRole("button", {
-        name: /Remind me/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
   act(() =>
     reportWorkspaceFailure(
       "workspace_read_only",
@@ -10225,23 +10778,9 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
     ),
   );
   expect(
-    (
-      within(card).getByRole("button", {
-        name: /Mark read/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
     (screen.getByRole("button", { name: "Mark all read" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  expect(
-    (
-      within(card).getByRole("button", {
-        name: /Review in Chat/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
   act(() => clearWorkspaceFailure());
   const chatRead = vi.spyOn(chats, "markRead");
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -10257,11 +10796,190 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await vi.waitFor(() => expect(read).toBe(false));
-  fireEvent.keyDown(approval, { key: "Enter" });
+  // A Chat entry opens its Chat at the decision, with no triage card first.
+  fireEvent.click(approval);
   expect(
     await screen.findByRole("heading", { name: "Unlinked approval" }),
   ).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
+});
+test("Inbox holds approval, question and failed Chats and opens each beside the list", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const at = "2026-11-16T00:00:00Z";
+  const options = [{ id: "ok", label: "Allow once" }];
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "approve", title: "Approval Chat" }),
+        items: [
+          {
+            kind: "request",
+            id: "r1",
+            at,
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options,
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+      {
+        chat: chatState({ id: "ask", title: "Question Chat" }),
+        items: [
+          {
+            kind: "request",
+            id: "r2",
+            at,
+            request: "question",
+            title: "Codex is asking you",
+            subject: "Fail open or closed?",
+            options,
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+      {
+        chat: chatState({
+          id: "broke",
+          title: "Failed Chat",
+          activity: "failed",
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "busy",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        items: [],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  // One Needs you count in Inbox; Chats counts only what runs.
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Inbox, 3 need you" }),
+  );
+  expect(screen.getByRole("button", { name: "Chats, 1 working" })).toBeTruthy();
+  const row = (title: string) =>
+    screen.findByRole("button", { name: new RegExp(`^${title}`) });
+  // Each entry reads like its Chats row: the name, then the status word.
+  expect((await row("Approval Chat")).textContent).toContain("Approval needed");
+  expect((await row("Question Chat")).textContent).toContain("Question");
+  expect((await row("Failed Chat")).textContent).toContain("Failed");
+  expect(screen.queryByRole("button", { name: /^Working Chat/ })).toBeNull();
+  for (const title of ["Question Chat", "Approval Chat", "Failed Chat"]) {
+    fireEvent.click(await row(title));
+    const heading = await screen.findByRole("heading", { name: title });
+    expect(heading.closest("#detail")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
+    expect(
+      (await row(title)).closest(".inbox-entry")?.getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
+  }
+  // Seeing the failure takes it out of Needs you.
+  await screen.findByRole("button", { name: "Inbox, 2 need you" });
+});
+
+test("a ticket opened from a Chat open beside the Inbox opens beside the same mounted Chat, and Escape returns the Inbox", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const chats = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-beside",
+          title: "Approve the first ticket",
+          links: [link],
+        }),
+        items: [
+          {
+            kind: "request",
+            id: "request",
+            at: "2026-11-16T00:00:00Z",
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options: [{ id: "allow", label: "Allow once" }],
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  const inbox = await screen.findByRole("button", { name: /^Inbox/ });
+  fireEvent.click(inbox);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Approve the first ticket/ }),
+  );
+  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
+  chip.focus();
+  fireEvent.click(chip);
+
+  const heading = await screen.findByRole("heading", { name: "T-KQ1" });
+  expect(document.activeElement).toBe(heading);
+  // The Inbox list steps aside; Inbox stays the current destination.
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+  // The list stays mounted with its scroll; CSS steps it aside.
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.hasAttribute("data-chat-beside"),
+  ).toBe(true);
+  // The Chat never moves, so its transcript scroll, sub-agent views and
+  // pending state stay: the very same chip element is still mounted.
+  const sameChip = screen.getByRole("button", { name: "Open T-KQ1 First" });
+  expect(sameChip).toBe(chip);
+  expect(sameChip.getAttribute("aria-current")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Position in the list" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next entry" })).toBeNull();
+
+  fireEvent.keyDown(heading, { key: "Escape" });
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+  expect(
+    screen.getByRole("heading", { name: "Approve the first ticket" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
 });
 test("first run creates through the shared dialog and gives way to the ticket list", async () => {
   let created = false;
@@ -10325,7 +11043,7 @@ test("first-run Set up ticketd settles successful reads and keeps Settings navig
   expect(
     screen.getByRole("heading", { level: 1, name: "Appearance" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   expect(
     await screen.findByRole("region", { name: "Your workspace is ready" }),
   ).toBeTruthy();
@@ -10599,7 +11317,7 @@ test("first run reads completed steps and opens the exact existing Settings sect
   expect(
     await screen.findByRole("heading", { level: 1, name: "Set up ticketd" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   fireEvent.click(
     within(
       await screen.findByRole("region", { name: "Your workspace is ready" }),
@@ -11674,6 +12392,8 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("menuitem", { name: "Delete" }, { timeout: 1500 }),
   );
   const undo = await screen.findByRole("button", { name: "Undo" });
+  // Pause the notification while the test checks the removed row and dialog.
+  act(() => undo.focus());
   expect(
     screen.queryByRole("button", { name: "Actions for Branch" }),
   ).toBeNull();
@@ -12337,6 +13057,62 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   await vi.waitFor(() => expect(document.activeElement).toBe(add));
 });
 
+test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-beside", name: "Beside Plan", archived: false };
+  const tickets = [1, 2].map((index) =>
+    bulkTicket(index, { plan_id: plan.id }),
+  );
+  bridge.invoke.mockImplementation((command: string, args: unknown) => {
+    if (command === "list_plans") return [plan];
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket") return tickets[0];
+    if (command === "show_plan")
+      return {
+        plan,
+        counts: counted({ todo: 2 }),
+        members: tickets,
+        documents: [],
+      };
+    return bridgeDefault(command, args as undefined);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Beside Plan/ }));
+  await user.click(await screen.findByRole("radio", { name: "List" }));
+  // Nothing open: the full header over the whole panel.
+  const full = (
+    await screen.findByRole("radiogroup", { name: "Plan view" })
+  ).closest("header")!;
+  expect(full.closest(".ticket-list")).toBeNull();
+
+  await user.click(await screen.findByRole("button", { name: /First/ }));
+  const list = await screen.findByRole("region", {
+    name: "Beside Plan",
+  });
+  const header = list.querySelector("header") as HTMLElement;
+  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
+  // The views fold into a menu; Start chat and Add tickets are icon buttons.
+  const views = within(header).getByRole("button", { name: "List" });
+  expect(views.getAttribute("aria-haspopup")).toBe("menu");
+  for (const name of ["Add tickets", "Start a chat with this plan"])
+    expect(within(header).getByRole("button", { name }).textContent).toBe("");
+  expect(
+    within(header).getByRole("button", { name: "Plan actions" }),
+  ).toBeTruthy();
+  expect(
+    within(header).getByRole("heading", { name: "Beside Plan" }),
+  ).toBeTruthy();
+  views.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("menuitemradio", { name: "List" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+  await vi.waitFor(() =>
+    expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBeTruthy(),
+  );
+});
+
 test("Activity Delete update transfers menu focus to safe confirmation and retries the same update", async () => {
   const user = userEvent.setup();
   const { finishExit, restore } = dialogAnimationSignals(["popover-content"]);
@@ -12802,14 +13578,13 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
-  await user.click(screen.getByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
-  let more = await screen.findByRole("button", { name: "More actions" });
-  more.focus();
+  let rename = await screen.findByRole("button", { name: "Rename…" });
+  rename.focus();
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   const input = await screen.findByRole("textbox", { name: "Display name" });
   await user.clear(input);
   await user.type(input, "retained.txt{Enter}");
@@ -12825,11 +13600,9 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   );
   expect(writes).toHaveLength(2);
   expect(writes[0]?.[1]).toEqual(writes[1]?.[1]);
-  more = screen.getByRole("button", { name: "More actions" });
-  await vi.waitFor(() => expect(document.activeElement).toBe(more));
-  more.focus();
+  rename = screen.getByRole("button", { name: "Rename…" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(rename));
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   await user.type(
     await screen.findByRole("textbox", { name: "Display name" }),
     " abandoned",
@@ -12840,7 +13613,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   expect(screen.getByRole("heading", { name: "retained.txt" })).toBeTruthy();
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "More actions" }),
+      screen.getByRole("button", { name: "Rename…" }),
     ),
   );
 });
@@ -12869,7 +13642,9 @@ test("Ticket description and update draft share one visible floating bar and fol
     1,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Markdown source" }));
-  const source = screen.getByRole("textbox", { name: "New update source" });
+  const source = await screen.findByRole("textbox", {
+    name: "New update source",
+  });
   fireEvent.change(source, {
     target: { value: "Retain this failed update draft" },
   });
@@ -13065,12 +13840,17 @@ test("workspace failure defers the band while editing, recovers through its head
   await vi.waitFor(() => expect(slot.textContent).toBe(""));
   expect(document.querySelector(".workspace-band-slot")).toBe(slot);
   fireEvent.click(screen.getByRole("button", { name: /^All tickets/ }));
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(document.querySelector(".workspace-band-slot")).toBeNull(),
   );
 });
 
-test("deferred workspace notices share a pending protected Retry across pane headers", async () => {
+test("deferred workspace notices share a pending protected Retry across pane headers", async ({
+  onTestFinished,
+}) => {
+  // The counts spy measures Retry calls. Background refreshes also read counts.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   const tickets = paletteTickets();
   bridge.invoke.mockImplementation((command: string, args) =>
     command === "find_tickets"
@@ -13239,6 +14019,14 @@ test("page zoom palette actions share keyboard operations, current values and re
       expect(option.textContent).toContain(
         label === "Zoom in" ? "100%" : "110%",
       );
+      expect(option.textContent).toContain(
+        label === "Zoom in"
+          ? "Ctrl++"
+          : label === "Zoom out"
+            ? "Ctrl+-"
+            : "Ctrl+0",
+      );
+      expect(option.querySelector("kbd")).toBeNull();
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
       expect(await screen.findByText(`Zoom ${percent}%`)).toBeTruthy();
@@ -13380,7 +14168,7 @@ test("responsive navigation preserves logical focus when the focused sidebar con
   const settings = await screen.findByRole("button", { name: "Settings" });
   fireEvent.click(settings);
   fireEvent.click(
-    await screen.findByRole("button", { name: "Back to tickets" }),
+    await screen.findByRole("button", { name: "Back to All tickets" }),
   );
   const returned = await screen.findByRole("button", { name: "Settings" });
   expect(document.activeElement).toBe(returned);
@@ -13849,12 +14637,22 @@ test("Settings navigation keeps visible focus through narrow and wide replacemen
   fireEvent.click(
     within(nav).getByRole("button", { name: "Backups & export" }),
   );
+  await screen.findByRole("heading", { name: "Backups & export" });
   within(nav).getByRole("button", { name: "Appearance" }).focus();
   act(() => resizeViewport(true));
   const trigger = screen.getByRole("button", {
     name: /^Backups & export, Settings sections/,
   });
   expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const firstSheet = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.click(
+    within(firstSheet).getByRole("button", {
+      name: "Close settings navigation",
+    }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   fireEvent.click(trigger);
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
   within(sheet).getByRole("button", { name: "Appearance" }).focus();
@@ -15168,7 +15966,7 @@ test("Run again remains blocked through pending and failed authoritative reads a
       throw new Error("RAW-LOST-RUN-REPLY");
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1.*First/ }));
   const again = await screen.findByRole("button", { name: "Run again" });
   fireEvent.click(again);
   await waitFor(() => expect(rejectRead).toBeTypeOf("function"));
@@ -15269,7 +16067,14 @@ test.each(["old first", "new first", "new focus"])(
   },
 );
 
-test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async () => {
+test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  onTestFinished(() => {
+    bridge.token.next = previousToken;
+  });
   graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `late-plan-${index}`,
@@ -15533,13 +16338,16 @@ test.each([false, true])(
         ];
         expect(rows).toHaveLength(drawn.length);
         drawn.forEach((id) => allReached.add(id));
-        for (const node of outside) {
-          const present = within(graph).queryByRole("button", {
-            name: node.label,
-          });
-          expect(!!present).toBe(drawn.includes(node.id));
-          if (present) reached.add(node.id);
-        }
+        const visibleCandidates = outside.filter(({ id }) =>
+          drawn.includes(id),
+        );
+        const candidateRows = within(graph).queryAllByRole("button", {
+          name: /^Outside Document /,
+        });
+        expect(
+          candidateRows.map((row) => row.getAttribute("aria-label")).sort(),
+        ).toEqual(visibleCandidates.map(({ label }) => label).sort());
+        visibleCandidates.forEach(({ id }) => reached.add(id));
         if (page === 1) {
           const row = within(graph).getByRole("button", {
             name: "Outside Document 11",
@@ -15584,6 +16392,8 @@ test.each([false, true])(
       bridge.token.next = tokenBefore;
     }
   },
+  // Rendering full 250-node windows in both modes can take longer on a busy runner.
+  120_000,
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
@@ -15708,3 +16518,1762 @@ test.each(["unavailable", "mixed", "none"])(
     expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   },
 );
+
+test("a Project keeps its tag filter and open ticket across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const project = { ...projectForRemote, id: "project-a", name: "Place repo" };
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: project.id,
+    }),
+    bulkTicket(2, { title: "Other row", tags: [], project_id: project.id }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags } = (args as { filter: { tags: string[] } }).filter;
+      return tags.length ? tickets.slice(0, 1) : tickets;
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        ({ reference }) =>
+          reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place repo" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(await sidebar.findByRole("button", { name: "Place repo" }));
+
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "board",
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("each Project keeps its own place, and a ticket trashed meanwhile drops out of it", async () => {
+  const user = userEvent.setup();
+  const projectA = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const projectB = { ...projectForRemote, id: "project-b", name: "Place B" };
+  let trashed = false;
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: "project-a",
+    }),
+    bulkTicket(2, { title: "B row", project_id: "project-b" }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [projectA, projectB];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { project, tags } = (
+        args as { filter: { project: string | null; tags: string[] } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          ticket.project_id === project &&
+          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+      );
+    }
+    if (command === "show_ticket") {
+      const { reference } = args as { reference: string };
+      const ticket = tickets.find((item) => item.reference === reference);
+      return ticket && { ...ticket, trashed: trashed && reference === "T-KQ1" };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(sidebar.getByRole("button", { name: "Place B" }));
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  trashed = true;
+  await user.click(sidebar.getByRole("button", { name: "Place A" }));
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Kept row/ })).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+});
+
+test("a Plan keeps its Flow view and the ticket open beside it across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-place", name: "Place plan", archived: false };
+  const ticket = bulkTicket(1, { title: "Kept card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      if (command === "plan_flow")
+        return planFlowFixture([ticket], [[ticket.reference], [], []]);
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Place plan/ }));
+  await user.click(screen.getByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: /T-KQ1 Kept card/ });
+  card.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Place plan/ }));
+
+  expect(await screen.findByRole("region", { name: "Plan Flow" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("a Plan keeps its open ticket across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-open", name: "Open place", archived: false };
+  const ticket = bulkTicket(1, { title: "Kept card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Open place/ }));
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  await user.click(await screen.findByRole("button", { name: /Kept card/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Open place/ }));
+
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("a Plan keeps its Board view across a visit to Files", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-board", name: "Board place", archived: false };
+  const ticket = bulkTicket(1, { title: "Board card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Board place/ }));
+  await user.click(screen.getByRole("radio", { name: "Board" }));
+  expect(
+    screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
+  ).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: /^Board place/ }));
+
+  expect(
+    screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("Chats keeps the open Chat, its unsent draft and the ticket beside it across a visit to Files", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "place-chat",
+          title: "Kept Chat",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  await user.click(await screen.findByRole("button", { name: /^Kept Chat/ }));
+  fireEvent.change(await screen.findByLabelText(/^Message /), {
+    target: { value: "Unsent words" },
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: "Chats" }));
+
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    (await screen.findByLabelText(/^Message /)) as HTMLTextAreaElement,
+  ).toHaveProperty("value", "Unsent words");
+});
+
+test("the Inbox keeps its selected entry across a visit to Files", async () => {
+  const user = userEvent.setup();
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-place",
+          title: "Waiting Chat",
+          activity: "idle",
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation((command: string, args?: object) =>
+    command === "inbox" ? [] : bridgeDefault(command, args),
+  );
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  act(() =>
+    client.push("inbox-place", {
+      kind: "request",
+      id: "inbox-place-request",
+      at: "2026-11-16T00:00:00Z",
+      request: "approval",
+      title: "wants to run",
+      command: "npm test",
+      options: [{ id: "allow", label: "Allow once" }],
+      state: "pending",
+      free_text: false,
+    }),
+  );
+  await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Waiting Chat/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Waiting Chat" }),
+  ).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Waiting Chat" }),
+  ).toBeTruthy();
+});
+
+test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async () => {
+  const user = userEvent.setup();
+  const file = {
+    id: "place-file",
+    display_name: "kept.txt",
+    original_filename: "kept.txt",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/kept",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  let deleted = false;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview") {
+      if (deleted) throw { code: "not_found", message: "no such file" };
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Kept preview", truncated: false },
+        usage: { total: 0, legacy_drafts_pending: false, entries: [] },
+      };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("button", { name: "kept.txt" }));
+  await screen.findByText("Kept preview");
+  const list = document.querySelector(".attachment-list-scroll")!;
+  fireEvent.scroll(list, { target: { scrollTop: 120 } });
+
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Files" }));
+
+  expect(
+    screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(await screen.findByRole("region", { name: "kept.txt" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "kept.txt" })).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+
+  deleted = true;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("button", { name: "kept.txt" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull(),
+  );
+});
+
+test("Documents comes back with the same Document open", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "place-doc",
+    title: "Kept reader",
+    body: "Paragraph kept open",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  const reader = () => document.querySelector(".document-main")!;
+  fireEvent.scroll(reader(), { target: { scrollTop: 80 } });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  // A hidden reader loses its scroll, as a browser drops it with display: none.
+  reader().scrollTop = 0;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+  expect(reader().scrollTop).toBe(80);
+});
+
+const altBack = { key: "ArrowLeft", altKey: true };
+const altForward = { key: "ArrowRight", altKey: true };
+
+test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the same", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const files = await screen.findByRole("button", { name: "Files" });
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(files);
+  fireEvent.click(chats);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(chats.getAttribute("aria-current")).toBeNull();
+  fireEvent.keyDown(document.body, altForward);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  // The mouse's Back and Forward buttons are 3 and 4.
+  fireEvent.mouseUp(document.body, { button: 3 });
+  expect(files.getAttribute("aria-current")).toBe("page");
+  fireEvent.mouseUp(document.body, { button: 4 });
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  // A new step after Back drops Forward.
+  fireEvent.mouseUp(document.body, { button: 3 });
+  const inbox = await screen.findByRole("button", { name: /^Inbox/ });
+  fireEvent.click(inbox);
+  fireEvent.mouseUp(document.body, { button: 4 });
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+});
+
+test("Back onto a step with the Workspace graph open shows the graph and keeps Forward", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "workspace_graph")
+      return {
+        node_tags: {},
+        total: 0,
+        nodes: [],
+        edges: [],
+        next_cursor: null,
+        omitted: false,
+        omitted_groups: [],
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Workspace graph" }),
+  );
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+  const files = await screen.findByRole("button", { name: "Files" });
+  fireEvent.click(files);
+  expect(files.getAttribute("aria-current")).toBe("page");
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.body, altForward);
+  expect(files.getAttribute("aria-current")).toBe("page");
+});
+
+test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", async () => {
+  const platform = vi.spyOn(window.navigator, "platform", "get");
+  platform.mockReturnValue("MacIntel");
+  try {
+    bridge.invoke.mockImplementation(bridgeDefault);
+    render(<App />);
+    const files = await screen.findByRole("button", { name: "Files" });
+    const chats = await screen.findByRole("button", { name: "Chats" });
+    fireEvent.click(files);
+    fireEvent.click(chats);
+    fireEvent.keyDown(document.body, altBack);
+    expect(chats.getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(document.body, { key: "[", metaKey: true });
+    expect(files.getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(document.body, { key: "]", metaKey: true });
+    expect(chats.getAttribute("aria-current")).toBe("page");
+  } finally {
+    platform.mockRestore();
+  }
+});
+
+test("Back and Forward keys stay with a text field", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const files = await screen.findByRole("button", { name: "Files" });
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(files);
+  fireEvent.click(chats);
+  const field = document.createElement("input");
+  document.body.append(field);
+  field.focus();
+  fireEvent.keyDown(field, altBack);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  field.remove();
+  fireEvent.keyDown(document.body, altBack);
+  expect(files.getAttribute("aria-current")).toBe("page");
+});
+
+test("Back restores the whole place: the Project filters and open ticket", async () => {
+  const user = userEvent.setup();
+  const projectA = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const projectB = { ...projectForRemote, id: "project-b", name: "Place B" };
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: "project-a",
+    }),
+    bulkTicket(2, { title: "B row", project_id: "project-b" }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [projectA, projectB];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { project, tags } = (
+        args as { filter: { project: string | null; tags: string[] } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          ticket.project_id === project &&
+          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+      );
+    }
+    if (command === "show_ticket") {
+      const { reference } = args as { reference: string };
+      return tickets.find((item) => item.reference === reference);
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(sidebar.getByRole("button", { name: "Place B" }));
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    sidebar
+      .getByRole("button", { name: "Place A" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+
+  fireEvent.keyDown(document.body, altForward);
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("Back first closes a ticket beside its Chat, then leaves the Chat", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "beside-back",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(chats);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
+  fireEvent.click(chip);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  expect(chip.getAttribute("aria-current")).toBeNull();
+
+  // Forward opens it again; Back twice leaves Chats for where it began.
+  fireEvent.keyDown(document.body, altForward);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  fireEvent.keyDown(document.body, altBack);
+  fireEvent.keyDown(document.body, altBack);
+  expect(chats.getAttribute("aria-current")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^All tickets/ })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
+test("Escape closes a menu over a ticket beside a Chat first, and the ticket stays", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "escape-layers",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  const menu = await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // With the menu gone, the next Escape closes the ticket.
+  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ1" }), {
+    key: "Escape",
+  });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+});
+
+test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-layers", name: "Layered flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 1 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1"], [], []]);
+      if (command === "show_ticket") return tickets[0];
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Layered flow/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "T-KQ1 First" }),
+    {
+      key: "Enter",
+    },
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  const menu = await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  // The Plan is still on Flow: its compact header names the view.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+});
+
+test("Back to a Documents step shows the Document that step opened", async () => {
+  const user = userEvent.setup();
+  const docs = ["a", "b"].map((id) => ({
+    id,
+    title: `Document ${id.toUpperCase()}`,
+    body: `Body of ${id}`,
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  }));
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return docs.map(({ id, title }) => ({ id, heading: title }));
+    if (command === "search_documents")
+      return docs.map(({ id, title }) => ({ id, heading: title }));
+    if (command === "open_document" || command === "show_document")
+      return docs.find((doc) => doc.id === (args as { id: string }).id);
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [docs[0]!.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const openFromPalette = async (title: string) => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+    fireEvent.change(input, { target: { value: title } });
+    await user.click(
+      await screen.findByRole("option", { name: new RegExp(title) }),
+    );
+    await screen.findByRole("heading", { name: title });
+  };
+  await screen.findByRole("button", { name: "Files" });
+  await openFromPalette("Document A");
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  await openFromPalette("Document B");
+
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Inbox" });
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("heading", { name: "Document A" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Document B" })).toBeNull();
+});
+
+test("Back to a Documents step whose Document is already open does not reload it", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "a",
+    title: "Document A",
+    body: "Body of a",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents" || command === "search_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Files" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: doc.title } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Document A/ }));
+  await screen.findByRole("heading", { name: doc.title });
+  const opened = () =>
+    bridge.invoke.mock.calls.filter(([command]) => command === "open_document")
+      .length;
+  const before = opened();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: doc.title });
+  expect(opened()).toBe(before);
+});
+
+test("a ticket opened from the Documents reader leaves a way back to Documents", async () => {
+  const user = userEvent.setup();
+  const ticket = bulkTicket(1);
+  const doc = {
+    id: "linked-doc",
+    title: "Linked reader",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    if (command === "document_row")
+      return {
+        id: doc.id,
+        heading: doc.title,
+        plans: [],
+        tickets: [
+          { reference: ticket.reference, title: "First", status: "Todo" },
+        ],
+        tags: [],
+      };
+    if (command === "show_ticket") return ticket;
+    if (command === "find_tickets") return [ticket];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(await screen.findByRole("button", { name: /T-KQ1 First/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  const wayBack = await screen.findByRole("button", {
+    name: "Back to Documents",
+  });
+  await user.click(wayBack);
+  expect(
+    await screen.findByRole("heading", { name: "Documents" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("a palette jump from Trash opens the active ticket on its row in All tickets, and Back to Trash returns to Trash as left", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  // The ticket header's own way back belongs to narrow windows (CSS hides it here).
+  const shownWayBacks = () =>
+    screen
+      .queryAllByRole("button", { name: /^Back to/ })
+      .filter((button) => !button.closest(".return-to-list"));
+  // jsdom has no scrollIntoView: a jump asks for its row to be brought into view.
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+  const active = bulkTicket(1, { title: "Active row" });
+  const trashed = bulkTicket(2, { title: "Trashed row", trashed: true });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return [active];
+    if (command === "list_trash") return [trashed];
+    if (command === "show_ticket")
+      return [active, trashed].find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Trash" }));
+  await user.click(await screen.findByRole("button", { name: /Trashed row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(shownWayBacks()).toEqual([]);
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  expect(
+    await screen.findByRole("heading", { name: "All tickets" }),
+  ).toBeTruthy();
+  expect(
+    (await screen.findByRole("button", { name: /Active row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  const row = screen.getByRole("button", { name: /Active row/ });
+  expect(scrolled.mock.contexts).toContain(row);
+  // The way back names a place: no slash follows it.
+  const wayBack = screen.getByRole("button", { name: "Back to Trash" });
+  expect(wayBack.textContent).toBe("Trash");
+  expect(wayBack.parentElement?.textContent).toBe("Trash");
+
+  await user.click(wayBack);
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  expect(
+    (await screen.findByRole("button", { name: /Trashed row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(shownWayBacks()).toEqual([]);
+});
+
+test("a palette jump clears the remembered filters of All tickets that would hide the ticket", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  // The palette's list scrolls its highlighted option into view.
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+  const hidden = bulkTicket(1, { title: "Untagged row" });
+  const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
+  const tickets = [hidden, tagged];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags } = (args as { filter: { tags: string[] } }).filter;
+      return tickets.filter((ticket) =>
+        tags.every((tag) => ticket.tags.includes(tag)),
+      );
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  expect(
+    (await screen.findByRole("button", { name: /Untagged row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+});
+
+test("a palette jump clears only the filters that hide the ticket, for that visit, and the place keeps them all", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+  const hidden = bulkTicket(1, { title: "Untagged row" });
+  const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
+  const tickets = [hidden, tagged];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags, status } = (
+        args as { filter: { tags: string[]; status: string | null } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          tags.every((tag) => ticket.tags.includes(tag)) &&
+          (!status || ticket.status === status),
+      );
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  // Two filters: Tags board hides the Untagged row; Status Todo hides nothing.
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Todo/ }));
+  await user.keyboard("{Escape}");
+  const chips = () => screen.getByLabelText("Active filters").textContent;
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  // The filter that hides the ticket is off for the visit; the other stays on.
+  expect(
+    (await screen.findByRole("button", { name: /Untagged row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  await vi.waitFor(() => {
+    expect(chips()).not.toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+
+  // Closing the ticket ends the visit: the remembered filters are all back.
+  fireEvent.keyDown(await screen.findByRole("heading", { name: "T-KQ1" }), {
+    key: "Escape",
+  });
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull(),
+  );
+
+  // And leaving through the sidebar while a jump is still active keeps both remembered filters.
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+  await vi.waitFor(() => {
+    expect(chips()).not.toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+});
+
+test("a link to a ticket that no longer exists shows its error with the way back", async () => {
+  const user = userEvent.setup();
+  const file = {
+    id: "gone-file",
+    display_name: "linked.txt",
+    original_filename: "linked.txt",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/linked",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return [bulkTicket(1)];
+    if (command === "show_ticket") {
+      if ((args as { reference: string }).reference === "T-KQ9")
+        throw { code: "not_found", message: "T-KQ9 was not found" };
+      return bulkTicket(1);
+    }
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Linked preview", truncated: false },
+        usage: {
+          total: 1,
+          legacy_drafts_pending: false,
+          entries: [
+            {
+              kind: "ticket_attachment",
+              owner: "9",
+              label: "T-KQ9 · Deleted ticket",
+              trashed: false,
+              target: { kind: "ticket", id: "T-KQ9" },
+            },
+          ],
+        },
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("button", { name: "linked.txt" }));
+  const pane = await screen.findByRole("region", { name: "linked.txt" });
+  const details = within(pane).getByRole("button", { name: "Details" });
+  if (details.getAttribute("aria-pressed") !== "true")
+    await user.click(details);
+  await user.click(
+    await within(
+      await within(pane).findByRole("complementary", { name: "Details" }),
+    ).findByRole("button", { name: "T-KQ9 · Deleted ticket" }),
+  );
+
+  expect(await screen.findByText("Couldn't load T-KQ9")).toBeTruthy();
+  const wayBack = screen.getByRole("button", { name: "Back to Files" });
+  expect(wayBack.parentElement?.textContent).toBe("Files");
+  await user.click(wayBack);
+  expect(
+    await screen.findByRole("region", { name: "linked.txt" }),
+  ).toBeTruthy();
+});
+
+test("a Chat notification closes an open graph to show the Chat, and Back returns to the graph", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "graph-notify-chat",
+          title: "Notified over graph",
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "workspace_graph")
+      return {
+        node_tags: {},
+        total: 0,
+        nodes: [],
+        edges: [],
+        next_cursor: null,
+        omitted: false,
+        omitted_groups: [],
+      };
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Workspace graph" }),
+  );
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+
+  act(() =>
+    client.requestOpen({ chat_id: "graph-notify-chat", retention: "active" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Notified over graph" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Workspace graph" })).toBeNull();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+});
+
+test("Back restores the Documents reader after following a ticket link, and closes it when returning to the Documents list", async () => {
+  const user = userEvent.setup();
+  const ticket = bulkTicket(1);
+  const doc = {
+    id: "step-doc",
+    title: "Step reader",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents" || command === "search_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    if (command === "document_row")
+      return {
+        id: doc.id,
+        heading: doc.title,
+        plans: [],
+        tickets: [
+          { reference: ticket.reference, title: "First", status: "Todo" },
+        ],
+        tags: [],
+      };
+    if (command === "show_ticket") return ticket;
+    if (command === "find_tickets") return [ticket];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  // 1. Visit Documents list through Files, open doc from palette, then Back:
+  // the Documents list step closes the reader.
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: doc.title } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Step reader/ }));
+  await screen.findByRole("heading", { name: doc.title });
+
+  fireEvent.keyDown(document.body, altBack);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: doc.title })).toBeNull(),
+  );
+  expect(screen.getByRole("heading", { name: "Documents" })).toBeTruthy();
+
+  // 2. Open the Document, follow its ticket link, then Back: the reader reopens.
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(await screen.findByRole("button", { name: /T-KQ1 First/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+});
+
+test("a Document dropped on return does not reappear with an error on Back", async () => {
+  const user = userEvent.setup();
+  let gone = false;
+  const doc = {
+    id: "vanished-doc",
+    title: "Vanished note",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return gone ? [] : [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return doc;
+    }
+    if (command === "document_version") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return [doc.updated_at, false];
+    }
+    if (command === "document_tags") return [];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  gone = true;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: doc.title })).toBeNull(),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Documents" });
+  expect(screen.queryByText(/Couldn't open the Document/i)).toBeNull();
+});
+
+test("Back never restores a ticket beside a different Chat opened meanwhile", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "chat-a",
+          title: "Chat Alpha",
+          links: [link],
+        }),
+      },
+      {
+        chat: chatState({
+          id: "chat-b",
+          title: "Chat Beta",
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  await user.click(await screen.findByRole("button", { name: /^Chat Alpha/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  act(() => client.requestOpen({ chat_id: "chat-b", retention: "active" }));
+  expect(
+    await screen.findByRole("heading", { name: "Chat Beta" }),
+  ).toBeTruthy();
+
+  // Back to Files, then Back to the earlier Chats step: T-KQ1 must not appear
+  // beside Chat Beta.
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Files" });
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("heading", { name: "Chat Beta" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of closing it", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-expand",
+          title: "Needs approval",
+        }),
+        items: [
+          {
+            kind: "request",
+            id: "request",
+            at: "2026-11-16T00:00:00Z",
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options: [{ id: "allow", label: "Allow once" }],
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Needs approval/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Needs approval" }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand Chat" }));
+  expect(
+    document.querySelector(".ticket-workspace")?.classList.contains("expanded"),
+  ).toBe(true);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show beside the list" }),
+  );
+  expect(
+    document.querySelector(".ticket-workspace")?.classList.contains("expanded"),
+  ).toBe(false);
+  expect(screen.getByRole("heading", { name: "Needs approval" })).toBeTruthy();
+});
+
+test("Back shortcut from Settings returns focus to the sidebar Settings button", async () => {
+  const user = userEvent.setup();
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const settingsBtn = await screen.findByRole("button", { name: "Settings" });
+  await user.click(settingsBtn);
+  const appearance = await screen.findByRole("button", { name: "Appearance" });
+  appearance.focus();
+  expect(document.activeElement).toBe(appearance);
+
+  fireEvent.keyDown(appearance, altBack);
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(
+      document.getElementById("sidebar-settings"),
+    ),
+  );
+});
+
+test("deleting a Document while its graph covers the reader closes it quietly when the graph closes", async () => {
+  const user = userEvent.setup();
+  let gone = false;
+  const doc = {
+    id: "graph-covered-doc",
+    title: "Covered note",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return gone ? [] : [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return doc;
+    }
+    if (command === "document_version") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return [doc.updated_at, false];
+    }
+    if (command === "document_tags") return [];
+    if (command === "context_graph" || command === "context_graph_expanded")
+      return {
+        nodes: [
+          {
+            id: doc.id,
+            kind: "document",
+            title: doc.title,
+            ticket_reference: null,
+            status: null,
+            project_id: null,
+            plan_id: null,
+          },
+        ],
+        edges: [],
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+
+  await user.click(screen.getByRole("button", { name: "Document actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open in graph" }),
+  );
+  const backFromGraph = await screen.findByRole("button", {
+    name: /Back to /,
+  });
+  gone = true;
+  await user.click(backFromGraph);
+
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: doc.title })).toBeNull(),
+  );
+  expect(screen.getByRole("heading", { name: "Documents" })).toBeTruthy();
+});
+
+test("palette jump and Back from Inbox open the target ticket instead of the remembered scope ticket", async () => {
+  const user = userEvent.setup();
+  const tickets = [
+    bulkTicket(1, { reference: "T-KQ1", title: "Remembered ticket" }),
+    bulkTicket(2, { reference: "T-KQ2", title: "Jumped ticket" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args?: { reference?: string }) => {
+      if (command === "find_tickets") return tickets;
+      if (command === "show_ticket")
+        return (
+          tickets.find((item) => item.reference === args?.reference) ??
+          tickets[0]!
+        );
+      if (command === "search_workspace")
+        return {
+          documents: [],
+          projects: [],
+          plans: [],
+          tickets: tickets.map((item) => ({
+            reference: item.reference,
+            title: item.title,
+            status: item.status,
+          })),
+          tags: [],
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  // Open T-KQ1 in All tickets so All tickets remembers it.
+  await user.click(
+    await screen.findByRole("button", { name: /Remembered ticket/ }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // Visit Inbox, then palette-jump to T-KQ2: T-KQ2 must stay open (not T-KQ1).
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Jumped" } },
+  );
+  await user.click(
+    await screen.findByRole("option", { name: /Jumped ticket/ }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  // Back lands on Inbox, then Back again lands on the earlier T-KQ1 step while
+  // All tickets now remembers T-KQ2: T-KQ1 must stay open, not T-KQ2.
+  fireEvent.keyDown(document.body, altBack);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+  );
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+
+  // Forward back through Inbox to T-KQ2's step restores T-KQ2 (not T-KQ1).
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("Settings names the ticket its history Back will return to, not a later live selection", async () => {
+  const user = userEvent.setup();
+  const ticketA = { ...bulkTicket(1), title: "Ticket Alpha" };
+  const ticketB = { ...bulkTicket(2), title: "Ticket Beta" };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets" || command === "find_tickets_with_updates") {
+      const items = [ticketA, ticketB];
+      return command === "find_tickets"
+        ? items
+        : items.map((ticket) => ({ ticket, latest_update: null }));
+    }
+    if (command === "show_ticket") {
+      const reference = (args as { reference?: string } | undefined)?.reference;
+      return reference === "T-KQ2" ? ticketB : ticketA;
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /Ticket Alpha/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("button", { name: "Back to T-KQ1" }),
+  ).toBeTruthy();
+
+  // Leave Settings to Automations via the palette, then palette-jump to Ticket B.
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Automations" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Automations/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Automations" }),
+  ).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Ticket Beta" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Ticket Beta/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+
+  // Press Back twice to return to Settings: the Back label must still name T-KQ1, not T-KQ2.
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("heading", { name: "Automations" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("button", { name: "Back to T-KQ1" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back to T-KQ2" })).toBeNull();
+});
+
+test("Back and Forward step through a ticket opened from an Inbox Chat", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const chats = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-history",
+          title: "Inbox history chat",
+          links: [link],
+        }),
+        items: [
+          {
+            kind: "request",
+            id: "request",
+            at: "2026-11-16T00:00:00Z",
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options: [{ id: "allow", label: "Allow once" }],
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Inbox history chat/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // Back closes the ticket beside the Inbox Chat.
+  fireEvent.keyDown(document.body, altBack);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  expect(
+    screen.getByRole("heading", { name: "Inbox history chat" }),
+  ).toBeTruthy();
+
+  // Forward restores the ticket beside the same Inbox Chat.
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.hasAttribute("data-chat-beside"),
+  ).toBe(true);
+});

@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import type {
   PublicationAttempt,
@@ -15,7 +9,7 @@ import type {
   PublicationReview,
 } from "@/lib/api/publication";
 import { toFailure } from "@/lib/api/bridge-failure";
-import { FailureDetails } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureDetails } from "@/components/ui/failure-alert";
 import {
   describeFailure,
   type FailureDescription,
@@ -40,27 +34,33 @@ export function AttemptReview({
   onOpenChange: (open: boolean) => void;
   refresh: () => Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* Its decisions live in the review itself, so the header's close is
-          the only way out (no X plus a second Close). */}
-      <DialogContent className="publication-dialog" showCloseButton={false}>
-        <DialogHeader showCloseButton>
-          <DialogTitle>Publication unresolved</DialogTitle>
-          <DialogDescription>
-            {attempt.reference} stays a local ticket. Nothing was attached to
-            it.
-          </DialogDescription>
-        </DialogHeader>
-        {open && (
-          <ReviewBody
-            attempt={attempt}
-            close={() => onOpenChange(false)}
-            refresh={refresh}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <DialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      size="md"
+      title="Publication unresolved"
+      description={`${attempt.reference} stays a local ticket. Nothing was attached to it.`}
+      primaryLabel={null}
+      cancelLabel="Close"
+      blockedReason={null}
+      showClose={false}
+      bodyBoundary="divider"
+      busy={busy}
+      onExitComplete={() => setFailure(null)}
+      error={failure && <FailureAlert size="compact" failure={failure} />}
+      onSubmit={() => {}}
+    >
+      <ReviewBody
+        attempt={attempt}
+        close={() => onOpenChange(false)}
+        refresh={refresh}
+        onBusyChange={setBusy}
+        onResolutionFailure={setFailure}
+      />
+    </DialogShell>
   );
 }
 
@@ -79,16 +79,21 @@ export function ReviewBody({
   close,
   refresh,
   inline = false,
+  onBusyChange,
+  onResolutionFailure,
 }: {
   inline?: boolean;
   attempt: PublicationAttempt;
   close: (retry?: PublicationRetryTarget) => void;
   refresh: () => Promise<void>;
+  onBusyChange?: (busy: boolean) => void;
+  onResolutionFailure?: (failure: FailureDescription | null) => void;
 }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
+  const showResolutionFailure = onResolutionFailure ?? setError;
   // An attach the core refused because the issue's text differs from what was
   // sent. It is repeated only when the person confirms the difference.
   const [different, setDifferent] = useState<{
@@ -127,8 +132,10 @@ export function ReviewBody({
     resolution: PublicationResolution,
     acceptDifferentContent = false,
   ) {
+    if (busy) return;
     setBusy(true);
-    setError(null);
+    onBusyChange?.(true);
+    showResolutionFailure(null);
     setDifferent(null);
     try {
       const { attempt: settled } = await sourcesClient.resolvePublication(
@@ -154,10 +161,19 @@ export function ReviewBody({
           resolution,
           failure: describeFailure(failure, "attach this issue"),
         });
-      else setError(describeFailure(reason, "resolve this publication"));
+      else
+        showResolutionFailure(
+          describeFailure(reason, "resolve this publication"),
+        );
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
+  }
+
+  function attachEnteredIssue() {
+    if (!busy && issue.trim())
+      void resolve({ kind: "attach", issue: issue.trim() });
   }
 
   if (load.kind === "loading")
@@ -172,7 +188,7 @@ export function ReviewBody({
       <p className="publication-error" role="alert">
         {load.failure.title}. {load.failure.sentence}
         <FailureDetails variant="popover" details={load.failure.details} />
-        <Button variant="ghost" size="sm" onClick={checkAgain}>
+        <Button type="button" variant="ghost" size="sm" onClick={checkAgain}>
           Check again
         </Button>
       </p>
@@ -183,6 +199,12 @@ export function ReviewBody({
   const known = review.attempt.issue;
   const attach = review.actions.find((a) => a.kind === "attach");
   const notCreated = review.actions.find((a) => a.kind === "not_created");
+  const resolutionError = error && (
+    <p className="publication-error" role="alert">
+      {error.title}. {error.sentence}
+      <FailureDetails variant="popover" details={error.details} />
+    </p>
+  );
   if (inline)
     return (
       <>
@@ -304,8 +326,7 @@ export function ReviewBody({
             className="publication-attach"
             onSubmit={(event) => {
               event.preventDefault();
-              if (issue.trim())
-                void resolve({ kind: "attach", issue: issue.trim() });
+              attachEnteredIssue();
             }}
           >
             <Input
@@ -314,7 +335,7 @@ export function ReviewBody({
               value={issue}
               onChange={(event) => setIssue(event.target.value)}
             />
-            <Button size="sm" disabled={busy || !issue.trim()}>
+            <Button type="submit" size="sm" disabled={busy || !issue.trim()}>
               Link issue
             </Button>
           </form>
@@ -344,12 +365,7 @@ export function ReviewBody({
             </Button>
           </div>
         )}
-        {error && (
-          <p className="publication-error" role="alert">
-            {error.title}. {error.sentence}
-            <FailureDetails variant="popover" details={error.details} />
-          </p>
-        )}
+        {resolutionError}
       </>
     );
   return (
@@ -401,7 +417,13 @@ export function ReviewBody({
           Nothing can be ruled out yet.
         </p>
       )}
-      <Button variant="ghost" size="sm" disabled={busy} onClick={checkAgain}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        onClick={checkAgain}
+      >
         Check again
       </Button>
       <Candidates
@@ -434,12 +456,14 @@ export function ReviewBody({
           </p>
           <div className="publication-attach">
             <Button
+              type="button"
               disabled={busy}
               onClick={() => void resolve(different.resolution, true)}
             >
               Attach anyway
             </Button>
             <Button
+              type="button"
               variant="outline"
               disabled={busy}
               onClick={() => setDifferent(null)}
@@ -457,31 +481,40 @@ export function ReviewBody({
           <span className="publication-label">{attach.label}</span>
           {known ? (
             <Button
+              type="button"
               disabled={busy}
               onClick={() => void resolve({ kind: "attach", issue: null })}
             >
               Attach {known.display}
             </Button>
           ) : (
-            <form
-              className="publication-attach"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (issue.trim())
-                  void resolve({ kind: "attach", issue: issue.trim() });
-              }}
-            >
+            <div className="publication-attach">
               <Input
                 aria-label="Issue number or link"
                 placeholder="Issue number or link"
                 value={issue}
                 onChange={(event) => setIssue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    attachEnteredIssue();
+                  }
+                }}
                 disabled={busy}
               />
-              <Button type="submit" disabled={busy || !issue.trim()}>
+              <Button
+                type="button"
+                disabled={busy || !issue.trim()}
+                onClick={attachEnteredIssue}
+              >
                 Attach issue
               </Button>
-            </form>
+            </div>
           )}
           <p className="publication-detail">{attach.detail}</p>
         </section>
@@ -492,6 +525,7 @@ export function ReviewBody({
       {notCreated && (
         <section aria-label="Nothing was created" className="publication-field">
           <Button
+            type="button"
             variant="outline"
             disabled={busy || !notCreated.available}
             onClick={() => void resolve({ kind: "not_created" })}
@@ -501,12 +535,7 @@ export function ReviewBody({
           <p className="publication-detail">{notCreated.detail}</p>
         </section>
       )}
-      {error && (
-        <p className="publication-error" role="alert">
-          {error.title}. {error.sentence}
-          <FailureDetails variant="popover" details={error.details} />
-        </p>
-      )}
+      {resolutionError}
       <p className="publication-detail">{review.note}</p>
     </>
   );
@@ -543,6 +572,7 @@ function Candidates({
               </span>
             </span>
             <Button
+              type="button"
               variant="outline"
               size="sm"
               disabled={busy}

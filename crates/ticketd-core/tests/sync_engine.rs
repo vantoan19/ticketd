@@ -1753,10 +1753,10 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (header, section) in [
-        ("format: 10\n", ""),
-        ("format: 10\nmood: \"happy\"\n", ""),
+        ("format: 11\n", ""),
+        ("format: 11\nmood: \"happy\"\n", ""),
         (
-            "format: 10\n",
+            "format: 11\n",
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
@@ -3119,12 +3119,12 @@ fn project_workflow_guide_waits_for_its_document_and_merges_as_one_choice() {
         .unwrap();
     devices.sync(0);
     let (_, project_file) = devices.remote_text(RemoteKind::Project, &project.id);
-    assert!(project_file.contains("format: 9\n"), "{project_file}");
+    assert!(project_file.contains("format: 10\n"), "{project_file}");
     assert!(
         project_file.contains(&format!("workflow_guide: \"{original}\"\n")),
         "{project_file}"
     );
-    assert!(SyncRecord::parse(&project_file.replace("format: 9", "format: 8")).is_err());
+    assert!(SyncRecord::parse(&project_file.replace("format: 10", "format: 9")).is_err());
     assert!(SyncRecord::parse(&project_file.replace(&original, "inherit")).is_err());
 
     devices

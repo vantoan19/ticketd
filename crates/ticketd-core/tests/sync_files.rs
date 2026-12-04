@@ -482,7 +482,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
             good.replace("trashed: false", "parent: \"T-KQ1\""),
             "'parent'",
         ),
-        (good.replace("format: 1", "format: 10"), "newer ticketd"),
+        (good.replace("format: 1", "format: 11"), "newer ticketd"),
         (good.replace("format: 1", "format: one"), "'format'"),
         (
             good.replace("trashed: false", "source_provider: \"github\""),
@@ -960,13 +960,13 @@ fn project_topic_scope_and_mode_round_trip_without_claiming_the_workspace_slot()
         .export_sync_record(SyncKind::Document, &document.id)
         .unwrap();
     let file = exported.to_markdown();
-    assert!(file.contains("format: 9\n"), "{file}");
+    assert!(file.contains("format: 10\n"), "{file}");
     assert!(
         file.contains(&format!("project: \"{}\"\n", project.id)),
         "{file}"
     );
     assert!(file.contains("instruction_mode: \"replace\"\n"), "{file}");
-    assert!(SyncRecord::parse(&file.replace("format: 9", "format: 8")).is_err());
+    assert!(SyncRecord::parse(&file.replace("format: 10", "format: 9")).is_err());
     assert!(SyncRecord::parse(&file.replace("role: \"files\"\n", "")).is_err());
     assert!(
         SyncRecord::parse(&file.replace(&format!("project: \"{}\"\n", project.id), "")).is_err()

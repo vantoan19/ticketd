@@ -15,7 +15,7 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
-import { HtmlStage } from "./HtmlStage";
+import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
 import {
   PdfStage,
@@ -95,6 +95,8 @@ export function PreviewStage({
   fading = false,
   capturePdfPosition,
   pdfReadingPosition,
+  onHtmlEscape,
+  htmlStageCommands,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -109,6 +111,8 @@ export function PreviewStage({
   onRestoreBackup: (() => void) | undefined;
   onChanged: (() => void) | undefined;
   onNavigate?: (() => void) | undefined;
+  onHtmlEscape?: (() => void) | undefined;
+  htmlStageCommands?: React.Ref<HtmlStageCommands> | undefined;
   renaming: boolean;
 }) {
   const { file, info, busy, error, external, awaited, failed } = preview;
@@ -378,6 +382,10 @@ export function PreviewStage({
         }
       />
     );
+  else if (info?.status === "invalid_html")
+    body = noPreview(info.message ?? "This HTML report couldn’t be previewed.");
+  else if (info?.status === "invalid_archive")
+    body = noPreview(info.message ?? "This ZIP archive couldn’t be previewed.");
   else if (info?.status === "unsupported" && file?.size_bytes === 0)
     body = noPreview("This file is empty.");
   else if (info?.pdf && file) {
@@ -394,7 +402,7 @@ export function PreviewStage({
         readingPosition={pdfReadingPosition}
       />
     );
-  } else if (info?.html && file) {
+  } else if ((info?.html || info?.html_bundle) && file) {
     reportShown = true;
     body = (
       <HtmlStage
@@ -402,7 +410,8 @@ export function PreviewStage({
         file={file}
         attempt={preview.attempt}
         onRetry={preview.retry}
-        renderUnusable={noPreview}
+        onEscape={onHtmlEscape}
+        commands={htmlStageCommands}
       />
     );
   } else if (
@@ -441,6 +450,19 @@ export function PreviewStage({
         reachable={!stageRef}
       />
     );
+  } else if (info?.status === "too_large") {
+    // A picture within the file-size limit is held back by its pixels, not its bytes.
+    const size = file?.size_bytes;
+    const tooManyPixels =
+      type.family === "image" && size != null && size <= PREVIEW_BYTES;
+    const sizeNote = size == null ? "" : ` (${formatSize(size)})`;
+    body = noPreview(
+      tooManyPixels
+        ? "Its picture has too many pixels to show here."
+        : label === "ZIP" && info.message
+          ? info.message
+          : `This file is too large to preview${sizeNote}.`,
+    );
   } else if (info?.text_excerpt)
     body = (
       <div className="attachment-preview-textual">
@@ -458,18 +480,7 @@ export function PreviewStage({
         )}
       </div>
     );
-  else if (info?.status === "too_large") {
-    // A picture within the file-size limit is held back by its pixels, not its bytes.
-    const size = file?.size_bytes;
-    const tooManyPixels =
-      type.family === "image" && size != null && size <= PREVIEW_BYTES;
-    const sizeNote = size == null ? "" : ` (${formatSize(size)})`;
-    body = noPreview(
-      tooManyPixels
-        ? "Its picture has too many pixels to show here."
-        : `This file is too large to preview${sizeNote}.`,
-    );
-  } else if (info)
+  else if (info)
     body = noPreview(
       type.family === "archive"
         ? `ticketd can't show what's inside a ${type.word}.`

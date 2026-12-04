@@ -1,7 +1,28 @@
 .ui-popover-footer {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--group-hairline);
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.ui-popover-footer[data-variant="actions"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+
+.ui-popover-footer[data-variant="actions"] [data-size="icon-compact"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+[data-slot="popover-content"]
+  > [data-slot="popover-body"]
+  + [data-slot="popover-body"] {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 
 .ui-button.ui-button-popover-row {

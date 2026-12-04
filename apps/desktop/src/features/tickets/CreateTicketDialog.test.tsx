@@ -355,7 +355,21 @@ test("retrying recovery cleanup after creation does not create a duplicate ticke
   expect(await screen.findByText(/T-KQ3 was created/)).toBeTruthy();
   expect(create).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(screen.getByRole("button", { name: "Finish cleanup" }));
+  const dialog = screen.getByRole("dialog", { name: "New ticket" });
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(screen.getByRole("button", { name: "Close" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "New ticket" })).toBe(dialog);
+
+  const finishCleanup = screen.getByRole("button", { name: "Finish cleanup" });
+  expect(finishCleanup.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(finishCleanup);
   await waitFor(() => expect(recovery.getReleaseAttempts()).toBe(2));
   expect(create).toHaveBeenCalledTimes(1);
 });

@@ -509,8 +509,9 @@ export function AgentSkillsCard({
         onOpenChange={(open) => !open && setReviewing(null)}
         title={`Replace the ${reviewing?.name ?? ""} skill?`}
         description="ticketd will install its own skill in this folder. The current SKILL.md is saved beside it first, so nothing is lost."
-        size="md"
+        size="sm"
         primaryLabel="Replace"
+        primaryIcon={<RefreshCw />}
         blockedReason={busy ? "Replacing…" : null}
         busy={busy}
         onSubmit={() => reviewing && void run([reviewing], true)}

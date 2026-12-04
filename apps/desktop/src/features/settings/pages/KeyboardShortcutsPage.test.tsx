@@ -93,6 +93,19 @@ test("the Lists shortcuts name the Files view", () => {
   ).toBeTruthy();
 });
 
+test("Files lists the HTML Find shortcut and keeps slash for text Find", () => {
+  render(<KeyboardShortcutsPage />);
+  const modifier = isMacPlatform() ? "Command" : "Control";
+  fireEvent.change(filter(), { target: { value: "Find in an HTML preview" } });
+  expect(screen.getByRole("img", { name: `${modifier} plus F` })).toBeTruthy();
+  fireEvent.change(filter(), {
+    target: { value: "Find in a log or text file" },
+  });
+  expect(
+    screen.getByRole("img", { name: `${modifier} plus F or /` }),
+  ).toBeTruthy();
+});
+
 test("the First run group is gone, and so are its two guide keys", () => {
   render(<KeyboardShortcutsPage />);
   expect(screen.queryByRole("region", { name: "First run" })).toBeNull();

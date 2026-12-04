@@ -270,6 +270,7 @@ test("the actions menu captions the update and orders the available actions", as
     "Follow",
     "Remind me…",
     "Chat about this ticket",
+    "",
     "Open in graph",
     "History…",
     "Export Markdown with files…",
@@ -277,6 +278,26 @@ test("the actions menu captions the update and orders the available actions", as
     "",
     "Move to Trash",
   ]);
+  for (const row of [
+    ...within(menu).getAllByRole("menuitem"),
+    ...within(menu).getAllByRole("menuitemcheckbox"),
+  ]) {
+    expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
+      "svg",
+    );
+    expect(row.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  const copyRef = within(menu).getByRole("menuitem", {
+    name: "Copy reference",
+  });
+  expect(
+    copyRef.querySelector('[data-slot="dropdown-menu-shortcut"]')?.textContent,
+  ).toBeTruthy();
+  expect(
+    within(menu)
+      .getByRole("menuitem", { name: "Move to Trash" })
+      .getAttribute("data-variant"),
+  ).toBe("destructive");
   expect(
     within(menu).getByText(
       "ticketd context T-KQ1 --relationships --activities --evidence",
@@ -505,4 +526,49 @@ test("History… in the ticket actions opens the ticket's History", async () => 
     id: "1",
     source: "local",
   });
+});
+
+test("stacked return crumb shows the path slash and Copy reference stays visible beside Chat/Flow until compactCopy", () => {
+  const view = render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          narrow
+          compactCopy={false}
+          returnLabel="web-app"
+          onExpand={vi.fn()}
+          onReturn={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const crumb = document.querySelector(
+    ".return-to-list [data-slot='return-crumb']",
+  );
+  expect(crumb?.textContent).toContain("web-app");
+  expect(crumb?.textContent).toContain("/");
+  expect(screen.getByRole("button", { name: "Copy reference" })).toBeTruthy();
+
+  view.rerender(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          narrow
+          compactCopy
+          returnLabel="web-app"
+          onExpand={vi.fn()}
+          onReturn={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
 });

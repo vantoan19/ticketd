@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -211,6 +212,7 @@ export function SourceManage({
           title={`Remove ${shown}?`}
           description="Its tickets keep their last synced content, local work, and links to their issues. You can take ownership of a ticket to edit it here. Sync resumes if a connection discovers the issue again."
           primaryLabel={removalPending ? "Removing…" : "Remove connection"}
+          primaryIcon={<Unlink />}
           primaryVariant="destructive"
           blockedReason={null}
           busy={removalPending}

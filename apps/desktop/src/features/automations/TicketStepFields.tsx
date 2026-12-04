@@ -1,6 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { Bell, Braces, SquarePen } from "lucide-react";
+import {
+  Bell,
+  Braces,
+  CircleDot,
+  MessageSquare,
+  SquarePen,
+  Tag,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -140,6 +148,7 @@ function FieldText({
                 disabled={!hasTicket}
                 onSelect={() => insert(field)}
               >
+                <Braces aria-hidden="true" />
                 {hasTicket ? (
                   TEXT_FIELDS[field]
                 ) : (
@@ -158,14 +167,31 @@ function FieldText({
 }
 
 const CHANGES = [
-  { value: "add_tag", label: "Add a tag" },
-  { value: "remove_tag", label: "Remove a tag" },
-  { value: "set_status", label: "Set the status" },
-  { value: "post_update", label: "Post an update" },
-] as const satisfies { value: StepChange["action"]; label: string }[];
+  {
+    value: "add_tag",
+    label: "Add a tag",
+    icon: <Tag aria-hidden="true" />,
+  },
+  {
+    value: "remove_tag",
+    label: "Remove a tag",
+    icon: <X aria-hidden="true" />,
+  },
+  {
+    value: "set_status",
+    label: "Set the status",
+    icon: <CircleDot aria-hidden="true" />,
+  },
+  {
+    value: "post_update",
+    label: "Post an update",
+    icon: <MessageSquare aria-hidden="true" />,
+  },
+] as const;
 const STATUSES = directStatuses.map((status) => ({
   value: status,
   label: status,
+  icon: <StatusIcon status={status} decorative />,
 }));
 
 export function ChangeTicketFields({

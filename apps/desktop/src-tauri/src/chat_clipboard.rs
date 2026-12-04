@@ -5,8 +5,44 @@ use std::{cell::Cell, rc::Rc};
 use gtk::prelude::{ObjectExt, WidgetExt};
 use webkit2gtk::{FileChooserRequest, FileChooserRequestExt, WebView, WebViewExt};
 
-const CLIPBOARD_FILE_PICKER: &str = "application/x-ticketd-clipboard";
-const CLIPBOARD_IMAGE_PICKER: &str = "application/x-ticketd-clipboard-image-";
+const CLIPBOARD_PICKER_PREFIX: &str = "application/x-ticketd-clipboard-";
+
+pub(crate) fn initialization_script(key: uuid::Uuid, dev_url: Option<&tauri::Url>) -> String {
+    let key = serde_json::json!(key.simple().to_string());
+    let dev_origin = serde_json::json!(dev_url.map(|url| url.origin().ascii_serialization()));
+    // This script runs in the main frame. Also verify its origin before issuing
+    // a grant, because a WebView can navigate after it has been created.
+    format!(
+        concat!(
+            "if (window === window.top && ",
+            "((location.protocol === 'tauri:' && location.host === 'localhost') || ",
+            "location.origin === {0})) {{ ",
+            "Object.defineProperty(window, '__TICKETD_LINUX_CLIPBOARD__', {{ value: {1} }}); }}"
+        ),
+        dev_origin, key,
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClipboardPicker {
+    Files,
+    Image(uuid::Uuid),
+}
+
+fn granted_picker<'a>(
+    types: impl IntoIterator<Item = &'a str>,
+    file_picker: &str,
+) -> Option<ClipboardPicker> {
+    types
+        .into_iter()
+        .find_map(|kind| match kind.strip_prefix(file_picker)? {
+            "" => Some(ClipboardPicker::Files),
+            suffix => suffix
+                .strip_prefix("-image-")
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(ClipboardPicker::Image),
+        })
+}
 
 fn app_page(view: &WebView, dev_url: Option<&tauri::Url>) -> Option<tauri::Url> {
     view.uri()
@@ -132,23 +168,23 @@ fn clipboard_image(
     );
 }
 
-pub(crate) fn install(view: &WebView, dev_url: Option<tauri::Url>) {
+pub(crate) fn install(view: &WebView, dev_url: Option<tauri::Url>, key: uuid::Uuid) {
+    let file_picker = format!("{CLIPBOARD_PICKER_PREFIX}{}", key.simple());
     view.connect_run_file_chooser(move |view, request| {
         if !request.selects_multiple() {
             return false;
         }
+        // The chooser belongs to the specific frame that asked for it.
+        // WebView::uri only tells us where to send a reply to the app.
         let types = request.mime_types();
-        let image = types.iter().find_map(|kind| {
-            kind.strip_prefix(CLIPBOARD_IMAGE_PICKER)
-                .and_then(|id| uuid::Uuid::parse_str(id).ok())
-        });
-        if image.is_none() && !types.iter().any(|kind| kind == CLIPBOARD_FILE_PICKER) {
+        let Some(picker) = granted_picker(types.iter().map(|kind| kind.as_str()), &file_picker)
+        else {
             return false;
-        }
+        };
         let Some(page) = app_page(view, dev_url.as_ref()) else {
             return false;
         };
-        if let Some(id) = image {
+        if let ClipboardPicker::Image(id) = picker {
             clipboard_image(view, request, &page, id);
             return true;
         }
@@ -177,4 +213,32 @@ pub(crate) fn install(view: &WebView, dev_url: Option<tauri::Url>) {
         });
         true
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clipboard_chooser_requires_the_grant_issued_to_this_webview() {
+        let file_picker = format!("{CLIPBOARD_PICKER_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        let other_picker = format!("{CLIPBOARD_PICKER_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        let paste = uuid::Uuid::new_v4();
+        let image_picker = format!("{file_picker}-image-{paste}");
+        let invalid_image_picker = format!("{file_picker}-image-invalid");
+
+        assert_eq!(granted_picker([other_picker.as_str()], &file_picker), None);
+        assert_eq!(
+            granted_picker([invalid_image_picker.as_str()], &file_picker),
+            None
+        );
+        assert_eq!(
+            granted_picker([file_picker.as_str()], &file_picker),
+            Some(ClipboardPicker::Files)
+        );
+        assert_eq!(
+            granted_picker([image_picker.as_str()], &file_picker),
+            Some(ClipboardPicker::Image(paste))
+        );
+    }
 }

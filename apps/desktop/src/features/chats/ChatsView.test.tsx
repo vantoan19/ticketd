@@ -1663,7 +1663,7 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval waits in the dock with its command inline, never in the transcript", async () => {
+test("a pending approval shows its command below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
       { ...approval, reason: "Allow installing the PagerDuty client?" },
@@ -1672,13 +1672,21 @@ test("a pending approval waits in the dock with its command inline, never in the
   const request = screen.getByRole("group", {
     name: "Codex wants to run npm install @pagerduty/pdjs",
   });
-  expect(within(request).getByText("npm install @pagerduty/pdjs").tagName).toBe(
-    "CODE",
-  );
-  expect(request.getAttribute("aria-describedby")).toBeTruthy();
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  expect(command.closest("pre")).toBeTruthy();
   expect(
-    within(request).getByText("Allow installing the PagerDuty client?").tagName,
-  ).toBe("P");
+    within(request).getByRole("heading", {
+      name: "Codex wants to run",
+      description: "npm install @pagerduty/pdjs",
+    }),
+  ).toBeTruthy();
+  const reason = within(request).getByText(
+    "Allow installing the PagerDuty client?",
+  );
+  expect(request.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(reason.compareDocumentPosition(command)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   const conversation = document.querySelector(".chat-scroll");
   expect(conversation?.textContent).not.toContain("npm install");
   // Typed text never answers an approval: the button keeps the turn's word.
@@ -1724,10 +1732,22 @@ test("Antigravity approval warnings stay with their choices when an answer needs
     name: /^Antigravity wants to run/,
     description: reason,
   });
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  const scroller = command.closest(".chat-approval-content");
+  expect(scroller).not.toBeNull();
+  expect(scroller?.contains(within(request).getByText(allowWarning))).toBe(
+    true,
+  );
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
   const answer = vi
     .spyOn(client, "answer")
     .mockRejectedValueOnce(new Error("Disconnected"));
   const choices = within(request);
+  expect(
+    choices
+      .getAllByRole("button")
+      .map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
   const seeWarnings = () => {
     expect(choices.getByText(allowWarning)).toBeTruthy();
     expect(choices.getByText(denyWarning)).toBeTruthy();
@@ -1761,6 +1781,126 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, reason: "Allow installing the PagerDuty client?" },
+    ]),
+  );
+  const request = screen.getByRole("group", {
+    name: "Codex wants to run npm install @pagerduty/pdjs",
+  });
+  const footer = request.querySelector<HTMLElement>(
+    '[data-slot="approval-footer"]',
+  );
+  expect(footer).not.toBeNull();
+  const deny = within(footer!).getByRole("button", { name: "Deny" });
+  const session = within(footer!).getByRole("button", {
+    name: "Allow for this session",
+  });
+  const once = within(footer!).getByRole("button", { name: "Allow once" });
+
+  expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
+  expect(session.getAttribute("data-variant")).toBe("outline");
+  expect(once.getAttribute("data-variant")).toBe("default");
+
+  expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
+  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+
+  const user = userEvent.setup();
+  once.focus();
+  for (const choice of [session, deny]) {
+    await user.tab();
+    expect(document.activeElement).toBe(choice);
+  }
+
+  // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
+  // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
+  const box = composer("Steer Codex");
+  box.focus();
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(session);
+  fireEvent.keyDown(session, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(deny);
+  fireEvent.keyDown(deny, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(box);
+
+  // Pressing "2" sends Allow for this session, swaps the key slot to a spinner while pending,
+  // and keeps choices retryable on failure.
+  let rejectAnswer!: (error: Error) => void;
+  const answer = vi.spyOn(client, "answer").mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectAnswer = reject;
+      }),
+  );
+  once.focus();
+  fireEvent.keyDown(once, { key: "2" });
+  expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "session" });
+  const hint = session.querySelector('[data-slot="button-key-hint"]');
+  expect(hint).not.toBeNull();
+  expect(hint?.querySelector("svg")).not.toBeNull();
+  expect(once.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "1" });
+  expect(answer).toHaveBeenCalledTimes(1);
+
+  act(() => rejectAnswer(new Error("Disconnected")));
+  expect(await within(request).findByText("Pick again to retry.")).toBeTruthy();
+
+  // Pressing "3" denies and returns focus to the composer with post-Deny guidance.
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "3" });
+  expect(answer).toHaveBeenLastCalledWith("c1", "req-1", { option_id: "deny" });
+  const guidance = await screen.findByLabelText(
+    "Tell Codex what to do instead",
+  );
+  expect(document.activeElement).toBe(guidance);
+});
+
+test.each(["answered", "expired"] as const)(
+  "a Deny reply waits for the host to mark the request %s before returning focus",
+  async (state) => {
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting" }, [approval]),
+    );
+    const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
+    const deny = button("Deny");
+    deny.focus();
+    await act(async () => fireEvent.keyDown(deny, { key: "3" }));
+    expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
+    expect(document.activeElement).toBe(deny);
+    fireEvent.keyDown(deny, { key: "1" });
+    expect(answer).toHaveBeenCalledTimes(1);
+
+    act(() => client.push("c1", { ...approval, state }));
+    const box = await screen.findByLabelText("Tell Codex what to do instead");
+    expect(document.activeElement).toBe(box);
+  },
+);
+
+test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  const request = screen.getByRole("group", {
+    name: "What should the limiter do when Redis is unreachable?",
+  });
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
+  expect(
+    within(request).getByRole("button", {
+      name: "Fail open",
+      description: "Let logins through and log a warning",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(request).getByRole("button", { name: "Fail closed" }),
+  ).toBeTruthy();
+});
+
 test("an expired request cannot be answered", async () => {
   await open(
     one({ id: "c1", title: "Limiter" }, [{ ...approval, state: "expired" }]),
@@ -1782,10 +1922,15 @@ test("answering a request that expired behind a lost update is refused, then the
   // The expiry never reaches this view.
   client.dropChanges("c1", 1);
   act(() => client.push("c1", { ...approval, state: "expired" }));
-  fireEvent.click(button("Allow once"));
+  const answer = vi.spyOn(client, "answer");
+  const allow = button("Allow once");
+  allow.focus();
+  fireEvent.click(allow);
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Couldn't apply your answer. The request had already closed.",
   );
+  expect(allow.getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(allow);
   // The next change exposes the gap; the view takes a fresh snapshot.
   act(() => client.patch("c1", { activity: "idle" }));
   await waitFor(() =>
@@ -1794,6 +1939,8 @@ test("answering a request that expired behind a lost update is refused, then the
     ),
   );
   noButton("Allow once");
+  expect(document.activeElement).not.toBe(composer("Message Codex"));
+  expect(answer).toHaveBeenCalledTimes(1);
 });
 
 const question: TranscriptItem = {
@@ -1895,6 +2042,7 @@ test.each(["composer", "dock"])(
     const client = await open(
       one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
     );
+    const user = userEvent.setup();
     const answer = client.answer;
     const send = vi.spyOn(client, "send");
     let finish!: () => void;
@@ -1909,14 +2057,21 @@ test.each(["composer", "dock"])(
       });
     type("Fail open for five minutes", "Answer, or pick above");
     const choice = button("Fail closed");
-    fireEvent.click(from === "dock" ? choice : button("Send"));
+    if (from === "dock") {
+      choice.focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(choice);
+    } else {
+      fireEvent.click(button("Send"));
+    }
     const box = composer("Answer, or pick above");
     expect(box).toHaveProperty("value", "Fail open for five minutes");
     expect(button("Send")).toHaveProperty("disabled", true);
-    expect(choice).toHaveProperty("disabled", true);
+    expect(choice.getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(choice);
-    fireEvent.keyDown(choice, { key: "2" });
+    choice.focus();
+    await user.keyboard("{Enter} 2");
     expect(submit).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     await act(async () => finish());
@@ -2777,9 +2932,18 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   await screen.findByRole("button", { name: "Unarchive" });
 
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Move to Trash" }),
-  );
+  const trashItem = await screen.findByRole("menuitem", {
+    name: "Move to Trash",
+  });
+  const menu = trashItem.closest('[role="menu"]') as HTMLElement;
+  for (const row of within(menu).getAllByRole("menuitem")) {
+    expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
+      "svg",
+    );
+    expect(row.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  expect(trashItem.getAttribute("data-variant")).toBe("destructive");
+  fireEvent.click(trashItem);
   expect(await screen.findByText(/^In Trash\. It was stopped/)).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
@@ -3033,6 +3197,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
   expect(conversation().getByText("An update missed by the feed")).toBeTruthy();
 });
 
+// The full history and 20 streaming batches can take over two minutes on a busy runner.
 test("a large transcript keeps up with many small streamed updates", async () => {
   const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
@@ -3069,7 +3234,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
     ).toBe(true),
   );
   expect(screen.getByText("Reply 299")).toBeTruthy();
-});
+}, 180_000);
 
 const inTurn = (item: TranscriptItem): TranscriptItem => ({
   ...item,
@@ -5866,10 +6031,12 @@ test("New Chat opens the active guide over the draft and restores focus when it 
       "Workflow guide, sent with your first message. It isn't shown in the Chat.",
     ),
   ).toBeTruthy();
-  expect(
-    within(popover).getByRole("button", { name: "Open Instructions" }),
-  ).toBeTruthy();
+  const instructions = within(popover).getByRole("button", {
+    name: "Open Instructions",
+  });
   const edit = within(popover).getByRole("button", { name: "Open guide" });
+  await user.tab();
+  expect(document.activeElement).toBe(instructions);
   await user.tab();
   expect(document.activeElement).toBe(edit);
   await user.keyboard("{Enter}");

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Database } from "lucide-react";
+import { Database, RefreshCw, Settings, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { formatSize } from "@/features/attachments/format-size";
 import { storageName } from "@/features/sync/storage-name";
@@ -110,7 +111,11 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     name,
     icon: provider === "s3" ? <Database /> : driveIcon,
   };
-  const settingsLink = { label: "Settings", onClick: () => openSettings() };
+  const settingsLink = {
+    label: "Settings",
+    icon: <Settings aria-hidden="true" />,
+    onClick: () => openSettings(),
+  };
   if (!status)
     return { ...identity, detail: "Reading status…", urgency: "setup" };
   if (status.connection === "not_connected") {
@@ -179,6 +184,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     busy || !!first || (status.syncing ?? (uploading || downloading));
   const offline = status.recovery === "offline";
   const canReview = workspaceSyncNeedsReview(status);
+  const canSyncWithReview = canReview && !recovery;
   const needsAttention = state.tone === "attention";
   const selfMending = offline || status.recovery === "rate_limited";
   const prerequisite =
@@ -188,6 +194,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     status.recovery === "service_changed" ||
     status.recovery === "cli_unavailable";
   const tryAgain = () => void run(syncApi.recover, "sync");
+  const syncNow = () => void run(syncApi.syncNow, "sync");
   const uploadingNow = first
     ? first.direction === "upload"
     : uploading && working;
@@ -229,7 +236,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                   ? `${changes(waiting)} waiting`
                   : (lastSynced ?? "Not synced yet");
   const primary: SyncStatusCard["primary"] = canReview
-    ? { label: "Review", onClick: openReview, closeOnSelect: true }
+    ? {
+        label: "Review",
+        icon: <TriangleAlert data-icon="inline-start" aria-hidden="true" />,
+        onClick: openReview,
+        closeOnSelect: true,
+      }
     : recovery && !selfMending
       ? openRecoverySettings
         ? {
@@ -252,25 +264,41 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               ),
             busy: working,
           }
-      : undefined;
-  const links: SyncStatusLink[] = [];
-  if (
+      : recovery
+        ? undefined
+        : {
+            label: "Sync now",
+            icon: <RefreshCw data-icon="inline-start" aria-hidden="true" />,
+            onClick: syncNow,
+            busy: working,
+          };
+  const folderLabel =
+    provider === "google_drive"
+      ? "Open in Google Drive"
+      : "Open in AWS console";
+  const folderLink =
     !activeUpload &&
     status.folder &&
     (provider === "google_drive" || details?.console)
-  ) {
-    const label =
-      provider === "google_drive"
-        ? "Open in Google Drive"
-        : "Open in AWS console";
-    links.push({
-      label,
-      external: true,
-      closeOnSelect: false,
-      onClick: () => openFolder(label.toLowerCase()),
-    });
-  }
-  links.push(settingsLink);
+      ? {
+          label: folderLabel,
+          external: true,
+          closeOnSelect: false,
+          onClick: () => openFolder(folderLabel.toLowerCase()),
+        }
+      : null;
+  const links: SyncStatusLink[] = canSyncWithReview
+    ? [
+        settingsLink,
+        {
+          label: "Sync now",
+          icon: <RefreshCw aria-hidden="true" />,
+          onClick: syncNow,
+          closeOnSelect: false,
+          busy: working,
+        },
+      ]
+    : [...(folderLink ? [folderLink] : []), settingsLink];
 
   const devices =
     details?.devices.map(({ name, this: local }) =>
@@ -341,7 +369,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           : recovery
             ? `Try ${name} again`
             : `Sync ${name} now`,
-      onClick: recovery ? tryAgain : () => void run(syncApi.syncNow, "sync"),
+      onClick: recovery ? tryAgain : syncNow,
       disabled: prerequisite,
     },
     card: {
@@ -425,6 +453,17 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                 <li key={record.id}>{record.title}</li>
               ))}
             </ul>
+          )}
+          {canSyncWithReview && folderLink && (
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              className="self-start"
+              onClick={folderLink.onClick}
+            >
+              {folderLink.label}
+            </Button>
           )}
           {shownFailure && (
             <FailureAlert size="compact" failure={shownFailure} />

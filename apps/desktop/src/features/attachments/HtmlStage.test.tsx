@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import type { Attachment, HtmlPreviewSession } from "@/lib/api/attachments";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
+import { HtmlStage } from "./HtmlStage";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("./pdf-document", () => ({
+  openPdf: vi.fn(),
+  PdfUnreadable: class PdfUnreadable extends Error {},
+}));
+
+const file: Attachment = {
+  id: "report",
+  display_name: "Report",
+  original_filename: "report.html",
+  size_bytes: 4320,
+  kind: "local_snapshot",
+  locator: "report/bytes/report.html",
+};
+const session: HtmlPreviewSession = {
+  origin: "http://127.0.0.1:43000",
+  url: "http://127.0.0.1:43000/p/" + "a".repeat(64) + "/index.html",
+  token: "a".repeat(64),
+  nonce: "b".repeat(64),
+  linkNonce: "e".repeat(64),
+  pages: ["index.html", "detail.html"],
+};
+const newSession: HtmlPreviewSession = {
+  ...session,
+  url: session.url.replace(session.token, "c".repeat(64)),
+  token: "c".repeat(64),
+  nonce: "d".repeat(64),
+  linkNonce: "f".repeat(64),
+};
+const confirmation = { name: "Open external link?" };
+const externalUrl = "https://example.test/preview-reference";
+const launchCalls = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([name]) => name === "open_html_preview_link");
+
+let clock = 0;
+beforeEach(() => {
+  clock = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + clock);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: { isActive: true, hasBeenActive: true },
+  });
+  vi.mocked(invoke).mockImplementation(async (name) =>
+    name === "open_html_preview" ? session : null,
+  );
+});
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(navigator, "userActivation");
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+function report() {
+  return screen.findByLabelText<HTMLIFrameElement>("Report: Report");
+}
+
+function send(
+  frame: HTMLIFrameElement,
+  data: Record<string, unknown>,
+  activeSession = session,
+) {
+  if (!frame.contentWindow) throw new Error("The report frame is unavailable.");
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      origin: activeSession.origin,
+      source: frame.contentWindow,
+      data: { ...data, nonce: activeSession.nonce },
+    }),
+  );
+}
+
+function requestLink(
+  frame: HTMLIFrameElement,
+  url = externalUrl,
+  activeSession = session,
+) {
+  frame.focus();
+  send(
+    frame,
+    { type: "open-external", url, linkNonce: activeSession.linkNonce },
+    activeSession,
+  );
+}
+
+function preview(attempt = 0) {
+  return (
+    <HtmlStage
+      workspace="workspace"
+      file={file}
+      attempt={attempt}
+      onRetry={vi.fn()}
+    />
+  );
+}
+
+test.each([
+  [
+    "HTTPS://EXAMPLE.TEST:443/assets/../preview%20reference?view=all#report",
+    "https://example.test/preview%20reference?view=all#report",
+  ],
+  [
+    "MAILTO:reader@example.test?subject=été",
+    "mailto:reader@example.test?subject=%C3%A9t%C3%A9",
+  ],
+])(
+  "an external request shows %s and only Open link launches its displayed destination",
+  async (url, destination) => {
+    render(preview());
+    const frame = await report();
+    requestLink(frame, url);
+
+    const prompt = within(screen.getByRole("region", confirmation));
+    const shown = prompt.getByText(destination);
+    expect(shown.closest("a")).toBeNull();
+    expect(frame.closest("[inert]")).not.toBeNull();
+    expect(document.activeElement).toBe(
+      prompt.getByRole("button", { name: "Cancel" }),
+    );
+    expect(launchCalls()).toEqual([]);
+
+    clock += 1_001;
+    send(frame, {
+      type: "open-external",
+      url: "https://elsewhere.test/",
+      linkNonce: session.linkNonce,
+    });
+    expect(prompt.getByText(destination)).toBe(shown);
+    expect(launchCalls()).toEqual([]);
+
+    const open = prompt.getByRole("button", { name: "Open link" });
+    open.focus();
+    expect(fireEvent.keyDown(open, { key: "Enter", repeat: true })).toBe(false);
+    expect(launchCalls()).toEqual([]);
+    fireEvent.click(open);
+    fireEvent.click(open);
+    expect(launchCalls()).toEqual([
+      [
+        "open_html_preview_link",
+        { token: session.token, url: shown.textContent },
+      ],
+    ]);
+    expect(screen.queryByRole("region", confirmation)).toBeNull();
+  },
+);
+
+test("Enter on Cancel and Escape leave the report and Find intact", async () => {
+  const user = userEvent.setup();
+  render(preview());
+  const frame = await report();
+  fireEvent.click(screen.getByRole("button", { name: "Find in page" }));
+  const find = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Find in page",
+  });
+  fireEvent.change(find, { target: { value: "report text" } });
+  requestLink(frame);
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  expect(document.activeElement).toBe(frame);
+  expect(find.value).toBe("report text");
+
+  clock += 1_001;
+  requestLink(frame);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  expect(document.activeElement).toBe(frame);
+  expect(find.value).toBe("report text");
+  expect(launchCalls()).toEqual([]);
+});
+
+test("a rate-limited launch explains how to retry from the report", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "open_html_preview") return session;
+    if (command === "open_html_preview_link")
+      throw new BridgeFailure(
+        "rate_limited",
+        "Wait a moment before opening another preview link.",
+      );
+    return null;
+  });
+  render(<StatusLineRegion>{preview()}</StatusLineRegion>);
+  const frame = await report();
+  requestLink(frame);
+  fireEvent.click(screen.getByRole("button", { name: "Open link" }));
+
+  expect(
+    await screen.findByText(
+      "Wait a moment, then follow the preview link again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  expect(frame.closest("[inert]")).toBeNull();
+  expect(launchCalls()).toHaveLength(1);
+});
+
+test("document changes and a renewed lease discard an unresolved link", async () => {
+  const open = vi.fn().mockReturnValueOnce(session).mockReturnValue(newSession);
+  vi.mocked(invoke).mockImplementation(async (name) =>
+    name === "open_html_preview" ? open() : null,
+  );
+  const view = render(preview());
+  const frame = await report();
+  send(frame, {
+    type: "location",
+    path: "index.html",
+    documentId: "e".repeat(32),
+  });
+  requestLink(frame);
+  const oldOpen = screen.getByRole("button", { name: "Open link" });
+  send(frame, {
+    type: "location",
+    path: "detail.html",
+    documentId: "f".repeat(32),
+  });
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+
+  clock += 1_001;
+  requestLink(frame);
+  const reloadedOpen = screen.getByRole("button", { name: "Open link" });
+  fireEvent.click(screen.getByRole("button", { name: "Reload preview" }));
+  const reloaded = await report();
+  expect(reloaded.getAttribute("src")).toBe(
+    newSession.url.replace("index.html", "detail.html"),
+  );
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  fireEvent.click(oldOpen);
+  fireEvent.click(reloadedOpen);
+
+  clock += 1_001;
+  requestLink(reloaded, externalUrl, newSession);
+  expect(screen.getByRole("region", confirmation)).toBeTruthy();
+  view.rerender(preview(1));
+  expect(screen.queryByRole("region", confirmation)).toBeNull();
+  await report();
+  expect(launchCalls()).toEqual([]);
+});
+
+test("a report canvas follows the active document's browser canvas", async () => {
+  render(preview());
+  const frame = await report();
+  const page = frame.parentElement;
+  if (!page) throw new Error("The report page is unavailable.");
+  const first = "e".repeat(32);
+  const second = "f".repeat(32);
+  const reportCanvas = (documentId: string, color: string) =>
+    send(frame, {
+      type: "metrics",
+      width: 800,
+      height: 600,
+      viewportWidth: 800,
+      clientWidth: 800,
+      canvas: { documentId, color },
+    });
+
+  send(frame, { type: "location", path: "index.html", documentId: first });
+  reportCanvas(first, "rgb(255, 255, 255)");
+  expect(page.style.backgroundColor).toBe("rgb(255, 255, 255)");
+
+  send(frame, { type: "location", path: "detail.html", documentId: second });
+  reportCanvas(first, "rgb(255, 255, 255)");
+  expect(page.style.backgroundColor).toBe("");
+  reportCanvas(second, "rgb(30, 30, 30)");
+  expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+  reportCanvas(second, "url(https://example.test/synthetic)");
+  reportCanvas(second, "rgb(999, 0, 0)");
+  expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+});

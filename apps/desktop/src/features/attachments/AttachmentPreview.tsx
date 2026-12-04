@@ -27,10 +27,11 @@ import type {
 } from "@/lib/api/attachments";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { matchesShortcut } from "@/lib/shortcuts";
+import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
+import type { HtmlStageCommands } from "./HtmlStage";
 import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
@@ -75,6 +76,27 @@ function useCompact(): boolean {
       window.matchMedia(COMPACT).matches,
     () => false,
   );
+}
+
+function openHtmlFindShortcut(
+  event: React.KeyboardEvent,
+  commands: HtmlStageCommands | null,
+) {
+  if (
+    commands &&
+    !(
+      event.target instanceof HTMLElement &&
+      event.target.closest(
+        "[data-html-page-picker], [role='listbox'], [role='menu']",
+      )
+    ) &&
+    matchesShortcut(event, "attachments-html-find")
+  ) {
+    event.preventDefault();
+    commands.openFind();
+    return true;
+  }
+  return false;
 }
 
 /** The failure of the last action (open, export, rename, restore), in place. */
@@ -171,8 +193,8 @@ function captureOpener(): HTMLElement | null {
 }
 
 /** Reads where the reviewer is, so closing the viewer can put them back. */
-function captureOrigin(): Origin {
-  const focus = captureOpener();
+function captureOrigin(opener?: HTMLElement): Origin {
+  const focus = opener ?? captureOpener();
   const scroll: [Element, number][] = [];
   for (let node: Element | null = focus; node; node = node.parentElement)
     scroll.push([node, node.scrollTop]);
@@ -208,6 +230,7 @@ export function AttachmentPreview({
   menuItems,
   notice,
   fallbackFocus,
+  opener,
   browse: openingBrowse,
   source,
   showDetailsOnOpen,
@@ -227,6 +250,8 @@ export function AttachmentPreview({
   menuItems?: ReactNode;
   /** The last failure of one of those actions, shown above the stage. */
   notice?: ReactNode;
+  /** The invoking control when the caller can identify it directly. */
+  opener?: HTMLElement;
   /** Where focus goes on close when what opened the viewer is gone. */
   fallbackFocus?: () => HTMLElement | null;
 }) {
@@ -257,6 +282,7 @@ export function AttachmentPreview({
   const { file } = preview;
   const presence = useDialogPresence(onClose);
   const [picking, setPicking] = useState(false);
+  const [fullWindow, setFullWindow] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
     null,
@@ -264,6 +290,7 @@ export function AttachmentPreview({
   const compact = useCompact();
   const details = usePreviewDetails(showDetailsOnOpen);
   const stage = useRef<HTMLDivElement>(null);
+  const htmlStageCommands = useRef<HtmlStageCommands>(null);
   const homeCrumb = useRef<HTMLButtonElement>(null);
   const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
   const [savedPdfPosition, setSavedPdfPosition] = useState<{
@@ -273,7 +300,7 @@ export function AttachmentPreview({
   } | null>(null);
   // What the reviewer was looking at when the viewer opened, to put back on close.
   // It stays the opener while files are stepped through.
-  const [origin] = useState(captureOrigin);
+  const [origin] = useState(() => captureOrigin(opener));
   const ids = browse?.files.map((entry) => entry.id) ?? [];
   const at = "id" in target ? (browse?.index ?? ids.indexOf(target.id)) : -1;
   const walking = browse !== undefined && ids.length > 1 && at >= 0;
@@ -411,6 +438,8 @@ export function AttachmentPreview({
       <DialogContent
         variant="flush"
         size="viewer"
+        data-attachment-viewer=""
+        expanded={fullWindow}
         showCloseButton={false}
         inert={!presence.dialog.open || undefined}
         // The opener, unless it is gone (the file was detached meanwhile).
@@ -428,6 +457,10 @@ export function AttachmentPreview({
           if (renaming) {
             event.preventDefault();
             setRenaming(false);
+            return;
+          }
+          if (htmlStageCommands.current?.handleEscape()) {
+            event.preventDefault();
             return;
           }
           // In a field of the format (the PDF's page number), Esc leaves the field first.
@@ -451,7 +484,8 @@ export function AttachmentPreview({
           if (!presence.dialog.open) presence.dialog.onExitComplete();
         }}
         onKeyDown={(event) => {
-          if (sheet) return;
+          if (sheet || event.defaultPrevented) return;
+          if (openHtmlFindShortcut(event, htmlStageCommands.current)) return;
           if (
             event.target instanceof HTMLElement &&
             event.target.closest(
@@ -516,6 +550,10 @@ export function AttachmentPreview({
                 onRenamingChange={setRenaming}
                 details={details}
                 compact={compact}
+                viewerSize={{
+                  expanded: fullWindow,
+                  toggle: () => setFullWindow((expanded) => !expanded),
+                }}
                 position={position}
                 onCommandsChange={setCommands}
               />
@@ -549,6 +587,8 @@ export function AttachmentPreview({
                   detailsShown={details.shown}
                   renaming={renaming}
                   onNavigate={close}
+                  onHtmlEscape={close}
+                  htmlStageCommands={htmlStageCommands}
                   notice={fromOpeningReference ? notice : undefined}
                   stageRef={stage}
                   capturePdfPosition={capturePdfPosition}
@@ -646,19 +686,27 @@ export function AttachmentPreviewPane({
   onOpenHome,
   onOpenPlan,
   initialHome,
+  onOpenViewer,
   paneWidth,
   browse,
   notice,
+  onMissing,
+  onRenamed,
 }: {
   file: Attachment;
   onClose: () => void;
   onChanged: () => void;
+  /** The file no longer exists: the pane drops out without a word. */
+  onMissing?: () => void;
+  /** The file was renamed here or elsewhere: its name now is `file.display_name`. */
+  onRenamed?: (file: Attachment) => void;
   menuItems?: ReactNode;
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
   onOpenHome?: (home: AttachmentHome) => void;
   onOpenPlan?: ((id: string) => void) | undefined;
   initialHome?: AttachmentHome | null | undefined;
+  onOpenViewer?: (file: Attachment, opener: HTMLButtonElement) => void;
   paneWidth?: PaneWidth | undefined;
   browse?: Browse | undefined;
   notice?: ReactNode;
@@ -670,6 +718,19 @@ export function AttachmentPreviewPane({
     initial.id,
     preview.info !== null && !preview.gone,
   );
+  const missingFile =
+    preview.info === null && preview.error?.code === "not_found";
+  useEffect(() => {
+    if (missingFile) onMissing?.();
+  }, [missingFile, onMissing]);
+  const renamed =
+    preview.file?.id === initial.id &&
+    preview.file.display_name !== initial.display_name
+      ? preview.file
+      : null;
+  useEffect(() => {
+    if (renamed) onRenamed?.(renamed);
+  }, [renamed, onRenamed]);
   const details = usePreviewDetails();
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
@@ -683,6 +744,7 @@ export function AttachmentPreviewPane({
   const titleId = `attachment-preview-${initial.id}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const htmlStageCommands = useRef<HtmlStageCommands>(null);
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
     browse && at >= 0
@@ -717,6 +779,15 @@ export function AttachmentPreviewPane({
       data-overlay-details={!paneWidth || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (openHtmlFindShortcut(event, htmlStageCommands.current)) return;
+        if (
+          event.key === "Escape" &&
+          htmlStageCommands.current?.handleEscape()
+        ) {
+          event.preventDefault();
+          return;
+        }
         if (
           event.target instanceof HTMLElement &&
           event.target.closest(
@@ -724,7 +795,6 @@ export function AttachmentPreviewPane({
           )
         )
           return;
-        if (event.defaultPrevented) return;
         if (position && matchesShortcut(event, "attachments-next")) {
           event.preventDefault();
           position.step(1);
@@ -744,11 +814,15 @@ export function AttachmentPreviewPane({
         }
         if (matchesShortcut(event, "attachments-more")) {
           event.preventDefault();
-          event.currentTarget
-            .querySelector<HTMLButtonElement>("[aria-label='More actions']")
-            ?.dispatchEvent(
+          const shortcut = ariaKeyShortcuts("attachments-more");
+          const action = event.currentTarget.querySelector<HTMLButtonElement>(
+            `button[aria-keyshortcuts="${shortcut}"]`,
+          );
+          if (action?.getAttribute("aria-haspopup") === "menu")
+            action.dispatchEvent(
               new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
             );
+          else action?.click();
         }
       }}
     >
@@ -758,6 +832,11 @@ export function AttachmentPreviewPane({
         onOpenHome={onOpenHome}
         onOpenPlan={onOpenPlan}
         initialHome={initialHome}
+        onOpenViewer={
+          onOpenViewer && !preview.gone
+            ? (opener) => onOpenViewer(preview.file ?? initial, opener)
+            : undefined
+        }
         paneWidth={paneWidth}
         position={position}
         preview={preview}
@@ -791,6 +870,8 @@ export function AttachmentPreviewPane({
         renaming={renaming}
         stageRef={stage}
         notice={notice}
+        onHtmlEscape={onClose}
+        htmlStageCommands={htmlStageCommands}
         strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}
         onReplace={undefined}
         onRestoreBackup={

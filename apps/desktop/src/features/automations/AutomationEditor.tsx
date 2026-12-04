@@ -1,15 +1,29 @@
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   Bell,
   Bot,
+  CircleStop,
+  Clock,
+  Copy,
   Ellipsis,
   Maximize2,
   Minimize2,
+  Pencil,
+  Play,
   Split,
   SquarePen,
+  Trash2,
+  Unlink,
   X,
 } from "lucide-react";
 import {
@@ -20,6 +34,7 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureState } from "@/components/ui/failure-alert";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +45,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
@@ -134,6 +153,16 @@ function cardBefore(steps: AutomationStep[], id: string): string {
   return before;
 }
 
+type NewAgentOpening = {
+  kind: "new";
+  stepId: string;
+  previousAgentId: string | null;
+  settings?: AutomationAgentSettings;
+  failure?: FailureDescription;
+};
+
+type AgentOpening = NewAgentOpening | { kind: "existing"; id: string };
+
 /**
  * One Automation, edited in place. A choice (a menu, a switch, a step added or
  * removed) is saved as it is made. Text is saved as it is typed too, but as an
@@ -191,8 +220,10 @@ export function AutomationEditor({
   /** Makes a copy, off, and opens it. */
   onDuplicate: () => void;
   onDelete: () => void;
-  /** Makes a new agent; resolves to nothing when that failed. */
-  onCreateAgent: () => Promise<AutomationAgent | undefined>;
+  /** Creates the agent from the sheet's draft. */
+  onCreateAgent: (
+    settings: AutomationAgentSettings,
+  ) => Promise<AutomationAgent>;
   /** Saves an agent and resolves to it as it is then stored. */
   onSaveAgent: (
     id: string,
@@ -264,7 +295,45 @@ export function AutomationEditor({
   /** The step whose failure path, which has steps, is about to be removed. */
   const [removingPath, setRemovingPath] = useState<string | null>(null);
   /** The agent open over the editor, to set up or change. */
-  const [agentOpen, setAgentOpen] = useState<string | null>(null);
+  const [agentOpen, setAgentOpen] = useState<AgentOpening | null>(null);
+  const agentOpener = useRef<HTMLButtonElement>(null);
+  const [creatingAgent, setCreatingAgent] = useState<NewAgentOpening | null>(
+    null,
+  );
+  const closeAgent = () =>
+    setAgentOpen((current) => (current === agentOpen ? null : current));
+  const assignCreatedAgent = useRef<
+    ((opening: NewAgentOpening, id: string) => void) | null
+  >(null);
+  function openNewAgent(stepId: string, previousAgentId: string | null) {
+    const opening: NewAgentOpening = { kind: "new", stepId, previousAgentId };
+    setAgentOpen(opening);
+    void automationsClient.agentDefaults().then(
+      (settings) =>
+        setAgentOpen((current) =>
+          current === opening ? { ...opening, settings } : current,
+        ),
+      (reason: unknown) => {
+        const failure = describeFailure(reason, "load agent settings");
+        setAgentOpen((current) =>
+          current === opening ? { ...opening, failure } : current,
+        );
+      },
+    );
+  }
+  async function createAgent(
+    opening: NewAgentOpening,
+    settings: AutomationAgentSettings,
+  ) {
+    setCreatingAgent(opening);
+    try {
+      const agent = await onCreateAgent(settings);
+      assignCreatedAgent.current?.(opening, agent.id);
+      return agent;
+    } finally {
+      setCreatingAgent((current) => (current === opening ? null : current));
+    }
+  }
   /** The runs in progress, while the person is asked how to switch off. */
   const [turningOff, setTurningOff] = useState<AutomationRun[] | null>(null);
   const onSwitch = useRef<HTMLButtonElement>(null);
@@ -355,6 +424,30 @@ export function AutomationEditor({
         ),
       ),
     });
+  useLayoutEffect(() => {
+    assignCreatedAgent.current = (opening, id) => {
+      if (
+        agentOpen !== opening ||
+        selected !== opening.stepId ||
+        openRun ||
+        view !== "steps"
+      )
+        return;
+      const step = everyStep(draft.steps).find(
+        (item) => item.id === opening.stepId,
+      );
+      if (
+        step?.kind !== "run_agent" ||
+        step.agent_id !== opening.previousAgentId
+      )
+        return;
+      // The Automation draft keeps this assignment for Retry if its write fails.
+      changeStep(step.id, { agent_id: id });
+    };
+    return () => {
+      assignCreatedAgent.current = null;
+    };
+  });
   /** Saves `steps` after some were taken out, with their paths. */
   const removeSteps = (steps: AutomationStep[]) => {
     change({ steps });
@@ -466,7 +559,10 @@ export function AutomationEditor({
   const removedSteps = everyStep(failurePath(removingPath)).length;
   const leftText = leftToFinish(automation.problems);
   const step = everyStep(draft.steps).find((item) => item.id === selected);
-  const openAgent = agents.find((agent) => agent.id === agentOpen);
+  const openAgent =
+    agentOpen?.kind === "existing"
+      ? agents.find((agent) => agent.id === agentOpen.id)
+      : agentOpen?.settings;
   const trigger = draft.trigger;
   const TriggerIcon = CARD_ICONS[triggerCard(trigger).icon];
   const panel =
@@ -503,14 +599,14 @@ export function AutomationEditor({
           agents={agents}
           projects={projects}
           onChange={(patch) => changeStep(step.id, patch)}
-          onNewAgent={() =>
-            void onCreateAgent().then((agent) => {
-              if (!agent) return;
-              changeStep(step.id, { agent_id: agent.id });
-              setAgentOpen(agent.id);
-            })
-          }
-          onEditAgent={setAgentOpen}
+          onNewAgent={(opener) => {
+            agentOpener.current = opener;
+            openNewAgent(step.id, step.agent_id);
+          }}
+          onEditAgent={(id) => {
+            agentOpener.current = null;
+            setAgentOpen({ kind: "existing", id });
+          }}
           onFail={onFail}
         />
       </StepPanel>
@@ -644,9 +740,11 @@ export function AutomationEditor({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="Automation actions">
               <DropdownMenuItem onSelect={() => setRenaming(draft.name)}>
+                <Pencil aria-hidden="true" />
                 Rename…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={onDuplicate}>
+                <Copy aria-hidden="true" />
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -655,6 +753,7 @@ export function AutomationEditor({
                 // Deleting ends its runs in progress, so the dialog says so.
                 onSelect={() => void activeRuns().then(setDeleting, onFail)}
               >
+                <Trash2 aria-hidden="true" />
                 Delete…
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -699,87 +798,67 @@ export function AutomationEditor({
             onSetFailurePath={setFailurePath}
             notice={
               saveFailure !== null ? (
-                <Alert size="compact" tone="error">
+                <Alert tone="error">
                   <AlertTitle>Not saved</AlertTitle>
                   <AlertDescription>
                     Your last change is still here but was not saved.{" "}
                     {saveFailure}
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => save(draft, false)}
-                    >
-                      Retry
-                    </Button>
-                  </AlertActions>
+                  <AlertActions
+                    trailing={
+                      <Button size="sm" onClick={() => save(draft, false)}>
+                        Retry
+                      </Button>
+                    }
+                  />
                 </Alert>
               ) : elsewhere ? (
-                <Alert size="compact">
+                <Alert tone="attention">
                   <AlertTitle>Changed somewhere else</AlertTitle>
                   <AlertDescription>
                     This Automation was changed elsewhere while you were editing
                     it.
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setStored(JSON.stringify(elsewhere));
-                        setDraft(elsewhere);
-                        typedEdit.current = null;
-                        setTyped(false);
-                        setSaveFailure(null);
-                        setElsewhere(null);
-                      }}
-                    >
-                      Use that version
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setElsewhere(null);
-                        save(draft, false);
-                      }}
-                    >
-                      Keep mine
-                    </Button>
-                  </AlertActions>
+                  <AlertActions
+                    leading={
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setStored(JSON.stringify(elsewhere));
+                          setDraft(elsewhere);
+                          typedEdit.current = null;
+                          setTyped(false);
+                          setSaveFailure(null);
+                          setElsewhere(null);
+                        }}
+                      >
+                        Use that version
+                      </Button>
+                    }
+                    trailing={
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setElsewhere(null);
+                          save(draft, false);
+                        }}
+                      >
+                        Keep mine
+                      </Button>
+                    }
+                  />
                 </Alert>
               ) : switchedOff !== null && !automation.enabled ? (
-                <Alert size="compact" role="status">
+                <Alert role="status">
                   <AlertTitle>Switched off</AlertTitle>
                   {/* One short sentence: the canvas may be narrow beside the panel. */}
                   <AlertDescription>
                     {left > 0 ? `${switchedOff}.` : "It is finished now."}
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={left > 0}
-                      {...(left > 0 && {
-                        "aria-describedby": `${headingId}-left`,
-                      })}
-                      onClick={() => onSetEnabled(true)}
-                    >
-                      Switch back on
-                    </Button>
-                  </AlertActions>
-                </Alert>
-              ) : (
-                automation.arrived_off && (
-                  <Alert size="compact" role="status">
-                    <AlertTitle>Off on this desktop</AlertTitle>
-                    <AlertDescription>
-                      Synced from your other desktop.
-                    </AlertDescription>
-                    <AlertActions>
+                  <AlertActions
+                    trailing={
                       <Button
-                        variant="outline"
                         size="sm"
                         disabled={left > 0}
                         {...(left > 0 && {
@@ -787,9 +866,32 @@ export function AutomationEditor({
                         })}
                         onClick={() => onSetEnabled(true)}
                       >
-                        Turn on here
+                        Switch back on
                       </Button>
-                    </AlertActions>
+                    }
+                  />
+                </Alert>
+              ) : (
+                automation.arrived_off && (
+                  <Alert role="status">
+                    <AlertTitle>Off on this desktop</AlertTitle>
+                    <AlertDescription>
+                      Synced from your other desktop.
+                    </AlertDescription>
+                    <AlertActions
+                      trailing={
+                        <Button
+                          size="sm"
+                          disabled={left > 0}
+                          {...(left > 0 && {
+                            "aria-describedby": `${headingId}-left`,
+                          })}
+                          onClick={() => onSetEnabled(true)}
+                        >
+                          Turn on here
+                        </Button>
+                      }
+                    />
                   </Alert>
                 )
               )
@@ -822,8 +924,10 @@ export function AutomationEditor({
       <DialogShell
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        size="sm"
         title="Delete Automation?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         onSubmit={() => {
@@ -848,8 +952,10 @@ export function AutomationEditor({
           returnToCard(deletingStep);
           setDeletingStep(null);
         }}
+        size="sm"
         title="Delete step?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={returnTo}
@@ -874,8 +980,10 @@ export function AutomationEditor({
           returnToCard(removingPath);
           setRemovingPath(null);
         }}
+        size="sm"
         title="Remove failure path?"
         primaryLabel="Remove"
+        primaryIcon={<Unlink />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={returnTo}
@@ -894,30 +1002,54 @@ export function AutomationEditor({
         </p>
       </DialogShell>
       <Sheet
-        open={openAgent !== undefined}
-        onOpenChange={(open) => !open && setAgentOpen(null)}
+        open={agentOpen?.kind === "new" || openAgent !== undefined}
+        onOpenChange={(open) => {
+          if (!open && creatingAgent !== agentOpen) closeAgent();
+        }}
       >
         <SheetContent
-          showCloseButton={false}
+          showCloseButton={!openAgent}
+          returnFocus={agentOpener}
           className="w-full sm:max-w-180"
           aria-describedby={undefined}
         >
           <SheetTitle className="sr-only">Agent</SheetTitle>
-          {openAgent && (
+          {agentOpen && openAgent ? (
             <AgentForm
-              key={openAgent.id}
+              key={agentOpen.kind === "existing" ? agentOpen.id : "new"}
               agent={openAgent}
               expanded={false}
               single={false}
-              onReturn={() => setAgentOpen(null)}
-              onClose={() => setAgentOpen(null)}
-              onSave={(settings) => onSaveAgent(openAgent.id, settings)}
+              presentation="sheet"
+              isNew={agentOpen.kind === "new"}
+              onReturn={closeAgent}
+              onClose={closeAgent}
+              onSave={(settings) =>
+                agentOpen.kind === "existing"
+                  ? onSaveAgent(agentOpen.id, settings)
+                  : createAgent(agentOpen, settings)
+              }
               onDelete={() => {
-                setAgentOpen(null);
-                onDeleteAgent(openAgent.id);
+                if (agentOpen.kind === "existing") {
+                  closeAgent();
+                  onDeleteAgent(agentOpen.id);
+                }
               }}
             />
-          )}
+          ) : agentOpen?.kind === "new" ? (
+            agentOpen.failure ? (
+              <FailureState
+                failure={agentOpen.failure}
+                onRetry={() =>
+                  openNewAgent(agentOpen.stepId, agentOpen.previousAgentId)
+                }
+              />
+            ) : (
+              <p className="p-6" role="status">
+                Loading agent settings…
+              </p>
+            )
+          ) : null}
         </SheetContent>
       </Sheet>
     </section>
@@ -970,7 +1102,11 @@ function TurnOffMenu({
             ? "A run is in progress"
             : `${runs?.length ?? 0} runs are in progress`}
         </DropdownMenuLabel>
-        <DropdownMenuItem onSelect={onTurnOff}>
+        <DropdownMenuItem
+          className="items-start whitespace-normal"
+          onSelect={onTurnOff}
+        >
+          <Clock aria-hidden="true" className="mt-0.5" />
           <span className="flow-menu-item-text">
             <span>
               {one
@@ -984,7 +1120,17 @@ function TurnOffMenu({
             </small>
           </span>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onStopAndTurnOff}>
+        <DropdownMenuItem>
+          <Play aria-hidden="true" />
+          Keep it on
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="items-start whitespace-normal"
+          variant="destructive"
+          onSelect={onStopAndTurnOff}
+        >
+          <CircleStop aria-hidden="true" className="mt-0.5" />
           <span className="flow-menu-item-text">
             <span>
               {one ? "Stop it and turn off" : "Stop them and turn off"}
@@ -996,8 +1142,6 @@ function TurnOffMenu({
             </small>
           </span>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem>Keep it on</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

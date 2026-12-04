@@ -1,9 +1,14 @@
 import {
+  isBoardColumnUnavailable,
+  readBoardScroll,
+} from "./ticket-board-scroll";
+import {
   createContext,
   memo,
   useContext,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -50,6 +55,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -114,6 +120,9 @@ export function TicketBoard({
   onOpen,
   onAdd,
   empty,
+  visible = true,
+  reveal: revealTarget,
+  onRevealed,
 }: {
   workspace: TicketWorkspace;
   onOpen: (reference: string) => void;
@@ -122,8 +131,13 @@ export function TicketBoard({
    * of six empty columns (BD-06).
    */
   empty?: React.ReactNode;
+  /** False while another pane covers or hides the board (e.g. narrow detail). */
+  visible?: boolean;
   /** Starts a ticket in a status; absent where nothing can be added. */
   onAdd?: ((status: string, trigger: HTMLButtonElement) => void) | undefined;
+  /** A ticket reference to scroll into view (unfolding its column if folded). */
+  reveal?: string | null;
+  onRevealed?: () => void;
 }) {
   const { statusAction } = workspace;
   const digest = useTicketAgentDigest();
@@ -234,21 +248,21 @@ export function TicketBoard({
   }, []);
   // A folded column opens by revealing from its 40px; folding fades the 40px
   // header in. The mark stays until another column changes.
-  const [reveal, setReveal] = useState<{
+  const [columnReveal, setColumnReveal] = useState<{
     status: string;
     kind: "open" | "fold";
   } | null>(null);
   useEffect(() => {
-    if (reveal?.kind !== "open") return;
+    if (columnReveal?.kind !== "open") return;
     boardRef.current
-      ?.querySelector(`[data-board-status="${reveal.status}"]`)
+      ?.querySelector(`[data-board-status="${columnReveal.status}"]`)
       // The board scrolls when the column opens beyond its edge.
       ?.scrollIntoView?.({
         block: "nearest",
         inline: "nearest",
         behavior: spring("smooth").duration > 0 ? "smooth" : "auto",
       });
-  }, [reveal, boardRef]);
+  }, [columnReveal, boardRef]);
   const { conflicts } = useConflicts();
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
@@ -279,8 +293,71 @@ export function TicketBoard({
     setMoved(new Set([...moved].filter((r) => !arrived.has(r))));
     setUnfolded(new Set([...unfolded, ...landed.map((c) => c.status)]));
     const [first] = landed;
-    if (first) setReveal({ status: first.status, kind: "open" });
+    if (first) setColumnReveal({ status: first.status, kind: "open" });
   }
+  // A palette jump targeting a card inside a folded column unfolds that column
+  // before scrolling the card into view.
+  const revealColumn = revealTarget
+    ? workspace.board.columns.find((column) =>
+        column.tickets.some((ticket) => ticket.reference === revealTarget),
+      )
+    : undefined;
+  if (
+    revealColumn &&
+    FOLDED_BY_DEFAULT.has(revealColumn.status) &&
+    !unfolded.has(revealColumn.status)
+  ) {
+    setUnfolded(new Set([...unfolded, revealColumn.status]));
+    setColumnReveal({ status: revealColumn.status, kind: "open" });
+  }
+  const prevUnfolded = useRef<ReadonlySet<string>>(new Set());
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    const saved = workspace.boardScroll();
+    if (!board || !saved) {
+      prevUnfolded.current = unfolded;
+      return;
+    }
+    const next = new Set(prevUnfolded.current);
+    for (const status of next) if (!unfolded.has(status)) next.delete(status);
+    for (const status of unfolded) {
+      if (next.has(status)) continue;
+      const column = workspace.board.columns.find(
+        (item) => item.status === status,
+      );
+      if (!column || isBoardColumnUnavailable(column, saved.limits?.[status]))
+        continue;
+      const top = saved.columns[status];
+      const body = board.querySelector<HTMLElement>(
+        `[data-board-status="${status}"] .board-column-body`,
+      );
+      if (body && top) body.scrollTop = top;
+      next.add(status);
+    }
+    prevUnfolded.current = next;
+  }, [unfolded, workspace.board.columns, workspace, boardRef]);
+  useEffect(() => {
+    if (!visible || empty || !revealTarget || !revealColumn) return;
+    if (
+      FOLDED_BY_DEFAULT.has(revealColumn.status) &&
+      !unfolded.has(revealColumn.status)
+    )
+      return;
+    const card = boardRef.current?.querySelector<HTMLElement>(
+      `[data-board-reference="${revealTarget}"]`,
+    );
+    if (!card) return;
+    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    onRevealed?.();
+  }, [
+    visible,
+    empty,
+    revealTarget,
+    revealColumn,
+    unfolded,
+    boardRef,
+    onRevealed,
+  ]);
   // "Show 50 more": the next cards land where the button was. For a moment a
   // click there is ignored, and keyboard focus moves to the first new card,
   // so a double click never opens a card that slid under the pointer (BD-09).
@@ -377,6 +454,24 @@ export function TicketBoard({
         role="region"
         aria-label="Ticket status board"
         tabIndex={-1}
+        // The columns scroll inside the board; a scroll does not bubble, but
+        // its capture does, so one place remembers all of them.
+        onScrollCapture={(event) => {
+          const saved = workspace.boardScroll();
+          const unavailable = new Set(
+            workspace.board.columns
+              .filter((column) =>
+                isBoardColumnUnavailable(
+                  column,
+                  saved?.limits?.[column.status],
+                ),
+              )
+              .map((column) => column.status),
+          );
+          workspace.rememberBoard(
+            readBoardScroll(event.currentTarget, saved?.columns, unavailable),
+          );
+        }}
         onKeyDown={(event) => {
           if (!event.key.startsWith("Arrow")) return;
           const board = event.currentTarget;
@@ -430,7 +525,8 @@ export function TicketBoard({
             "data-drop-allowed": allowed,
             "data-drop-target": drag?.target === status || undefined,
             "aria-label": `${status} column`,
-            "data-reveal": reveal?.status === status ? reveal.kind : undefined,
+            "data-reveal":
+              columnReveal?.status === status ? columnReveal.kind : undefined,
           };
           if (folded)
             return (
@@ -453,7 +549,7 @@ export function TicketBoard({
                       disabled={Boolean(drag) || statusAction.pending.size > 0}
                       onClick={() => {
                         setUnfolded((old) => new Set(old).add(status));
-                        setReveal({ status, kind: "open" });
+                        setColumnReveal({ status, kind: "open" });
                       }}
                     >
                       <StatusIcon status={status} decorative />
@@ -578,7 +674,7 @@ export function TicketBoard({
                             next.delete(status);
                             return next;
                           });
-                          setReveal({ status, kind: "fold" });
+                          setColumnReveal({ status, kind: "fold" });
                         }}
                       >
                         <ChevronsLeftRight />
@@ -1101,9 +1197,12 @@ const BoardCard = memo(function BoardCard({
                 ))}
               </DropdownMenuRadioGroup>
               {source && (
-                <p className="status-menu-caption">
-                  Status choices follow {source.provider_name}.
-                </p>
+                <>
+                  <DropdownMenuSeparator />
+                  <p className="status-menu-caption">
+                    Status choices follow {source.provider_name}.
+                  </p>
+                </>
               )}
             </DropdownMenuContent>
           </DropdownMenu>

@@ -289,6 +289,18 @@ A ticket a person has explicitly selected to receive changes about in their atte
 **Attention inbox**:
 The person's collection of changes on followed tickets, with read and unread state.
 
+**Destination**:
+A sidebar item: Inbox, All tickets, Ready, In progress, a Project, a Plan, Chats, Automations, Documents, Files, Trash or Settings.
+
+**Place**:
+What a Destination shows when the person leaves it: its scope, filters, open record and how it is open, sub-view, search, preview and scroll. Places last for the session and stay on the device.
+
+**Way back**:
+The named control at the top left that returns to the Place a jump or link replaced. It names a Place, never a path.
+
+**Needs you**:
+The one rule, owned by the Chat host's attention rank, that says a Chat is waiting on the person. Today that means approval, question, or failed until seen.
+
 **Ticket backlink**:
 An incoming reference from another ticket's description or authored activity (or a Document), including the passage containing the reference. A ticket's own text is never a backlink to itself.
 

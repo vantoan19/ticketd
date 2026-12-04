@@ -87,7 +87,7 @@ import {
 import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
 import type { MarkdownExportSource } from "@/lib/api/portable-export";
-import { upsertLink } from "@platejs/link";
+import { unwrapLink, upsertLink } from "@platejs/link";
 import { LinkPlugin } from "@platejs/link/react";
 import { toggleCodeBlock } from "@platejs/code-block";
 import { CodeBlockPlugin } from "@platejs/code-block/react";
@@ -101,7 +101,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Popover,
   PopoverAnchor,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
@@ -116,8 +118,12 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { writeClipboard } from "@/lib/clipboard";
 import {
+  ArrowDown,
+  ArrowUp,
   Bold as BoldIcon,
   Code,
+  Copy,
+  Download,
   Italic as ItalicIcon,
   Link,
   List,
@@ -126,6 +132,7 @@ import {
   MoreHorizontal,
   FileCode2,
   Paperclip,
+  Plus,
   Eye,
   Heading1,
   Heading2,
@@ -135,6 +142,7 @@ import {
   SquareCode,
   Minus,
   Table,
+  Trash2,
   Workflow,
   Strikethrough,
 } from "lucide-react";
@@ -548,63 +556,97 @@ function caretRect(): DOMRect | null {
 const keepFocus = (event: MouseEvent) => event.preventDefault();
 
 /**
- * The link form: pick a Document by title, or type an address. Enter applies;
- * a collapsed selection gets the Document's heading as its text.
+ * The link form: pick a Document by title, or type an address. Enter or Apply
+ * commits; a collapsed selection gets the Document's heading as its text.
  */
 function LinkForm({ onDone }: { onDone: () => void }) {
   const editor = useEditorRef();
-  const [url, setUrl] = useState("");
+  const linkEntry = editor.api.above({
+    match: { type: editor.getType(LinkPlugin.key) },
+  });
+  const rawUrl =
+    linkEntry && "url" in linkEntry[0] ? linkEntry[0].url : undefined;
+  const existingUrl = typeof rawUrl === "string" ? rawUrl : "";
+  const [url, setUrl] = useState(existingUrl);
   const urlId = useId();
+  const target = url.trim();
+  const valid = /^(https?:|mailto:|ticketd:\/\/|\/|#)/i.test(target);
   return (
-    <div className="editor-link-form">
-      <DocumentPicker
-        autoFocus
-        onPick={(picked) => {
-          const collapsed = !editor.selection || editor.api.isCollapsed();
-          upsertLink(editor, {
-            url: `ticketd://document/${picked.id}`,
-            ...(collapsed ? { text: picked.heading } : {}),
-          });
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!valid) return;
+        const collapsed =
+          !linkEntry && (!editor.selection || editor.api.isCollapsed());
+        const documentId = /^ticketd:\/\/document\/([^/?#\s]+)$/i.exec(
+          target,
+        )?.[1];
+        // A typed Document link reads as the Document's heading, not its raw URL.
+        void (async () => {
+          let text: string | undefined;
+          if (collapsed && documentId)
+            text = await documents
+              .show(documentId)
+              .then((doc) => doc.heading)
+              .catch(() => undefined);
+          upsertLink(editor, { url: target, ...(text ? { text } : {}) });
+          setUrl("");
           onDone();
           editor.tf.focus();
-        }}
-      />
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          const target = url.trim();
-          if (!/^(https?:|mailto:|ticketd:\/\/|\/|#)/i.test(target)) return;
-          const collapsed = !editor.selection || editor.api.isCollapsed();
-          const documentId = /^ticketd:\/\/document\/([^/?#\s]+)$/i.exec(
-            target,
-          )?.[1];
-          // A typed Document link reads as the Document's heading, not its raw URL.
-          void (async () => {
-            let text: string | undefined;
-            if (collapsed && documentId)
-              text = await documents
-                .show(documentId)
-                .then((doc) => doc.heading)
-                .catch(() => undefined);
-            upsertLink(editor, { url: target, ...(text ? { text } : {}) });
-            setUrl("");
-            onDone();
-            editor.tf.focus();
-          })();
-        }}
-      >
-        <Field>
-          <FieldLabel htmlFor={urlId}>Or link an address</FieldLabel>
-          <Input
-            id={urlId}
-            placeholder="e.g. https://example.com"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
+        })();
+      }}
+    >
+      <PopoverBody>
+        <div className="editor-link-form">
+          <DocumentPicker
+            autoFocus
+            onPick={(picked) => {
+              const collapsed =
+                !linkEntry && (!editor.selection || editor.api.isCollapsed());
+              upsertLink(editor, {
+                url: `ticketd://document/${picked.id}`,
+                ...(collapsed ? { text: picked.heading } : {}),
+              });
+              onDone();
+              editor.tf.focus();
+            }}
           />
-        </Field>
-      </form>
-    </div>
+          <Field>
+            <FieldLabel htmlFor={urlId}>Or link an address</FieldLabel>
+            <Input
+              id={urlId}
+              placeholder="e.g. https://example.com"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          </Field>
+        </div>
+      </PopoverBody>
+      <PopoverFooter
+        leading={
+          linkEntry ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={() => {
+                unwrapLink(editor);
+                onDone();
+                editor.tf.focus();
+              }}
+            >
+              Remove
+            </Button>
+          ) : undefined
+        }
+        trailing={
+          <Button type="submit" size="compact" disabled={!valid}>
+            Apply
+          </Button>
+        }
+      />
+    </form>
   );
 }
 
@@ -628,7 +670,7 @@ function LinkButton({
           <Link />
         </IconButton>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label="Link">
+      <PopoverContent align="start" variant="form-footer" aria-label="Link">
         <LinkForm onDone={() => onOpenChange(false)} />
       </PopoverContent>
     </Popover>
@@ -725,22 +767,25 @@ function SessionFormatting({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {floating && (
-            <DropdownMenuGroup>
-              <DropdownMenuItem onSelect={() => insert(editor, "ul")}>
-                <List aria-hidden="true" />
-                Bullet list
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => insert(editor, "task")}>
-                <ListChecks aria-hidden="true" />
-                Checklist
-              </DropdownMenuItem>
-              {onAttach && (
-                <DropdownMenuItem onSelect={onAttach}>
-                  <Paperclip aria-hidden="true" />
-                  Insert attachment
+            <>
+              <DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => insert(editor, "ul")}>
+                  <List aria-hidden="true" />
+                  Bullet list
                 </DropdownMenuItem>
-              )}
-            </DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => insert(editor, "task")}>
+                  <ListChecks aria-hidden="true" />
+                  Checklist
+                </DropdownMenuItem>
+                {onAttach && (
+                  <DropdownMenuItem onSelect={onAttach}>
+                    <Paperclip aria-hidden="true" />
+                    Insert attachment
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+            </>
           )}
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => toggleHeading(editor)}>
@@ -756,11 +801,16 @@ function SessionFormatting({
               Strikethrough
               <DropdownMenuShortcut>⌘⇧X</DropdownMenuShortcut>
             </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => moveBlock(editor, -1)}>
+              <ArrowUp aria-hidden="true" />
               Move block up
               <DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => moveBlock(editor, 1)}>
+              <ArrowDown aria-hidden="true" />
               Move block down
               <DropdownMenuShortcut>⌥↓</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -770,15 +820,28 @@ function SessionFormatting({
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => insertTableRow(editor)}>
+                  <Plus aria-hidden="true" />
                   Add row
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => insertTableColumn(editor)}>
+                  <Plus aria-hidden="true" />
                   Add column
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => deleteRow(editor)}>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => deleteRow(editor)}
+                >
+                  <Trash2 aria-hidden="true" />
                   Delete row
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => deleteColumn(editor)}>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => deleteColumn(editor)}
+                >
+                  <Trash2 aria-hidden="true" />
                   Delete column
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -842,42 +905,51 @@ function SelectionBubble({ focused }: { focused: boolean }) {
         >
           <IconButton
             type="button"
+            size="icon-compact"
             label="Bold"
             shortcut="⌘B"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("bold")}
           >
-            <BoldIcon />
+            <BoldIcon aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Italic"
             shortcut="⌘I"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("italic")}
           >
-            <ItalicIcon />
+            <ItalicIcon aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Strikethrough"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("strikethrough")}
           >
-            <Strikethrough />
+            <Strikethrough aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Inline code"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("code")}
           >
-            <Code />
+            <Code aria-hidden="true" />
           </IconButton>
+          <span
+            data-slot="bar-divider"
+            className="editor-bubble-divider"
+            aria-hidden="true"
+          />
           <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
         </span>
       </PopoverContent>
@@ -1750,12 +1822,14 @@ export function MarkdownEditor({
           );
         }}
       >
+        <Copy aria-hidden="true" />
         Copy Markdown
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={markdownExport.busy}
         onSelect={() => void markdownExport.run()}
       >
+        <Download aria-hidden="true" />
         Export Markdown with files…
       </DropdownMenuItem>
     </DropdownMenuGroup>

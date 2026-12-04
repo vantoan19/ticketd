@@ -145,7 +145,7 @@ export function SettingsRowTile({ children }: { children: ReactNode }) {
   return <IconTile>{children}</IconTile>;
 }
 
-/** A recessed strip at the foot of a list: status text, with actions at the end. */
+/** A transparent hairline strip at the foot of a list: status text, with actions at the end. */
 export function SettingsListFooter({
   children,
   actions,
@@ -154,7 +154,7 @@ export function SettingsListFooter({
   actions?: ReactNode;
 }) {
   return (
-    <div className="settings-list-footer">
+    <div data-slot="settings-list-footer" className="settings-list-footer">
       <div className="settings-list-footer-text">{children}</div>
       {actions && <div className="settings-list-footer-actions">{actions}</div>}
     </div>

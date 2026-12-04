@@ -179,9 +179,9 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES, PDF_PREVIEW_BYTES, PreviewStatus,
-    PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt,
-    TextScope,
+    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentMedia, AttachmentPreview,
+    HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
+    PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
@@ -526,6 +526,8 @@ pub enum Error {
     TicketTagNotFound,
     #[error("a tag description must be one line, up to {max} characters")]
     InvalidTicketTagDescription { max: usize },
+    #[error("a tag glyph name must be 1 to 64 lowercase letters, digits or underscores")]
+    InvalidTicketTagGlyph,
     #[error("the tag image must be a valid static PNG thumbnail up to 96 pixels per side")]
     InvalidTicketTagImage,
     #[error("the name of this group changed to '{0}'; review it before renaming")]

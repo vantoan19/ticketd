@@ -3,6 +3,9 @@
 .chat-rows {
   list-style: none;
 }
+.chat-list-group {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
 .chat-row-more {
   opacity: 0;
   transition: opacity var(--dur-exit) var(--ease-out);
@@ -354,6 +357,11 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-ui-line);
   white-space: pre;
 }
+.chat-approval-command > .chat-out {
+  box-shadow: var(--shadow-border-base);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .chat-composer {
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -519,17 +527,24 @@ button.chat-steps:hover .chat-step-command {
 .chat-request-reason {
   color: var(--muted-foreground);
 }
-.chat-activity .chat-request-buttons {
-  background: var(--surface);
+.chat-request-footer {
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-option {
   border-radius: var(--radius);
   color: var(--foreground);
   text-align: left;
 }
-.chat-option:hover:not(:disabled),
+.chat-option:hover:not([aria-disabled="true"]),
 .chat-option[data-selected] {
   background: var(--accent);
+}
+.chat-option[aria-disabled="true"]:not([data-selected]) {
+  color: var(--muted-foreground);
+}
+.chat-option-deny {
+  color: var(--destructive);
 }
 .chat-option:focus-visible {
   outline: 2px solid var(--ring);
@@ -631,6 +646,13 @@ button.chat-steps:hover .chat-step-command {
 .chat-chip-label {
   border-radius: var(--radius);
 }
+/* The record open beside the Chat. */
+.chat-chip:has(> button[aria-current="true"]) {
+  background: var(--accent);
+}
+.chat-chip:has(> button[aria-current="true"]) > button:last-child {
+  background: var(--accent);
+}
 .chat-chip > button:last-child {
   border-radius: var(--radius);
   background: var(--surface);
@@ -657,7 +679,7 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-ui-line);
 }
 .chat-pop > * + * {
-  box-shadow: inset 0 1px 0 0 var(--border);
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-pop-title {
   color: var(--foreground);

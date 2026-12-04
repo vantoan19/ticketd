@@ -13,7 +13,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bot,
   ChevronDown,
@@ -115,6 +114,7 @@ import {
   unseenFrom,
   asStarting,
   askerOf,
+  isDenyOption,
   isLive,
   runningAgents,
   stopWords,
@@ -145,6 +145,7 @@ import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
+import { useBackLayer } from "@/lib/back-layers";
 import {
   STRIP_OPENER,
   subAgentView,
@@ -153,6 +154,7 @@ import {
   type ViewStep,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
+import { BesideTicket } from "@/features/tickets/navigation";
 
 /**
  * Sets `code spans` of a notice's sentence in mono. A span that is `path` reads
@@ -224,6 +226,22 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const leadingActions = notice.actions.filter(
+    (action): action is "help" | "copy-command" | "discard" =>
+      action === "copy-command" ||
+      action === "discard" ||
+      (action === "help" && Boolean(problem.help_url)),
+  );
+  const trailingActions = notice.actions.filter(
+    (
+      action,
+    ): action is Exclude<
+      (typeof notice.actions)[number],
+      "help" | "copy-command" | "discard"
+    > => action !== "help" && action !== "copy-command" && action !== "discard",
+  );
+  const hasFooter =
+    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -233,47 +251,77 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
-      <AlertActions>
-        {notice.actions.map((action) =>
-          action === "help" ? (
-            problem.help_url && (
-              <Button
-                key={action}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void workspaceClient
-                    .openLink(problem.help_url ?? "")
-                    .catch(() => {})
-                }
-              >
-                {notice.help} <ArrowUpRight aria-hidden />
-              </Button>
-            )
-          ) : action === "copy-command" ? (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => void copy("Command", problem.command ?? "")}
-            >
-              {copied ? "Copied" : ACTION_LABEL[action]}
-            </Button>
-          ) : action === "pick-folder" ? (
-            <Fragment key={action}>{folderPicker}</Fragment>
-          ) : (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {ACTION_LABEL[action]}
-            </Button>
-          ),
-        )}
-        {error && <span className="chat-fine">{error}</span>}
-      </AlertActions>
+      {hasFooter && (
+        <AlertActions
+          leading={
+            leadingActions.length > 0 || error ? (
+              <>
+                {leadingActions.map((action) =>
+                  action === "help" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void workspaceClient
+                          .openLink(problem.help_url ?? "")
+                          .catch(() => {})
+                      }
+                    >
+                      {notice.help} <ArrowUpRight aria-hidden />
+                    </Button>
+                  ) : action === "copy-command" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void copy("Command", problem.command ?? "")
+                      }
+                    >
+                      {copied ? "Copied" : ACTION_LABEL[action]}
+                    </Button>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+                {error && <span className="chat-fine">{error}</span>}
+              </>
+            ) : undefined
+          }
+          trailing={
+            trailingActions.length > 0 ? (
+              <>
+                {trailingActions.map((action, index) =>
+                  action === "pick-folder" ? (
+                    <Fragment key={action}>{folderPicker}</Fragment>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant={
+                        index === trailingActions.length - 1
+                          ? "default"
+                          : "outline"
+                      }
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
     </Alert>
   );
 }
@@ -598,30 +646,32 @@ function Conversation({
     origin: Element | null;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
-  useEffect(() => {
-    if (
-      !answered ||
-      answered === handledAnswer.current ||
-      !all.some(
-        (item) =>
-          item.id === answered.id &&
-          item.kind === "request" &&
-          item.state === "answered",
-      )
-    )
-      return;
+  const answeredRequestGone =
+    answered !== null && !pending.some((item) => item.id === answered.id);
+  const claimAnswerFocus = useCallback(() => {
+    if (!answered || answered === handledAnswer.current) return false;
     handledAnswer.current = answered;
-    // Only an answer made here returns to triage. Host updates alone never
-    // take focus, and moving elsewhere while the answer is sent keeps it there.
-    if (
-      document.activeElement !== answered.origin &&
-      document.activeElement !== document.body
-    )
-      return;
-    if (pending.length) {
-      dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
-    } else onRequestsAnswered?.();
-  }, [answered, all, pending.length, onRequestsAnswered]);
+    const active = document.activeElement;
+    return (
+      active === answered.origin ||
+      active === document.body ||
+      Boolean(answered.origin?.closest("[data-request]")?.contains(active))
+    );
+  }, [answered]);
+  useLayoutEffect(() => {
+    // The reply and the host update can arrive in either order. When the old
+    // request leaves pending, hand off to triage or let the next card take
+    // focus on mount, after the old card's exit.
+    if (!answeredRequestGone || (onRequestsAnswered && pending.length)) return;
+    if (!claimAnswerFocus()) return;
+    if (onRequestsAnswered) onRequestsAnswered();
+    else messageBox.current?.focus();
+  }, [
+    answeredRequestGone,
+    claimAnswerFocus,
+    onRequestsAnswered,
+    pending.length,
+  ]);
   // Opened from a notification: the request waiting then takes focus, once.
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
@@ -709,15 +759,24 @@ function Conversation({
   const [denied, setDenied] = useState(false);
   // The turn the Deny was in has ended: the next one starts from a plain box.
   if (denied && !isLive(chat)) setDenied(false);
+  const deniedChoice = (requestId: string, response: RequestAnswer) => {
+    if (!("option_id" in response)) return false;
+    const request = pending.find((item) => item.id === requestId);
+    return (
+      request?.request === "approval" &&
+      request.options.some(
+        (option) => option.id === response.option_id && isDenyOption(option),
+      )
+    );
+  };
   const answer = (requestId: string, response: RequestAnswer) =>
     client.answer(id, requestId, response).then(
       () => {
         setFailure(null);
-        if ("option_id" in response && response.option_id === "deny")
-          setDenied(true);
+        if (deniedChoice(requestId, response)) setDenied(true);
       },
       (reason: unknown) => {
-        // The request left the dock; say why the pick did nothing.
+        // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
           setFailure({
             failure: {
@@ -730,6 +789,7 @@ function Conversation({
           });
         else throw reason;
         if (onRequestsAnswered) throw reason;
+        return false as const;
       },
     );
   const finishEdit = (result: boolean | undefined) => {
@@ -1111,7 +1171,11 @@ function Conversation({
                     requestTarget && pending[0]?.id === requestTarget.id
                       ? requestTarget.n
                       : notifiedRequest !== undefined &&
-                        pending[0]?.id === notifiedRequest
+                          pending[0]?.id === notifiedRequest
+                        ? true
+                        : onRequestsAnswered && answeredRequestGone
+                          ? claimAnswerFocus
+                          : false
                   }
                   requests={pending}
                   {...(plan && { plan: <PlanPill item={plan} /> })}
@@ -1150,10 +1214,9 @@ function Conversation({
                   composerQuestion={answering ? question?.id : undefined}
                   answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
                   questionDrafts={questionDrafts}
-                  {...(onRequestsAnswered && {
-                    onAnswered: (requestId: string, origin: Element | null) =>
-                      setAnswered({ id: requestId, origin }),
-                  })}
+                  onAnswered={(requestId, origin) =>
+                    setAnswered({ id: requestId, origin })
+                  }
                   onLeave={() => messageBox.current?.focus()}
                   onSendNow={(queuedId) =>
                     run(
@@ -1381,8 +1444,12 @@ export function ChatDetail({
   onRequestsAnswered,
   title,
   target,
+  returnLabel = "Chats",
+  visible = true,
 }: {
   id: string;
+  /** Where a narrow window's way back goes: the list this Chat replaced. */
+  returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
@@ -1402,8 +1469,13 @@ export function ChatDetail({
   onRequestsAnswered?: () => void;
   /** Asked from outside: open this sub-agent's view, or leave any view for the Chat. */
   target?: ViewTarget;
+  /** The Chat is on screen. A hidden Chat holds no Back layer. */
+  visible?: boolean;
 }) {
   const client = useChatClient();
+  // A ticket beside the Chat takes the list's place: the Chat has no list to
+  // return to, and Expand and Close belong to the ticket's pane.
+  const beside = useContext(BesideTicket) !== null;
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -1451,6 +1523,10 @@ export function ChatDetail({
     setSteps(path.slice(0, to));
   };
   const depth = path.length;
+  // The window's Back closes a sub-agent's view before it leaves the Chat, but not
+  // while a ticket is beside the Chat: that step closes first, and stacked, the
+  // Chat is not on screen.
+  useBackLayer(visible && !beside && depth > 0, () => back(depth - 1));
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
@@ -1519,10 +1595,12 @@ export function ChatDetail({
           ) : (
             <>
               {crumb}
-              {!crumb && single && !expanded && (
-                <IconButton label="Back to Chats" onClick={onReturn}>
-                  <ArrowLeft aria-hidden />
-                </IconButton>
+              {!crumb && single && !expanded && !beside && (
+                <ReturnCrumb
+                  origin={returnLabel}
+                  separator={false}
+                  onReturn={onReturn}
+                />
               )}
               {chat && (
                 <HarnessMark
@@ -1590,20 +1668,23 @@ export function ChatDetail({
               />
             </>
           )}
-          {expanded ? (
-            <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
-            </IconButton>
-          ) : (
-            !single && (
-              <IconButton label="Expand Chat" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+          {!beside &&
+            (expanded ? (
+              <IconButton label="Show beside the list" onClick={onReturn}>
+                <Minimize2 aria-hidden />
               </IconButton>
-            )
+            ) : (
+              !single && (
+                <IconButton label="Expand Chat" onClick={onExpand}>
+                  <Maximize2 aria-hidden />
+                </IconButton>
+              )
+            ))}
+          {!beside && (
+            <IconButton label="Close Chat" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
           )}
-          <IconButton label="Close Chat" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
         </div>
         {failure && (
           <FailureAlert

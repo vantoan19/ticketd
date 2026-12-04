@@ -14,10 +14,11 @@ import type {
 } from "@/features/instructions/api";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 
 declare global {
   interface Window {
-    instructionsFixture: { empty: boolean; projects: boolean };
+    instructionsFixture: { empty: boolean; projects: boolean; plan: boolean };
     unknownCommands: string[];
   }
 }
@@ -173,12 +174,27 @@ const conflictSummary = {
   read: false,
 };
 
+const {
+  empty,
+  projects: withProjects,
+  plan: seededPlan,
+} = window.instructionsFixture;
+
 const chatTitle = "The session expires while I'm typing a long comment";
+// A ticket the second Chat links, which the header scenarios (T-AX216, T-AX215)
+// open beside it. It matches the first of the Plan's tickets below.
+const linked = {
+  kind: "ticket" as const,
+  id: "ticket-1",
+  reference: "T-HL1",
+  title: "First",
+  status: "Todo",
+};
 export const chatClient = createMockChatClient({
   now: today,
-  records: window.instructionsFixture.projects
+  records: withProjects
     ? [{ kind: "project", id: billing.id, title: billing.name }]
-    : [],
+    : [linked],
   chats: [
     {
       chat: chatState({
@@ -210,10 +226,44 @@ export const chatClient = createMockChatClient({
         },
       ],
     },
+    {
+      chat: chatState({
+        id: "linked",
+        title: "Discuss the first ticket",
+        harness: { id: "claude-code", name: "Claude Code" },
+        links: [linked],
+      }),
+    },
   ],
 });
 
-const { empty, projects: withProjects } = window.instructionsFixture;
+// The header scenarios (T-AX216) need a Plan with tickets; the Instructions
+// scenarios do not seed one, so their lists stay empty.
+const plan = { id: "P-lanes", name: "Header lanes", archived: false };
+const planTickets = ["First", "Second", "Third"].map((title, index) => ({
+  id: "ticket-" + (index + 1),
+  local_number: index + 1,
+  reference: "T-HL" + (index + 1),
+  title,
+  body: "",
+  status: "Todo",
+  status_history_number: 1,
+  trashed: false,
+  updated_at: today,
+  latest_update: null,
+  tags: [] as string[],
+  plan_id: plan.id,
+  project_id: null,
+  availability: "Ready",
+  prerequisites: [],
+  duplicate_of: null,
+  duplicates: [],
+  duplicate_redirect: null,
+  source: null,
+  publication: null,
+  parent: null,
+  children: [],
+}));
 const guides = empty ? [] : [everyday, revised];
 const topics = empty ? [] : [tickets, updates];
 let activeGuide: string | null = empty ? null : everyday.id;
@@ -285,6 +335,10 @@ function find(id: string | undefined) {
   return found;
 }
 
+function fallback(command: string, args: { id?: string | null }) {
+  return bridgeDefault(command, { ...(args.id && { id: args.id }) });
+}
+
 mockWindows("main");
 mockIPC(
   (command, payload) => {
@@ -296,6 +350,7 @@ mockIPC(
       mode?: "append" | "replace";
       topic?: InstructionTopic;
       projection?: string;
+      reference?: string;
       trashed?: boolean;
     };
     switch (command) {
@@ -419,6 +474,46 @@ mockIPC(
             remote_changed_at: yesterday,
           })),
         };
+      case "list_plans":
+        return seededPlan ? [plan] : fallback(command, args);
+      case "find_tickets":
+        return seededPlan ? planTickets : [];
+      case "show_ticket":
+        return (
+          planTickets.find((ticket) => ticket.reference === args.reference) ??
+          fallback(command, args)
+        );
+      case "show_plan":
+        return seededPlan
+          ? {
+              plan,
+              counts: {
+                todo: 3,
+                in_progress: 0,
+                in_review: 0,
+                done: 0,
+                canceled: 0,
+                duplicate: 0,
+                total: 3,
+              },
+              members: planTickets,
+              documents: [],
+              // The Overview lists the tickets by what they need.
+              work: planWorkFixture(planTickets),
+            }
+          : fallback(command, args);
+      case "plan_flow":
+        // One ticket per lane, so all three lanes share the pane beside a ticket.
+        return seededPlan
+          ? planFlowFixture(
+              planTickets,
+              [["T-HL1"], ["T-HL2"], ["T-HL3"]],
+              [
+                { blocker: "T-HL1", dependent: "T-HL2" },
+                { blocker: "T-HL2", dependent: "T-HL3" },
+              ],
+            )
+          : fallback(command, args);
       case "workspace_instructions":
         return {
           active_guide_id: activeGuide,
@@ -531,7 +626,11 @@ mockIPC(
       case "document_tags":
         return [];
       case "find_tickets_with_updates":
-        return args.projection ? { items: [], omitted: false } : [];
+        if (args.projection)
+          return { items: seededPlan ? planTickets : [], omitted: false };
+        return seededPlan
+          ? planTickets.map((ticket) => ({ ticket, latest_update: null }))
+          : [];
       case "plugin:window|inner_size":
         return {
           width: window.innerWidth * window.devicePixelRatio,
@@ -575,9 +674,7 @@ mockIPC(
           status: "unavailable",
         };
       default:
-        return bridgeDefault(command, {
-          ...(args.id && { id: args.id }),
-        });
+        return fallback(command, args);
     }
   },
   { shouldMockEvents: true },

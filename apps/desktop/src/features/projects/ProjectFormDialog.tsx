@@ -191,6 +191,7 @@ export function ProjectFormDialog({
         description: "Start from the repository folder on this computer.",
       })}
       primaryLabel={project ? "Save project" : "Create project"}
+      submitShortcut
       busy={busy}
       blockedReason={
         busy

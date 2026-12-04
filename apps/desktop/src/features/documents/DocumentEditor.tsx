@@ -18,8 +18,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Clock,
+  Download,
   FileText,
+  History,
   Info,
   Layers,
   Maximize2,
@@ -29,6 +30,7 @@ import {
   MoreHorizontal,
   Network,
   Pin,
+  RotateCcw,
   SquarePen,
   Tag,
   Trash2,
@@ -87,7 +89,9 @@ import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import {
   Popover,
   PopoverAnchor,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
 } from "@/components/ui/popover";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
@@ -427,6 +431,7 @@ function RecoveredDocumentEditor({
     return body.slice(0, body.length - stripped.length);
   });
   const [ticketTitle, setTicketTitle] = useState("");
+  const ticketTitleInput = useRef<HTMLInputElement>(null);
   const [links, setLinks] = useState<
     Awaited<ReturnType<typeof documents.links>>
   >([[], []]);
@@ -660,6 +665,18 @@ function RecoveredDocumentEditor({
   );
   const ticketRequest = useRef<{ title: string; id: string } | null>(null);
   const creatingTicket = useRef(false);
+  const [ticketCreationPending, setTicketCreationPending] = useState(false);
+  const ticketSource = useMemo(
+    () => ({ id: initial?.id, active }),
+    [initial?.id, active],
+  );
+  const activeTicketSource = useRef<typeof ticketSource | null>(null);
+  useLayoutEffect(() => {
+    activeTicketSource.current = ticketSource.active ? ticketSource : null;
+    return () => {
+      activeTicketSource.current = null;
+    };
+  }, [ticketSource]);
   const deferredAction = useRef<{
     run: () => void;
     keepDraftOnFailure: boolean;
@@ -1548,49 +1565,93 @@ function RecoveredDocumentEditor({
         />
       )}
       {panel === "ticket" && (
-        <div className="document-panel-form">
-          <Field>
-            <FieldLabel htmlFor="ticket-from-document">
-              New ticket title
-            </FieldLabel>
-            <Input
-              id="ticket-from-document"
-              autoFocus
-              value={ticketTitle}
-              onChange={(event) => setTicketTitle(event.target.value)}
-            />
-          </Field>
-          <Button
-            disabled={locked || !ticketTitle.trim()}
-            onClick={() => {
-              if (creatingTicket.current) return;
-              if (
-                !ticketRequest.current ||
-                ticketRequest.current.title !== ticketTitle
-              )
-                ticketRequest.current = {
-                  title: ticketTitle,
-                  id: crypto.randomUUID(),
-                };
-              creatingTicket.current = true;
-              setCreateError(null);
-              void documents
-                .createTicket(initial.id, ticketTitle, ticketRequest.current.id)
-                .then((ticket) =>
-                  navigate(() => onOpenTicket?.(ticket.reference)),
-                )
-                .catch((error: unknown) =>
-                  setCreateError(describeFailure(error, "create the ticket")),
-                )
-                .finally(() => {
-                  creatingTicket.current = false;
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (locked || !ticketTitle.trim() || creatingTicket.current) return;
+            if (
+              !ticketRequest.current ||
+              ticketRequest.current.title !== ticketTitle
+            )
+              ticketRequest.current = {
+                title: ticketTitle,
+                id: crypto.randomUUID(),
+              };
+            creatingTicket.current = true;
+            setTicketCreationPending(true);
+            setCreateError(null);
+            void documents
+              .createTicket(initial.id, ticketTitle, ticketRequest.current.id)
+              .then((ticket) => {
+                if (activeTicketSource.current !== ticketSource) return;
+                setPanel(null);
+                navigate(() => {
+                  if (activeTicketSource.current === ticketSource)
+                    onOpenTicket?.(ticket.reference);
                 });
-            }}
-          >
-            Create ticket
-          </Button>
-          {createError && <FailureAlert size="compact" failure={createError} />}
-        </div>
+              })
+              .catch((error: unknown) => {
+                if (activeTicketSource.current === ticketSource)
+                  setCreateError(describeFailure(error, "create the ticket"));
+              })
+              .finally(() => {
+                creatingTicket.current = false;
+                setTicketCreationPending(false);
+              });
+          }}
+        >
+          <PopoverBody>
+            <div className="document-panel-form">
+              <Field>
+                <FieldLabel htmlFor="ticket-from-document">
+                  New ticket title
+                </FieldLabel>
+                <Input
+                  id="ticket-from-document"
+                  ref={ticketTitleInput}
+                  autoFocus
+                  disabled={locked}
+                  readOnly={ticketCreationPending}
+                  value={ticketTitle}
+                  onChange={(event) => setTicketTitle(event.target.value)}
+                />
+              </Field>
+              {createError && (
+                <FailureAlert size="compact" failure={createError} />
+              )}
+            </div>
+          </PopoverBody>
+          <PopoverFooter
+            leading={
+              ticketTitle.trim() ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={locked || ticketCreationPending}
+                  onClick={() => {
+                    setTicketTitle("");
+                    setCreateError(null);
+                    ticketTitleInput.current?.focus();
+                  }}
+                >
+                  Clear
+                </Button>
+              ) : undefined
+            }
+            trailing={
+              <Button
+                type="submit"
+                size="compact"
+                disabled={locked || !ticketTitle.trim()}
+                busy={ticketCreationPending}
+              >
+                Create ticket
+              </Button>
+            }
+          />
+        </form>
       )}
     </>
   );
@@ -1598,54 +1659,59 @@ function RecoveredDocumentEditor({
     <>
       {saveError}
       {external && (
-        <Alert ref={noticeRef} tabIndex={-1}>
+        <Alert ref={noticeRef} tabIndex={-1} tone="attention">
           <AlertDescription>
             Saved content changed while you were editing. Choose “Reload saved
             content” to discard your draft, or “Save my draft” to replace the
             saved content with it.
             {blockedLeaving && " Choose Reload or Save my draft first."}
           </AlertDescription>
-          <AlertActions>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setDiscarded(draft.current);
-                saved.current = external;
-                revision.current = externalRevision.current;
-                draft.current = external;
-                pending.current = null;
-                externalRef.current = null;
-                setExternal(null);
-                setBlockedLeaving(false);
-                setTitle(external.title);
-                setSummary(external.summary);
-                setBody(external.body);
-                setSuggestion(null);
-                setFailed(false);
-                setStatus("Loaded saved content");
-                refocusEditor();
-              }}
-            >
-              Reload saved content
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                saved.current = external;
-                revision.current = externalRevision.current;
-                pending.current = null;
-                externalRef.current = null;
-                setExternal(null);
-                setBlockedLeaving(false);
-                void save();
-                refocusEditor();
-              }}
-            >
-              Save my draft
-            </Button>
-          </AlertActions>
+          <AlertActions
+            leading={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDiscarded(draft.current);
+                  saved.current = external;
+                  revision.current = externalRevision.current;
+                  draft.current = external;
+                  pending.current = null;
+                  externalRef.current = null;
+                  setExternal(null);
+                  setBlockedLeaving(false);
+                  setTitle(external.title);
+                  setSummary(external.summary);
+                  setBody(external.body);
+                  setSuggestion(null);
+                  setFailed(false);
+                  setStatus("Loaded saved content");
+                  refocusEditor();
+                }}
+              >
+                Reload saved content
+              </Button>
+            }
+            trailing={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  saved.current = external;
+                  revision.current = externalRevision.current;
+                  pending.current = null;
+                  externalRef.current = null;
+                  setExternal(null);
+                  setBlockedLeaving(false);
+                  void save();
+                  refocusEditor();
+                }}
+              >
+                Save my draft
+              </Button>
+            }
+          />
         </Alert>
       )}
       {discarded && (
@@ -1858,7 +1924,7 @@ function RecoveredDocumentEditor({
             <Popover
               open={panel !== null}
               onOpenChange={(open) => {
-                if (!open) setPanel(null);
+                if (!open && !creatingTicket.current) setPanel(null);
               }}
             >
               <PopoverAnchor asChild>
@@ -1869,7 +1935,7 @@ function RecoveredDocumentEditor({
                       <IconButton
                         ref={actionsTrigger}
                         label="Document actions"
-                        disabled={transitioning}
+                        disabled={transitioning || ticketCreationPending}
                       >
                         <MoreHorizontal />
                       </IconButton>
@@ -1885,9 +1951,12 @@ function RecoveredDocumentEditor({
                       {!locked &&
                         role?.kind === "workflow_guide" &&
                         workflowGuide && (
-                          <DropdownMenuGroup>
-                            {workflowGuide.menuItem}
-                          </DropdownMenuGroup>
+                          <>
+                            <DropdownMenuGroup>
+                              {workflowGuide.menuItem}
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                          </>
                         )}
                       <DropdownMenuItem onSelect={() => setPanel("details")}>
                         <Info aria-hidden="true" />
@@ -1930,14 +1999,14 @@ function RecoveredDocumentEditor({
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <Clock aria-hidden="true" />
+                        <History aria-hidden="true" />
                         History…
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={markdownExport.busy}
                         onSelect={() => void markdownExport.run()}
                       >
-                        <FileText aria-hidden="true" />
+                        <Download aria-hidden="true" />
                         Export Markdown with files…
                       </DropdownMenuItem>
                       {!instructionLocked && (
@@ -1964,8 +2033,20 @@ function RecoveredDocumentEditor({
               </PopoverAnchor>
               <PopoverContent
                 align="end"
-                variant={panel === "link" ? "list" : "form"}
+                variant={
+                  panel === "link"
+                    ? "list"
+                    : panel === "ticket"
+                      ? "form-footer"
+                      : "form"
+                }
                 aria-label={panelLabel}
+                onEscapeKeyDown={(event) => {
+                  if (creatingTicket.current) event.preventDefault();
+                }}
+                onInteractOutside={(event) => {
+                  if (creatingTicket.current) event.preventDefault();
+                }}
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
                   actionsTrigger.current?.focus();
@@ -2060,18 +2141,22 @@ function RecoveredDocumentEditor({
         )}
         {trashed && (
           <div className="document-trash-notice">
-            <Alert role="status" size="compact">
+            <Alert role="status">
               <AlertDescription>In Trash</AlertDescription>
               {!instructionLocked && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={transitioning}
-                  onClick={toggleTrash}
-                >
-                  Restore
-                </Button>
+                <AlertActions
+                  trailing={
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={transitioning}
+                      onClick={toggleTrash}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      Restore
+                    </Button>
+                  }
+                />
               )}
             </Alert>
           </div>

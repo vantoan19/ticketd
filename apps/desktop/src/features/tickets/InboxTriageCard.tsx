@@ -15,15 +15,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Kbd } from "@/components/ui/kbd";
+import {
+  Check,
+  CheckCircle2,
+  Circle,
+  GitPullRequest,
+  MessageSquare,
+} from "lucide-react";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
-import { useChatClient } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { Time } from "@/components/ui/time";
@@ -47,7 +52,6 @@ import {
 export function InboxTriageCard() {
   const triage = useInboxTriage();
   const attention = useInboxAttention();
-  const chats = useChatClient();
   const editingHarness = useEditingHarness();
   const agentContext = useContext(AgentContext);
   const blocked = editingBlockedReason(useWorkspaceState());
@@ -57,39 +61,24 @@ export function InboxTriageCard() {
   const original = selection?.kind === "entry" ? selection.entry : null;
   const entry =
     attention?.entries.find((item) => item.id === original?.id) ?? original;
-  const chat =
-    selection?.kind === "approval"
-      ? (attention?.chats.find((item) => item.id === selection.chat.id) ??
-        selection.chat)
-      : null;
-  const reference =
-    entry?.reference ??
-    chat?.tickets[0]?.reference ??
-    chat?.first_ticket ??
-    null;
+  const reference = entry?.reference ?? null;
   const record = useTicket(reference).value;
   // Undefined until the Ticket is read; null once the core says it is gone.
   const ticket = record ?? undefined;
   const changed = useTicketChanged();
-  const read = entry?.read ?? !chat?.status.unseen;
-  const noTicket = !reference ? "This Chat has no linked Ticket." : null;
-  const ticketReason = blocked ?? noTicket ?? ticketUnavailable(record);
+  const read = entry?.read ?? true;
+  const ticketReason = blocked ?? ticketUnavailable(record);
   // A reminder is the person's own: a Ticket in Trash keeps it, so Clear and
   // Snooze work there while Reply and status changes still need a restore.
   const reminderReason =
-    blocked ?? noTicket ?? ticketUnavailable(record, { allowTrashed: true });
-  const agent = entry?.editing_agent ?? chat?.harness_name;
-  const harness = chat?.harness_id ?? editingHarness(agent);
+    blocked ?? ticketUnavailable(record, { allowTrashed: true });
+  const agent = entry?.editing_agent;
+  const harness = editingHarness(agent);
   const { entries: sourceEntries } = useSources();
-  const description = entry
-    ? summarize(entry, sourceEntries)
-    : chat?.status.detail
-      ? `${agent} wants to run ${chat.status.detail}`
-      : "Approval needed";
+  const description = entry ? summarize(entry, sourceEntries) : "";
   // An Activity's brief is Markdown; every other line here is already plain.
-  const markdownBrief = chat
-    ? null
-    : entry?.kind === "activity"
+  const markdownBrief =
+    entry?.kind === "activity"
       ? entry.to_value
       : (agentContext?.update?.brief.text ?? null);
   const latestBrief = markdownBrief ?? description;
@@ -160,19 +149,14 @@ export function InboxTriageCard() {
   }
   const { pending, perform } = useInboxAction(reload, triage?.line);
   function mark(next: boolean) {
-    if (blocked || pending || (!entry && !chat)) return;
+    if (blocked || pending || !entry) return;
     const before = read;
     const requestId = crypto.randomUUID();
     const undoId = crypto.randomUUID();
-    const set = async (value: boolean, id: string) => {
-      if (entry) await inboxClient.setRead([entry.id], value, id);
-      else if (chat) {
-        if (value) await chats.markRead(chat.id);
-        else await chats.markUnread(chat.id);
-      }
-    };
+    const set = (value: boolean, id: string) =>
+      inboxClient.setRead([entry.id], value, id);
     void perform(
-      `Marked ${reference ?? "Chat"} ${next ? "read" : "unread"}`,
+      `Marked ${reference ?? "entry"} ${next ? "read" : "unread"}`,
       () => set(next, requestId),
       () => set(before, undoId),
     );
@@ -195,21 +179,15 @@ export function InboxTriageCard() {
         await inboxClient.snooze(reference, due, id);
         if (entry && !isReminder)
           await inboxClient.setRead([entry.id], true, readId);
-        else if (chat) await chats.markRead(chat.id);
       },
       async () => {
         await inboxClient.snooze(reference, before ?? null, undoId);
         if (entry)
           await inboxClient.setRead([entry.id], beforeRead, undoReadId);
-        else if (chat && !beforeRead) await chats.markUnread(chat.id);
       },
     );
   }
   function primary() {
-    if (chat) {
-      triage?.openChat(chat.id);
-      return;
-    }
     if (!entry || blocked || pending) return;
     if (!isReview && !isReminder) {
       mark(true);
@@ -291,11 +269,7 @@ export function InboxTriageCard() {
         return;
       }
       let action: (() => void) | undefined;
-      if (
-        matchesShortcut(event, "inbox-primary") ||
-        (chat && matchesShortcut(event, "inbox-open"))
-      )
-        action = primary;
+      if (matchesShortcut(event, "inbox-primary")) action = primary;
       else if (matchesShortcut(event, "inbox-read")) action = () => mark(!read);
       else if (matchesShortcut(event, "inbox-reply")) action = reply;
       else if (matchesShortcut(event, "inbox-remind"))
@@ -311,33 +285,32 @@ export function InboxTriageCard() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
-  if (!selection) return null;
-  const primaryReason = chat
-    ? null
-    : isReview
-      ? (ticketReason ??
-        (ticket?.status !== "In review"
-          ? "This review is already resolved."
-          : ticket.source?.ownership === "external" &&
-              (ticket.source.status_locked ||
-                !ticket.source.status_choices.includes("Done"))
-            ? "The source does not allow moving this Ticket to Done."
-            : null))
-      : isReminder
-        ? reminderReason
-        : blocked;
-  const primaryLabel = chat
-    ? "Review in Chat"
-    : isReview
-      ? "Move to Done"
-      : isReminder
-        ? "Clear reminder"
-        : "Mark read";
+  // A Chat entry opens its Chat beside the list, with no triage card.
+  if (selection?.kind !== "entry") return null;
+  const primaryReason = isReview
+    ? (ticketReason ??
+      (ticket?.status !== "In review"
+        ? "This review is already resolved."
+        : ticket.source?.ownership === "external" &&
+            (ticket.source.status_locked ||
+              !ticket.source.status_choices.includes("Done"))
+          ? "The source does not allow moving this Ticket to Done."
+          : null))
+    : isReminder
+      ? reminderReason
+      : blocked;
+  const primaryLabel = isReview
+    ? "Move to Done"
+    : isReminder
+      ? "Clear reminder"
+      : "Mark read";
+  const hasEvidence =
+    evidenceState?.reference === reference &&
+    (evidenceState.error !== null || evidenceState.items.length > 0);
+  const primaryShortcut = "inbox-primary" as const;
+  const PrimaryIcon = Check;
   return (
-    <div
-      className="inbox-triage-document"
-      key={selection.kind === "entry" ? selection.entry.id : selection.chat.id}
-    >
+    <div className="inbox-triage-document" key={selection.entry.id}>
       <Card variant="triage" aria-label="Inbox triage" role="region">
         <div className="inbox-triage-card">
           <div className="inbox-triage-context" data-slot="triage-context">
@@ -348,17 +321,15 @@ export function InboxTriageCard() {
             <span>
               {isReview
                 ? "moved this to In review"
-                : chat
-                  ? "needs your approval"
-                  : "brought this Ticket to your attention"}
+                : "brought this Ticket to your attention"}
             </span>
             <span>·</span>
-            <Time value={entry?.timestamp ?? chat?.updated_at ?? ""} />
+            <Time value={entry?.timestamp ?? ""} />
           </div>
           {(!ticket || !reference) && (
             <p>
               {reference && <strong>{reference} · </strong>}
-              {entry?.title ?? chat?.title}
+              {entry?.title}
             </p>
           )}
           {ready ? (
@@ -366,102 +337,82 @@ export function InboxTriageCard() {
           ) : (
             <Skeleton className="mt-2 h-12 w-full" />
           )}
-          <div className="inbox-triage-evidence" data-slot="triage-evidence">
-            {evidenceState?.reference === reference && evidenceState.error ? (
-              <>
-                <span>{evidenceState.error.title}</span>
-                <Button
-                  variant="link"
-                  size="inline"
-                  onClick={() => setEvidenceAttempt((n) => n + 1)}
-                >
-                  Retry
-                </Button>
-              </>
-            ) : (
-              evidenceState?.reference === reference &&
-              evidenceState.items.map((item) => (
-                <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
-                  <span>
-                    {item.kind === "pull_request" ? (
-                      <Button
-                        variant="link"
-                        size="inline"
-                        onClick={() =>
-                          void workspaceClient
-                            .openLink(item.value)
-                            .catch((reason: unknown) =>
-                              setEvidenceState({
-                                reference,
-                                items: evidenceState.items,
-                                error: describeFailure(
-                                  reason,
-                                  "open the evidence",
-                                ),
-                              }),
-                            )
-                        }
-                      >
-                        {item.name || item.value}
-                      </Button>
-                    ) : (
-                      `${item.name}: ${item.value}`
-                    )}
-                  </span>
-                </Tooltip>
-              ))
-            )}
-          </div>
+          {hasEvidence && (
+            <div className="inbox-triage-evidence" data-slot="triage-evidence">
+              {evidenceState.error ? (
+                <>
+                  <span>{evidenceState.error.title}</span>
+                  <Button
+                    variant="link"
+                    size="inline"
+                    onClick={() => setEvidenceAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                evidenceState.items.map((item) => (
+                  <Tooltip
+                    key={item.id}
+                    content={`${item.name}: ${item.value}`}
+                  >
+                    <span className="inbox-triage-evidence-item">
+                      {item.kind === "pull_request" ? (
+                        <>
+                          <GitPullRequest
+                            className="size-3.5 shrink-0 text-icon-positive"
+                            aria-hidden="true"
+                          />
+                          <Button
+                            variant="link"
+                            size="inline"
+                            className="min-w-0 shrink whitespace-normal wrap-anywhere"
+                            onClick={() =>
+                              void workspaceClient
+                                .openLink(item.value)
+                                .catch((reason: unknown) =>
+                                  setEvidenceState({
+                                    reference: evidenceState.reference,
+                                    items: evidenceState.items,
+                                    error: describeFailure(
+                                      reason,
+                                      "open the evidence",
+                                    ),
+                                  }),
+                                )
+                            }
+                          >
+                            {item.name || item.value}
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          {item.kind === "verification" && (
+                            <CheckCircle2
+                              className="size-3.5 shrink-0 text-icon-positive"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">
+                            {`${item.name}: ${item.value}`}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </Tooltip>
+                ))
+              )}
+            </div>
+          )}
           {ticketReason && (
             <p className="inbox-triage-reason" data-slot="triage-reason">
               {ticketReason}
             </p>
           )}
-          <div className="inbox-triage-actions">
-            <Tooltip
-              content={primaryReason ?? primaryLabel}
-              shortcut={shortcutLabel(chat ? "inbox-open" : "inbox-primary")}
-            >
-              <span>
-                <Button
-                  size="compact"
-                  aria-keyshortcuts={ariaKeyShortcuts(
-                    chat ? "inbox-open" : "inbox-primary",
-                  )}
-                  disabled={pending || !!primaryReason}
-                  onClick={primary}
-                >
-                  {pending ? "Saving…" : primaryLabel}
-                  <Kbd>
-                    {shortcutLabel(chat ? "inbox-open" : "inbox-primary")}
-                  </Kbd>
-                </Button>
-              </span>
-            </Tooltip>
-            <Tooltip
-              content={ticketReason ?? "Reply on this Ticket"}
-              shortcut={shortcutLabel("inbox-reply")}
-            >
-              <span>
-                <Button
-                  variant="outline"
-                  size="compact"
-                  disabled={!!ticketReason || pending}
-                  aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
-                  onClick={reply}
-                >
-                  Reply<Kbd>{shortcutLabel("inbox-reply")}</Kbd>
-                </Button>
-              </span>
-            </Tooltip>
-            <Snooze
-              entry={{ reference: reference ?? "Chat" }}
-              openRequest={snoozeRequest}
-              snooze={remind}
-              label={isReminder ? "Snooze" : "Remind me"}
-              disabled={!!reminderReason || pending}
-            />
-            <span className="inbox-triage-spacer" />
+        </div>
+        <CardFooter
+          size="wide"
+          leading={
             <Tooltip
               content={blocked ?? (read ? "Mark unread" : "Mark read")}
               shortcut={shortcutLabel("inbox-read")}
@@ -474,13 +425,69 @@ export function InboxTriageCard() {
                   aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
                   onClick={() => mark(!read)}
                 >
+                  {read ? (
+                    <Circle aria-hidden="true" />
+                  ) : (
+                    <Check aria-hidden="true" />
+                  )}
                   {read ? "Mark unread" : "Mark read"}
-                  <Kbd>{shortcutLabel("inbox-read")}</Kbd>
+                  <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
                 </Button>
               </span>
             </Tooltip>
-          </div>
-        </div>
+          }
+          trailing={
+            <>
+              <Snooze
+                entry={{ reference: reference ?? "Chat" }}
+                openRequest={snoozeRequest}
+                snooze={remind}
+                label={isReminder ? "Snooze" : "Remind"}
+                disabled={!!reminderReason || pending}
+                disabledReason={reminderReason}
+              />
+              <Tooltip
+                content={ticketReason ?? "Reply on this Ticket"}
+                shortcut={shortcutLabel("inbox-reply")}
+              >
+                <span>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={!!ticketReason || pending}
+                    aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
+                    onClick={reply}
+                  >
+                    <MessageSquare aria-hidden="true" />
+                    Reply
+                    <ButtonKeyHint>
+                      {shortcutLabel("inbox-reply")}
+                    </ButtonKeyHint>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip
+                content={primaryReason ?? primaryLabel}
+                shortcut={shortcutLabel(primaryShortcut)}
+              >
+                <span>
+                  <Button
+                    size="compact"
+                    aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
+                    disabled={pending || !!primaryReason}
+                    onClick={primary}
+                  >
+                    <PrimaryIcon aria-hidden="true" />
+                    {pending ? "Saving…" : primaryLabel}
+                    <ButtonKeyHint>
+                      {shortcutLabel(primaryShortcut)}
+                    </ButtonKeyHint>
+                  </Button>
+                </span>
+              </Tooltip>
+            </>
+          }
+        />
       </Card>
     </div>
   );

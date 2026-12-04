@@ -27,6 +27,9 @@ pub(crate) use steps::read_steps;
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
 const REQUIREMENT: &str = "Antigravity CLI 1.5.2 or newer";
+/// Antigravity's native question tool. Over ACP, agy writes the question straight into
+/// `agent_message_chunk` instead of requesting an interactive reply, so it has no step row.
+pub(super) const QUESTION_TOOL: &str = "ask_question";
 
 pub(crate) fn make_adapter(_: &crate::HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem> {
     Ok(Arc::new(Antigravity))

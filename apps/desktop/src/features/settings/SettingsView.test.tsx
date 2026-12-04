@@ -580,6 +580,7 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
     await screen.findByRole("menuitem", { name: "Review removal…" }),
   );
   const dialog = await screen.findByRole("dialog");
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   await within(dialog).findByText(".env.local");
   expect(within(dialog).getByText(path)).toBeTruthy();
   expect(within(dialog).getByText("21 B")).toBeTruthy();

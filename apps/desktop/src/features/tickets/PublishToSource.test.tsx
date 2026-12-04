@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { PublicationAttempt, Ticket } from "@/lib/api/client";
 import { SourceActivityContext } from "./source-activity";
 import { PublicationNotice, PublishDialog } from "./PublishToSource";
+import { ReviewBody } from "./ResolvePublication";
 import { publicationReason } from "./use-publication-preview";
 import type { PublicationPreview } from "@/lib/api/sources";
 import { TicketHeader } from "./TicketHeader";
@@ -853,6 +854,8 @@ test("an unresolved attempt shows the warning and no way to publish blindly", as
   expect(screen.queryByRole("button", { name: /Publish to/ })).toBeNull();
 
   const dialog = await openReview();
+  expect(dialog.getAttribute("data-size")).toBe("md");
+  expect(dialog.querySelectorAll("form")).toHaveLength(1);
   await within(dialog).findByText("What is known");
   expect(within(dialog).getByText("What is not known")).toBeTruthy();
   expect(
@@ -864,19 +867,20 @@ test("an unresolved attempt shows the warning and no way to publish blindly", as
   expect(
     within(dialog).queryByRole("button", { name: /Publish to|Retry/ }),
   ).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("naming the created issue attaches it and refreshes the ticket", async () => {
   reviewAnswers(review());
   const refresh = rail(ticket({ publication: attempt() }));
   const dialog = await openReview();
-  fireEvent.change(
-    await within(dialog).findByLabelText("Issue number or link"),
-    {
-      target: { value: "12" },
-    },
-  );
-  fireEvent.click(within(dialog).getByRole("button", { name: "Attach issue" }));
+  expect(dialog.querySelectorAll("form")).toHaveLength(1);
+  const input = await within(dialog).findByLabelText("Issue number or link");
+  fireEvent.change(input, {
+    target: { value: "12" },
+  });
+  fireEvent.keyDown(input, { key: "Enter" });
 
   await waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("resolve_publication", {
@@ -908,6 +912,27 @@ test("evidence the source cannot give keeps the review open and unresolved", asy
   expect(alert.textContent).toContain("stays unresolved");
   expect(refresh).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("a non-inline review without a failure callback shows the rejected resolution locally", async () => {
+  reviewAnswers(review(), {
+    reject: {
+      code: "publication_unverified",
+      message: "The attempt stays unresolved; nothing was changed",
+    },
+  });
+  const close = vi.fn();
+  const refresh = vi.fn(async () => {});
+  render(<ReviewBody attempt={attempt()} close={close} refresh={refresh} />);
+  const confirm = await screen.findByRole("button", {
+    name: "Confirm nothing was created",
+  });
+  await act(async () => fireEvent.click(confirm));
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("stays unresolved");
+  expect(within(alert).getByRole("button", { name: "Details" })).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 test("possible matches can be confirmed, and not-created is withheld while they exist", async () => {

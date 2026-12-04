@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { structured } from "@/lib/api/bridge-failure";
 import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { WorkspaceBand } from "./WorkspaceBand";
+import { WorkspaceNotice } from "./WorkspaceNotice";
 
 afterEach(() => {
   cleanup();
@@ -44,4 +53,40 @@ test("workspace failures remain visible across successful reads until recovery",
   clearWorkspaceFailure();
   await fail("not_found");
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("WorkspaceNotice puts Details bottom-left and Retry bottom-right in an F2 PopoverFooter while docked WorkspaceBand stays compact", async () => {
+  const onRetry = vi.fn();
+  render(
+    <>
+      <WorkspaceBand onRetry={onRetry} />
+      <WorkspaceNotice label="Workspace read-only">
+        <WorkspaceBand onRetry={onRetry} />
+      </WorkspaceNotice>
+    </>,
+  );
+  await fail("workspace_read_only");
+  // Docked band never renders a PopoverFooter.
+  expect(document.querySelector('[data-slot="popover-footer"]')).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Workspace read-only" }));
+  const popover = await screen.findByRole("dialog", {
+    name: "Workspace notice",
+  });
+  const footer = popover.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-leading"]')
+      ?.contains(within(popover).getByRole("button", { name: "Details" })),
+  ).toBe(true);
+  const retry = within(popover).getByRole("button", { name: "Retry" });
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-trailing"]')
+      ?.contains(retry),
+  ).toBe(true);
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(onRetry).toHaveBeenCalledTimes(1));
 });

@@ -115,6 +115,9 @@
   background: var(--popover);
   box-shadow: var(--shadow-menu);
 }
+.bulk-divider {
+  background: var(--group-hairline);
+}
 .bulk-menu-caption {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
@@ -154,7 +157,6 @@
    becomes "+N more". Clear filters ends the line. */
 .filter-chips {
   background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--header-boundary);
 }
 /* Menu rows: the current value after the dimension, a count, a dot slot. */
 .filters-menu-value,

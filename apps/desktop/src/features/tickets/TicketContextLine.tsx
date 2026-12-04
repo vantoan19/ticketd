@@ -5,7 +5,18 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Bell, Folder, Layers, Plus, X } from "lucide-react";
+import {
+  Ban,
+  Bell,
+  CornerDownRight,
+  CornerUpLeft,
+  Folder,
+  Layers,
+  Link2,
+  Plus,
+  Tag,
+  X,
+} from "lucide-react";
 import { TicketTagPill } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { Button } from "@/components/ui/button";
@@ -14,6 +25,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -322,8 +334,8 @@ export function TicketContextLine({
         aria-label={`${projectName && planName ? "Project / Plan" : scope}: ${assignmentName}`}
         aria-keyshortcuts={
           projectName && planName
-            ? "P L"
-            : shortcutLabel(
+            ? `${ariaKeyShortcuts("ticket-project")} ${ariaKeyShortcuts("ticket-plan")}`
+            : ariaKeyShortcuts(
                 scope === "Project" ? "ticket-project" : "ticket-plan",
               )
         }
@@ -344,10 +356,15 @@ export function TicketContextLine({
           onOpenChange={setAssignment}
         >
           <DropdownMenuItem onSelect={() => setAssignment("Project")}>
+            <Folder aria-hidden="true" />
             Project
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setAssignment("Plan")}>
-            Plan <Kbd aria-hidden="true">L</Kbd>
+            <Layers aria-hidden="true" />
+            Plan
+            <DropdownMenuShortcut aria-hidden="true">
+              {shortcutLabel("ticket-plan")}
+            </DropdownMenuShortcut>
           </DropdownMenuItem>
         </PropertyMenu>
       ) : (
@@ -512,30 +529,54 @@ export function TicketContextLine({
         const shortcut = ticketCommandActions.find(
           (action) => action.scope === scope,
         )?.shortcut;
+        const Icon =
+          scope === "Project"
+            ? Folder
+            : scope === "Plan"
+              ? Layers
+              : scope === "Tags"
+                ? Tag
+                : Bell;
         return (
           <DropdownMenuItem key={scope} onSelect={() => setAddProperty(scope)}>
+            <Icon aria-hidden="true" />
             {scope}
             {scope !== "Project" && shortcut && (
-              <Kbd aria-hidden="true">{shortcutLabel(shortcut)}</Kbd>
+              <DropdownMenuShortcut aria-hidden="true">
+                {shortcutLabel(shortcut)}
+              </DropdownMenuShortcut>
             )}
           </DropdownMenuItem>
         );
       })}
       {missing.length > 0 && <DropdownMenuSeparator />}
-      {linkActions.map(({ kind, label }) => (
-        <DropdownMenuItem
-          key={kind}
-          onSelect={() => work.openLink(kind)}
-          {...(kind === "blocked_by" && {
-            "aria-keyshortcuts": ariaKeyShortcuts("ticket-add-blocker"),
-          })}
-        >
-          {label}
-          {kind === "blocked_by" && (
-            <Kbd aria-hidden="true">{shortcutLabel("ticket-add-blocker")}</Kbd>
-          )}
-        </DropdownMenuItem>
-      ))}
+      {linkActions.map(({ kind, label }) => {
+        const Icon =
+          kind === "blocked_by"
+            ? Ban
+            : kind === "parent"
+              ? CornerUpLeft
+              : kind === "subticket"
+                ? CornerDownRight
+                : Link2;
+        return (
+          <DropdownMenuItem
+            key={kind}
+            onSelect={() => work.openLink(kind)}
+            {...(kind === "blocked_by" && {
+              "aria-keyshortcuts": ariaKeyShortcuts("ticket-add-blocker"),
+            })}
+          >
+            <Icon aria-hidden="true" />
+            {label}
+            {kind === "blocked_by" && (
+              <DropdownMenuShortcut aria-hidden="true">
+                {shortcutLabel("ticket-add-blocker")}
+              </DropdownMenuShortcut>
+            )}
+          </DropdownMenuItem>
+        );
+      })}
       {additionalActions && (
         <>
           <DropdownMenuSeparator />
