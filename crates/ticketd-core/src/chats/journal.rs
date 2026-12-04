@@ -108,6 +108,15 @@ fn workspace_generation(connection: &Connection) -> Result<String, Error> {
     )?)
 }
 
+fn read_workspace_generation(path: &Path) -> Result<Option<String>, Error> {
+    let database = open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if backup::table_exists(&database, "chat_workspace_generation")? {
+        Ok(Some(workspace_generation(&database)?))
+    } else {
+        Ok(None)
+    }
+}
+
 struct JournalKey {
     value: String,
     btrfs: bool,
@@ -325,7 +334,7 @@ impl SettledChatJournalCutoff {
 }
 
 impl ChatJournalCutoff {
-    /// Captures the accepted position without checking out or locking a Workspace session.
+    /// Captures the accepted position without checking out a Workspace session.
     pub fn capture(path: impl AsRef<Path>) -> Result<Self, Error> {
         Self::capture_at(path.as_ref()).map_err(unavailable)
     }
@@ -344,11 +353,16 @@ impl ChatJournalCutoff {
         if let Some(file) = &cutoff.file
             && journal.try_exists()?
         {
-            let database = open_sqlite(&cutoff.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            if !backup::table_exists(&database, "chat_workspace_generation")? {
+            let generation = match read_workspace_generation(&cutoff.path) {
+                Err(error) if needs_rollback(&error) => {
+                    cutoff.recover_workspace_rollback()?;
+                    read_workspace_generation(&cutoff.path)?
+                }
+                result => result?,
+            };
+            let Some(generation) = generation else {
                 return Ok(cutoff);
-            }
-            let generation = workspace_generation(&database)?;
+            };
             let key = JournalKey::for_workspace(&cutoff.path, file, &generation)?;
             if let Some((id, accepted)) = read_cutoff(&journal, &key)? {
                 cutoff.journal = Some(id);
@@ -358,6 +372,16 @@ impl ChatJournalCutoff {
             cutoff.verify_path(&cutoff.path)?;
         }
         Ok(cutoff)
+    }
+
+    fn recover_workspace_rollback(&self) -> Result<(), Error> {
+        let _lock = crate::session::lock_exclusive(&self.path, Duration::ZERO)?;
+        self.verify_file(&self.path)?;
+        // Reading the schema with write access lets SQLite roll back the
+        // interrupted transaction. Close the connection before reading the sidecar.
+        let database = open_sqlite(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        database.pragma_query_value(None, "schema_version", |row| row.get::<_, i64>(0))?;
+        Ok(())
     }
 
     pub fn accepted(&self) -> u64 {
@@ -983,14 +1007,14 @@ mod tests {
         assert!(!destination.exists());
     }
 
-    const INTERRUPTED_SIDECAR: &str = "TICKETD_TEST_INTERRUPTED_SIDECAR";
-    const INTERRUPTED_WRITE: &str = "TICKETD_TEST_INTERRUPTED_SIDECAR_WRITE";
+    const INTERRUPTED_DATABASE: &str = "TICKETD_TEST_INTERRUPTED_DATABASE";
+    const INTERRUPTED_WRITE: &str = "TICKETD_TEST_INTERRUPTED_WRITE";
     const INTERRUPTED_EXIT: i32 = 42;
 
     #[test]
     #[ignore = "runs inside the hot rollback fixture"]
-    fn exit_after_flushing_an_uncommitted_sidecar_write() {
-        let Some(path) = std::env::var_os(INTERRUPTED_SIDECAR) else {
+    fn exit_after_flushing_an_uncommitted_write() {
+        let Some(path) = std::env::var_os(INTERRUPTED_DATABASE) else {
             return;
         };
         let write = std::env::var(INTERRUPTED_WRITE).unwrap();
@@ -1007,14 +1031,14 @@ mod tests {
         std::process::exit(INTERRUPTED_EXIT);
     }
 
-    fn leave_hot_rollback(sidecar: &Path, interrupted_write: &str) -> PathBuf {
+    fn leave_hot_rollback(path: &Path, interrupted_write: &str) -> PathBuf {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",
                 "--exact",
-                "chats::journal::tests::exit_after_flushing_an_uncommitted_sidecar_write",
+                "chats::journal::tests::exit_after_flushing_an_uncommitted_write",
             ])
-            .env(INTERRUPTED_SIDECAR, sidecar)
+            .env(INTERRUPTED_DATABASE, path)
             .env(INTERRUPTED_WRITE, interrupted_write)
             .output()
             .unwrap();
@@ -1026,16 +1050,46 @@ mod tests {
             String::from_utf8_lossy(&child.stderr)
         );
 
-        let reader =
-            Connection::open_with_flags(sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let error: Error = reader
-            .query_row("SELECT accepted FROM chat_pending_journals", [], |row| {
-                row.get::<_, u64>(0)
-            })
+            .pragma_query_value(None, "schema_version", |row| row.get::<_, i64>(0))
             .unwrap_err()
             .into();
         assert!(needs_rollback(&error));
-        sibling(sidecar, "-journal")
+        sibling(path, "-journal")
+    }
+
+    #[test]
+    fn backup_recovers_a_hot_workspace_rollback_before_reading_the_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut workspace, chat) = workspace_with_chat(&path);
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let position = journal.accept(notice_batch(chat)).unwrap();
+        workspace
+            .apply_journaled_chat_batch(&journal.first().unwrap().unwrap())
+            .unwrap();
+        journal.confirm(position).unwrap();
+        drop(journal);
+        drop(workspace);
+
+        let rollback = leave_hot_rollback(
+            &path,
+            "UPDATE chat_workspace_generation SET generation = 'interrupted-generation'",
+        );
+        let replacement = crate::session::lock_exclusive(&path, Duration::ZERO).unwrap();
+        let error = ChatJournalCutoff::capture(&path).err().unwrap();
+        assert_eq!(error.kind(), FailureKind::WorkspaceLocked);
+        assert!(rollback.is_file());
+        drop(replacement);
+
+        let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(cutoff.accepted(), position);
+        assert!(cutoff.settled().unwrap());
+        assert!(!rollback.exists());
+        let destination = dir.path().join("backup.sqlite3");
+        Workspace::backup_file(&path, &destination).unwrap();
+        assert!(destination.is_file());
     }
 
     #[test]
