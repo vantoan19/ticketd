@@ -18,11 +18,12 @@ replay safe across an exit between the two commits.
 - Live progress and Stop can use the current Harness while Workspace history
   waits to save. A queued Turn or dependent Automation step still requires its
   own committed evidence. Automation execution limits use the observed ending.
-- Pending storage is bounded. Checkpoint streaming text and save material
-  observations in order. If local recording fails, hold further dispatch and
-  keep the accepted prefix for recovery. The bound applies to work admitted for
-  the active Workspace generation. Pending tails from replaced generations stay
-  on the device and cannot be replayed into the replacement.
+- Pending storage is bounded. Text checkpoints append newly accepted text, and
+  a final response replaces its streamed text. Material observations stay in
+  order. If local recording fails, hold further dispatch and keep the accepted
+  prefix for recovery. The bound applies to work admitted for the active
+  Workspace generation. Pending tails from replaced generations stay on the
+  device and can replay only into the Workspace that accepted them.
 - A complete backup waits for the accepted position captured at its request,
   before holding locks that the drain needs. The durable snapshot remains a
   single Workspace backup. Journal entries are bound to the file and generation
