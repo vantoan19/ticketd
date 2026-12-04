@@ -32,3 +32,7 @@ The [local Wry backport](../../vendor/README.md) checks the frame at document st
 so Tauri initializes only in the main frame. On macOS, a WKWebView probe showed
 that returning 204 for a top-level document fetch preserves the desktop page.
 The backend keeps the same capability checks on all three engines.
+
+A report can request an external destination. The viewer displays the
+normalized HTTPS or mailto URL and opens it only after **Open link** in trusted
+viewer chrome. Approval binds to the destination shown for the active preview.

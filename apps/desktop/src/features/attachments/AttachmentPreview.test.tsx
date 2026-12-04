@@ -1690,13 +1690,14 @@ test("a .mov is named the same in the stage, the live region and the description
   );
 });
 
-test("an HTML report over the limit offers Open and Export without starting a session", async () => {
+test("an HTML report over the limit offers Export with native Open disabled", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
       return {
         ...reportPreview,
         attachment: { ...reportFile, size_bytes: 51 * 1024 * 1024 },
+        can_open: false,
         html: false,
         status: "too_large",
       };
@@ -1707,13 +1708,16 @@ test("an HTML report over the limit offers Open and Export without starting a se
   );
   const card = await screen.findByRole("region", { name: "File information" });
   expect(within(card).getByText(/too large to preview/)).toBeTruthy();
+  expect(
+    within(card).getByText(/Export it to open it in another app/),
+  ).toBeTruthy();
   expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
     "disabled",
     false,
   );
   expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
     "disabled",
-    false,
+    true,
   );
   expect(invoke).not.toHaveBeenCalledWith(
     "open_html_preview",

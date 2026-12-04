@@ -220,9 +220,12 @@ fn a_report_over_the_limit_is_too_large_to_preview() {
     let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
     assert_eq!(preview.status, PreviewStatus::TooLarge);
     assert!(!preview.html);
+    assert!(!preview.can_open);
     assert_eq!(
         preview.message.as_deref(),
-        Some("This report is larger than the 50 MiB preview limit. Open it in its app."),
+        Some(
+            "This report is larger than the 50 MiB preview limit. Export it to open it in another app."
+        ),
     );
     assert!(
         workspace

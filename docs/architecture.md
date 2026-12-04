@@ -1140,12 +1140,13 @@ parent window, desktop origin and nonce. Messages carry layout dimensions,
 a known page location, Find requests and matched results, an unhandled Escape,
 or a request to open an external link. Find responses pair with the outstanding
 request, and page reports refer to a path in the authorized preview. The nonce
-identifies a session and is visible to the untrusted page. For an external link,
-the bridge checks for a trusted click, and the viewer checks frame focus and
-browser activation before calling `open_html_preview_link`. The command requires
-a live token, rate-limits launches and passes a validated HTTPS or mailto URL
-to the system opener. Find walks visible text in the report and its accessible
-same-origin frames. The viewer uses validated layout measurements for Fit and
+identifies a session and is visible to the untrusted page. An external link
+request displays the normalized destination in the trusted viewer stage.
+Only the viewer's **Open link** action calls `open_html_preview_link` with the
+displayed destination. The command requires a live token, rate-limits launches,
+and verifies that the destination is a canonical HTTPS or mailto URL before
+passing it to the system opener. Find walks visible text in the report and its
+accessible same-origin frames. The viewer uses validated layout measurements for Fit and
 checks the loaded frame for a fresh page acknowledgement. For a ZIP page that fails
 to load, the viewer keeps the picker available. Retry and Reload open a fresh
 preview session on the selected page.

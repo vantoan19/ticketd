@@ -24,7 +24,7 @@ const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
 pub const HTML_PREVIEW_ENTRY: &str = "index.html";
 const HTML_MEDIA_TYPE: &str = "text/html; charset=utf-8";
 const HTML_LIMIT_MESSAGE: &str =
-    "This report is larger than the 50 MiB preview limit. Open it in its app.";
+    "This report is larger than the 50 MiB preview limit. Export it to open it in another app.";
 const HTML_STILL_LIMIT_MESSAGE: &str =
     "This report is larger than the 8 MiB still limit. Open it in the viewer.";
 const HTML_UTF8_MESSAGE: &str = "This HTML report is not encoded as UTF-8.";
