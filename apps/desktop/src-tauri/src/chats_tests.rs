@@ -27,6 +27,7 @@ struct Fixture {
     fake: FakeAdapter,
     chats: Arc<Chats>,
     storage_locked: Arc<AtomicBool>,
+    storage_failed: Arc<AtomicBool>,
 }
 
 #[tokio::test]
@@ -92,6 +93,17 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
+/// Waits for an observable result from the real storage worker.
+async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(description);
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -119,12 +131,21 @@ impl Fixture {
         };
         let storage_locked = Arc::new(AtomicBool::new(false));
         let locked = Arc::clone(&storage_locked);
+        let storage_failed = Arc::new(AtomicBool::new(false));
+        let failed = Arc::clone(&storage_failed);
         let chats = Chats::new(
             Arc::new(move || {
                 if locked.load(Ordering::SeqCst) {
                     return Err(rusqlite::Error::SqliteFailure(
                         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                         Some("database is locked".to_owned()),
+                    )
+                    .into());
+                }
+                if failed.load(Ordering::SeqCst) {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                        Some("Workspace I/O failed".to_owned()),
                     )
                     .into());
                 }
@@ -139,11 +160,23 @@ impl Fixture {
             fake,
             chats,
             storage_locked,
+            storage_failed,
         }
     }
 
     fn core(&self) -> Workspace {
         Workspace::open(self.dir.path().join("workspace.sqlite3")).unwrap()
+    }
+
+    async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
+        let workspace = self.core();
+        wait_until("the expected Turn state reaches the Workspace", || {
+            workspace
+                .chat_latest_turn(chat_id)
+                .unwrap()
+                .is_some_and(|turn| turn.state == state)
+        })
+        .await;
     }
 
     fn input(&self, message: &str) -> NewChatInput {
@@ -987,6 +1020,16 @@ fn command_tool(item: &str, command: &str, status: ToolStatus) -> EventKind {
     }
 }
 
+fn saw_saved_step(updates: &[Value], id: &str, state: &str) -> bool {
+    updates.iter().any(|update| {
+        let item = &update["item"];
+        let step = &item["steps"][0];
+        item["id"].as_str().is_some_and(|item| item.ends_with(id))
+            && step["state"] == state
+            && step["started_at"].is_string()
+    })
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
     let f = Fixture::new().await;
@@ -1239,10 +1282,11 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
     assert_eq!(f.chats.working(), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let (_, seen) = f.open(&id).await;
     f.emit(EventKind::MessageCompleted {
         turn: turn(),
@@ -1261,6 +1305,11 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     }
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
+    wait_until(
+        "the view shows the Step that launches the sub-agent",
+        || saw_saved_step(&seen.lock().unwrap(), ":launch", "running"),
+    )
+    .await;
     f.emit(EventKind::SubAgentStarted(SubAgentStart {
         sub_agent: NativeSubAgentId::new("sa-tests"),
         run: None,
@@ -1270,9 +1319,19 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         native: json!({ "description": "Check the tests" }),
     }))
     .await;
+    wait_until(
+        "the sub-agent row replaces the Step and triggers resync",
+        || {
+            seen.lock()
+                .unwrap()
+                .last()
+                .is_some_and(|update| update["kind"] == "resync")
+        },
+    )
+    .await;
     assert_eq!(seen.lock().unwrap().last().unwrap()["kind"], "resync");
 
-    let (recent, _) = f.open(&id).await;
+    let (recent, recent_feed) = f.open(&id).await;
     assert!(recent.snapshot.earlier);
     assert!(!recent.snapshot.items.iter().any(|item| matches!(
         item,
@@ -1289,6 +1348,10 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         ))
         .await;
     }
+    wait_until("the new page of Steps reaches the view", || {
+        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
+    })
+    .await;
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
@@ -1313,6 +1376,14 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         turn: turn(),
         item: NativeItemId::new("latest-reply"),
         text: "The latest reply".to_owned(),
+    })
+    .await;
+    wait_until("the latest response reaches the reopened view", || {
+        seen.lock().unwrap().iter().any(|update| {
+            let item = &update["item"];
+            item["text"] == "The latest reply"
+                && item["at"].as_str().is_some_and(|at| !at.is_empty())
+        })
     })
     .await;
     let feed = seen.lock().unwrap();
@@ -3620,7 +3691,7 @@ async fn antigravity_sign_in_problem_supplies_the_command_and_only_additional_de
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn checking_again_recovers_chat_storage_without_sending_input() {
     let f = Fixture::new().await;
     let id = f.chat().await;
@@ -3630,25 +3701,33 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
         text: "Saved response".to_owned(),
     })
     .await;
+    wait_until("the pre-failure response saves", || {
+        f.core().chat_snapshot(&id, 20).unwrap().items.iter().any(
+            |item| matches!(item, ChatItem::Message(message) if message.text == "Saved response"),
+        )
+    })
+    .await;
     f.chats.send(&id, "queued", SendMode::Queue).await.unwrap();
     f.chats.resume_queue(&id).await.unwrap();
 
-    f.storage_locked.store(true, Ordering::SeqCst);
-    f.emit(EventKind::TextDelta {
+    f.storage_failed.store(true, Ordering::SeqCst);
+    f.emit(EventKind::MessageCompleted {
         turn: turn(),
         item: NativeItemId::new("unsaved"),
         text: "Unsaved response".to_owned(),
     })
     .await;
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    assert!(matches!(
-        f.chats.live(&id).problem,
-        Some(ChatProblem::StorageFailed { ref detail }) if detail.contains("database is locked")
-    ));
+    wait_until("Check again is offered after the storage failure", || {
+        matches!(
+            f.chats.live(&id).problem,
+            Some(ChatProblem::StorageFailed { ref detail }) if detail.contains("Workspace I/O failed")
+        )
+    })
+    .await;
     let error = f.chats.check_again(&id).await.unwrap_err();
-    assert!(error.message.contains("database is locked"));
+    assert!(error.message.contains("Workspace I/O failed"));
 
-    f.storage_locked.store(false, Ordering::SeqCst);
+    f.storage_failed.store(false, Ordering::SeqCst);
     let (opened, seen) = f.open(&id).await;
     assert_eq!(
         opened.snapshot.chat.problem.unwrap().kind,
@@ -3656,17 +3735,17 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
     );
 
     f.chats.check_again(&id).await.unwrap();
-    settle().await;
+    wait_until("the open view clears the storage problem", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["problem"].is_null())
+    })
+    .await;
     let (opened, _) = f.open(&id).await;
     assert!(
         opened.snapshot.chat.problem.is_none(),
         "the storage notice should clear"
-    );
-    assert!(
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|update| { update["kind"] == "chat" && update["chat"]["problem"].is_null() })
     );
     assert_eq!(opened.snapshot.chat.queue[0].text, "queued");
     assert_eq!(f.submitted(), ["first"]);
@@ -3682,7 +3761,9 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
     );
 
     f.chats.resume_queue(&id).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(2))
+        .await
+        .expect("resuming the queue sends the waiting input");
     assert_eq!(f.submitted(), ["first", "queued"]);
 }
 
@@ -4555,11 +4636,12 @@ fn a_file_opens_only_inside_the_chat_folder() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_long_codex_turn_reads_the_workspace_at_most_once_per_update_and_sends_only_what_changed()
 {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let messages = Arc::new(AtomicU64::new(0));
     let (sink, counted) = (seen.clone(), messages.clone());
@@ -4586,10 +4668,19 @@ async fn a_long_codex_turn_reads_the_workspace_at_most_once_per_update_and_sends
     let mut updates = 0;
     for step in 0..50 {
         let item = format!("cmd-{step}");
+        let id = format!(":{item}");
         f.emit(command_tool(&item, "cargo test", ToolStatus::Running))
             .await;
+        wait_until("the running Step reaches the view", || {
+            saw_saved_step(&seen.lock().unwrap(), &id, "running")
+        })
+        .await;
         f.emit(command_tool(&item, "cargo test", ToolStatus::Succeeded))
             .await;
+        wait_until("the finished Step reaches the view", || {
+            saw_saved_step(&seen.lock().unwrap(), &id, "done")
+        })
+        .await;
         // Codex reports its token use after every model call.
         f.emit(EventKind::ContextUsage(ticketd_chat_host::ContextUsage {
             used: 1000 + step,
@@ -5815,12 +5906,13 @@ async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_conf
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_session() {
     let f = Fixture::new().await;
     let id = review_chat(&f).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
     assert!(f.chats.quit().await.is_empty());
 
     let path = f.dir.path().join("workspace.sqlite3");
@@ -5840,7 +5932,9 @@ async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_sessio
     )
     .await
     .unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), adapter.wait_for_submissions(1))
+        .await
+        .expect("the dormant Chat opens and receives the review handoff");
 
     let opens = adapter.opens();
     let [opened] = opens.as_slice() else {
@@ -5857,7 +5951,7 @@ async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_sessio
     ));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     let adapter = || {
         FakeAdapter::new(
@@ -5873,6 +5967,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     let id = review_chat(&f).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
     assert!(f.chats.quit().await.is_empty());
     f.core()
         .save_chat_input(None, &id, "Earlier queued input")
@@ -5901,7 +5996,22 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     )
     .await
     .unwrap();
-    settle().await;
+    wait_until(
+        "the failed native reopen pauses the queue in the Workspace",
+        || f.core().chat(&id).unwrap().queue_paused,
+    )
+    .await;
+    wait_until(
+        "the review handoff reports the native reopen failure",
+        || {
+            restarted
+                .review_handoff_status(&ticket.reference, "return-review")
+                .unwrap()
+                .problem
+                .is_some()
+        },
+    )
+    .await;
 
     assert!(adapter.opens().is_empty(), "a fresh session must not open");
     assert!(adapter.written().is_empty());
@@ -5945,7 +6055,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     assert!(adapter.written().is_empty());
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
     let f = Fixture::with_adapter(FakeAdapter::new(
         &ticketd_core::harnesses::ANTIGRAVITY,
@@ -5959,6 +6069,7 @@ async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
     let id = review_chat(&f).await;
     let ticket = reviewed_by(&f, Some(&id));
     f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
 
     let opening = f.fake.hold_next_open();
     f.fake
@@ -5966,11 +6077,18 @@ async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
     let host = f.chats.host().unwrap();
     let chat = id.clone();
     let resume = tokio::spawn(async move { host.resume(&chat, ResumeMode::Native).await });
-    f.fake.wait_for_open_attempts(2).await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_open_attempts(2))
+        .await
+        .expect("the native reopen begins before the handoff");
     return_review(&f, &ticket).await;
     opening.send(()).unwrap();
 
     assert!(resume.await.unwrap().is_err());
+    wait_until(
+        "the failed native reopen pauses the queue in the Workspace",
+        || f.core().chat(&id).unwrap().queue_paused,
+    )
+    .await;
     assert_eq!(f.fake.opens().len(), 1, "a fresh session must not open");
     assert_eq!(f.submitted(), ["first"]);
     assert!(f.core().chat(&id).unwrap().queue_paused);

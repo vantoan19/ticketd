@@ -907,20 +907,6 @@ impl Supervisor {
         match self.persistence.accept(self.workspace_generation, batch) {
             Ok(position) => {
                 self.accepted = position;
-                if !self.subscribers.is_empty() {
-                    let visible = preview
-                        .iter()
-                        .filter(
-                            |item| !matches!(item, ChatItem::Message(message) if !message.complete),
-                        )
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if !visible.is_empty() {
-                        for subscriber in &self.subscribers {
-                            subscriber.push(ChatUpdate::Preview(visible.clone()));
-                        }
-                    }
-                }
                 if let Some(history) = &mut self.attached_history {
                     history.accepted(&preview);
                 }
@@ -5304,7 +5290,7 @@ impl Supervisor {
         self.publish_live(live);
     }
 
-    /// Publishes committed changes since the last call, then live state if it changed.
+    /// Publishes history and changes to live state since the last call.
     fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
@@ -5318,6 +5304,30 @@ impl Supervisor {
             if self.attached_history.is_none() {
                 return;
             }
+        }
+        let waiting_through = {
+            let report = self.confirmations.borrow();
+            (self.accepted > report.committed
+                && (report.waiting_for_workspace || report.failure.is_some()))
+            .then_some(report.committed)
+        };
+        if let Some(committed) = waiting_through.filter(|_| !self.subscribers.is_empty()) {
+            // Ordinary saves already produce the authoritative item. Show the journal
+            // records separately when a Workspace save has to wait or has failed.
+            self.publish_live(live);
+            for items in self.preview.for_feed(committed) {
+                let visible = items
+                    .iter()
+                    .filter(|item| !matches!(item, ChatItem::Message(message) if !message.complete))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !visible.is_empty() {
+                    for subscriber in &self.subscribers {
+                        subscriber.push(ChatUpdate::Preview(visible.clone()));
+                    }
+                }
+            }
+            return;
         }
         let chat = self.chat_id.clone();
         // Streamed text between checkpoints writes nothing, so there is nothing to read.

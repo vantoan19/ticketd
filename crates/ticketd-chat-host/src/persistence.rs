@@ -236,6 +236,7 @@ impl PendingStore for MemoryStore {
 #[derive(Default, Clone)]
 pub(crate) struct Confirmation {
     pub committed: u64,
+    pub waiting_for_workspace: bool,
     pub failure: Option<String>,
     pub admission_failure: Option<String>,
 }
@@ -349,8 +350,10 @@ impl Persistence {
 
     fn fail(&self, state: &mut State, error: String) {
         state.draining = false;
-        self.confirmation
-            .send_modify(|report| report.failure = Some(error));
+        self.confirmation.send_modify(|report| {
+            report.waiting_for_workspace = false;
+            report.failure = Some(error);
+        });
     }
 
     async fn drain(&self, epoch: u64) {
@@ -447,12 +450,18 @@ impl Persistence {
                 Ok(Ok(())) => break,
                 Ok(Err((operation, error))) if error.kind() == FailureKind::WorkspaceLocked => {
                     if waiting.is_none() {
+                        let state = self.state();
+                        if state.epoch != epoch {
+                            return false;
+                        }
+                        self.confirmation
+                            .send_modify(|report| report.waiting_for_workspace = true);
                         span.in_scope(|| {
                             tracing::warn!(
                                 operation,
                                 error_kind = error.kind().code(),
                                 pending_batches =
-                                    self.state().accepted.saturating_sub(entry.position()) + 1,
+                                    state.accepted.saturating_sub(entry.position()) + 1,
                                 "chat save is waiting for workspace"
                             )
                         });
@@ -508,6 +517,7 @@ impl Persistence {
         }
         self.confirmation.send_modify(|report| {
             report.committed = entry.position();
+            report.waiting_for_workspace = false;
             report.failure = None;
         });
         true
