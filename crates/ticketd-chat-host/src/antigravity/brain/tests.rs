@@ -1,0 +1,1288 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::json;
+use tempfile::TempDir;
+
+use super::codec::{
+    ByteTailer, CHUNK_BYTES, MAX_REMAINDER_BYTES, MAX_TICK_READ_BYTES, MetadataState,
+    SwarmMemberState, TranscriptEntry, parse_idle_notice, parse_message_sender,
+    parse_spawn_conversation_id, parse_subagent_metadata, parse_swarm_members,
+    parse_transcript_line, unquote_transcript_arg,
+};
+use super::paths::{subagent_meta_path, swarm_members_path, transcript_path};
+use super::{
+    BrainChildOutcome, BrainDelta, BrainObserver, MAX_ACTIVE_CHILDREN,
+    MAX_PENDING_LAUNCHES_PER_PARENT, MAX_RETIRED_CURSORS, is_valid_conversation_id,
+};
+
+fn setup_session(root: &Path, id: &str) {
+    let sys = root.join(id).join(".system_generated");
+    fs::create_dir_all(sys.join("logs")).unwrap();
+    fs::create_dir_all(sys.join("subagents")).unwrap();
+    fs::create_dir_all(sys.join("swarm")).unwrap();
+}
+
+fn append_jsonl(path: &Path, entry: &serde_json::Value) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(file, "{entry}").unwrap();
+}
+
+fn write_subagent_meta(
+    root: &Path,
+    parent_id: &str,
+    child_id: &str,
+    role: &str,
+    type_name: &str,
+    state: &str,
+    spawn_step_index: u64,
+) {
+    let path = subagent_meta_path(root, parent_id, child_id).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let payload = json!({
+        "conversationId": child_id,
+        "subagentDescriptor": {
+            "typeName": type_name,
+            "role": role,
+        },
+        "state": state,
+        "spawnStepIndex": spawn_step_index,
+    });
+    fs::write(path, payload.to_string()).unwrap();
+}
+
+#[test]
+fn validates_conversation_ids_and_rejects_traversal_and_symlinks() {
+    assert!(is_valid_conversation_id("a"));
+    assert!(is_valid_conversation_id(
+        "b3c66a5c-7e5c-46f5-9fe4-6dedcb1a2169"
+    ));
+    assert!(is_valid_conversation_id(&"x".repeat(128)));
+
+    assert!(!is_valid_conversation_id(""));
+    assert!(!is_valid_conversation_id("-leading-dash"));
+    assert!(!is_valid_conversation_id("."));
+    assert!(!is_valid_conversation_id(".."));
+    assert!(!is_valid_conversation_id("../escape"));
+    assert!(!is_valid_conversation_id("a/b"));
+    assert!(!is_valid_conversation_id("a\\b"));
+    assert!(!is_valid_conversation_id("with space"));
+    assert!(!is_valid_conversation_id(&"x".repeat(129)));
+
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    fs::create_dir_all(&root).unwrap();
+    assert!(transcript_path(&root, "../evil").is_none());
+    assert!(subagent_meta_path(&root, "root-1", "../evil").is_none());
+    assert!(swarm_members_path(&root, "root/evil").is_none());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let outside = temp.path().join("secret.jsonl");
+        fs::write(
+            &outside,
+            "{\"type\":\"PLANNER_RESPONSE\",\"step_index\":1,\"content\":\"leak\"}\n",
+        )
+        .unwrap();
+        setup_session(&root, "root-sym");
+        let tx = transcript_path(&root, "root-sym").unwrap();
+        symlink(&outside, &tx).unwrap();
+
+        let mut tailer = ByteTailer::new();
+        let read = tailer.read_lines(&root, &tx);
+        assert!(read.file_missing);
+        assert!(read.lines.is_empty());
+
+        // Symlinked subagents file pointing outside brain root must be ignored cleanly.
+        let outside_meta = temp.path().join("escape.json");
+        fs::write(
+            &outside_meta,
+            r#"{"conversationId":"child-escape","state":"SUBAGENT_STATE_ALIVE"}"#,
+        )
+        .unwrap();
+        let meta_link = subagent_meta_path(&root, "root-sym", "child-escape").unwrap();
+        symlink(&outside_meta, &meta_link).unwrap();
+
+        let mut observer = BrainObserver::new("root-sym".to_owned(), root, false);
+        observer.activate();
+        assert!(observer.poll(false).is_empty());
+    }
+}
+
+#[test]
+fn dormant_until_trigger_and_resume_seeding() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-1");
+    setup_session(&root, "old-child");
+
+    let root_tx = transcript_path(&root, "root-1").unwrap();
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "Old", "TypeName": "self", "Prompt": "\"old prompt\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"old-child\"}"
+        }),
+    );
+    write_subagent_meta(
+        &root,
+        "root-1",
+        "old-child",
+        "Old",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let old_tx = transcript_path(&root, "old-child").unwrap();
+    append_jsonl(
+        &old_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Historical output"
+        }),
+    );
+
+    // Non-resumed observer stays dormant even when files exist on disk.
+    let mut dormant = BrainObserver::new("root-1".to_owned(), root.clone(), false);
+    assert!(!dormant.is_active());
+    assert!(dormant.poll(false).is_empty());
+    dormant.note_acp_trigger("read_file", None);
+    assert!(!dormant.is_active());
+    dormant.note_acp_trigger("invoke_subagent", None);
+    assert!(dormant.is_active());
+    assert!(!dormant.poll(false).is_empty());
+
+    // Resumed observer seeds parent EOF + pre-existing subagents without replaying old history,
+    // stays dormant (since there is no swarm), and activates cleanly for new sub-agents later.
+    let mut resumed = BrainObserver::new("root-1".to_owned(), root.clone(), true);
+    assert!(!resumed.is_active());
+    assert!(resumed.contains_retired("old-child"));
+    resumed.note_acp_trigger("invoke_subagent", None);
+    assert!(resumed.is_active());
+    assert!(resumed.poll(false).is_empty());
+
+    setup_session(&root, "new-child");
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "Fresh", "TypeName": "research", "Prompt": "\"fresh task\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"new-child\"}"
+        }),
+    );
+    let deltas = resumed.poll(false);
+    assert!(matches!(
+        deltas.as_slice(),
+        [BrainDelta::Started {
+            child_id,
+            role: Some(role),
+            subagent_type: Some(kind),
+            prompt: Some(prompt),
+            run: 1,
+            ..
+        }] if child_id == "new-child" && role == "Fresh" && kind == "research" && prompt == "fresh task"
+    ));
+
+    // Pre-existing swarm/members.json activates on resume while skipping already-idle members.
+    fs::write(
+        swarm_members_path(&root, "root-1").unwrap(),
+        json!({
+            "members": {
+                "asleep": {
+                    "conversation_id": "swarm-asleep",
+                    "role": "Researcher",
+                    "phase": "waiting",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "busy": {
+                    "conversation_id": "swarm-busy",
+                    "role": "Coder",
+                    "phase": "working",
+                    "wake_mode": "mentions",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut resumed_swarm = BrainObserver::new("root-1".to_owned(), root, true);
+    assert!(resumed_swarm.is_active());
+    assert!(resumed_swarm.contains_retired("swarm-asleep"));
+    let swarm_deltas = resumed_swarm.poll(false);
+    assert!(swarm_deltas.iter().any(|delta| matches!(
+        delta,
+        BrainDelta::Started { child_id, is_swarm: true, .. } if child_id == "swarm-busy"
+    )));
+    assert!(!swarm_deltas.iter().any(|delta| matches!(
+        delta,
+        BrainDelta::Started { child_id, .. } if child_id == "swarm-asleep"
+    )));
+}
+
+#[test]
+fn byte_tailer_handles_utf8_split_across_chunks_caps_oversized_lines_and_shrink() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "conv-tail");
+    let tx = transcript_path(&root, "conv-tail").unwrap();
+
+    // Place a 4-byte UTF-8 sequence ("🚀") right across CHUNK_BYTES (512 KiB).
+    let mut prefix = vec![b'a'; CHUNK_BYTES - 2];
+    prefix.extend_from_slice("🚀".as_bytes());
+    let first_line_end = prefix.len();
+    prefix.push(b'\n');
+    // Append partial second line without trailing newline.
+    prefix.extend_from_slice(b"partial-");
+    fs::write(&tx, &prefix).unwrap();
+
+    let mut tailer = ByteTailer::new();
+    let read1 = tailer.read_lines(&root, &tx);
+    assert!(!read1.hit_tick_cap);
+    assert_eq!(read1.lines.len(), 1);
+    assert_eq!(read1.lines[0].len(), first_line_end);
+    assert!(read1.lines[0].ends_with('🚀'));
+
+    // Finish partial line.
+    let mut file = OpenOptions::new().append(true).open(&tx).unwrap();
+    file.write_all(b"complete\r\n").unwrap();
+    drop(file);
+    let read2 = tailer.read_lines(&root, &tx);
+    assert_eq!(read2.lines, vec!["partial-complete".to_owned()]);
+
+    // Oversized line (> 2 MiB) is dropped safely without corrupting the line after it.
+    let mut oversized = vec![b'z'; MAX_REMAINDER_BYTES + 128];
+    oversized.push(b'\n');
+    oversized.extend_from_slice(b"after-oversized\n");
+    let mut file = OpenOptions::new().append(true).open(&tx).unwrap();
+    file.write_all(&oversized).unwrap();
+    drop(file);
+
+    // Because total exceeds MAX_TICK_READ_BYTES (2 MiB), tick 1 caps cleanly and tick 2 recovers.
+    let read3 = tailer.read_lines(&root, &tx);
+    assert!(read3.hit_tick_cap);
+    let read4 = tailer.read_lines(&root, &tx);
+    assert!(!read4.hit_tick_cap);
+    assert_eq!(read4.lines, vec!["after-oversized".to_owned()]);
+    assert_eq!(tailer.offset(), fs::metadata(&tx).unwrap().len());
+    const {
+        assert!(MAX_TICK_READ_BYTES >= MAX_REMAINDER_BYTES);
+    }
+
+    // Shrinking/truncating the file resets offset to 0 cleanly.
+    fs::write(&tx, "fresh-after-reset\n").unwrap();
+    let read5 = tailer.read_lines(&root, &tx);
+    assert!(read5.reset);
+    assert_eq!(read5.lines, vec!["fresh-after-reset".to_owned()]);
+}
+
+#[test]
+fn codec_unquotes_args_and_unwraps_system_messages() {
+    let raw = json!({
+        "Message": "\"hello\\nworld\"",
+        "Count": 3,
+        "Items": ["\"nested\"", "plain"],
+        "EmptyQuoted": "\"\""
+    });
+    let unquoted = unquote_transcript_arg(&raw);
+    assert_eq!(unquoted["Message"], "hello\nworld");
+    assert_eq!(unquoted["Count"], 3);
+    assert_eq!(unquoted["Items"][0], "nested");
+    assert_eq!(unquoted["Items"][1], "plain");
+    assert_eq!(unquoted["EmptyQuoted"], "");
+
+    assert_eq!(
+        parse_spawn_conversation_id(
+            "Created the following subagent:\n{\n  \"conversationId\": \"child-42\",\n  \"role\": \"Scout\"\n}"
+        ).as_deref(),
+        Some("child-42")
+    );
+    assert!(
+        parse_spawn_conversation_id(
+            "Created the following subagent:\n{\"conversationId\":\"../bad\"}"
+        )
+        .is_none()
+    );
+
+    let wrapped_idle = "The following is a <SYSTEM_MESSAGE> not actually sent.\n\n<SYSTEM_MESSAGE>\nSubagent child-42 has gone idle. This was the subagent's most recent response: ok\n</SYSTEM_MESSAGE>";
+    assert_eq!(parse_idle_notice(wrapped_idle).as_deref(), Some("child-42"));
+    assert_eq!(
+        parse_idle_notice("Subagent child-9 has gone idle.").as_deref(),
+        Some("child-9")
+    );
+
+    let wrapped_msg = "The following is a <SYSTEM_MESSAGE> info.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T00:00:00Z sender=child-7 priority=MESSAGE_PRIORITY_HIGH content=Done reading\n</SYSTEM_MESSAGE>";
+    assert_eq!(
+        parse_message_sender(None, wrapped_msg).as_deref(),
+        Some("child-7")
+    );
+    assert_eq!(
+        parse_message_sender(Some("parent-1"), "plain prompt").as_deref(),
+        Some("parent-1")
+    );
+    // Task sender containing '/' must not validate as a conversation ID.
+    assert!(parse_message_sender(None, "[Message] sender=abc/task-1 content=hi").is_none());
+
+    let line = json!({
+        "type": "PLANNER_RESPONSE",
+        "step_index": 2,
+        "status": "DONE",
+        "created_at": "2026-12-04T00:00:00Z",
+        "model": "gemini-3.8-flash-medium",
+        "thinking": "Reasoning step",
+        "content": "Final reply",
+        "tool_calls": [{
+            "name": "read_file",
+            "args": { "AbsolutePath": "\"/repo/a.rs\"" }
+        }]
+    })
+    .to_string();
+    let parsed = parse_transcript_line(&line).unwrap();
+    assert!(matches!(
+        parsed,
+        TranscriptEntry::PlannerResponse {
+            step_index: 2,
+            tool_calls,
+            ..
+        } if tool_calls.len() == 1 && tool_calls[0].args["AbsolutePath"] == "/repo/a.rs"
+    ));
+
+    let meta = parse_subagent_metadata(
+        &json!({
+            "conversationId": "c-1",
+            "subagentDescriptor": { "typeName": "research", "role": "Auditor" },
+            "state": "SUBAGENT_STATE_KILLED",
+            "spawnStepIndex": 4
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(meta.state, MetadataState::Stopped);
+    assert_eq!(meta.spawn_step_index, Some(4));
+
+    let members = parse_swarm_members(
+        &json!({
+            "members": {
+                "beta": {
+                    "conversation_id": "sw-2",
+                    "role": "Verifier",
+                    "desired_model": "des",
+                    "model": "mod",
+                    "applied_model": "app",
+                    "phase": "waiting",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "alpha": {
+                    "conversation_id": "sw-1",
+                    "role": "Builder",
+                    "model": "mod-a",
+                    "phase": "working",
+                    "killed": true
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(members[0].name, "alpha");
+    assert_eq!(members[0].state, SwarmMemberState::Stopped);
+    assert_eq!(members[1].name, "beta");
+    assert_eq!(members[1].model.as_deref(), Some("app"));
+    assert_eq!(members[1].state, SwarmMemberState::Idle);
+}
+
+#[test]
+fn single_subagent_full_lifecycle() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-1");
+    setup_session(&root, "child-1");
+
+    let root_tx = transcript_path(&root, "root-1").unwrap();
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": {
+                    "Role": "\"Code Auditor\"",
+                    "TypeName": "\"research\"",
+                    "Prompt": "\"Inspect lib.rs\""
+                }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"child-1\"}"
+        }),
+    );
+    write_subagent_meta(
+        &root,
+        "root-1",
+        "child-1",
+        "Code Auditor",
+        "research",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+
+    let child_tx = transcript_path(&root, "child-1").unwrap();
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 0,
+            "sender": "root-1",
+            "content": "Inspect lib.rs"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "RUNNING",
+            "created_at": "2026-12-04T00:10:00Z",
+            "model": "gemini-3.8-flash-medium",
+            "thinking": "Draft thought...",
+            "tool_calls": []
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-1".to_owned(), root.clone(), false);
+    observer.note_acp_trigger("invoke_subagent", None);
+    let deltas1 = observer.poll(false);
+    assert!(deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, role: Some(r), subagent_type: Some(t), prompt: Some(p), .. }
+            if child_id == "child-1" && r == "Code Auditor" && t == "research" && p == "Inspect lib.rs"
+    )));
+    assert!(deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::MetadataUpdated { child_id, model: Some(m), .. }
+            if child_id == "child-1" && m == "gemini-3.8-flash-medium"
+    )));
+    assert!(deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Reasoning { child_id, step_index: 1, running: true, .. } if child_id == "child-1"
+    )));
+
+    // Final planner response + tool output + idle notice.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "created_at": "2026-12-04T00:10:01Z",
+            "model": "gemini-3.8-flash-medium",
+            "thinking": "Final thought",
+            "tool_calls": [{
+                "name": "read_file",
+                "args": { "AbsolutePath": "\"/repo/lib.rs\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "fn main() {}"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "model": "gemini-3.8-flash-medium",
+            "content": "All clear in lib.rs.",
+            "tool_calls": []
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 4,
+            "content": "Subagent child-1 has gone idle. This was the subagent's most recent response: All clear in lib.rs."
+        }),
+    );
+
+    let deltas2 = observer.poll(false);
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Reasoning { step_index: 1, running: false, text, .. } if text == "Final thought"
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolCall { step_index: 1, expected_result_step: 2, name, args, .. }
+            if name == "read_file" && args["AbsolutePath"] == "/repo/lib.rs"
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolResult { step_index: 2, failed: false, output, .. } if output == "fn main() {}"
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { step_index: 3, text, .. } if text == "All clear in lib.rs."
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed } if child_id == "child-1"
+    )));
+    assert_eq!(observer.active_len(), 0);
+    assert!(observer.contains_retired("child-1"));
+}
+
+#[test]
+fn parallel_launches_correlate_exact_briefs_and_prune_failed_invokes() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-par");
+    setup_session(&root, "c-one");
+    setup_session(&root, "c-three");
+
+    let root_tx = transcript_path(&root, "root-par").unwrap();
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 10,
+            "status": "DONE",
+            "tool_calls": [
+                {
+                    "name": "invoke_subagent",
+                    "args": { "Role": "\"Alpha\"", "TypeName": "\"self\"", "Prompt": "\"Prompt A\"" }
+                },
+                {
+                    "name": "invoke_subagent",
+                    "args": { "Role": "\"Broken\"", "TypeName": "\"invalid\"", "Prompt": "\"Should Prune\"" }
+                },
+                {
+                    "name": "invoke_subagent",
+                    "args": { "Role": "\"Gamma\"", "TypeName": "\"research\"", "Prompt": "\"Prompt G\"" }
+                }
+            ]
+        }),
+    );
+    // expected_step_index 11 -> c-one, 12 -> failed error, 13 -> c-three.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 11,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"c-one\"}"
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 12,
+            "status": "ERROR",
+            "content": "Unknown subagent type: invalid"
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 13,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"c-three\"}"
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-par".to_owned(), root, false);
+    observer.activate();
+    let deltas = observer.poll(false);
+    let started: Vec<_> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            BrainDelta::Started {
+                child_id,
+                role,
+                subagent_type,
+                prompt,
+                ..
+            } => Some((
+                child_id.as_str(),
+                role.as_deref(),
+                subagent_type.as_deref(),
+                prompt.as_deref(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 2);
+    assert!(started.contains(&("c-one", Some("Alpha"), Some("self"), Some("Prompt A"))));
+    assert!(started.contains(&("c-three", Some("Gamma"), Some("research"), Some("Prompt G"))));
+}
+
+#[test]
+fn recursive_grandchild_and_message_completion() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-rec");
+    setup_session(&root, "child-mid");
+    setup_session(&root, "grand-leaf");
+
+    let root_tx = transcript_path(&root, "root-rec").unwrap();
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Lead\"", "TypeName": "\"self\"", "Prompt": "\"Delegate\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"child-mid\"}"
+        }),
+    );
+
+    // Child spawns grandchild in Full access (no ACP frames at all) and grandchild uses L0 brief.
+    let child_tx = transcript_path(&root, "child-mid").unwrap();
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Leaf\"", "TypeName": "\"research\"", "Prompt": "\"Read README\"" }
+            }]
+        }),
+    );
+    write_subagent_meta(
+        &root,
+        "child-mid",
+        "grand-leaf",
+        "Leaf",
+        "research",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+
+    let grand_tx = transcript_path(&root, "grand-leaf").unwrap();
+    append_jsonl(
+        &grand_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 0,
+            "content": "[Message] timestamp=2026-12-04T00:00:00Z sender=child-mid priority=MESSAGE_PRIORITY_HIGH content=Read README"
+        }),
+    );
+    append_jsonl(
+        &grand_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{ "name": "read_file", "args": { "AbsolutePath": "\"README.md\"" } }]
+        }),
+    );
+    // Child receives [Message] sender=grand-leaf BEFORE grand-leaf's tool output (step 2) lands!
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T00:00:02Z sender=grand-leaf priority=MESSAGE_PRIORITY_HIGH content=interim ping\n</SYSTEM_MESSAGE>"
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-rec".to_owned(), root, false);
+    observer.activate();
+    let deltas1 = observer.poll(false);
+    assert!(deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, parent_id: Some(parent), prompt: Some(p), .. }
+            if child_id == "grand-leaf" && parent == "child-mid" && p == "Read README"
+    )));
+    // Must NOT end yet because grand-leaf still has pending tool step 2.
+    assert!(!deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, .. } if child_id == "grand-leaf"
+    )));
+
+    // Once grand-leaf finishes tool step 2 and reaches final DONE response, completion fires.
+    append_jsonl(
+        &grand_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "# Ticketd"
+        }),
+    );
+    append_jsonl(
+        &grand_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Read README done.",
+            "tool_calls": []
+        }),
+    );
+    let deltas2 = observer.poll(false);
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::Completed, .. } if child_id == "grand-leaf"
+    )));
+}
+
+#[test]
+fn send_message_multi_run_wakeup_preserves_cursor_without_replay() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-wake");
+    setup_session(&root, "worker-w");
+
+    let root_tx = transcript_path(&root, "root-wake").unwrap();
+    let worker_tx = transcript_path(&root, "worker-w").unwrap();
+
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Worker\"", "TypeName": "\"self\"", "Prompt": "\"Run 1\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"worker-w\"}"
+        }),
+    );
+    append_jsonl(
+        &worker_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Run 1 reply",
+            "tool_calls": []
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "Subagent worker-w has gone idle."
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-wake".to_owned(), root, false);
+    observer.activate();
+    let run1 = observer.poll(false);
+    assert!(run1.iter().any(
+        |d| matches!(d, BrainDelta::Ended { child_id, run: 1, .. } if child_id == "worker-w")
+    ));
+
+    // Parent triggers send_message -> run 2 wakes from saved cursor without replaying run 1 lines.
+    append_jsonl(
+        &worker_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Run 2 reply",
+            "tool_calls": []
+        }),
+    );
+    observer.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "worker-w", "Message": "Follow up" })),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 5,
+            "content": "Subagent worker-w has gone idle."
+        }),
+    );
+
+    let run2 = observer.poll(false);
+    assert!(run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "worker-w"
+    )));
+    assert!(!run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { text, .. } if text == "Run 1 reply"
+    )));
+    assert!(run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { run: 2, text, .. } if text == "Run 2 reply"
+    )));
+    assert!(run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed } if child_id == "worker-w"
+    )));
+}
+
+#[test]
+fn manage_subagents_kill_and_kill_all_stop_subtrees() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-kill");
+    setup_session(&root, "k-parent");
+    setup_session(&root, "k-child");
+    setup_session(&root, "k-sibling");
+
+    let root_tx = transcript_path(&root, "root-kill").unwrap();
+    write_subagent_meta(
+        &root,
+        "root-kill",
+        "k-parent",
+        "Parent",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+    write_subagent_meta(
+        &root,
+        "k-parent",
+        "k-child",
+        "Leaf",
+        "research",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+    write_subagent_meta(
+        &root,
+        "root-kill",
+        "k-sibling",
+        "Sibling",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+
+    let mut observer = BrainObserver::new("root-kill".to_owned(), root, false);
+    observer.activate();
+    let start_deltas = observer.poll(false);
+    assert_eq!(start_deltas.len(), 3);
+    assert_eq!(observer.active_len(), 3);
+
+    // Explicit kill stops k-parent AND its descendant k-child; sibling stays alive.
+    observer.note_acp_trigger(
+        "manage_subagents",
+        Some(&json!({ "Action": "kill", "ConversationIds": ["k-parent"] })),
+    );
+    let kill_deltas = observer.poll(false);
+    assert!(kill_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
+            if child_id == "k-parent"
+    )));
+    assert!(kill_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
+            if child_id == "k-child"
+    )));
+    assert_eq!(observer.active_len(), 1);
+
+    // Next poll must NOT resurrect k-parent or k-child even though their .json files remain on disk!
+    assert!(observer.poll(false).is_empty());
+    assert_eq!(observer.active_len(), 1);
+
+    // kill_all stops remaining direct non-swarm sibling via transcript entry as well.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "manage_subagents",
+                "args": { "Action": "\"kill_all\"" }
+            }]
+        }),
+    );
+    let kill_all_deltas = observer.poll(false);
+    assert!(kill_all_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
+            if child_id == "k-sibling"
+    )));
+    assert_eq!(observer.active_len(), 0);
+}
+
+#[test]
+fn swarm_members_lifecycle_and_model_precedence() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-sw");
+    setup_session(&root, "sw-a");
+    setup_session(&root, "sw-b");
+
+    let members_file = swarm_members_path(&root, "root-sw").unwrap();
+    let tx_a = transcript_path(&root, "sw-a").unwrap();
+    let tx_b = transcript_path(&root, "sw-b").unwrap();
+
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coder": {
+                    "conversation_id": "sw-a",
+                    "role": "Coder",
+                    "desired_model": "des-m",
+                    "model": "base-m",
+                    "applied_model": "app-m",
+                    "phase": "working",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "reviewer": {
+                    "conversation_id": "sw-b",
+                    "role": "Reviewer",
+                    "model": "rev-m",
+                    "phase": "working",
+                    "wake_mode": "mentions",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    append_jsonl(
+        &tx_a,
+        &json!({ "type": "PLANNER_RESPONSE", "step_index": 1, "status": "DONE", "content": "Swarm run 1" }),
+    );
+    append_jsonl(
+        &tx_b,
+        &json!({ "type": "PLANNER_RESPONSE", "step_index": 1, "status": "DONE", "content": "Waiting for code" }),
+    );
+
+    let mut observer = BrainObserver::new("root-sw".to_owned(), root, false);
+    observer.note_acp_trigger("swarm", None);
+    let d1 = observer.poll(false);
+    assert!(d1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, is_swarm: true, model: Some(m), .. }
+            if child_id == "sw-a" && m == "app-m"
+    )));
+
+    // Malformed transient members.json write must NOT vanish active swarm workers.
+    fs::write(&members_file, "{partial write").unwrap();
+    assert!(observer.poll(false).is_empty());
+    assert_eq!(observer.active_len(), 2);
+
+    // sw-a goes idle -> maps to Completed without replaying on next wake; sw-b stays working across turn_completed.
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coder": {
+                    "conversation_id": "sw-a",
+                    "role": "Coder",
+                    "applied_model": "app-m",
+                    "phase": "waiting",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "reviewer": {
+                    "conversation_id": "sw-b",
+                    "role": "Reviewer",
+                    "model": "rev-m",
+                    "phase": "working",
+                    "wake_mode": "mentions",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let d2 = observer.poll(true);
+    assert!(d2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+            if child_id == "sw-a"
+    )));
+    // Swarm worker `sw-b` remains active (background swarm).
+    assert_eq!(observer.active_len(), 1);
+
+    // Wake sw-a back up (`working`) and vanish sw-b from valid members.json (`StoppedByMainAgent`).
+    append_jsonl(
+        &tx_a,
+        &json!({ "type": "PLANNER_RESPONSE", "step_index": 2, "status": "DONE", "content": "Swarm run 2" }),
+    );
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coder": {
+                    "conversation_id": "sw-a",
+                    "role": "Coder",
+                    "applied_model": "app-m",
+                    "phase": "working",
+                    "wake_mode": "mentions",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let d3 = observer.poll(false);
+    assert!(d3.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "sw-a"
+    )));
+    assert!(!d3.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { text, .. } if text == "Swarm run 1"
+    )));
+    assert!(d3.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { run: 2, text, .. } if text == "Swarm run 2"
+    )));
+    assert!(d3.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
+            if child_id == "sw-b"
+    )));
+
+    // Kill remaining worker cleanly.
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coder": {
+                    "conversation_id": "sw-a",
+                    "role": "Coder",
+                    "phase": "working",
+                    "killed": true
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let d4 = observer.poll(false);
+    assert!(d4.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::StoppedByMainAgent }
+            if child_id == "sw-a"
+    )));
+    assert_eq!(observer.active_len(), 0);
+}
+
+#[test]
+fn enforces_active_retired_pending_caps_and_native_acp_yield() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-caps");
+
+    // 70 active children -> capped at MAX_ACTIVE_CHILDREN (64).
+    for i in 0..70 {
+        let id = format!("cap-child-{i:03}");
+        setup_session(&root, &id);
+        write_subagent_meta(
+            &root,
+            "root-caps",
+            &id,
+            "Worker",
+            "self",
+            "SUBAGENT_STATE_ALIVE",
+            1,
+        );
+    }
+
+    let mut observer = BrainObserver::new("root-caps".to_owned(), root.clone(), false);
+    observer.activate();
+    let deltas = observer.poll(false);
+    let started_count = deltas
+        .iter()
+        .filter(|d| matches!(d, BrainDelta::Started { .. }))
+        .count();
+    assert_eq!(started_count, MAX_ACTIVE_CHILDREN);
+    assert_eq!(observer.active_len(), MAX_ACTIVE_CHILDREN);
+
+    // Retiring 260 children caps retired_cursors at MAX_RETIRED_CURSORS (256) FIFO.
+    let root_tx = transcript_path(&root, "root-caps").unwrap();
+    let mut cap_observer = BrainObserver::new("root-caps".to_owned(), root.clone(), false);
+    cap_observer.activate();
+    for batch in 0..5 {
+        let start = batch * 60;
+        let end = ((batch + 1) * 60).min(260);
+        let calls: Vec<_> = (start..end)
+            .map(|_| {
+                json!({
+                    "name": "invoke_subagent",
+                    "args": { "Role": "\"R\"", "TypeName": "\"self\"", "Prompt": "\"P\"" }
+                })
+            })
+            .collect();
+        let step_base = (batch as u64) * 100 + 1;
+        append_jsonl(
+            &root_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step_base,
+                "status": "DONE",
+                "tool_calls": calls
+            }),
+        );
+        for (offset, i) in (start..end).enumerate() {
+            append_jsonl(
+                &root_tx,
+                &json!({
+                    "type": "GENERIC",
+                    "step_index": step_base + 1 + offset as u64,
+                    "status": "DONE",
+                    "content": format!("Created the following subagent:\n{{\"conversationId\":\"ret-{i:03}\"}}")
+                }),
+            );
+        }
+        let _ = cap_observer.poll(true);
+    }
+    assert_eq!(cap_observer.retired_len(), MAX_RETIRED_CURSORS);
+    assert!(!cap_observer.contains_retired("ret-000"));
+    assert!(!cap_observer.contains_retired("ret-003"));
+    assert!(cap_observer.contains_retired("ret-259"));
+
+    // Pending launch cap (64): push 70 invoke_subagent calls; only the newest 64 retain prompts.
+    setup_session(&root, "root-pend");
+    let pend_tx = transcript_path(&root, "root-pend").unwrap();
+    let calls: Vec<_> = (0..70)
+        .map(|i| {
+            json!({
+                "name": "invoke_subagent",
+                "args": { "Role": "\"W\"", "TypeName": "\"self\"", "Prompt": format!("\"p-{i}\"") }
+            })
+        })
+        .collect();
+    append_jsonl(
+        &pend_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": calls
+        }),
+    );
+    // expected_step_index of index 0 would be 2 (evicted), index 69 is 1 + 1 + 69 = 71 (retained).
+    append_jsonl(
+        &pend_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"pend-first\"}"
+        }),
+    );
+    append_jsonl(
+        &pend_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 71,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"pend-last\"}"
+        }),
+    );
+    let mut pend_obs = BrainObserver::new("root-pend".to_owned(), root.clone(), false);
+    pend_obs.activate();
+    let pend_deltas = pend_obs.poll(false);
+    assert!(pend_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, prompt: None, .. } if child_id == "pend-first"
+    )));
+    assert!(pend_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, prompt: Some(p), .. }
+            if child_id == "pend-last" && p == "p-69"
+    )));
+    const {
+        assert!(MAX_PENDING_LAUNCHES_PER_PARENT == 64);
+    }
+
+    // Yielding permanently suppresses polling even after another trigger arrives.
+    pend_obs.yield_to_native();
+    assert!(pend_obs.is_yielded());
+    assert!(!pend_obs.is_active());
+    pend_obs.note_acp_trigger("invoke_subagent", None);
+    pend_obs.activate();
+    assert!(!pend_obs.is_active());
+    assert!(pend_obs.poll(false).is_empty());
+}

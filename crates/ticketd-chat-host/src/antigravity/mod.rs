@@ -1,4 +1,6 @@
 //! A person's Chat on their installed Antigravity ACP server.
+#[allow(dead_code)] // Wired into antigravity::runtime in the follow-up integration slice.
+mod brain;
 mod models;
 mod runtime;
 mod settings;
