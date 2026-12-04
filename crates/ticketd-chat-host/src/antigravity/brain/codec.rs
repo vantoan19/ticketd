@@ -503,13 +503,8 @@ fn swarm_state_from_entry(entry: &Map<String, Value>) -> SwarmMemberState {
         || matches!(desired.as_str(), "killed" | "stopped")
     {
         SwarmMemberState::Stopped
-    } else if matches!(
-        phase.as_str(),
-        "working" | "running" | "starting" | "waking"
-    ) {
-        SwarmMemberState::Working
-    } else if matches!(phase.as_str(), "waiting" | "idle" | "sleeping" | "asleep")
-        || matches!(wake_mode.as_str(), "mentions" | "all" | "any")
+    } else if matches!(wake_mode.as_str(), "mentions" | "all" | "any")
+        || matches!(phase.as_str(), "waiting" | "idle" | "sleeping" | "asleep")
         || matches!(desired.as_str(), "idle" | "sleeping")
     {
         SwarmMemberState::Idle
@@ -530,15 +525,22 @@ pub(crate) fn parse_swarm_members(raw: &str) -> Option<Vec<SwarmMember>> {
         .iter()
         .filter_map(|(name, value)| {
             let entry = value.as_object()?;
+            if name.trim().eq_ignore_ascii_case("coordinator")
+                || trimmed_non_empty(entry, &["role"])
+                    .is_some_and(|role| role.eq_ignore_ascii_case("coordinator"))
+            {
+                return None;
+            }
             let conversation_id = trimmed_non_empty(entry, &["conversation_id", "conversationId"])
                 .filter(|id| is_valid_conversation_id(id))?
                 .to_owned();
-            let role = trimmed_non_empty(entry, &["role"])
-                .or_else(|| {
-                    let trimmed = name.trim();
-                    (!trimmed.is_empty()).then_some(trimmed)
-                })?
-                .to_owned();
+            let role = {
+                let trimmed = name.trim();
+                (!trimmed.is_empty())
+                    .then_some(trimmed)
+                    .or_else(|| trimmed_non_empty(entry, &["role"]))?
+                    .to_owned()
+            };
             let model = trimmed_non_empty(
                 entry,
                 &[

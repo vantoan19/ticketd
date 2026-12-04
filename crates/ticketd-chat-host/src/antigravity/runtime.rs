@@ -1389,21 +1389,26 @@ fn apply_brain_deltas_into(
                 subagent_type,
                 prompt,
                 model,
+                is_swarm,
                 ..
             } => {
                 let Some(entry) = children.get_mut(&child_id) else {
                     continue;
                 };
+                let promoted_background = is_swarm && !entry.is_swarm;
+                if promoted_background {
+                    entry.is_swarm = true;
+                }
                 if prompt.is_some() {
                     entry.acp_had_brief = true;
                 }
                 let native = build_sub_agent_native(entry, role, subagent_type, prompt, model);
-                if !native.is_empty() {
+                if !native.is_empty() || promoted_background {
                     events.push(EventKind::SubAgentUpdated {
                         sub_agent: NativeSubAgentId::new(child_id),
                         run: entry.active_run.clone(),
-                        background: None,
-                        native: Some(Value::Object(native)),
+                        background: promoted_background.then_some(true),
+                        native: (!native.is_empty()).then_some(Value::Object(native)),
                     });
                 }
             }

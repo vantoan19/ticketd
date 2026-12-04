@@ -75,6 +75,7 @@ pub(crate) enum BrainDelta {
         subagent_type: Option<String>,
         prompt: Option<String>,
         model: Option<String>,
+        is_swarm: bool,
     },
     Reasoning {
         child_id: String,
@@ -485,7 +486,15 @@ impl BrainObserver {
         // 1. Poll the root conversation transcript cleanly (including inline retire + wakeup ordering).
         self.poll_root_transcript(&mut deltas);
 
-        // 2. Drain already-known active transcripts BEFORE scanning `subagents/` so any
+        // 2. Poll `/swarm/members.json` BEFORE scanning `subagents/` when swarm tools were seen or
+        // resumed with a swarm, so swarm members keep their roster names, `"swarm"` type, and
+        // background flag without `subagents/<id>.json` overwriting them.
+        if self.swarm_enabled {
+            self.poll_swarm_members(&mut deltas);
+            self.drain_active_children(&mut deltas);
+        }
+
+        // 3. Drain already-known active transcripts BEFORE scanning `subagents/` so any
         // `invoke_subagent` prompt logged by a child populates its `pending_launches` before its
         // own grandchildren are discovered, iterating until no new children appear.
         loop {
@@ -497,12 +506,6 @@ impl BrainObserver {
             }
         }
         self.drain_active_children(&mut deltas);
-
-        // 3. Poll `/swarm/members.json` when swarm tools were seen or resumed with a swarm.
-        if self.swarm_enabled {
-            self.poll_swarm_members(&mut deltas);
-            self.drain_active_children(&mut deltas);
-        }
 
         // 4. Bootstrap any ACP-seen child not yet discovered from root/subagents/swarm once its
         // own transcript appears on disk (deferred so parent metadata/tool links take precedence).
@@ -782,7 +785,9 @@ impl BrainObserver {
                 }
 
                 if self.active_children.contains_key(&child_id) {
-                    if let Some(child) = self.active_children.get_mut(&child_id) {
+                    if let Some(child) = self.active_children.get_mut(&child_id)
+                        && !child.is_swarm
+                    {
                         let updated_meta = apply_meta_updates(
                             child,
                             meta.role.clone(),
@@ -793,9 +798,7 @@ impl BrainObserver {
                         if updated_meta {
                             deltas.push(meta_updated_delta(child));
                         }
-                        if !child.is_swarm {
-                            apply_metadata_state(child, meta.state);
-                        }
+                        apply_metadata_state(child, meta.state);
                     }
                     queue.push_back((child_id, false));
                     continue;
@@ -866,16 +869,22 @@ impl BrainObserver {
             match member.state {
                 SwarmMemberState::Working => {
                     if let Some(child) = self.active_children.get_mut(&id) {
+                        let promoted = !child.is_swarm;
                         child.is_swarm = true;
-                        let mut changed =
-                            apply_meta_updates(child, Some(member.role), None, None, false);
+                        let mut changed = apply_meta_updates(
+                            child,
+                            Some(member.role),
+                            Some("swarm".to_owned()),
+                            None,
+                            false,
+                        );
                         if let Some(model) = member.model
                             && child.log.model.as_deref() != Some(model.as_str())
                         {
                             child.log.model = Some(model);
                             changed = true;
                         }
-                        if changed {
+                        if promoted || changed {
                             deltas.push(meta_updated_delta(child));
                         }
                     } else if self.retired.contains_key(&id) {
@@ -884,6 +893,7 @@ impl BrainObserver {
                                 continue;
                             }
                             cursor.role = Some(member.role);
+                            cursor.subagent_type = Some("swarm".to_owned());
                             cursor.is_swarm = true;
                             if member.model.is_some() {
                                 cursor.log.model = member.model;
@@ -907,7 +917,25 @@ impl BrainObserver {
                     }
                 }
                 SwarmMemberState::Idle => {
-                    if self.active_children.contains_key(&id) {
+                    if let Some(child) = self.active_children.get_mut(&id) {
+                        let promoted = !child.is_swarm;
+                        child.is_swarm = true;
+                        let mut changed = apply_meta_updates(
+                            child,
+                            Some(member.role),
+                            Some("swarm".to_owned()),
+                            None,
+                            false,
+                        );
+                        if let Some(model) = member.model
+                            && child.log.model.as_deref() != Some(model.as_str())
+                        {
+                            child.log.model = Some(model);
+                            changed = true;
+                        }
+                        if promoted || changed {
+                            deltas.push(meta_updated_delta(child));
+                        }
                         self.drain_one_child(&id, deltas);
                         if self
                             .active_children
@@ -916,7 +944,16 @@ impl BrainObserver {
                         {
                             self.retire_child(&id, BrainChildOutcome::Completed, deltas);
                         }
-                    } else if !self.retired.contains_key(&id) {
+                    } else if let Some(cursor) = self.retired.get_mut(&id) {
+                        if !cursor.permanently_killed {
+                            cursor.is_swarm = true;
+                            cursor.role = Some(member.role);
+                            cursor.subagent_type = Some("swarm".to_owned());
+                            if member.model.is_some() {
+                                cursor.log.model = member.model;
+                            }
+                        }
+                    } else {
                         // A swarm member spawned and went idle between two polls: emit its run so
                         // the UI still surfaces its transcript before retiring.
                         if self.ensure_child_active(
@@ -945,6 +982,7 @@ impl BrainObserver {
                 }
                 SwarmMemberState::Stopped => {
                     if let Some(child) = self.active_children.get_mut(&id) {
+                        child.is_swarm = true;
                         child.pending_outcome = Some(BrainChildOutcome::StoppedByMainAgent);
                     } else if let Some(cursor) = self.retired.get_mut(&id) {
                         cursor.permanently_killed = true;
@@ -1466,6 +1504,7 @@ fn meta_updated_delta(child: &ActiveChild) -> BrainDelta {
         subagent_type: child.subagent_type.clone(),
         prompt: child.prompt.clone(),
         model: child.log.model.clone(),
+        is_swarm: child.is_swarm,
     }
 }
 

@@ -4016,17 +4016,25 @@ async fn swarm_members_emit_running_completed_wakeup_and_stopped() {
     let (outcome, events) = prompt_end(&mut opened.events, "swarm-turn").await;
     assert_eq!(outcome, TurnOutcome::Completed);
 
-    let run1 = events
+    let (run1, start_native) = events
         .iter()
         .find_map(|kind| match kind {
             EventKind::SubAgentStarted(start)
                 if start.sub_agent.0 == worker_id && start.background =>
             {
-                start.run.clone()
+                Some((start.run.clone()?, start.native.clone()))
             }
             _ => None,
         })
-        .expect("swarm worker started as background sub-agent");
+        .expect("swarm sub-agent started as background sub-agent");
+    assert_eq!(
+        start_native.get("description").and_then(Value::as_str),
+        Some("w1")
+    );
+    assert_eq!(
+        start_native.get("subagent_type").and_then(Value::as_str),
+        Some("swarm")
+    );
     assert!(
         !events
             .iter()

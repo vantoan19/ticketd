@@ -228,16 +228,15 @@ fn dormant_until_trigger_and_resume_seeding() {
             "members": {
                 "asleep": {
                     "conversation_id": "swarm-asleep",
-                    "role": "Researcher",
-                    "phase": "waiting",
+                    "role": "worker",
+                    "phase": "RUNNING",
                     "wake_mode": "mentions",
                     "killed": false
                 },
                 "busy": {
                     "conversation_id": "swarm-busy",
-                    "role": "Coder",
-                    "phase": "working",
-                    "wake_mode": "mentions",
+                    "role": "worker",
+                    "phase": "RUNNING",
                     "killed": false
                 }
             }
@@ -402,6 +401,13 @@ fn codec_unquotes_args_and_unwraps_system_messages() {
     let members = parse_swarm_members(
         &json!({
             "members": {
+                "coordinator": {
+                    "conversation_id": "root-coord",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
                 "beta": {
                     "conversation_id": "sw-2",
                     "role": "Verifier",
@@ -418,17 +424,40 @@ fn codec_unquotes_args_and_unwraps_system_messages() {
                     "model": "mod-a",
                     "phase": "working",
                     "killed": true
+                },
+                "gamma": {
+                    "conversation_id": "sw-3",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "delta": {
+                    "conversation_id": "sw-4",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "killed": false
                 }
             }
         })
         .to_string(),
     )
     .unwrap();
+    assert_eq!(members.len(), 4);
+    assert!(!members.iter().any(|m| m.name == "coordinator"));
     assert_eq!(members[0].name, "alpha");
+    assert_eq!(members[0].role, "alpha");
     assert_eq!(members[0].state, SwarmMemberState::Stopped);
     assert_eq!(members[1].name, "beta");
+    assert_eq!(members[1].role, "beta");
     assert_eq!(members[1].model.as_deref(), Some("app"));
     assert_eq!(members[1].state, SwarmMemberState::Idle);
+    assert_eq!(members[2].name, "delta");
+    assert_eq!(members[2].role, "delta");
+    assert_eq!(members[2].state, SwarmMemberState::Working);
+    assert_eq!(members[3].name, "gamma");
+    assert_eq!(members[3].role, "gamma");
+    assert_eq!(members[3].state, SwarmMemberState::Idle);
 }
 
 #[test]
@@ -1000,14 +1029,20 @@ fn swarm_members_lifecycle_and_model_precedence() {
         &members_file,
         json!({
             "members": {
+                "coordinator": {
+                    "conversation_id": "root-sw",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
                 "coder": {
                     "conversation_id": "sw-a",
-                    "role": "Coder",
+                    "role": "worker",
                     "desired_model": "des-m",
                     "model": "base-m",
                     "applied_model": "app-m",
-                    "phase": "working",
-                    "wake_mode": "mentions",
+                    "phase": "RUNNING",
                     "killed": false
                 },
                 "reviewer": {
@@ -1015,7 +1050,6 @@ fn swarm_members_lifecycle_and_model_precedence() {
                     "role": "Reviewer",
                     "model": "rev-m",
                     "phase": "working",
-                    "wake_mode": "mentions",
                     "killed": false
                 }
             }
@@ -1037,8 +1071,14 @@ fn swarm_members_lifecycle_and_model_precedence() {
     let d1 = observer.poll(PollMode::Live);
     assert!(d1.iter().any(|d| matches!(
         d,
-        BrainDelta::Started { child_id, is_swarm: true, model: Some(m), .. }
-            if child_id == "sw-a" && m == "app-m"
+        BrainDelta::Started {
+            child_id,
+            is_swarm: true,
+            role: Some(role),
+            subagent_type: Some(kind),
+            model: Some(m),
+            ..
+        } if child_id == "sw-a" && role == "coder" && kind == "swarm" && m == "app-m"
     )));
 
     // Malformed transient members.json write must NOT vanish active swarm workers.
@@ -1046,16 +1086,24 @@ fn swarm_members_lifecycle_and_model_precedence() {
     assert!(observer.poll(PollMode::Live).is_empty());
     assert_eq!(observer.active_len(), 2);
 
-    // sw-a goes idle -> maps to Completed without replaying on next wake; sw-b stays working across turn_completed.
+    // sw-a keeps `phase: RUNNING` with `wake_mode: mentions` (live agy 1.5.20 idle signal)
+    // -> maps to Completed without replaying on next wake; sw-b stays working across turn_completed.
     fs::write(
         &members_file,
         json!({
             "members": {
+                "coordinator": {
+                    "conversation_id": "root-sw",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
                 "coder": {
                     "conversation_id": "sw-a",
-                    "role": "Coder",
+                    "role": "worker",
                     "applied_model": "app-m",
-                    "phase": "waiting",
+                    "phase": "RUNNING",
                     "wake_mode": "mentions",
                     "killed": false
                 },
@@ -1064,7 +1112,6 @@ fn swarm_members_lifecycle_and_model_precedence() {
                     "role": "Reviewer",
                     "model": "rev-m",
                     "phase": "working",
-                    "wake_mode": "mentions",
                     "killed": false
                 }
             }
@@ -1081,7 +1128,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
     // Swarm worker `sw-b` remains active (background swarm).
     assert_eq!(observer.active_len(), 1);
 
-    // Wake sw-a back up (`working`) and vanish sw-b from valid members.json (`StoppedByMainAgent`).
+    // Wake sw-a back up (working, no wake_mode) and vanish sw-b from valid members.json (`StoppedByMainAgent`).
     append_jsonl(
         &tx_a,
         &json!({ "type": "PLANNER_RESPONSE", "step_index": 2, "status": "DONE", "content": "Swarm run 2" }),
@@ -1090,12 +1137,18 @@ fn swarm_members_lifecycle_and_model_precedence() {
         &members_file,
         json!({
             "members": {
+                "coordinator": {
+                    "conversation_id": "root-sw",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
                 "coder": {
                     "conversation_id": "sw-a",
-                    "role": "Coder",
+                    "role": "worker",
                     "applied_model": "app-m",
-                    "phase": "working",
-                    "wake_mode": "mentions",
+                    "phase": "RUNNING",
                     "killed": false
                 }
             }
@@ -1322,4 +1375,185 @@ fn enforces_active_retired_and_pending_launch_caps() {
         d,
         BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-aborted"
     )));
+}
+
+#[test]
+fn swarm_subagents_coexist_and_promote_background_metadata() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-coexist");
+    setup_session(&root, "sw-coexist");
+    setup_session(&root, "sw-late");
+
+    let members_file = swarm_members_path(&root, "root-coexist").unwrap();
+
+    // Part (a): subagents/sw-coexist.json AND swarm/members.json coexist on first poll.
+    write_subagent_meta(
+        &root,
+        "root-coexist",
+        "sw-coexist",
+        "Swarm Worker (checker)",
+        "worker",
+        "SUBAGENT_STATE_ALIVE",
+        7,
+    );
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coordinator": {
+                    "conversation_id": "root-coexist",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "killed": false
+                },
+                "checker": {
+                    "conversation_id": "sw-coexist",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "model": "gemini-4-neon-high",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut observer = BrainObserver::new("root-coexist".to_owned(), root.clone(), false);
+    observer.note_acp_trigger("swarm", None);
+    let d1 = observer.poll(PollMode::Live);
+    assert!(d1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started {
+            child_id,
+            is_swarm: true,
+            role: Some(role),
+            subagent_type: Some(kind),
+            ..
+        } if child_id == "sw-coexist" && role == "checker" && kind == "swarm"
+    )));
+    assert!(
+        !d1.iter().any(|d| matches!(
+            d,
+            BrainDelta::MetadataUpdated { child_id, role: Some(r), .. }
+                if child_id == "sw-coexist" && r != "checker"
+        )),
+        "scan_subagents_tree must not overwrite swarm metadata: {d1:?}"
+    );
+
+    // Part (b): subagents/sw-late.json arrives one poll tick before swarm/members.json.
+    write_subagent_meta(
+        &root,
+        "root-coexist",
+        "sw-late",
+        "Swarm Worker (monitor)",
+        "worker",
+        "SUBAGENT_STATE_ALIVE",
+        8,
+    );
+    let d2 = observer.poll(PollMode::Live);
+    assert!(d2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started {
+            child_id,
+            is_swarm: false,
+            role: Some(role),
+            subagent_type: Some(kind),
+            ..
+        } if child_id == "sw-late" && role == "Swarm Worker (monitor)" && kind == "worker"
+    )));
+
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coordinator": {
+                    "conversation_id": "root-coexist",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "killed": false
+                },
+                "checker": {
+                    "conversation_id": "sw-coexist",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "model": "gemini-4-neon-high",
+                    "killed": false
+                },
+                "monitor": {
+                    "conversation_id": "sw-late",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "model": "gemini-4-neon-high",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let d3 = observer.poll(PollMode::Live);
+    assert!(
+        d3.iter().any(|d| matches!(
+            d,
+            BrainDelta::MetadataUpdated {
+                child_id,
+                is_swarm: true,
+                role: Some(role),
+                subagent_type: Some(kind),
+                model: Some(m),
+                ..
+            } if child_id == "sw-late"
+                && role == "monitor"
+                && kind == "swarm"
+                && m == "gemini-4-neon-high"
+        )),
+        "expected MetadataUpdated promoting sw-late to swarm background sub-agent: {d3:?}"
+    );
+
+    // Both stay active across TurnCompleted, then transition Idle -> Completed once wake_mode=mentions.
+    let d4 = observer.poll(PollMode::TurnCompleted);
+    assert!(
+        !d4.iter().any(|d| matches!(d, BrainDelta::Ended { .. })),
+        "working swarm sub-agents must remain active across TurnCompleted: {d4:?}"
+    );
+    assert_eq!(observer.active_len(), 2);
+
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "coordinator": {
+                    "conversation_id": "root-coexist",
+                    "role": "coordinator",
+                    "phase": "RUNNING",
+                    "killed": false
+                },
+                "checker": {
+                    "conversation_id": "sw-coexist",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                },
+                "monitor": {
+                    "conversation_id": "sw-late",
+                    "role": "worker",
+                    "phase": "RUNNING",
+                    "wake_mode": "mentions",
+                    "killed": false
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let d5 = observer.poll(PollMode::Live);
+    assert!(d5.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, outcome: BrainChildOutcome::Completed, .. }
+            if child_id == "sw-late"
+    )));
+    assert_eq!(observer.active_len(), 0);
 }
