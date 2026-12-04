@@ -241,7 +241,10 @@ async fn permission_restart_refuses_an_unsupported_explicit_effort_before_the_qu
     };
     let (host, chat, folder) =
         restart_with_held_model(Path::new(&path), "quick", Some("low")).await;
-    let failed = wait_for(&host, &chat, |view| view.live.problem.is_some()).await;
+    let failed = wait_for(&host, &chat, |view| {
+        view.live.problem.is_some() && !view.live.saving
+    })
+    .await;
     assert!(matches!(
         failed.live.problem,
         Some(ChatProblem::OpenFailed { problem, native_resume: true })
