@@ -1326,6 +1326,16 @@ test.each([
     scenario: "catches a collapse during the second width restoration",
     restoreChange: "second collapse",
   },
+  {
+    scenario:
+      "catches a panel becoming responsive during the second restoration",
+    restoreChange: "responsive panel",
+  },
+  {
+    scenario:
+      "settles when the narrower layout hint does not survive a real probe",
+    restoreChange: "unconfirmed hint",
+  },
 ])(
   "HTML Fit remeasurement of a wide report $scenario",
   async ({ changePage = false, restoreChange }) => {
@@ -1350,6 +1360,7 @@ test.each([
         viewportWidth: number,
         shrinkRevision: number,
         rightEdgeBoxes = 1,
+        fitsConstrainedWidth = false,
       ) =>
         reportMessage(
           frame,
@@ -1360,7 +1371,10 @@ test.each([
             viewportWidth,
             clientWidth: viewportWidth,
             shrinkRevision,
-            ...(width === viewportWidth && { rightEdgeBoxes }),
+            ...(width === viewportWidth && {
+              rightEdgeBoxes,
+              fitsConstrainedWidth,
+            }),
           },
           session,
         );
@@ -1384,9 +1398,31 @@ test.each([
           return;
         }
         metrics(1680, 1168, 2);
-        metrics(1680, 1680, 3, restoreChange === "second collapse" ? 0 : 1);
+        metrics(
+          1680,
+          1680,
+          3,
+          restoreChange === "second collapse" ? 0 : 1,
+          restoreChange === "responsive panel" ||
+            restoreChange === "unconfirmed hint",
+        );
         await act(() => vi.advanceTimersByTimeAsync(250));
-        if (restoreChange === "second collapse") {
+        if (restoreChange === "unconfirmed hint") {
+          expect(frame.style.width).toBe("1168px");
+          metrics(1680, 1168, 3);
+          metrics(1680, 1680, 4, 1, true);
+          await act(() => vi.advanceTimersByTimeAsync(250));
+          expect(frame.style.width).toBe("1680px");
+          expect(
+            screen.getByRole("button", { name: "Actual size (100%)" })
+              .textContent,
+          ).toBe("70%");
+          return;
+        }
+        if (
+          restoreChange === "second collapse" ||
+          restoreChange === "responsive panel"
+        ) {
           expect(frame.style.width).toBe("1168px");
           metrics(1168, 1168, 3);
           expect(

@@ -15,6 +15,7 @@ export type HtmlPreviewMetrics = {
   clientWidth: number;
   shrinkRevision: number;
   rightEdgeBoxes?: number;
+  fitsConstrainedWidth?: boolean;
   canvas?: { documentId: string; color: string };
 };
 export type HtmlPreviewFindResult = {
@@ -89,6 +90,7 @@ const previewMessage = z.discriminatedUnion("type", [
     clientWidth: dimension,
     shrinkRevision: z.int().nonnegative().optional(),
     rightEdgeBoxes: z.int().nonnegative().optional(),
+    fitsConstrainedWidth: z.boolean().optional(),
     canvas: z
       .strictObject({
         documentId,
@@ -237,6 +239,9 @@ export function useHtmlPreviewBridge(
             shrinkRevision: data.shrinkRevision ?? 0,
             ...(data.rightEdgeBoxes !== undefined && {
               rightEdgeBoxes: data.rightEdgeBoxes,
+            }),
+            ...(data.fitsConstrainedWidth !== undefined && {
+              fitsConstrainedWidth: data.fitsConstrainedWidth,
             }),
             ...(data.canvas && { canvas: data.canvas }),
           });

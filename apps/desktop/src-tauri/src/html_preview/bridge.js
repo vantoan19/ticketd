@@ -120,6 +120,27 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     return boxes;
   }
 
+  function fitsConstrainedBody(body, clientWidth) {
+    if (
+      !body ||
+      !("adoptedStyleSheets" in document) ||
+      typeof CSSStyleSheet.prototype.replaceSync !== "function"
+    )
+      return;
+    // A fixed panel and a percentage-width panel can look identical at the
+    // fitted edge. Test their containing block without resizing the iframe.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`:root { width: ${clientWidth}px !important;
+      min-width: 0 !important; max-width: none !important; }`);
+    const sheets = document.adoptedStyleSheets;
+    sheets.push(sheet);
+    try {
+      return body.scrollWidth <= clientWidth;
+    } finally {
+      sheets.pop();
+    }
+  }
+
   function reportLayout() {
     animation = 0;
     const root = document.documentElement;
@@ -142,17 +163,23 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     // scrollWidth stops shrinking at the viewport edge. When the frame widens
     // back to Fit, count the actual boxes that still reach that edge.
     let rightEdgeBoxes;
+    let fitsConstrainedWidth;
     if (width === clientWidth && lastMetrics) {
       if (
         viewportWidth === lastMetrics.viewportWidth &&
         clientWidth === lastMetrics.clientWidth
       ) {
         rightEdgeBoxes = lastMetrics.rightEdgeBoxes;
+        fitsConstrainedWidth = lastMetrics.fitsConstrainedWidth;
       } else if (
         viewportWidth > lastMetrics.viewportWidth &&
         lastMetrics.width > lastMetrics.clientWidth
       ) {
         rightEdgeBoxes = countRightEdgeBoxes(body, clientWidth);
+        fitsConstrainedWidth = fitsConstrainedBody(
+          body,
+          lastMetrics.clientWidth,
+        );
       }
     }
     sampleCanvas(root);
@@ -163,6 +190,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       clientWidth,
       shrinkRevision,
       rightEdgeBoxes,
+      fitsConstrainedWidth,
       canvasColor,
     };
     if (

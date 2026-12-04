@@ -263,7 +263,13 @@ function HtmlReport({
     triedBreakpoint: boolean;
     shrinkRevision: number;
     fromNaturalWidthProbe: boolean;
-    edge: { viewport: number; boxes: number } | undefined;
+    fit:
+      | {
+          viewport: number;
+          boxes: number;
+          fitsConstrainedWidth: boolean;
+        }
+      | undefined;
   } | null>(null);
   const lastRemeasure = useRef(-Infinity);
   const followedUpAfterProbe = useRef(false);
@@ -344,6 +350,7 @@ function HtmlReport({
       clientWidth,
       shrinkRevision,
       rightEdgeBoxes,
+      fitsConstrainedWidth,
       canvas,
     }) => {
       if (canvas)
@@ -367,7 +374,7 @@ function HtmlReport({
           triedBreakpoint: false,
           shrinkRevision,
           fromNaturalWidthProbe: true,
-          edge: previous?.edge,
+          fit: previous?.fit,
         };
         return;
       }
@@ -393,17 +400,26 @@ function HtmlReport({
         else triedBreakpoint = true;
       }
       const restoring = previous?.fromNaturalWidthProbe ?? false;
-      const previousEdge = previous?.edge;
-      const comparableEdge = previousEdge?.viewport === viewportWidth;
-      const lostEdgeBoxes =
-        rightEdgeBoxes !== undefined &&
-        comparableEdge &&
-        rightEdgeBoxes < previousEdge.boxes;
-      const edge =
-        rightEdgeBoxes !== undefined &&
-        (!restoring || !comparableEdge || lostEdgeBoxes)
-          ? { viewport: viewportWidth, boxes: rightEdgeBoxes }
-          : previousEdge;
+      const previousFit = previous?.fit;
+      const comparableFit = previousFit?.viewport === viewportWidth;
+      const continuingFit = restoring && comparableFit;
+      const shrank =
+        comparableFit &&
+        ((rightEdgeBoxes !== undefined && rightEdgeBoxes < previousFit.boxes) ||
+          (fitsConstrainedWidth && !previousFit.fitsConstrainedWidth));
+      const fitSample =
+        rightEdgeBoxes !== undefined
+          ? {
+              viewport: viewportWidth,
+              boxes: continuingFit
+                ? Math.min(previousFit.boxes, rightEdgeBoxes)
+                : rightEdgeBoxes,
+              fitsConstrainedWidth: Boolean(
+                fitsConstrainedWidth ||
+                (continuingFit && previousFit.fitsConstrainedWidth),
+              ),
+            }
+          : previousFit;
       lastWidth.current = {
         viewport: viewportWidth,
         overflow,
@@ -411,17 +427,17 @@ function HtmlReport({
         triedBreakpoint,
         shrinkRevision,
         fromNaturalWidthProbe: false,
-        edge,
+        fit: fitSample,
       };
       if (
         canRemeasure &&
         overflow === 0 &&
         previous &&
-        (!restoring || !followedUpAfterProbe.current || lostEdgeBoxes) &&
+        (!restoring || !followedUpAfterProbe.current || shrank) &&
         previous.shrinkRevision !== shrinkRevision
       ) {
         // One follow-up catches changes during restoration. Further probes
-        // require fewer boxes at the same edge so resize-only mutations settle.
+        // require evidence of narrower layout so resize-only mutations settle.
         followedUpAfterProbe.current = restoring;
         if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
           startRemeasure();
