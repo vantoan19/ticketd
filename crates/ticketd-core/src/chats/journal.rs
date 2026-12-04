@@ -542,6 +542,7 @@ impl ChatJournal {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
+        Self::ensure_generation(&transaction, &self.key)?;
         // The optional table lets older journal owners still read this format.
         transaction.execute_batch(
             "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
