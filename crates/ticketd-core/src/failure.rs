@@ -81,7 +81,8 @@ impl Error {
             Self::BatchOperation { source, .. }
             | Self::BatchNamed { source, .. }
             | Self::SafetyCopy { source }
-            | Self::ChatJournalUnavailable { source } => source.kind(),
+            | Self::ChatJournalUnavailable { source }
+            | Self::ChatJournalBackupRecovery { source } => source.kind(),
             Self::Restore { source, .. } | Self::Migration { source, .. } => match source.kind() {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,

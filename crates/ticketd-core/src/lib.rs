@@ -334,6 +334,13 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error(
+        "Cannot recover the local Chat journal for the backup. Open ticketd to finish saving Chat history, then retry. {source}"
+    )]
+    ChatJournalBackupRecovery {
+        #[source]
+        source: Box<Error>,
+    },
     #[error("backup or restore failed: {0}")]
     Backup(String),
     #[error(
