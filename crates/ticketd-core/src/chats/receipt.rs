@@ -10,9 +10,12 @@ use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange,
 use crate::Error;
 
 const SUBMISSION_KEY: &str = "submission:";
+const START_KEY: &str = "turn-start:";
+const END_KEY: &str = "turn-end:";
 pub(super) const FEED_HEADS: &str = "json_object(
     'history', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ticket_history'), 0),
-    'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0))";
+    'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0),
+    'workspace_events', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0))";
 
 /// The observed Turn whose receipt is due. Keep this value across storage failures
 /// so a retry uses the first end boundary it could read.
@@ -116,8 +119,8 @@ impl Boundary<'_> {
     fn key(self) -> Vec<u8> {
         let (prefix, id) = match self {
             Self::Submission(id) => (SUBMISSION_KEY, id),
-            Self::Start(id) => ("turn-start:", id),
-            Self::End(id) => ("turn-end:", id),
+            Self::Start(id) => (START_KEY, id),
+            Self::End(id) => (END_KEY, id),
             Self::UnavailableStart(id) => ("turn-start-unavailable:", id),
             Self::UnavailableEnd(id) => ("turn-end-unavailable:", id),
         };
@@ -129,6 +132,13 @@ impl Boundary<'_> {
 struct FeedHeads {
     history: i64,
     activities: i64,
+}
+
+#[derive(Deserialize)]
+struct BoundaryHeads {
+    #[serde(flatten)]
+    feeds: FeedHeads,
+    workspace_events: Option<i64>,
 }
 
 /// Record the last allocated number in each feed in the boundary's
@@ -219,7 +229,7 @@ pub(super) fn incomplete(
     )
 }
 
-fn decode_boundary(payload: Option<&str>) -> Result<Option<FeedHeads>, Error> {
+fn decode_boundary(payload: Option<&str>) -> Result<Option<BoundaryHeads>, Error> {
     payload
         .map(serde_json::from_str)
         .transpose()
@@ -328,9 +338,11 @@ pub(super) fn read_changes(
     let mut attributed_start = observed_start.clone();
     let start_payload = boundary_payload(connection, chat_id, Boundary::Start(turn_id))?;
     let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
-    let observed_heads = decode_boundary(start_payload.as_deref())?;
+    let observed = decode_boundary(start_payload.as_deref())?;
+    let observed_heads = observed.as_ref().map(|heads| heads.feeds);
+    let observed_events = observed.and_then(|heads| heads.workspace_events);
     let mut start = observed_heads;
-    let end = decode_boundary(end_payload.as_deref())?;
+    let end = decode_boundary(end_payload.as_deref())?.map(|heads| heads.feeds);
     let missing_start = start_payload.is_none()
         && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
     let missing_end = end_payload.is_none()
@@ -349,7 +361,7 @@ pub(super) fn read_changes(
         let at: String = row.get(0)?;
         let payload: Option<String> = row.get(1)?;
         match decode_boundary(payload.as_deref())? {
-            Some(heads) => {
+            Some(BoundaryHeads { feeds: heads, .. }) => {
                 // Both feeds only advance, so the smaller pair precedes the other.
                 start = start.map(|other| other.min(heads));
                 if missing_start {
@@ -388,19 +400,23 @@ pub(super) fn read_changes(
     // Seek into the two feeds by primary key before looking up the tickets. A
     // boundary belongs to what preceded it, so only the upper bound is inclusive.
     // Legacy windows fall back to timestamps where a boundary was not recorded.
-    // Untagged writes use the observed start even when a tagged write can
-    // count from an earlier submission. They still need an unambiguous agent.
+    // Untagged writes cannot use an earlier submission. A locally authored
+    // Activity can use the observed heads even if its clock moved backward:
+    // its creation event shares the timestamp set by the INSERT. Require the
+    // exact heads of other Turns to place this Activity outside their windows
+    // before crediting it in spite of the timestamp.
     let mut statement = connection.prepare(
         "WITH changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
-                    w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start
+                    w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start,
+                    NULL AS activity_id, NULL AS reported_at, h.ticket_id AS ticket_id
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
              WHERE h.kind = 'status' AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
              SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
-                    w.history_number IS X'', a.number > :observed_activities_start
+                    w.history_number IS X'', a.number > :observed_activities_start, a.id, a.reported_at, a.ticket_id
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
              WHERE a.number > :activities_start AND a.number <= :activities_end
@@ -410,8 +426,26 @@ pub(super) fn read_changes(
              OR (at = :attributed_start AND NOT :missing_start))
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
             OR (writer IS NULL AND agent = :harness
-             AND CASE WHEN :ordered_observed_start THEN after_observed_start
-                 ELSE (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) END
+             AND (NOT :ordered_observed_start OR after_observed_start)
+             AND (at > :observed_start OR (at = :observed_start AND NOT :missing_start)
+                OR (:ordered_observed_start AND activity_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM workspace_events e
+                    WHERE e.at = changes.reported_at AND e.id > :observed_event_start
+                      AND e.type = 'activity.created'
+                      AND e.ticket_id = changes.ticket_id AND json_extract(e.current, '$.id') = changes.activity_id
+                      AND e.actor IN ('person', 'automation')
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
+                    WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND NOT EXISTS (
+                        SELECT 1 FROM chat_record_writes h
+                        WHERE h.chat_id = o.chat_id AND (
+                            (h.activity_id = CAST(:start_key || o.id AS BLOB)
+                             AND json_extract(h.history_number, '$.activities') >= changes.seq)
+                            OR (h.activity_id = CAST(:end_key || o.id AS BLOB)
+                             AND json_extract(h.history_number, '$.activities') < changes.seq)
+                        )
+                    )
+                )))
              AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                  WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND ticketd_receipt_timestamp(o.started_at) <= at
@@ -428,6 +462,9 @@ pub(super) fn read_changes(
                 ":ended_at": ended_at.map(timestamp_key),
                 ":ordered_start": ordered_start,
                 ":ordered_observed_start": ordered_observed_start,
+                ":start_key": START_KEY,
+                ":end_key": END_KEY,
+                ":observed_event_start": observed_events,
                 ":observed_history_start": observed_heads.history,
                 ":observed_activities_start": observed_heads.activities,
                 ":ordered_end": ordered_end,
@@ -742,17 +779,23 @@ mod tests {
                 Some("codex"),
             )
             .unwrap();
-        let mut start = ChatTurnReceipt::new("turn".into());
-        start.capture_end(&workspace.connection).unwrap();
-        start.end.as_mut().unwrap().at = "2026-01-01T00:00:01.000Z".into();
+        let capture = |workspace: &Workspace, turn: &str, at: &str| {
+            let mut receipt = ChatTurnReceipt::new(turn.into());
+            receipt.capture_end(&workspace.connection).unwrap();
+            receipt.end.as_mut().unwrap().at = at.into();
+            receipt
+        };
+        let start = capture(&workspace, "turn", "2026-01-01T00:00:01.000Z");
+        let overlap = capture(&workspace, "overlap", "2026-01-01T00:00:01.500Z");
 
         let after = workspace
             .add_activity(&ticket.reference, "After the observed start", Some("codex"))
             .unwrap();
         // Wall-clock order disagrees with feed order on both sides of the start.
+        const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
         for (id, time) in [
             (before.id, "2026-01-01T00:00:02.000Z"),
-            (after.id, "2026-01-01T00:00:00.000Z"),
+            (after.id, BACKDATED),
         ] {
             workspace
                 .connection
@@ -761,7 +804,48 @@ mod tests {
                     params![time, id],
                 )
                 .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE workspace_events SET at = ?1
+                     WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
+                    params![time, id],
+                )
+                .unwrap();
         }
+
+        use crate::{SyncKind, SyncPart, SyncPartKind, SyncValue};
+        let mut incoming = workspace
+            .export_sync_record(SyncKind::Ticket, &ticket.id)
+            .unwrap();
+        let remote_id = uuid::Uuid::new_v4().to_string();
+        incoming.parts.push(SyncPart {
+            id: remote_id.clone(),
+            kind: SyncPartKind::Activity,
+            fields: [
+                ("body", "Earlier Activity from another device"),
+                ("reported_at", BACKDATED),
+                ("updated_at", BACKDATED),
+                ("agent", "codex"),
+            ]
+            .map(|(key, value)| (key.to_owned(), SyncValue::Text(value.into())))
+            .into(),
+        });
+        workspace
+            .applying_incoming(Some("Another device"), |workspace| {
+                workspace.apply_sync_record(&incoming)
+            })
+            .unwrap();
+        // Even a same-millisecond receipt cannot make a synced Activity local.
+        workspace
+            .connection
+            .execute(
+                "UPDATE workspace_events SET at = ?1
+                 WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
+                params![BACKDATED, remote_id],
+            )
+            .unwrap();
+
         let mut batch = ChatObservationBatch::new(
             chat.id.clone(),
             vec![
@@ -785,6 +869,37 @@ mod tests {
                 excerpt: "After the observed start".into(),
             }]
         );
+
+        let other = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut batch = ChatObservationBatch::new(
+            other.id.clone(),
+            vec![ChatObservation::TurnStarted {
+                turn_id: "overlap".into(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        );
+        batch.turn_start = Some(overlap);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        for (chat_id, turn_id) in [(&chat.id, "turn"), (&other.id, "overlap")] {
+            assert!(
+                workspace
+                    .chat_turn_agent_changes(chat_id, turn_id)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
