@@ -660,7 +660,8 @@ export function createMockChatClient(
                 ? item.steps
                 : [],
             )
-            .findLast((step) => step.state === "running")
+            .filter((step) => step.state === "running")
+            .at(-1)
         : undefined;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
