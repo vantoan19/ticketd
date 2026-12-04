@@ -512,7 +512,7 @@ function Conversation({
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
-  const { chat: reported } = snapshot;
+  const { chat: reported, items: all } = snapshot;
   const id = reported.id;
   const harness = reported.harness.name;
   // Why text was carried into this Chat: a written sentence, said once.
