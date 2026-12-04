@@ -2,7 +2,7 @@ import { Fragment, useMemo } from "react";
 import {
   highlightedCode,
   useSyntaxHighlighting,
-} from "@/features/markdown/SyntaxCode";
+} from "@/features/markdown/use-syntax-highlighting";
 import type { ChatFileDiff } from "./client";
 
 const prefix = { context: " ", add: "+", remove: "-" } as const;
