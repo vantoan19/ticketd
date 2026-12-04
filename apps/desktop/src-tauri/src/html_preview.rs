@@ -42,11 +42,13 @@ const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
 type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
     url: String,
     origin: String,
     token: String,
     nonce: String,
+    link_nonce: String,
     pages: Vec<String>,
 }
 
@@ -110,6 +112,7 @@ impl PreviewHost {
 
         let token = capability()?;
         let nonce = capability()?;
+        let link_nonce = capability()?;
         let (listener, host) = self.bind().await?;
         let origin = format!("http://{host}");
         let invalid_url = |_| BridgeFailure::plain("Could not address the HTML preview.");
@@ -124,7 +127,7 @@ impl PreviewHost {
         let server = Server {
             host,
             token: token.clone(),
-            page_response: HtmlResponse::new(&parent_origin, &token, &nonce),
+            page_response: HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
             pages: pages.clone(),
             lease: lease.clone(),
             read,
@@ -162,6 +165,7 @@ impl PreviewHost {
             origin,
             token,
             nonce,
+            link_nonce,
             pages,
         })
     }
@@ -388,7 +392,12 @@ impl Server {
                 response(
                     &mut stream,
                     StatusCode::OK,
-                    ResponseBody::Entry(&entry, &self.page_response, request.range),
+                    ResponseBody::Entry {
+                        entry: &entry,
+                        page: &self.page_response,
+                        range: request.range,
+                        iframe_navigation: request.iframe_navigation,
+                    },
                     request.head,
                 )
                 .await
@@ -452,6 +461,7 @@ async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
 struct Request<'a> {
     head: bool,
     document: bool,
+    iframe_navigation: bool,
     path: String,
     range: Option<&'a str>,
 }
@@ -522,6 +532,11 @@ fn parse_request<'a>(head: &'a [u8], host: &str, token: &str) -> Result<Request<
         .headers
         .iter()
         .any(|h| h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && h.value == b"document");
+    // Fetch Metadata is browser-controlled. Only a frame document load can
+    // receive the private link nonce, never a script's read of the response.
+    let iframe_navigation = !head
+        && exact_header(request.headers, "Sec-Fetch-Dest", b"iframe")
+        && exact_header(request.headers, "Sec-Fetch-Mode", b"navigate");
     let mut ranges = request
         .headers
         .iter()
@@ -542,14 +557,27 @@ fn parse_request<'a>(head: &'a [u8], host: &str, token: &str) -> Result<Request<
     Ok(Request {
         head,
         document,
+        iframe_navigation,
         path,
         range,
     })
 }
 
+fn exact_header(headers: &[httparse::Header<'_>], name: &str, value: &[u8]) -> bool {
+    let mut values = headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case(name));
+    values.next().is_some_and(|header| header.value == value) && values.next().is_none()
+}
+
 enum ResponseBody<'a> {
     Empty,
-    Entry(&'a AttachmentHtmlEntry, &'a HtmlResponse, Option<&'a str>),
+    Entry {
+        entry: &'a AttachmentHtmlEntry,
+        page: &'a HtmlResponse,
+        range: Option<&'a str>,
+        iframe_navigation: bool,
+    },
     PageUnavailable(&'a HtmlResponse),
 }
 
@@ -560,8 +588,13 @@ async fn response(
     head: bool,
 ) -> io::Result<()> {
     let (media_type, csp, mut parts, range) = match body {
-        ResponseBody::Entry(entry, page, range) => {
-            let (csp, parts) = page.prepare(entry.media_type, &entry.bytes);
+        ResponseBody::Entry {
+            entry,
+            page,
+            range,
+            iframe_navigation,
+        } => {
+            let (csp, parts) = page.prepare(entry.media_type, &entry.bytes, iframe_navigation);
             (entry.media_type, csp, parts, range)
         }
         ResponseBody::PageUnavailable(page) => {

@@ -11,6 +11,7 @@ use ticketd_core::Workspace;
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
+const IFRAME_NAVIGATION: &str = "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n";
 
 #[test]
 fn one_origin_cannot_consume_the_shared_connection_budget() {
@@ -87,6 +88,14 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
     assert_ne!(one.origin, two.origin);
     assert_eq!(one.token.len(), 64);
     assert_ne!(one.token, one.nonce);
+    assert_eq!(one.link_nonce.len(), 64);
+    assert_ne!(one.link_nonce, one.token);
+    assert_ne!(one.link_nonce, one.nonce);
+    assert_ne!(one.link_nonce, two.link_nonce);
+    assert_eq!(
+        serde_json::to_value(&one).unwrap()["linkNonce"],
+        one.link_nonce
+    );
     let (headers, body) = fetch(&one, "GET", &path(&one.token), "Range: bytes=0-1\r\n").await;
     assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(!headers.contains("Content-Range:"));
@@ -95,6 +104,7 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
     assert!(report.contains(&one.nonce));
     assert!(report.contains("tauri://localhost"));
     assert!(!report.contains(&two.nonce));
+    assert!(!report.contains(&one.link_nonce));
     assert!(report.ends_with("<main>First report</main>"));
     let response_length = body.len();
     let headers = headers.to_ascii_lowercase();
@@ -118,10 +128,30 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
         assert!(!headers.contains(source));
     }
 
-    let (head, body) = fetch(&one, "HEAD", &path(&one.token), "").await;
+    let (head, body) = fetch(&one, "HEAD", &path(&one.token), IFRAME_NAVIGATION).await;
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(head.contains(&format!("Content-Length: {response_length}\r\n")));
     assert!(body.is_empty());
+    let (headers, body) = fetch(&one, "GET", &path(&one.token), IFRAME_NAVIGATION).await;
+    let report = std::str::from_utf8(&body).unwrap();
+    assert!(headers.contains("Cache-Control: no-store\r\n"));
+    assert!(report.contains(&format!("\"linkNonce\":\"{}\"", one.link_nonce)));
+    assert!(!report.contains(&two.link_nonce));
+
+    for metadata in [
+        "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: same-origin\r\n",
+        "Sec-Fetch-Dest: iframe\r\n",
+        "Sec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nsEc-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Mode: navigate\r\n",
+    ] {
+        let (headers, body) = fetch(&one, "GET", &path(&one.token), metadata).await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        let report = std::str::from_utf8(&body).unwrap();
+        assert!(report.contains("\"linkNonce\":null"));
+        assert!(!report.contains(&one.link_nonce));
+    }
+
     let second = fetch(&two, "GET", &path(&two.token), "").await.1;
     let second = std::str::from_utf8(&second).unwrap();
     assert!(second.contains(&two.nonce));
@@ -379,12 +409,13 @@ async fn unreadable_zip_pages_get_recovery_documents_under_a_live_capability() {
     );
     let path = |entry: &str| format!("/p/{}/{entry}", session.token);
     for name in ["index.html", "linked.html"] {
-        let (headers, body) = fetch(&session, "GET", &path(name), "").await;
+        let (headers, body) = fetch(&session, "GET", &path(name), IFRAME_NAVIGATION).await;
         assert!(headers.starts_with("HTTP/1.1 422"), "{headers}");
         assert!(headers.contains("Content-Type: text/html; charset=utf-8"));
         assert!(headers.contains("Content-Security-Policy: default-src 'none';"));
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(&session.nonce));
+        assert!(!body.contains(&session.link_nonce));
         assert!(body.contains("\"page-failed\""));
         assert!(!body.contains("fixture marker"));
     }
