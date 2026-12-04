@@ -815,11 +815,7 @@ test("renaming the open file updates the name its place keeps for Settings' way 
   render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   fireEvent.click(await screen.findByRole("button", { name: "Old name.pdf" }));
-  fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "More actions" }),
-    { button: 0, ctrlKey: false },
-  );
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
   fireEvent.change(
     await screen.findByRole("textbox", { name: "Display name" }),
     { target: { value: "New name.pdf" } },
