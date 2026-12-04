@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    ChatJournalCutoff, Error, Workspace,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace,
     backup_review::{BackupCheck, Ladder, check_backup},
 };
 use rusqlite::{Connection, backup::Backup};
@@ -127,13 +127,21 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
 pub(crate) fn complete_snapshot<W: Borrow<Workspace>, T>(
     path: &Path,
     waiting: impl FnOnce(),
-    open: impl FnOnce() -> Result<W, Error>,
+    open: impl FnOnce(&mut SettledChatJournalCutoff) -> Result<W, Error>,
     snapshot: impl FnOnce(&Workspace) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
-    let workspace = open()?;
+    let mut cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
+    let workspace = open(&mut cutoff)?;
     cutoff.verify_workspace(workspace.borrow())?;
     snapshot(workspace.borrow())
+}
+
+fn open_backup_source(
+    path: &Path,
+    cutoff: &mut SettledChatJournalCutoff,
+) -> Result<Workspace, Error> {
+    cutoff.prepare_backup_source()?;
+    Workspace::open_existing(path)
 }
 
 impl Workspace {
@@ -148,7 +156,7 @@ impl Workspace {
         complete_snapshot(
             workspace,
             || {},
-            || Self::open(workspace),
+            |cutoff| open_backup_source(workspace, cutoff),
             |workspace| workspace.backup(path),
         )
     }
@@ -311,7 +319,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::{ChatObservation, NewChat};
+    use crate::{ChatJournal, ChatObservation, ChatObservationBatch, NewChat};
     use rusqlite::backup::Progress;
 
     thread_local! {
@@ -326,6 +334,54 @@ mod tests {
             // SQLite waits for this callback to return before copying more pages.
             write();
         }
+    }
+
+    #[test]
+    fn a_backup_cannot_claim_a_workspace_created_after_its_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let destination = dir.path().join("backup.sqlite3");
+        let mut accepted = None;
+        let result = complete_snapshot(
+            &path,
+            || panic!("no history existed when the backup was requested"),
+            |cutoff| {
+                let mut other = Workspace::open(&path).unwrap();
+                let chat = other
+                    .create_chat(
+                        None,
+                        NewChat {
+                            title: None,
+                            harness: "codex".into(),
+                            execution_folder: dir.path().display().to_string(),
+                            folder_managed: false,
+                            links: Vec::new(),
+                        },
+                    )
+                    .unwrap();
+                let mut journal = ChatJournal::open(&other, 1024 * 1024).unwrap();
+                accepted = Some(
+                    journal
+                        .accept(ChatObservationBatch::new(
+                            chat.id,
+                            vec![ChatObservation::Notice {
+                                notice_id: "accepted-during-open".into(),
+                                text: "Kept with its own Workspace".into(),
+                                from_harness: true,
+                            }],
+                        ))
+                        .unwrap(),
+                );
+                drop(other);
+                open_backup_source(&path, cutoff)
+            },
+            |workspace| workspace.backup(&destination),
+        );
+        assert!(matches!(result, Err(Error::ChatJournal(_))));
+        assert!(!destination.exists());
+        let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(Some(cutoff.accepted()), accepted);
+        assert!(!cutoff.settled().unwrap());
     }
 
     #[test]

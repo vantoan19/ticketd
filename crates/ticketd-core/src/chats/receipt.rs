@@ -73,20 +73,32 @@ pub struct ChatReceiptReader(pub(crate) PathBuf);
 
 impl ChatReceiptReader {
     pub fn capture(&self, turn_id: String) -> ChatTurnReceipt {
-        let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        let feed_heads = self.read_heads().ok();
+        let observed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let boundary = self.read_boundary().unwrap_or(EndBoundary {
+            at: observed_at,
+            feed_heads: None,
+        });
         ChatTurnReceipt {
             turn_id,
-            end: Some(EndBoundary { at, feed_heads }),
+            end: Some(boundary),
         }
     }
 
-    fn read_heads(&self) -> Result<String, Error> {
+    fn read_boundary(&self) -> Result<EndBoundary, Error> {
         let lock = std::fs::File::open(crate::backup::lock_path(&self.0))?;
         fs2::FileExt::try_lock_shared(&lock)?;
         let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(std::time::Duration::ZERO)?;
-        Ok(connection.query_row(&format!("SELECT {FEED_HEADS}"), [], |row| row.get(0))?)
+        // Take the time after both heads from the same read snapshot. Keep the
+        // original observation time as the fallback when this read is unavailable.
+        Ok(
+            connection.query_row(&format!("SELECT {FEED_HEADS}, {NOW}"), [], |row| {
+                Ok(EndBoundary {
+                    at: row.get(1)?,
+                    feed_heads: Some(row.get(0)?),
+                })
+            })?,
+        )
     }
 }
 
@@ -284,6 +296,8 @@ pub(super) fn read_changes(
     let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
     let mut start = decode_boundary(start_payload.as_deref())?;
     let end = decode_boundary(end_payload.as_deref())?;
+    let missing_start = start_payload.is_none()
+        && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
     let missing_end = end_payload.is_none()
         && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
     let mut submissions = connection.prepare(
@@ -333,9 +347,11 @@ pub(super) fn read_changes(
              WHERE a.number > :activities_start AND a.number <= :activities_end
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
-         WHERE (writer = :chat_id AND (:ordered_start OR at >= :attributed_start)
+         WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
+             OR (at = :attributed_start AND NOT :strict_attributed_start))
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
-            OR (writer IS NULL AND agent = :harness AND at >= :observed_start
+            OR (writer IS NULL AND agent = :harness AND (at > :observed_start
+             OR (at = :observed_start AND NOT :missing_start))
              AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                  WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND o.started_at <= at
@@ -352,6 +368,8 @@ pub(super) fn read_changes(
                 ":ended_at": ended_at,
                 ":ordered_start": ordered_start,
                 ":ordered_end": ordered_end,
+                ":strict_attributed_start": missing_start && attributed_start == observed_start,
+                ":missing_start": missing_start,
                 ":missing_end": missing_end,
                 ":history_start": start.history,
                 ":history_end": end.history,
@@ -379,4 +397,159 @@ pub(super) fn read_changes(
         )?
         .collect::<Result<_, _>>()?;
     Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ChatItem, ChatObservation, ChatObservationBatch, ChatTurnState, NewChat, Workspace,
+    };
+
+    #[test]
+    fn a_receipt_with_an_unavailable_start_preserves_known_writes_and_excludes_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let untagged = workspace
+            .add_activity(&ticket.reference, "Untagged tie", Some("codex"))
+            .unwrap();
+        workspace.act_for_chat(&chat.id).unwrap();
+        let tagged = workspace
+            .add_activity(&ticket.reference, "Tagged tie", None)
+            .unwrap();
+        drop(workspace);
+
+        let receipt_reader = ChatReceiptReader(path.canonicalize().unwrap());
+        let replacement = crate::session::lock_exclusive(&path, std::time::Duration::ZERO).unwrap();
+        let start = receipt_reader.capture("turn".into());
+        assert!(start.end.as_ref().unwrap().feed_heads.is_none());
+        drop(replacement);
+
+        let mut workspace = Workspace::open(&path).unwrap();
+        workspace.act_for_chat(&chat.id).unwrap();
+        let known = workspace
+            .add_activity(&ticket.reference, "Known write", None)
+            .unwrap();
+        let start_at = start.observed_at().unwrap();
+        let start_time = chrono::DateTime::parse_from_rfc3339(start_at)
+            .unwrap()
+            .to_utc();
+        let known_at = (start_time + chrono::TimeDelta::milliseconds(1))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        // Pin the two preceding writes to the same millisecond as the observation.
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id IN (?2, ?3)",
+                params![start_at, tagged.id, untagged.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![known_at, known.id],
+            )
+            .unwrap();
+
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                },
+                ChatObservation::CaptureAgentChanges {
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        let mut end = receipt_reader.capture("turn".into());
+        let boundary = end.end.as_mut().unwrap();
+        assert!(boundary.feed_heads.is_some());
+        // Keep the end strictly after the tie without relying on the clock moving.
+        boundary.at = (start_time + chrono::TimeDelta::milliseconds(2))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let later = workspace
+            .add_activity(&ticket.reference, "Written after the cutoff", None)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![known_at, later.id],
+            )
+            .unwrap();
+        batch.turn_start = Some(start);
+        batch.turn_end = Some(end);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        let snapshot = workspace.chat_snapshot(&chat.id, 20).unwrap();
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Notice(notice) if notice.text.contains("attribution for this Turn is incomplete")
+        )));
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Known write".into()
+            },]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retained_session_reads_the_receipt_heads_from_its_checked_out_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.sqlite3");
+        let second = dir.path().join("second.sqlite3");
+        let alias = dir.path().join("workspace.sqlite3");
+        Workspace::open(&first).unwrap();
+        let mut workspace = Workspace::open(&second).unwrap();
+        let ticket = workspace.create_ticket("Second workspace").unwrap();
+        workspace
+            .add_activity(&ticket.reference, "Only in the second Workspace", None)
+            .unwrap();
+        drop(workspace);
+
+        symlink(&first, &alias).unwrap();
+        let session = crate::WorkspaceSession::for_file(&alias).unwrap();
+        let first = session.workspace().unwrap();
+        std::fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+        let second = session.workspace().unwrap();
+        let activities = |reader: ChatReceiptReader| {
+            let end = reader.capture("turn".into()).end.unwrap();
+            decode_boundary(end.feed_heads.as_deref())
+                .unwrap()
+                .unwrap()
+                .activities
+        };
+        assert_eq!(activities(first.chat_receipt_reader()), 0);
+        assert_eq!(activities(second.chat_receipt_reader()), 1);
+    }
 }

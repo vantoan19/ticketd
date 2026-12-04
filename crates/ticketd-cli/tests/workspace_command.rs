@@ -780,6 +780,17 @@ fn chat_notice(chat_id: &str, id: &str, text: &str) -> ticketd_core::ChatObserva
 }
 
 #[test]
+fn backup_can_initialize_a_missing_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("backup.sqlite3");
+    assert!(!dir.path().join("workspace.sqlite3").exists());
+    run(dir.path(), &["backup", destination.to_str().unwrap()]);
+    assert!(dir.path().join("workspace.sqlite3").is_file());
+    let backup = ticketd_core::Workspace::open_existing(destination).unwrap();
+    assert!(backup.chat_change_sequence().is_ok());
+}
+
+#[test]
 fn backup_with_unsettled_chat_history_and_no_owner_reports_how_to_retry() {
     use ticketd_core::{ChatJournal, Workspace};
 

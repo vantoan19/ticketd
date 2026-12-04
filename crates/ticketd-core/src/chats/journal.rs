@@ -23,6 +23,7 @@ const MAX_PENDING_BATCHES: usize = 4096;
 const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.";
 const WORKSPACE_REPLACED: &str =
     "The Workspace was replaced. Pending Chat history stays with the Workspace that accepted it.";
+const WORKSPACE_APPEARED: &str = "The Workspace appeared while starting the backup. Retry the backup to include its accepted Chat history.";
 
 fn journal_path(path: &Path) -> PathBuf {
     sibling(path, ".chat-journal.sqlite3")
@@ -119,12 +120,39 @@ pub struct ChatJournalCutoff {
 pub struct SettledChatJournalCutoff(ChatJournalCutoff);
 
 impl SettledChatJournalCutoff {
-    /// Checks the snapshot source. An absent source at capture can be initialized by the opener.
+    /// Checks the opened snapshot source against the captured Workspace.
     pub fn verify_workspace(&self, workspace: &Workspace) -> Result<(), Error> {
-        if self.0.file.is_none() && workspace_path(workspace)? == self.0.path {
-            return Ok(());
-        }
         self.0.verify_workspace(workspace)
+    }
+
+    /// A CLI backup may initialize an absent Workspace, but must snapshot the
+    /// particular file it created. The accepted cutoff remains zero.
+    pub(crate) fn prepare_backup_source(&mut self) -> Result<(), Error> {
+        if self.0.file.is_none() {
+            let path = &self.0.path;
+            let _lock = crate::session::lock_exclusive(path, crate::OPEN_WORKSPACES_WAIT)?;
+            if file_identity(path)?.is_some() {
+                return Err(journal_error(WORKSPACE_APPEARED));
+            }
+            crate::restore::recover(path)?;
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o644);
+            }
+            options.open(path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    journal_error(WORKSPACE_APPEARED)
+                } else {
+                    error.into()
+                }
+            })?;
+            self.0.file =
+                Some(file_identity(path)?.ok_or_else(|| journal_error(WORKSPACE_REPLACED))?);
+        }
+        Ok(())
     }
 
     pub(crate) fn verify_path(&self, path: &Path) -> Result<(), Error> {
@@ -158,18 +186,28 @@ impl ChatJournalCutoff {
             }
             let generation = workspace_generation(&database)?;
             let key = generation_for(file, &generation)?;
-            let connection = open_sqlite(&journal, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            if let Some((id, accepted)) = connection
-                .query_row(
-                    "SELECT journal_id, accepted FROM chat_pending_state WHERE generation = ?1",
-                    [&key],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?
+            let mut connection = open_sqlite(&journal, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let snapshot = connection.transaction()?;
+            // Version and schema are published together, before any admission.
+            let uninitialized: bool = snapshot.query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version) = 0
+                     AND NOT EXISTS (SELECT 1 FROM sqlite_schema)",
+                [],
+                |row| row.get(0),
+            )?;
+            if !uninitialized
+                && let Some((id, accepted)) = snapshot
+                    .query_row(
+                        "SELECT journal_id, accepted FROM chat_pending_state WHERE generation = ?1",
+                        [&key],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?
             {
                 cutoff.journal = Some(id);
                 cutoff.accepted = accepted;
             }
+            snapshot.commit()?;
             cutoff.generation = Some(generation);
             cutoff.verify_path(&cutoff.path)?;
         }
@@ -504,10 +542,14 @@ impl ChatJournal {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
-        Self::ensure_generation(&transaction, &self.key)?;
-        transaction.execute(
-            "UPDATE chat_pending_state SET settled = settled WHERE generation = ?1",
-            [&self.key],
+        // The optional table lets older journal owners still read this format.
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                bit INTEGER NOT NULL CHECK (bit IN (0, 1))
+            );
+            INSERT INTO chat_pending_write_probe VALUES (1, 0)
+            ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
         )?;
         transaction.commit()?;
         Ok(())
@@ -620,5 +662,88 @@ impl ChatJournal {
         )?;
         transaction.commit()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ChatObservation, NewChat};
+
+    #[test]
+    fn backup_reads_the_empty_prefix_during_journal_initialization() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        Workspace::open(&path).unwrap();
+        let mut journal = Connection::open(journal_path(&path)).unwrap();
+        let initializing = journal
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        initializing
+            .execute_batch(
+                "CREATE TABLE partial_initialization (id INTEGER); PRAGMA user_version = 1;",
+            )
+            .unwrap();
+
+        let destination = dir.path().join("backup.sqlite3");
+        Workspace::backup_file(&path, &destination).unwrap();
+        assert!(destination.is_file());
+
+        // Once the schema version is visible, a missing state table is damage.
+        initializing.commit().unwrap();
+        let destination = dir.path().join("damaged.sqlite3");
+        assert!(matches!(
+            Workspace::backup_file(&path, &destination),
+            Err(Error::ChatJournalUnavailable { .. })
+        ));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn recovery_probe_commits_a_write_without_moving_the_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let position = journal
+            .accept(ChatObservationBatch::new(
+                chat.id,
+                vec![ChatObservation::Notice {
+                    notice_id: "saved-before-probing".into(),
+                    text: "Accepted prefix".into(),
+                    from_harness: true,
+                }],
+            ))
+            .unwrap();
+        let reader = Connection::open(journal_path(&path)).unwrap();
+        let data_version = || {
+            reader
+                .pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        journal.check_writable().unwrap();
+        let before = data_version();
+        journal.check_writable().unwrap();
+        assert_ne!(data_version(), before, "a second probe must still write");
+        let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(cutoff.accepted(), position);
+        assert!(!cutoff.settled().unwrap());
+        let batch = journal.first().unwrap().unwrap();
+        assert_eq!(batch.position(), position);
+        workspace.apply_journaled_chat_batch(&batch).unwrap();
+        journal.confirm(position).unwrap();
+        assert!(cutoff.settled().unwrap());
     }
 }

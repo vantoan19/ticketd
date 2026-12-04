@@ -179,9 +179,12 @@ impl Workspace {
                 started();
             }
         };
-        complete_snapshot(&path, started, open, |workspace| {
-            workspace.save_daily_restore_point_at_with(now, started)
-        })
+        complete_snapshot(
+            &path,
+            started,
+            |_| open(),
+            |workspace| workspace.save_daily_restore_point_at_with(now, started),
+        )
     }
 
     /// [`Workspace::save_daily_restore_point_at`] for the person's clock.
@@ -205,7 +208,7 @@ impl Workspace {
         open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
         waiting: impl FnOnce(),
     ) -> Result<RestorePoint, Error> {
-        complete_snapshot(path, waiting, open, Self::save_manual_restore_point)
+        complete_snapshot(path, waiting, |_| open(), Self::save_manual_restore_point)
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each

@@ -207,6 +207,7 @@ pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> 
 
 struct Warm {
     workspace: Workspace,
+    path: PathBuf,
     schema: (i64, i64),
     file: FileIdentity,
 }
@@ -366,7 +367,8 @@ impl WorkspaceSession {
 
     fn open(&self) -> Result<Warm, Error> {
         let workspace = Workspace::open_existing(&self.path)?;
-        let file = file_identity(&self.path)?.ok_or_else(|| Error::WorkspaceUnavailable {
+        let connection = &workspace.connection;
+        let moved = || Error::WorkspaceUnavailable {
             path: self.path.clone(),
             source: Box::new(
                 std::io::Error::new(
@@ -375,14 +377,16 @@ impl WorkspaceSession {
                 )
                 .into(),
             ),
-        })?;
-        let connection = &workspace.connection;
+        };
+        let path = Path::new(connection.path().ok_or_else(moved)?).canonicalize()?;
+        let file = file_identity(&path)?.ok_or_else(moved)?;
         // Durability stays as in rollback mode: every commit is synced.
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         let schema = schema(connection)?;
         Ok(Warm {
             workspace,
+            path,
             schema,
             file,
         })
@@ -391,10 +395,13 @@ impl WorkspaceSession {
     fn give_back(&self, warm: Option<Warm>) {
         let mut state = self.lock();
         state.in_use -= 1;
+        // A retargeted symlink may have opened another Workspace whose release
+        // requests this session does not watch.
         let dropped = match warm {
             Some(warm)
                 if !state.exclusive
                     && state.idle.len() < IDLE_CONNECTIONS
+                    && warm.path == self.resolved
                     && warm.workspace.connection.is_autocommit()
                     && !release_requested(&self.resolved) =>
             {
@@ -443,7 +450,10 @@ pub struct WorkspaceGuard {
 
 impl WorkspaceGuard {
     pub fn chat_receipt_reader(&self) -> crate::ChatReceiptReader {
-        crate::ChatReceiptReader(self.session.resolved.clone())
+        match &self.warm {
+            Some(warm) => crate::ChatReceiptReader(warm.path.clone()),
+            None => unreachable!("a guard is handed out only with its Workspace"),
+        }
     }
 }
 
