@@ -300,6 +300,8 @@ pub(super) fn read_changes(
         && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
     let missing_end = end_payload.is_none()
         && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
+    let mut earlier_submission: Option<(String, FeedHeads)> = None;
+    let mut first_unavailable_start = observed_start.clone();
     let mut submissions = connection.prepare(
         "SELECT a.recorded_at, w.history_number
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
@@ -312,12 +314,31 @@ pub(super) fn read_changes(
         let at: String = row.get(0)?;
         let payload: Option<String> = row.get(1)?;
         match decode_boundary(payload.as_deref())? {
-            // Both feeds only advance, so the smaller pair precedes the other.
-            Some(heads) => start = start.map(|other| other.min(heads)),
-            None if at <= observed_start => start = None,
+            Some(heads) => {
+                // Both feeds only advance, so the smaller pair precedes the other.
+                start = start.map(|other| other.min(heads));
+                if missing_start && at < observed_start {
+                    let submission = (at.clone(), heads);
+                    earlier_submission = Some(match earlier_submission {
+                        Some(first) => first.min(submission),
+                        None => submission,
+                    });
+                }
+            }
+            None if at <= observed_start => {
+                start = None;
+                first_unavailable_start = first_unavailable_start.min(at.clone());
+            }
             None => {}
         }
         attributed_start = attributed_start.min(at);
+    }
+    // An exact submission can anchor attribution only if it preceded every
+    // boundary for which timestamp evidence is all we have.
+    if let Some((at, heads)) = earlier_submission
+        && at < first_unavailable_start
+    {
+        start = Some(heads);
     }
 
     let ordered_start = start.is_some();
@@ -348,7 +369,7 @@ pub(super) fn read_changes(
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
          WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
-             OR (at = :attributed_start AND NOT :strict_attributed_start))
+             OR (at = :attributed_start AND NOT :missing_start))
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
             OR (writer IS NULL AND agent = :harness AND (at > :observed_start
              OR (at = :observed_start AND NOT :missing_start))
@@ -368,7 +389,6 @@ pub(super) fn read_changes(
                 ":ended_at": ended_at,
                 ":ordered_start": ordered_start,
                 ":ordered_end": ordered_end,
-                ":strict_attributed_start": missing_start && attributed_start == observed_start,
                 ":missing_start": missing_start,
                 ":missing_end": missing_end,
                 ":history_start": start.history,
@@ -403,7 +423,8 @@ pub(super) fn read_changes(
 mod tests {
     use super::*;
     use crate::{
-        ChatItem, ChatObservation, ChatObservationBatch, ChatTurnState, NewChat, Workspace,
+        ChatItem, ChatObservation, ChatObservationBatch, ChatSubmissionIntent, ChatTurnState,
+        NewChat, Workspace,
     };
 
     #[test]
@@ -517,6 +538,97 @@ mod tests {
                 excerpt: "Known write".into()
             },]
         );
+    }
+
+    #[test]
+    fn an_exact_submission_anchors_an_unavailable_start_only_when_earlier() {
+        const SUBMITTED_AT: &str = "2026-01-01T00:00:00.001Z";
+        for (observed_at, expected) in [
+            ("2026-01-01T00:00:00.002Z", &["After submission"][..]),
+            (
+                "2026-01-01T00:00:00.000Z",
+                &["Before submission", "After submission"][..],
+            ),
+            ("2026-01-01T00:00:00.001Z", &[][..]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+            let chat = workspace
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: dir.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            let ticket = workspace.create_ticket("Referenced").unwrap();
+            workspace.act_for_chat(&chat.id).unwrap();
+            let before = workspace
+                .add_activity(&ticket.reference, "Before submission", None)
+                .unwrap();
+            let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+            workspace
+                .record_chat_submission(
+                    &chat.id,
+                    &input.id,
+                    "attempt",
+                    ChatSubmissionIntent::NewTurn,
+                )
+                .unwrap();
+            let after = workspace
+                .add_activity(&ticket.reference, "After submission", None)
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id IN (?2, ?3)",
+                    params![SUBMITTED_AT, before.id, after.id],
+                )
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE chat_submission_attempts SET recorded_at = ?1 WHERE id = 'attempt'",
+                    [SUBMITTED_AT],
+                )
+                .unwrap();
+            let mut batch = ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "turn".into(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::SubmissionProcessing {
+                        attempt_id: "attempt".into(),
+                        turn_id: "turn".into(),
+                    },
+                ],
+            );
+            batch.turn_start = Some(ChatTurnReceipt {
+                turn_id: "turn".into(),
+                end: Some(EndBoundary {
+                    at: observed_at.to_owned(),
+                    feed_heads: None,
+                }),
+            });
+            workspace.apply_chat_observation_batch(&batch).unwrap();
+
+            let changes = workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap();
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|excerpt| ChatAgentChange::Update {
+                    reference: ticket.reference.clone(),
+                    excerpt: (*excerpt).into(),
+                })
+                .collect();
+            assert_eq!(changes, expected, "Turn observed at {observed_at}");
+        }
     }
 
     #[cfg(unix)]
