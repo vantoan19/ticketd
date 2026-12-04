@@ -1,131 +1,890 @@
 import {
+  useCallback,
   useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
-  type RefObject,
+  type Ref,
 } from "react";
-import { Info } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  RotateCw,
+  Search,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { OverlayBoundary } from "@/components/ui/overlay-boundary";
+import { Input } from "@/components/ui/input";
+import { Tooltip } from "@/components/ui/tooltip";
 import { FailureState } from "@/components/ui/failure-alert";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  attachments,
+  type Attachment,
+  type HtmlPreviewSession,
+} from "@/lib/api/attachments";
+import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { prepareReport, type PreparedReport } from "./html-report";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import { HtmlPagePicker } from "./HtmlPagePicker";
 import { PreviewLoading } from "./PreviewState";
+import { ViewBar, ViewBarGroup } from "./ViewBar";
+import {
+  useHtmlPreviewBridge,
+  type HtmlPreviewFindResult,
+  type HtmlPreviewMetrics,
+} from "./html-preview-bridge";
+import { stepZoom } from "./pdf-layout";
 
-type Loaded =
-  | { key: string; report: PreparedReport }
-  | { key: string; failure: FailureDescription };
+// Wait for the local response and bridge, without waiting on authored assets.
+const HTML_RESPONSE_TIMEOUT = 45_000;
+// A completed frame load without its bridge usually means the page was unavailable.
+const HTML_BRIDGE_TIMEOUT = 1_500;
+const FIT_REMEASURE_INTERVAL = 250;
+const PAGE_INSET = 16;
 
-/**
- * Key events inside a sandboxed frame never reach the viewer, so Esc, J and K
- * would go dead the moment the report is clicked. The frame cannot be given a
- * script to forward them without weakening its isolation. Instead, when a click
- * moves focus into the frame, focus goes straight back to the stage: wheel,
- * touch and scrollbar scrolling and mouse selection need no focus and carry on.
- * A person who Tabs into the frame chose it (arrow and Space scrolling need its
- * focus), so that arrival is left alone.
- */
-const TAB_ARRIVAL_MS = 150;
-function useFocusStaysOutside(frame: RefObject<HTMLIFrameElement | null>) {
-  useEffect(() => {
-    let tabbedAt = Number.NEGATIVE_INFINITY;
-    const noteTab = (event: KeyboardEvent) => {
-      if (event.key === "Tab") tabbedAt = event.timeStamp;
-    };
-    const onBlur = (blur: Event) => {
-      // Focus arrives in the frame after the window's blur; look once it settled.
-      setTimeout(() => {
-        const element = frame.current;
-        if (!element || document.activeElement !== element) return;
-        // The window itself losing focus is not a click into the frame.
-        if (!document.hasFocus()) return;
-        if (blur.timeStamp - tabbedAt < TAB_ARRIVAL_MS) return;
-        const holder =
-          element.parentElement?.closest<HTMLElement>("[tabindex]");
-        holder?.focus({ preventScroll: true });
-      }, 0);
-    };
-    document.addEventListener("keydown", noteTab, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      document.removeEventListener("keydown", noteTab, true);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, [frame]);
+export type HtmlStageCommands = {
+  openFind: () => void;
+  handleEscape: () => boolean;
+};
+
+function previewPageBase(session: HtmlPreviewSession) {
+  return `/p/${session.token}/`;
 }
 
-/**
- * A stored HTML report, read-only. It renders in a sandboxed frame with no
- * scripts, no network and no access to the app (opaque origin), fed from one
- * bounded read of the stored snapshot; see `html-report.ts` for the rest.
- */
-export function HtmlStage({
-  workspace,
-  file,
-  attempt,
-  onRetry,
-  renderUnusable,
-}: {
+function previewPageUrl(session: HtmlPreviewSession, path: string) {
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  return session.origin + previewPageBase(session) + encodedPath;
+}
+
+/** The iframe reveals its own text. The outer viewport may still clip the scaled page. */
+function revealFindResult(
+  result: HtmlPreviewFindResult,
+  frame: HTMLIFrameElement,
+  viewport: HTMLDivElement,
+  scale: number,
+) {
+  if (!result.rect) return;
+  const page = frame.getBoundingClientRect();
+  const clip = viewport.getBoundingClientRect();
+  const viewportScale = viewport.offsetWidth
+    ? clip.width / viewport.offsetWidth
+    : 1;
+  const pageScale = frame.offsetWidth
+    ? page.width / frame.offsetWidth
+    : scale * viewportScale;
+  const inset = PAGE_INSET * viewportScale;
+  const reveal = (first: number, last: number, min: number, max: number) =>
+    (first < min ? first - min : Math.max(0, last - max)) / viewportScale;
+  const x = reveal(
+    page.left + result.rect.left * pageScale,
+    page.left + result.rect.right * pageScale,
+    clip.left + inset,
+    clip.right - inset,
+  );
+  const y = reveal(
+    page.top + result.rect.top * pageScale,
+    page.top + result.rect.bottom * pageScale,
+    clip.top + inset,
+    clip.bottom - inset,
+  );
+  if (x) viewport.scrollLeft += x;
+  if (y) viewport.scrollTop += y;
+}
+
+type ReportProps = {
   workspace: string;
   file: Attachment;
-  /** Bumped by Retry: the report is read again. */
-  attempt: number;
   onRetry: () => void;
-  renderUnusable: (reason: string) => ReactNode;
-}) {
-  const key = `${workspace}/${file.id}/${attempt}`;
+  onEscape?: (() => void) | undefined;
+  commands?: Ref<HtmlStageCommands> | undefined;
+};
+
+type RequestedPage = { revision: number; path: string };
+
+type ExternalLinkRequest = {
+  token: string;
+  url: string;
+  lifetime: AbortController;
+};
+
+/** A live HTML report, served from its own loopback origin. */
+export function HtmlStage({
+  attempt,
+  ...props
+}: ReportProps & { attempt: number }) {
+  return (
+    <HtmlReport
+      key={`${props.workspace}/${props.file.id}/${attempt}`}
+      {...props}
+    />
+  );
+}
+
+function HtmlReport({
+  workspace,
+  file,
+  onRetry,
+  onEscape,
+  commands,
+}: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
-  useFocusStaysOutside(frame);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
+  const [request, setRequest] = useState({
+    path: null as string | null,
+    revision: 0,
+    sessionRevision: 0,
+  });
+  const { sessionRevision } = request;
+  const [opened, setOpened] = useState<{
+    revision: number;
+    session: HtmlPreviewSession;
+  } | null>(null);
+  const [openFailure, setOpenFailure] = useState<{
+    revision: number;
+    failure: FailureDescription;
+  } | null>(null);
   useEffect(() => {
     let active = true;
-    attachments.html(workspace, file.id).then(
-      (source) => {
-        if (active) setLoaded({ key, report: prepareReport(source) });
+    let session: HtmlPreviewSession | undefined;
+    const close = (token: string) => {
+      // The desktop also expires abandoned sessions.
+      void attachments.closeHtmlPreview(token).catch(() => {});
+    };
+    attachments.openHtmlPreview(workspace, file.id).then(
+      (result) => {
+        if (active) {
+          session = result;
+          setOpened({ revision: sessionRevision, session });
+        } else {
+          close(result.token);
+        }
       },
       (reason: unknown) => {
         if (active)
-          setLoaded({
-            key,
+          setOpenFailure({
+            revision: sessionRevision,
             failure: describeFailure(reason, "read the report"),
           });
       },
     );
     return () => {
       active = false;
+      if (session) close(session.token);
     };
-  }, [key, workspace, file.id]);
-  const current = loaded?.key === key ? loaded : null;
-  if (!current) return <PreviewLoading />;
-  if ("failure" in current)
-    return <FailureState failure={current.failure} onRetry={onRetry} />;
-  const { report } = current;
-  if (report.unusable)
-    return renderUnusable(
-      report.scripts || report.external
-        ? "This report needs scripts or files outside the preview."
-        : "This report has no content ticketd can display.",
+  }, [workspace, file.id, sessionRevision]);
+
+  const session = opened?.revision === sessionRevision ? opened.session : null;
+  const manifest = opened?.session;
+  const start = manifest
+    ? decodeURIComponent(
+        new URL(manifest.url).pathname.slice(previewPageBase(manifest).length),
+      )
+    : "";
+  const [location, setLocation] = useState<
+    | (RequestedPage & { status: "ready"; documentId: string })
+    | (RequestedPage & { status: "unavailable" })
+    | null
+  >(null);
+  const currentLocation =
+    location?.revision === request.revision ? location : null;
+  const ready = currentLocation?.status === "ready";
+  const [reportCanvas, setReportCanvas] =
+    useState<HtmlPreviewMetrics["canvas"]>();
+  const canvasColor =
+    ready && reportCanvas?.documentId === currentLocation.documentId
+      ? reportCanvas.color
+      : undefined;
+  const [frameLoad, setFrameLoad] = useState<RequestedPage | null>(null);
+  const unconfirmedLoad =
+    frameLoad?.revision === request.revision ? frameLoad : null;
+  const navigationHint = useRef<(RequestedPage & { at: number }) | null>(null);
+  const [timeout, setTimeoutPage] = useState<RequestedPage | null>(null);
+  const timedOut = timeout?.revision === request.revision ? timeout : null;
+  const activePath =
+    timedOut?.path ?? currentLocation?.path ?? request.path ?? start;
+  const leaseFailure =
+    openFailure?.revision === sessionRevision ? openFailure.failure : null;
+  const failed =
+    Boolean(leaseFailure) ||
+    Boolean(timedOut) ||
+    currentLocation?.status === "unavailable";
+  const [externalLink, setExternalLink] = useState<ExternalLinkRequest | null>(
+    null,
+  );
+  const externalLinkTitle = useId();
+  const cancelLinkButton = useRef<HTMLButtonElement>(null);
+  const linkWasShown = useRef(false);
+  useLayoutEffect(() => {
+    if (externalLink) {
+      linkWasShown.current = true;
+      cancelLinkButton.current?.focus({ preventScroll: true });
+      return () => externalLink.lifetime.abort();
+    }
+    if (!linkWasShown.current) return;
+    linkWasShown.current = false;
+    if (document.activeElement === document.body)
+      (frame.current ?? viewport.current)?.focus({ preventScroll: true });
+  }, [externalLink]);
+
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<HtmlPreviewFindResult | null>(null);
+  useEffect(() => {
+    if (!session || failed || (ready && !unconfirmedLoad)) return;
+    const timer = window.setTimeout(
+      () => {
+        setExternalLink(null);
+        setTimeoutPage({
+          revision: request.revision,
+          path: unconfirmedLoad?.path ?? activePath,
+        });
+        setMatches(null);
+      },
+      unconfirmedLoad ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
+    return () => window.clearTimeout(timer);
+  }, [activePath, ready, failed, unconfirmedLoad, request.revision, session]);
+
+  const lastWidth = useRef<{
+    viewport: number;
+    overflow: number;
+    responsiveOverflow: number;
+    triedBreakpoint: boolean;
+    shrinkRevision: number;
+    fromNaturalWidthProbe: boolean;
+    fit:
+      | {
+          viewport: number;
+          boxes: number;
+          fitsConstrainedWidth: boolean;
+        }
+      | undefined;
+  } | null>(null);
+  const lastRemeasure = useRef(-Infinity);
+  const followedUpAfterProbe = useRef(false);
+  const [available, setAvailable] = useState({ width: 0, height: 0 });
+  const [boardWidth, setBoardWidth] = useState<number | null>(null);
+  const [remeasurePending, setRemeasurePending] = useState(false);
+  const [measuringNaturalWidth, setMeasuringNaturalWidth] = useState(false);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const startRemeasure = useCallback(() => {
+    lastRemeasure.current = performance.now();
+    setRemeasurePending(false);
+    setMeasuringNaturalWidth(true);
+  }, []);
+  useEffect(() => {
+    if (!measuringNaturalWidth) return;
+    const timer = window.setTimeout(
+      () => setMeasuringNaturalWidth(false),
+      HTML_BRIDGE_TIMEOUT,
+    );
+    return () => window.clearTimeout(timer);
+  }, [measuringNaturalWidth]);
+  const hasManifest = manifest !== undefined;
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const measure = () => {
+      const width = Math.max(0, element.clientWidth - 2 * PAGE_INSET);
+      const height = Math.max(0, element.clientHeight - 2 * PAGE_INSET);
+      setAvailable((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasManifest]);
+  const renderWidth = Math.max(available.width, boardWidth ?? 0);
+  const canRemeasure =
+    ready && !failed && available.width > 0 && renderWidth > available.width;
+  useEffect(() => {
+    if (!remeasurePending || !canRemeasure || measuringNaturalWidth) return;
+    const remaining = Math.max(
+      0,
+      FIT_REMEASURE_INTERVAL - (performance.now() - lastRemeasure.current),
+    );
+    const timer = window.setTimeout(startRemeasure, remaining);
+    return () => window.clearTimeout(timer);
+  }, [remeasurePending, canRemeasure, measuringNaturalWidth, startRemeasure]);
+  const frameWidth = measuringNaturalWidth ? available.width : renderWidth;
+  const fit =
+    available.width > 0 ? Math.min(1, available.width / renderWidth) : 1;
+  const scale = manualZoom ?? fit;
+  const smaller = stepZoom(scale, -1);
+  const larger = stepZoom(scale, 1);
+  const { show } = useStatusLine();
+  const findInput = useRef<HTMLInputElement>(null);
+  const findTrigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const bridge = useHtmlPreviewBridge(session, frame, {
+    observeCanvas: ready && !failed && !externalLink,
+    onEscape: () => {
+      if (!handleEscape()) onEscape?.();
+    },
+    onOpenFind: () => openFind(frame.current),
+    onFindResult: (result) => {
+      if (!finding || !query) return;
+      setMatches(result);
+      if (frame.current && viewport.current)
+        revealFindResult(result, frame.current, viewport.current, scale);
+    },
+    onMetrics: ({
+      width,
+      viewportWidth,
+      clientWidth,
+      shrinkRevision,
+      rightEdgeBoxes,
+      fitsConstrainedWidth,
+      canvas,
+    }) => {
+      if (canvas)
+        setReportCanvas((previous) =>
+          previous?.documentId === canvas.documentId &&
+          previous.color === canvas.color
+            ? previous
+            : canvas,
+        );
+      if (frameWidth && viewportWidth !== frameWidth) return;
+      const previous = lastWidth.current;
+      const overflow = Math.max(0, width - clientWidth);
+      if (measuringNaturalWidth) {
+        // The zoom stays put while this one measurement tests the available width.
+        setMeasuringNaturalWidth(false);
+        setBoardWidth(overflow ? viewportWidth + overflow : null);
+        lastWidth.current = {
+          viewport: viewportWidth,
+          overflow,
+          responsiveOverflow: 0,
+          triedBreakpoint: false,
+          shrinkRevision,
+          fromNaturalWidthProbe: true,
+          fit: previous?.fit,
+        };
+        return;
+      }
+      if (overflow > 0) setRemeasurePending(false);
+      let responsiveOverflow = 0;
+      let triedBreakpoint =
+        overflow > 0 && (previous?.triedBreakpoint ?? false);
+      if (
+        previous?.viewport === viewportWidth &&
+        overflow >= previous.responsiveOverflow
+      )
+        responsiveOverflow = previous.responsiveOverflow;
+      // Constant overflow follows the viewport. Changing overflow can come
+      // from a media query breakpoint, so allow one more widening to settle.
+      if (
+        previous &&
+        previous.viewport < viewportWidth &&
+        previous.overflow > 0 &&
+        overflow >= previous.overflow
+      ) {
+        if (overflow === previous.overflow || triedBreakpoint)
+          responsiveOverflow = overflow;
+        else triedBreakpoint = true;
+      }
+      const restoring = previous?.fromNaturalWidthProbe ?? false;
+      const previousFit = previous?.fit;
+      const comparableFit = previousFit?.viewport === viewportWidth;
+      const continuingFit = restoring && comparableFit;
+      const shrank =
+        comparableFit &&
+        ((rightEdgeBoxes !== undefined && rightEdgeBoxes < previousFit.boxes) ||
+          (fitsConstrainedWidth && !previousFit.fitsConstrainedWidth));
+      const fitSample =
+        rightEdgeBoxes !== undefined
+          ? {
+              viewport: viewportWidth,
+              boxes: continuingFit
+                ? Math.min(previousFit.boxes, rightEdgeBoxes)
+                : rightEdgeBoxes,
+              fitsConstrainedWidth: Boolean(
+                fitsConstrainedWidth ||
+                (continuingFit && previousFit.fitsConstrainedWidth),
+              ),
+            }
+          : previousFit;
+      lastWidth.current = {
+        viewport: viewportWidth,
+        overflow,
+        responsiveOverflow,
+        triedBreakpoint,
+        shrinkRevision,
+        fromNaturalWidthProbe: false,
+        fit: fitSample,
+      };
+      if (
+        canRemeasure &&
+        overflow === 0 &&
+        previous &&
+        (!restoring || !followedUpAfterProbe.current || shrank) &&
+        previous.shrinkRevision !== shrinkRevision
+      ) {
+        // One follow-up catches changes during restoration. Further probes
+        // require evidence of narrower layout so resize-only mutations settle.
+        followedUpAfterProbe.current = restoring;
+        if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
+          startRemeasure();
+        else setRemeasurePending(true);
+      }
+      if (overflow > responsiveOverflow) {
+        // Document scrollWidth excludes a classic vertical scrollbar. The
+        // iframe needs enough room for the board and the scrollbar together.
+        setBoardWidth(Math.max(boardWidth ?? 0, viewportWidth + overflow));
+      }
+    },
+    onLocation: showPage,
+    onLocationConfirmed: (path, documentId) => {
+      setFrameLoad(null);
+      showPage(path ?? activePath, documentId, true);
+    },
+    onNavigate: noteNavigation,
+    onPageFailure: (path) => {
+      dismissExternalLink();
+      setMatches(null);
+      setLocation({ revision: request.revision, path, status: "unavailable" });
+    },
+    onRequestExternalLink: (url) => {
+      if (!session || failed || externalLink) return;
+      const link = {
+        token: session.token,
+        url,
+        lifetime: new AbortController(),
+      };
+      setExternalLink((current) => current ?? link);
+    },
+  });
+
+  function dismissExternalLink() {
+    // Consume the decision immediately, before React removes the controls.
+    externalLink?.lifetime.abort();
+    setExternalLink(null);
+    return externalLink !== null;
+  }
+
+  function openExternalLink(button: HTMLButtonElement) {
+    if (
+      !externalLink ||
+      externalLink.lifetime.signal.aborted ||
+      externalLink.token !== session?.token ||
+      button.closest("[inert]")
+    )
+      return;
+    dismissExternalLink();
+    void attachments
+      .openHtmlPreviewLink(externalLink.token, externalLink.url)
+      .catch((reason: unknown) => {
+        show({
+          tone: "error",
+          message:
+            toFailure(reason).kind === "rate_limited"
+              ? "Wait a moment, then follow the preview link again."
+              : "Couldn't open the preview link.",
+        });
+      });
+  }
+
+  function noteNavigation(path: string) {
+    dismissExternalLink();
+    navigationHint.current = {
+      revision: request.revision,
+      path,
+      at: performance.now(),
+    };
+  }
+
+  function showPage(path: string, documentId: string, loaded = false) {
+    const changed =
+      path !== activePath ||
+      (currentLocation?.status === "ready" &&
+        currentLocation.documentId !== documentId);
+    if (changed) {
+      dismissExternalLink();
+      resetPageWidth();
+      setMatches(null);
+    }
+    setLocation({
+      revision: request.revision,
+      path,
+      status: "ready",
+      documentId,
+    });
+    if (finding && query) {
+      if (loaded && !changed) bridge.refreshFind(query);
+      else if (changed || !matches?.total) bridge.find(query);
+    }
+  }
+
+  function confirmFrameLoad() {
+    dismissExternalLink();
+    // WindowProxy identity survives ordinary links. A fresh reply confirms
+    // that this load still has a bridge, even if the previous page was ready.
+    const hint = navigationHint.current;
+    navigationHint.current = null;
+    const path =
+      hint?.revision === request.revision &&
+      performance.now() - hint.at < HTML_RESPONSE_TIMEOUT
+        ? hint.path
+        : activePath;
+    setFrameLoad({ revision: request.revision, path });
+    bridge.checkLocation();
+  }
+
+  function resetPageWidth() {
+    setBoardWidth(null);
+    setRemeasurePending(false);
+    setMeasuringNaturalWidth(false);
+    lastWidth.current = null;
+    lastRemeasure.current = -Infinity;
+    followedUpAfterProbe.current = false;
+  }
+  function selectPage(path: string, renewSession = false) {
+    dismissExternalLink();
+    if (path !== activePath || renewSession) resetPageWidth();
+    setMatches(null);
+    setRequest((previous) => ({
+      path,
+      revision: previous.revision + 1,
+      sessionRevision: previous.sessionRevision + Number(renewSession),
+    }));
+  }
+  function renewPage() {
+    selectPage(activePath, true);
+  }
+
+  function openFind(opener = document.activeElement) {
+    if (finding) {
+      findInput.current?.focus();
+      findInput.current?.select();
+      return;
+    }
+    returnFocus.current =
+      opener instanceof HTMLElement ? opener : findTrigger.current;
+    setFinding(true);
+  }
+  function closeFind() {
+    if (!finding) return false;
+    bridge.clearFind();
+    setMatches(null);
+    setQuery("");
+    setFinding(false);
+    return true;
+  }
+  function handleEscape() {
+    return dismissExternalLink() || closeFind();
+  }
+  useImperativeHandle(commands, () => ({
+    openFind: () => openFind(),
+    handleEscape,
+  }));
+  useLayoutEffect(() => {
+    if (finding) {
+      findInput.current?.focus({ preventScroll: true });
+    } else if (returnFocus.current) {
+      const opener = returnFocus.current;
+      returnFocus.current = null;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === null
+      )
+        (
+          (opener.isConnected ? opener : null) ??
+          (opener instanceof HTMLIFrameElement ? frame.current : null) ??
+          findTrigger.current
+        )?.focus({ preventScroll: true });
+    }
+  }, [finding, hasManifest]);
+
+  function updateQuery(value: string) {
+    setQuery(value);
+    setMatches(null);
+    if (value && ready) bridge.find(value);
+    else if (!value) bridge.clearFind();
+  }
+  function step(direction: -1 | 1) {
+    if (matches?.total) bridge.find(query, direction);
+  }
+  if (!manifest) {
+    if (leaseFailure)
+      return <FailureState failure={leaseFailure} onRetry={onRetry} />;
+    return <PreviewLoading />;
+  }
+
+  const matchCount = matches?.total
+    ? `${matches.current} of ${matches.total}`
+    : matches
+      ? "0 matches"
+      : "";
+  const fileStart = activePath.lastIndexOf("/") + 1;
+  const filename = activePath.slice(fileStart);
+  const folder = activePath.slice(0, fileStart) || "/";
   return (
-    <div className="attachment-report">
-      {(report.scripts || report.external) && (
-        <p className="attachment-report-note">
-          <Info aria-hidden="true" />
-          Scripts and online images are off in this preview.
-        </p>
+    <div ref={setBoundary} className="attachment-report">
+      {finding && (
+        <div
+          className="attachment-report-find"
+          role="search"
+          aria-label="Find in page"
+        >
+          <div className="attachment-report-find-controls">
+            <span className="view-bar-search">
+              <Search aria-hidden="true" />
+              <Input
+                ref={findInput}
+                className="h-7"
+                aria-label="Find in page"
+                placeholder="Find in page"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={8192}
+                value={query}
+                onChange={(event) => updateQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  step(event.shiftKey ? -1 : 1);
+                }}
+              />
+            </span>
+            <span className="view-bar-of" role="status" aria-live="polite">
+              {matchCount}
+            </span>
+            <IconButton
+              label="Previous match"
+              size="icon-compact"
+              disabled={!matches?.total}
+              onClick={() => step(-1)}
+            >
+              <ChevronUp />
+            </IconButton>
+            <IconButton
+              label="Next match"
+              size="icon-compact"
+              disabled={!matches?.total}
+              onClick={() => step(1)}
+            >
+              <ChevronDown />
+            </IconButton>
+            <IconButton
+              label="Close find"
+              size="icon-compact"
+              onClick={closeFind}
+            >
+              <X />
+            </IconButton>
+          </div>
+        </div>
       )}
-      <iframe
-        ref={frame}
-        className="attachment-report-frame"
-        aria-label={`Report: ${file.display_name}`}
-        // Empty sandbox: no scripts, forms, popups, downloads or app origin.
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={report.srcdoc}
-      />
+      <div
+        className={
+          externalLink
+            ? "attachment-report-viewport invisible"
+            : "attachment-report-viewport"
+        }
+        inert={externalLink !== null || undefined}
+        ref={viewport}
+        data-page-failed={failed || undefined}
+        role="region"
+        aria-label="HTML page viewport"
+        tabIndex={0}
+        style={{ padding: PAGE_INSET }}
+      >
+        {failed ? (
+          <FailureState
+            failure={
+              leaseFailure ?? {
+                code: "failed",
+                title: `Couldn't load ${filename}`,
+                sentence:
+                  currentLocation?.status === "unavailable"
+                    ? `The page could not be read. Folder ${folder}.`
+                    : `The preview did not respond. Folder ${folder}.`,
+                action: "retry",
+                details: activePath,
+              }
+            }
+            onRetry={renewPage}
+          />
+        ) : session ? (
+          <div
+            className="attachment-report-page"
+            style={{
+              width: renderWidth > 0 ? renderWidth * scale : undefined,
+              height:
+                available.height > 0 ? available.height * scale : undefined,
+              backgroundColor: canvasColor,
+            }}
+          >
+            <iframe
+              ref={frame}
+              key={request.revision}
+              className="attachment-report-frame"
+              aria-label={`Report: ${file.display_name}`}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
+              referrerPolicy="no-referrer"
+              src={
+                request.path === null
+                  ? session.url
+                  : previewPageUrl(session, request.path)
+              }
+              onLoad={confirmFrameLoad}
+              style={{
+                width: frameWidth || undefined,
+                height: available.height || undefined,
+                transform: `scale(${scale})`,
+              }}
+            />
+          </div>
+        ) : (
+          <PreviewLoading />
+        )}
+      </div>
+      {externalLink && (
+        <section
+          aria-labelledby={externalLinkTitle}
+          className="col-start-1 row-start-2 flex overflow-auto p-4"
+          onKeyDown={(event) => {
+            if (event.defaultPrevented) return;
+            event.stopPropagation();
+            if (event.key === "Escape") {
+              event.preventDefault();
+              dismissExternalLink();
+            } else if (
+              event.repeat &&
+              (event.key === "Enter" || event.key === " ")
+            ) {
+              event.preventDefault();
+            }
+          }}
+        >
+          <div className="m-auto flex w-full max-w-md min-w-0 flex-col gap-4 rounded-(--radius-panel) bg-(--surface) p-4 sm:p-6">
+            <h3
+              id={externalLinkTitle}
+              className="text-(length:--text-title) leading-(--text-title-line) font-semibold"
+            >
+              Open external link?
+            </h3>
+            <p
+              dir="ltr"
+              tabIndex={0}
+              className="max-h-56 overflow-auto rounded-(--radius-card) bg-(--recessed) px-3 py-2 font-mono text-(length:--text-code) wrap-anywhere select-text"
+            >
+              {externalLink.url}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                ref={cancelLinkButton}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={dismissExternalLink}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={(event) => openExternalLink(event.currentTarget)}
+              >
+                Open link
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+      <div className="attachment-report-dock">
+        <ViewBar label="View">
+          <OverlayBoundary element={boundary}>
+            <HtmlPagePicker
+              pages={manifest.pages}
+              start={start}
+              current={activePath}
+              onSelect={selectPage}
+            />
+          </OverlayBoundary>
+          <ViewBarGroup label="Zoom">
+            <IconButton
+              label="Zoom out"
+              size="icon-compact"
+              disabled={smaller === scale}
+              onClick={() => setManualZoom(smaller)}
+            >
+              <ZoomOut />
+            </IconButton>
+            <Tooltip content="Actual size (100%)">
+              <Button
+                aria-label="Actual size (100%)"
+                size="compact"
+                variant="ghost"
+                onClick={() => setManualZoom(1)}
+              >
+                {Math.round(scale * 100)}%
+              </Button>
+            </Tooltip>
+            <IconButton
+              label="Zoom in"
+              size="icon-compact"
+              disabled={larger === scale}
+              onClick={() => setManualZoom(larger)}
+            >
+              <ZoomIn />
+            </IconButton>
+            <Button
+              variant="ghost"
+              size="compact"
+              aria-pressed={manualZoom === null}
+              onClick={() => setManualZoom(null)}
+            >
+              Fit
+            </Button>
+          </ViewBarGroup>
+          <ViewBarGroup>
+            <Tooltip
+              content="Find in page"
+              shortcut={shortcutLabel("attachments-html-find")}
+            >
+              <Button
+                ref={findTrigger}
+                data-html-find-trigger=""
+                variant="ghost"
+                size="compact"
+                aria-label="Find in page"
+                aria-keyshortcuts={ariaKeyShortcuts("attachments-html-find")}
+                aria-pressed={finding}
+                onClick={(event) => {
+                  if (!closeFind()) openFind(event.currentTarget);
+                }}
+              >
+                <Search aria-hidden="true" data-icon="inline-start" />
+                <span>Find</span>
+              </Button>
+            </Tooltip>
+            <IconButton
+              label="Reload preview"
+              size="icon-compact"
+              onClick={renewPage}
+            >
+              <RotateCw aria-hidden="true" />
+            </IconButton>
+          </ViewBarGroup>
+        </ViewBar>
+      </div>
     </div>
   );
 }

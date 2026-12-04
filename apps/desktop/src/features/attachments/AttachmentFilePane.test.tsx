@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
 import { setPreference } from "@/lib/preferences";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
@@ -45,7 +46,7 @@ const ticket = {
   plan: null,
 } satisfies AttachmentHome;
 
-const document = {
+const releaseDocument = {
   kind: "document",
   id: "document",
   title: "Release measurements",
@@ -120,11 +121,12 @@ function serveFile(
     if (command === "open_attachment") return;
     throw new Error(`Unexpected ${command}`);
   });
+  return row;
 }
 
 test.each([
   { home: ticket, label: ticket.reference },
-  { home: document, label: document.title },
+  { home: releaseDocument, label: releaseDocument.title },
 ])(
   "the wide file pane starts with the $label contact sheet control",
   async ({ home, label }) => {
@@ -158,6 +160,84 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("Open viewer preserves the selected Files row and its scroll position", async () => {
+  setPreference("openFiles", "split");
+  serveFile(ticket);
+  const user = userEvent.setup();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const files = screen.getByRole("region", { name: "Files" });
+  const row = await within(files).findByRole("button", {
+    name: file.display_name,
+  });
+  await user.click(row);
+  const scroll = files.querySelector(".attachment-list-scroll")!;
+  scroll.scrollTop = 160;
+  const pane = screen.getByRole("region", { name: "File preview" });
+  expect(
+    within(pane).getByRole("button", { name: "View full width" }),
+  ).toBeTruthy();
+  const opener = within(pane).getByRole("button", { name: "Open viewer" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const viewer = await screen.findByRole("dialog", { name: file.display_name });
+  await within(viewer).findByRole("img", { name: file.display_name });
+  expect(document.activeElement).toBe(
+    within(viewer).getByRole("group", { name: /preview screenshot/i }),
+  );
+
+  await user.keyboard("{Escape}");
+
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(scroll.scrollTop).toBe(160);
+});
+
+test("the split pane viewer can browse the home once a pending file set arrives", async () => {
+  setPreference("openFiles", "split");
+  const row = serveFile(ticket);
+  const second = { ...file, id: "second", display_name: "Second image" };
+  const home = deferred<Array<typeof row>>();
+  const read = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_home_set") return home.promise;
+    const result = await read(command, args);
+    if (
+      command === "attachment_preview" &&
+      args &&
+      "id" in args &&
+      args.id === second.id
+    )
+      return { ...(result as object), attachment: second };
+    return result;
+  });
+
+  const user = userEvent.setup();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await user.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const pane = screen.getByRole("region", { name: "File preview" });
+  await user.click(within(pane).getByRole("button", { name: "Open viewer" }));
+  const viewer = await screen.findByRole("dialog", { name: file.display_name });
+
+  home.resolve([row, { ...row, attachment: second }]);
+  await user.click(
+    await within(viewer).findByRole("button", { name: "Next file" }),
+  );
+  expect(
+    await screen.findByRole("dialog", { name: second.display_name }),
+  ).toBeTruthy();
+  await user.keyboard("k");
+  expect(
+    await screen.findByRole("dialog", { name: file.display_name }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(
+    within(pane).getByRole("heading", { name: file.display_name }),
+  ).toBeTruthy();
+});
 
 test("the file pane keeps its accessible name while Rename is open", async () => {
   serveFile(ticket);

@@ -96,12 +96,15 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
         }
     };
     let (status, start, length, content_range) = match selection {
-        Some((start, end)) => (
-            StatusCode::PARTIAL_CONTENT,
-            start,
-            end - start + 1,
-            Some(format!("bytes {start}-{end}/{total}")),
-        ),
+        Some((start, end)) => {
+            let end = end.min(start.saturating_add(RANGE_BYTES - 1));
+            (
+                StatusCode::PARTIAL_CONTENT,
+                start,
+                end - start + 1,
+                Some(format!("bytes {start}-{end}/{total}")),
+            )
+        }
         None => (StatusCode::OK, 0, total, None),
     };
     match media.read(start, length) {
@@ -110,7 +113,7 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
     }
 }
 
-fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
+pub(crate) fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(range) = header.and_then(|h| h.strip_prefix("bytes=")) else {
         return Ok(None);
     };
@@ -146,10 +149,7 @@ fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()
         }
         (start, end)
     };
-    Ok(Some((
-        start,
-        end.min(start.saturating_add(RANGE_BYTES - 1)),
-    )))
+    Ok(Some((start, end)))
 }
 
 pub(crate) fn handle(request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {

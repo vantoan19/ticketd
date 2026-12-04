@@ -111,7 +111,7 @@ Workspace. The Workspace commits each batch with its replay receipt. After a
 process exit, the host checks that it has the same Workspace instance and
 replays accepted observations before reconciling the previous Harness or
 releasing new work. See
-[ADR 0040](adr/0040-retain-accepted-chat-observations.md).
+[ADR 0041](adr/0041-retain-accepted-chat-observations.md).
 
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
@@ -1031,20 +1031,14 @@ It returns a read handle, never a filesystem path to React. PNG, JPEG, GIF, WebP
 BMP, WAV, MP3, recognized Ogg, MP4 and WebM containers can be attempted; container
 recognition is not a codec guarantee. SVG, office files, playlists and
 unrecognized content retain metadata and explicit export/open fallback actions.
-A `.html` or `.htm` snapshot that is UTF-8 text of at most 8 MiB reports `html` in
-its preview and is read whole through the same checked snapshot by
-`Workspace::attachment_html` (a Tauri command returning the text over IPC); it is
-never added to the media allowlist, so the `attachment-media` route still refuses it.
 A stored file that starts with `%PDF-` (within its first kilobyte, whatever its name)
 and is at most 32 MiB reports `pdf` in its preview and is read whole through the same
 checked snapshot by `Workspace::attachment_pdf`, a Tauri command that answers with one
 raw binary IPC response. It is also never added to the media allowlist. The viewer parses
 it with the bundled pdf.js (the legacy build, loaded lazily) and draws pages onto
-canvases; the worker is a same-origin asset, so no CDN and no network are involved.
-The app CSP is unchanged: workers and scripts come from `'self'`, canvases need no
-grant, and `connect-src` still allows only IPC, so pdf.js is configured not to fetch
-anything (no WASM decoders, no external font or CMap files; fonts are drawn as glyph
-shapes, system fonts stand in for unembedded ones, and scripting and XFA forms are off).
+canvases. The worker is a same-origin asset and `connect-src` allows only IPC.
+The pdf.js configuration uses glyph shapes and system fonts, with WASM decoders,
+external fonts and CMaps, scripting and XFA forms disabled.
 The one cost is that images using JPEG 2000 or JBIG2, and unembedded CJK fonts, may
 not draw. A PDF that cannot be parsed shows the fallback and keeps Open and Export.
 A card's first-page still is drawn from the same read for a PDF of at most 8 MiB.
@@ -1073,10 +1067,10 @@ support single byte ranges, capped at 1 MiB per range response; a full GET remai
 a complete representation. Tauri/Wry buffer these responses rather than stream
 them; at most two Rust responses are prepared concurrently. Responses use explicit
 allowlisted MIME types, no-store, nosniff and a restrictive response CSP. The app
-CSP permits this origin only for images/media, with frames and objects disabled.
-Navigation to the media origin is refused: Tauri otherwise treats registered
-custom schemes as local IPC origins. Media responses also reject document,
-frame, object and script fetch destinations when that request evidence is present.
+CSP permits this origin only for images and media. The navigation guard refuses
+the media origin because Tauri treats registered custom schemes as local IPC
+origins. Media responses also reject document, frame, object and script fetch
+destinations when that request evidence is present.
 The dialog loads one selected file, never autoplays, and releases media sources on
 close. A rendering error triggers fresh inspection without asserting a codec or
 storage failure that inspection cannot establish.
@@ -1102,26 +1096,99 @@ and failed protection leave the selected reference unchanged. Preview usage is a
 display projection of `attachment_usage`, with the full count and at most 20 labeled
 entries, including drafts, Undo and Trash; the display subset never decides cleanup.
 
-### HTML reports
+### HTML Attachments
 
-The viewer renders an HTML report read-only in a `<iframe sandbox="">` whose
-`srcdoc` is built from the text that `attachment_html` returns. Isolation has four
-independent layers: the empty sandbox (no scripts, forms, popups or app origin: the
-frame has an opaque origin and no access to IPC or the application); the app CSP
-that a srcdoc frame inherits (no inline script, no network, `connect-src` limited
-to IPC); a leading `<meta>` CSP of `default-src 'none'; style-src 'unsafe-inline';
-img-src data:; font-src data:`, which intersects with the app policy so a report
-cannot read another attachment through `attachment-media:` (the app allows that
-scheme for images); and a parse with `DOMParser` that removes scripts, event
-handlers, links, forms, frames, `<base>` and `<meta http-equiv>` before the document
-is handed to the frame, so links do nothing. `frame-src 'none'` stays: WebKit does
-not apply it to `about:srcdoc` frames (verified in WKWebView; WebView2 and WebKitGTK
-are checked in the platform matrix). Reports keep inline styles and `data:` images;
-`data:` fonts are blocked by the app CSP's `font-src`. Keyboard events inside a
-sandboxed frame do not reach the viewer, so Escape closes the viewer from the stage
-and header, and Shift+Tab leaves the frame. J and K (next and previous file) behave
-the same way: they work from the stage and header, and the Previous and Next buttons
-always work.
+The live viewer accepts UTF-8 `.html` and `.htm` snapshots up to 50 MiB and
+previewable ZIP HTML bundles. `Workspace::attachment_preview` reports the
+default entry and sorted HTML page paths for a bundle.
+`Workspace::attachment_html_entry` authorizes the Workspace and Attachment
+identity and reads the requested entry from the checked managed snapshot. It
+returns bytes with a MIME type from a fixed extension allowlist. Unknown
+extensions are served as binary. The passive `attachment-media` route refuses
+HTML and ZIP snapshots.
+
+Core inspects ZIPs in place through a checked file handle, with limits of 50 MiB
+for the stored archive, 100 MiB total uncompressed and 2,000 entries. It
+normalizes Windows path separators and rejects traversal, absolute paths,
+control characters, symlinks and duplicate normalized paths. It skips macOS
+metadata, strips a single common wrapper directory and excludes `.dc.html`
+source templates from its HTML page list. It bounds encoded entry paths to
+4 KiB to leave room for the capability and headers in an HTTP request. The
+default is a root `index.html` or `index.htm` when present, then the first path
+in sorted order. Reads bound decompression by the declared entry length and
+check the resulting length and HTML encoding. Entries stay inside the archive.
+The HTTP listener supports single byte ranges for bundled audio and video.
+
+`open_html_preview` checks the Attachment and starts an HTTP listener on a new
+ephemeral `127.0.0.1` port. The port gives each preview a distinct browser origin
+and is reserved from reuse by the desktop process. A random 256-bit capability
+in `/p/<token>/<entry>` authorizes reads of one Attachment, and an independent
+nonce identifies bridge messages for that session. The listener requires its
+exact Host and a bodyless HTTP/1.1 GET or HEAD with a valid token and normalized
+entry path. The server bounds registered listeners, open connections, header
+size, request time and concurrent blocking reads. Closing or switching
+Attachments calls `close_html_preview` to revoke the capability and cancel
+in-flight responses.
+Retired listeners briefly answer 404 and can be evicted under pressure. Idle
+sessions expire, and desktop shutdown releases the listeners.
+
+The preview iframe and the HTML response CSP both sandbox the document while
+allowing scripts, same-origin behavior, forms and modals. Top-level navigation,
+popups and downloads are withheld. The resource directives admit the preview's
+origin, HTTPS, data and blob URLs. The policy blocks other HTTP resource origins
+and desktop IPC, file and custom schemes. It allows inline scripts and
+evaluation for authored bundles, restricts workers to blob URLs,
+disables objects and restricts ancestors to the desktop origin and the same
+preview origin for nested frames. Each response sends its explicit MIME type,
+`nosniff`, `no-store` and `no-referrer`. SVG and XML use a passive document
+policy. The HTTPS allowance is scheme-based and can reach private HTTPS hosts.
+Cross-origin HTTPS frames follow their own resource policy.
+
+The desktop CSP permits loopback frames and data fonts while retaining its script
+and IPC connection directives. The existing navigation guard still refuses
+`attachment-media`. WebView2's main-frame navigation hook rejects preview
+origins. A [Wry backport](../vendor/README.md) restricts WebView2's Tauri initialization
+and IPC helper to the main frame before report scripts execute. The macOS native
+message handler rejects WebKit script messages from subframes. WebKitGTK keeps the
+native message handler in an isolated script world and relays fallback IPC from
+the desktop document through a top-frame script. WebKitGTK rejects
+preview origins at the main-frame resource response decision.
+The Linux native Chat clipboard fallback also requires a grant from the trusted
+desktop page. macOS uses the server's early Fetch Metadata check because the
+shared Wry callback can also see legitimate frame requests. An authorized
+request marked `Sec-Fetch-Dest: document` gets HTTP 204 before an Attachment
+read. A native WKWebView probe confirmed that 204 preserves the existing app
+document when the main frame tries to load a preview URL. Subframe requests
+can still load.
+
+Only HTML responses receive the preview bridge. Its window listeners survive
+authored replacement of the document root. The viewer checks the active iframe
+window, exact loopback origin, nonce and message shape. The frame checks the
+parent window, desktop origin and nonce. Messages carry layout dimensions,
+a browser canvas color, a known page location, Find requests and matched
+results, an unhandled Escape, or a request to open an external link. A validated
+canvas color for the active document fills the background behind its iframe.
+Find responses pair with the outstanding request, and page reports refer to a
+path in the authorized preview. The page sees the session nonce for ordinary
+viewer messages. The iframe navigation response supplies a separate link proof
+to the injected bootstrap, which removes its script element before authored
+scripts run. The bridge sends that proof for a trusted link activation. The
+viewer checks the proof, active frame and transient activation before displaying
+the normalized destination in the trusted viewer stage.
+Only the viewer's **Open link** action calls `open_html_preview_link` with the
+displayed destination. The command requires a live token, rate-limits launches,
+and verifies that the destination is a canonical HTTPS or mailto URL before
+passing it to the system opener. Find walks visible text in the report and its
+accessible same-origin frames. The viewer uses validated layout measurements for Fit and
+checks the loaded frame for a fresh page acknowledgement. For a ZIP page that fails
+to load, the viewer keeps the picker available. Retry and Reload open a fresh
+preview session on the selected page.
+
+Cards use `Workspace::attachment_card_preview` and the static
+`Workspace::attachment_html` read with an 8 MiB HTML limit. Sanitized markup
+renders in a `srcdoc` iframe with an empty sandbox and a policy limited to inline
+styles, data images and data fonts. Cards never start a listener or inspect a
+ZIP for live preview. See [ADR 0040](adr/0040-isolate-html-previews-on-loopback.md).
 
 ## Document editing
 

@@ -175,6 +175,15 @@ test("an HTML report's still is the sanitised report in a sandboxed frame, read 
   expect(doc).not.toContain("<script");
   expect(doc).not.toContain("onclick");
   expect(doc).not.toContain("https://x.test");
+  expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+    workspace: "workspace",
+    id: file.id,
+    staticOnly: true,
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_html_preview",
+    expect.anything(),
+  );
 });
 
 test("a report that can't show, a failed read, a large report or a missing file keep the tile", async () => {

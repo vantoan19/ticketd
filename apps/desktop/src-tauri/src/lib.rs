@@ -16,6 +16,7 @@ mod diagnostics_commands;
 mod drive_commands;
 mod folder_probe;
 mod github_commands;
+mod html_preview;
 mod notification_permission;
 mod pull_request_refresh;
 mod restore_points;
@@ -3053,12 +3054,26 @@ pub fn run() -> Result<(), tauri::Error> {
     })?);
     install_bundled_sources(&sources);
     let refresh_registry = sources.clone();
-    let app = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let clipboard_dev_url = if tauri::is_dev() {
+        context.config().build.dev_url.clone()
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    let clipboard_key = uuid::Uuid::new_v4();
+    let builder = tauri::Builder::default()
         // Must be the first plugin. One process owns Chat execution: starting ticketd
         // again shows the running app's window instead of starting a second host.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             chat_commands::show_window(app);
-        }))
+        }));
+    #[cfg(target_os = "linux")]
+    let builder = builder.append_invoke_initialization_script(
+        chat_clipboard::initialization_script(clipboard_key, clipboard_dev_url.as_ref()),
+    );
+    let app = builder
         .register_asynchronous_uri_scheme_protocol(
             "attachment-media",
             |context, request, responder| {
@@ -3069,6 +3084,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 attachment_media::handle(request, responder);
             },
         )
+        .manage(html_preview::PreviewHost::default())
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
             ticketd_core::source::PendingExtensions::default(),
@@ -3088,13 +3104,11 @@ pub fn run() -> Result<(), tauri::Error> {
         .setup(move |app| {
             #[cfg(target_os = "linux")]
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-                let dev_url = if tauri::is_dev() {
-                    app.config().build.dev_url.clone()
-                } else {
-                    None
-                };
+                let app = app.handle().clone();
                 window.with_webview(move |webview| {
-                    chat_clipboard::install(&webview.inner(), dev_url);
+                    let webview = webview.inner();
+                    html_preview::install_navigation_guard(&webview, app);
+                    chat_clipboard::install(&webview, clipboard_dev_url, clipboard_key);
                 })?;
             }
             #[cfg(all(debug_assertions, unix))]
@@ -3204,9 +3218,25 @@ pub fn run() -> Result<(), tauri::Error> {
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")
-                .on_navigation(|_, url| {
-                    url.scheme() != "attachment-media"
-                        && url.host_str() != Some("attachment-media.localhost")
+                .on_navigation(|_webview, url| {
+                    if url.scheme() == "attachment-media"
+                        || url.host_str() == Some("attachment-media.localhost")
+                    {
+                        return false;
+                    }
+                    // Wry provides a main-frame-only callback on WebView2. On other
+                    // engines this callback also receives legitimate iframe navigation.
+                    #[cfg(target_os = "windows")]
+                    {
+                        use tauri::Manager;
+                        if _webview
+                            .state::<html_preview::PreviewHost>()
+                            .recognizes_origin(url)
+                        {
+                            return false;
+                        }
+                    }
+                    true
                 })
                 .build(),
         )
@@ -3299,6 +3329,9 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::resolve_attachment_uri,
             attachment_commands::attachment_preview,
             attachment_commands::attachment_html,
+            html_preview::open_html_preview,
+            html_preview::close_html_preview,
+            html_preview::open_html_preview_link,
             attachment_commands::attachment_text_first_line,
             attachment_commands::attachment_pdf,
             attachment_commands::attachment_text,
@@ -3606,7 +3639,7 @@ pub fn run() -> Result<(), tauri::Error> {
             sync_commands::attachment_availability,
             sync_commands::download_attachment
         ]))
-        .build(tauri::generate_context!())?;
+        .build(context)?;
     // The log folder is named for the app's identifier, which only a built app knows. The
     // setup hook and the event loop have not started yet, so nothing before this is lost
     // but the app's own construction. A path the platform cannot give is an empty one,
@@ -3631,6 +3664,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if let Some(sources) = app.try_state::<SourceRegistry>() {
                 sources.shutdown();
             }
+            app.state::<html_preview::PreviewHost>().shutdown();
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);

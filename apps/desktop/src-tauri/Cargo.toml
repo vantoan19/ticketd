@@ -28,7 +28,11 @@ tauri-plugin-autostart.workspace = true
 tauri-plugin-updater.workspace = true
 ticketd-chat-host.workspace = true
 ticketd-automation-runner.workspace = true
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+getrandom = "0.4"
+hex = "0.4"
+httparse = "1"
+percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 ticketd-core.workspace = true
 ticketd-diagnostics.workspace = true
@@ -44,6 +48,7 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
 ticketd-core = { workspace = true, features = ["fake-remote"] }
 tempfile = "3"
