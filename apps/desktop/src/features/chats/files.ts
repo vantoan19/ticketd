@@ -51,6 +51,11 @@ export function splitPath(
   return { folder: `…/${kept}`, name };
 }
 
+/** Step labels keep paths short enough to show two on one line. */
+export function splitStepPath(path: string) {
+  return splitPath(path, 36);
+}
+
 // A search scope that names a place; a glob (one with * ? [ or {) is a pattern.
 export const scopeIsPath = (scope: string) => !/[*?[{]/.test(scope);
 

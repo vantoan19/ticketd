@@ -6612,6 +6612,45 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
   expect(button("Stop")).toBeTruthy();
 });
 
+test("finds and marks visible Step wording instead of tooltip-only path segments", async () => {
+  const path = "/tooltip-only-prefix/more/nested/source/sample.txt";
+  await open(
+    one({ id: "c1", title: "Searchable Steps" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Check the project",
+        delivery: "delivered",
+      },
+      {
+        id: "steps",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "search",
+            state: "done",
+            target: "sample",
+            targets: [{ text: "sample", scope: path }],
+            no_matches: true,
+          },
+        ],
+      },
+      reply("answer", "Checked the project"),
+    ]),
+  );
+  fireEvent.click(button("Find in Chat"));
+  const find = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(find, { target: { value: "tooltip-only-prefix" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+  fireEvent.change(find, { target: { value: "sample.txt · No matches" } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    conversation().getByText("No matches").closest("[data-chat-active-match]"),
+  ).toBeTruthy();
+});
+
 test("preserves the conversation search below the file tabs when a preview takes focus", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat" }, [
