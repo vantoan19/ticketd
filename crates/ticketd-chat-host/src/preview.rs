@@ -65,7 +65,7 @@ impl Preview {
     }
 
     /// Text checkpoints reach attached views as deltas. Other pending records retain order,
-    /// including a committed prefix if the Workspace read could not catch the view up.
+    /// including a committed prefix when a later save still holds up Workspace reads.
     pub(crate) fn for_feed(&mut self) -> impl Iterator<Item = Vec<ChatItem>> {
         let after = self.committed_through.max(self.published_through);
         if let Some((position, _)) = self.history.back() {

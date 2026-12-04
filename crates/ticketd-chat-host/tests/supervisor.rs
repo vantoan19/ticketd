@@ -20,12 +20,12 @@ use ticketd_chat_host::{
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
     DELIVERY_CONFIRMATION_TIMEOUT, DeliveryEvidence, EventKind, HarnessAdapter, HostError,
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
-    InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
-    NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer, ResumeMode,
-    SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState, Submission,
-    SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL,
-    ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended, UnconfirmedCleanup, WorkspaceOpener,
-    problem_kind,
+    InteractionResolution, InterruptOutcome, NativeItemId, NativeRequestId, NativeSessionId,
+    NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer,
+    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState,
+    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
+    TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
+    UnconfirmedCleanup, WorkspaceOpener, problem_kind,
 };
 use ticketd_chat_host::{
     AppliesFrom, ContextUsage, FileChange, FileChangeKind, HarnessSettings, PermissionKind, Plan,

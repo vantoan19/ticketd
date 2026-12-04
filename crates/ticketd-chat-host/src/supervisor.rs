@@ -5361,10 +5361,9 @@ impl Supervisor {
         }
 
         // A later batch can be blocked even when an earlier batch already committed.
-        // Bring the attached views through the committed prefix before showing previews.
+        // Keep that prefix available to the preview feed until views can read it.
         let new_commits = committed > self.preview.committed_through();
-        let saving = self.accepted > committed;
-        if (!saving || new_commits) && self.publish_changes(new_commits, saving) {
+        if self.accepted <= committed && self.publish_changes(new_commits) {
             self.preview
                 .committed(committed, |id| self.interactions.contains_key(id));
         }
@@ -5380,21 +5379,13 @@ impl Supervisor {
         }
     }
 
-    fn publish_changes(&mut self, new_commits: bool, saving: bool) -> bool {
+    fn publish_changes(&mut self, new_commits: bool) -> bool {
         let chat = self.chat_id.clone();
         self.unpublished |= new_commits;
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
         while std::mem::take(&mut self.unpublished) {
             let cursor = self.cursor;
-            let changes = |core: &mut Workspace| core.chat_changes(&chat, cursor, 500);
-            // During an outstanding save, try reading once. If the Workspace
-            // cannot be read, keep the earlier projections in the live feed.
-            let result = if saving {
-                (self.open_workspace)().and_then(|mut workspace| changes(&mut workspace))
-            } else {
-                self.core(changes)
-            };
-            match result {
+            match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
                 Ok(ticketd_core::ChatCatchUp::Changes {
                     mut changes,
                     sequence,
@@ -5533,7 +5524,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_committed_step_reaches_the_feed_before_a_later_pending_step() {
+    async fn a_committed_step_stays_ahead_of_a_later_preview_while_checkout_is_blocked() {
+        async fn next_steps(updates: &mut Subscription) -> Vec<(String, bool)> {
+            timeout(Duration::from_secs(1), async {
+                let mut steps = Vec::new();
+                while let Some(update) = updates.next().await {
+                    let (items, committed) = match update {
+                        ChatUpdate::Changes(changes) => (
+                            changes
+                                .into_iter()
+                                .filter_map(|change| match change.record {
+                                    ticketd_core::ChatRecord::Item(item) => Some(item),
+                                    _ => None,
+                                })
+                                .collect(),
+                            true,
+                        ),
+                        ChatUpdate::Preview(items) => (items, false),
+                        _ => continue,
+                    };
+                    steps.extend(items.into_iter().filter_map(|item| match item {
+                        ChatItem::Tool(tool) => Some((tool.id, committed)),
+                        _ => None,
+                    }));
+                    if steps.len() >= 2 {
+                        break;
+                    }
+                }
+                steps
+            })
+            .await
+            .unwrap()
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let (_, mut updates) = supervisor.attach(None, false).unwrap();
@@ -5562,40 +5585,41 @@ mod tests {
         };
         let (confirmation, receiver) = watch::channel(report.clone());
         supervisor.confirmations = receiver;
+        let checkout_attempted = Arc::new(AtomicBool::new(false));
+        let checkout = checkout_attempted.clone();
+        let opener = std::mem::replace(
+            &mut supervisor.open_workspace,
+            Arc::new(move || {
+                checkout.store(true, Ordering::SeqCst);
+                Err(Error::Database(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )))
+            }),
+        );
         supervisor.on_confirmation(report);
         supervisor.publish();
-        let observed = timeout(Duration::from_secs(1), async {
-            let mut steps = Vec::new();
-            while let Some(update) = updates.next().await {
-                match update {
-                    ChatUpdate::Changes(changes) => {
-                        steps.extend(changes.into_iter().filter_map(
-                            |change| match change.record {
-                                ticketd_core::ChatRecord::Item(ChatItem::Tool(tool)) => {
-                                    Some((tool.id, true))
-                                }
-                                _ => None,
-                            },
-                        ));
-                    }
-                    ChatUpdate::Preview(items) => {
-                        steps.extend(items.into_iter().filter_map(|item| match item {
-                            ChatItem::Tool(tool) => Some((tool.id, false)),
-                            _ => None,
-                        }));
-                    }
-                    _ => {}
-                }
-                if steps.len() == 2 {
-                    break;
-                }
-            }
-            steps
-        })
-        .await
-        .unwrap();
-        assert_eq!(observed, [("first".into(), true), ("second".into(), false)]);
-        drop(confirmation);
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
+        assert_eq!(
+            next_steps(&mut updates).await,
+            [("first".into(), false), ("second".into(), false)]
+        );
+
+        supervisor.open_workspace = opener;
+        supervisor
+            .core(|core| core.record_chat_observations(&chat.id, vec![tool("second")]))
+            .unwrap();
+        let report = Confirmation {
+            committed: 2,
+            ..Confirmation::default()
+        };
+        confirmation.send_replace(report.clone());
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        assert_eq!(
+            next_steps(&mut updates).await,
+            [("first".into(), true), ("second".into(), true)]
+        );
     }
 
     #[test]
