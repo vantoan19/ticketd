@@ -42,6 +42,9 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   let observedBody;
   let lastMetrics;
   let shrinkRevision = 0;
+  const canvasSample = document.createElement("meta");
+  canvasSample.style.setProperty("display", "none", "important");
+  canvasSample.style.setProperty("color", "Canvas", "important");
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
     if (!animation) animation = requestAnimationFrame(reportLayout);
@@ -66,12 +69,17 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const viewportWidth = window.innerWidth;
     const clientWidth =
       document.scrollingElement?.clientWidth ?? root.clientWidth;
+    // The embedding stage uses this behind transparent pages. Sample the
+    // browser's document color without changing the report's own scheme or paint.
+    if (!canvasSample.isConnected) document.head?.prepend(canvasSample);
+    const canvasColor = getComputedStyle(canvasSample).color;
     const metrics = {
       width,
       height,
       viewportWidth,
       clientWidth,
       shrinkRevision,
+      canvasColor,
     };
     if (
       width &&
@@ -80,7 +88,11 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key])
     ) {
       lastMetrics = metrics;
-      send("metrics", metrics);
+      const { canvasColor, ...dimensions } = metrics;
+      send("metrics", {
+        ...dimensions,
+        ...(canvasColor && { canvas: { documentId, color: canvasColor } }),
+      });
     }
   }
 
@@ -542,6 +554,10 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   window.addEventListener("DOMContentLoaded", onLoad);
   window.addEventListener("hashchange", reportLocation);
   window.addEventListener("popstate", reportLocation);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener(
+    "change",
+    scheduleLayout,
+  );
   window.addEventListener("resize", scheduleLayout);
   window.addEventListener("scroll", scheduleLayout, true);
   new MutationObserver((changes) => {

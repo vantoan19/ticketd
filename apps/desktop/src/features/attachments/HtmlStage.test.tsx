@@ -245,3 +245,34 @@ test("document changes and a renewed lease discard an unresolved link", async ()
   await report();
   expect(launchCalls()).toEqual([]);
 });
+
+test("a report canvas follows the active document's browser canvas", async () => {
+  render(preview());
+  const frame = await report();
+  const page = frame.parentElement;
+  if (!page) throw new Error("The report page is unavailable.");
+  const first = "e".repeat(32);
+  const second = "f".repeat(32);
+  const reportCanvas = (documentId: string, color: string) =>
+    send(frame, {
+      type: "metrics",
+      width: 800,
+      height: 600,
+      viewportWidth: 800,
+      clientWidth: 800,
+      canvas: { documentId, color },
+    });
+
+  send(frame, { type: "location", path: "index.html", documentId: first });
+  reportCanvas(first, "rgb(255, 255, 255)");
+  expect(page.style.backgroundColor).toBe("rgb(255, 255, 255)");
+
+  send(frame, { type: "location", path: "detail.html", documentId: second });
+  reportCanvas(first, "rgb(255, 255, 255)");
+  expect(page.style.backgroundColor).toBe("");
+  reportCanvas(second, "rgb(30, 30, 30)");
+  expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+  reportCanvas(second, "url(https://example.test/synthetic)");
+  reportCanvas(second, "rgb(999, 0, 0)");
+  expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+});

@@ -41,6 +41,7 @@ import { ViewBar, ViewBarGroup } from "./ViewBar";
 import {
   useHtmlPreviewBridge,
   type HtmlPreviewFindResult,
+  type HtmlPreviewMetrics,
 } from "./html-preview-bridge";
 import { stepZoom } from "./pdf-layout";
 
@@ -198,6 +199,12 @@ function HtmlReport({
   const currentLocation =
     location?.revision === request.revision ? location : null;
   const ready = currentLocation?.status === "ready";
+  const [reportCanvas, setReportCanvas] =
+    useState<HtmlPreviewMetrics["canvas"]>();
+  const canvasColor =
+    ready && reportCanvas?.documentId === currentLocation.documentId
+      ? reportCanvas.color
+      : undefined;
   const [frameLoad, setFrameLoad] = useState<RequestedPage | null>(null);
   const unconfirmedLoad =
     frameLoad?.revision === request.revision ? frameLoad : null;
@@ -328,7 +335,20 @@ function HtmlReport({
       if (frame.current && viewport.current)
         revealFindResult(result, frame.current, viewport.current, scale);
     },
-    onMetrics: ({ width, viewportWidth, clientWidth, shrinkRevision }) => {
+    onMetrics: ({
+      width,
+      viewportWidth,
+      clientWidth,
+      shrinkRevision,
+      canvas,
+    }) => {
+      if (canvas)
+        setReportCanvas((previous) =>
+          previous?.documentId === canvas.documentId &&
+          previous.color === canvas.color
+            ? previous
+            : canvas,
+        );
       if (frameWidth && viewportWidth !== frameWidth) return;
       const previous = lastWidth.current;
       const overflow = Math.max(0, width - clientWidth);
@@ -673,6 +693,7 @@ function HtmlReport({
               width: renderWidth > 0 ? renderWidth * scale : undefined,
               height:
                 available.height > 0 ? available.height * scale : undefined,
+              backgroundColor: canvasColor,
             }}
           >
             <iframe

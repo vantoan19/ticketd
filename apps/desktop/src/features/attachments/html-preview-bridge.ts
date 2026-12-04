@@ -8,6 +8,7 @@ export type HtmlPreviewMetrics = {
   viewportWidth: number;
   clientWidth: number;
   shrinkRevision: number;
+  canvas?: { documentId: string; color: string };
 };
 export type HtmlPreviewFindResult = {
   total: number;
@@ -40,6 +41,10 @@ const pagePath = z.string().min(1).max(8192);
 const documentId = z.string().regex(/^[0-9a-f]{32}$/);
 const dimension = z.int().positive().max(1_000_000);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
+const rgbChannel = "(?:[1-9]?\\d|1\\d{2}|2[0-4]\\d|25[0-5])";
+const opaqueCanvasColor = z
+  .string()
+  .regex(new RegExp(`^rgb\\(${rgbChannel}, ${rgbChannel}, ${rgbChannel}\\)$`));
 const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("open-external"),
@@ -75,6 +80,13 @@ const previewMessage = z.discriminatedUnion("type", [
     viewportWidth: dimension,
     clientWidth: dimension,
     shrinkRevision: z.int().nonnegative().optional(),
+    canvas: z
+      .strictObject({
+        documentId,
+        color: opaqueCanvasColor,
+      })
+      .optional()
+      .catch(undefined),
   }),
   z.strictObject({
     type: z.literal("location"),
@@ -212,6 +224,7 @@ export function useHtmlPreviewBridge(
             viewportWidth: data.viewportWidth,
             clientWidth: data.clientWidth,
             shrinkRevision: data.shrinkRevision ?? 0,
+            ...(data.canvas && { canvas: data.canvas }),
           });
         break;
       case "location":
