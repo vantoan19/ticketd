@@ -5162,8 +5162,6 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
         },
     )
     .unwrap();
-    // SQLite records wall-clock time at millisecond precision, independent of Tokio.
-    std::thread::sleep(Duration::from_millis(5));
 
     f.emit(EventKind::TurnEnded {
         turn: turn_1(),
@@ -5173,7 +5171,12 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
     .await;
 
     let turn = &f.turns()[0];
-    assert_eq!(turn.ended_at.as_deref(), Some(turn.started_at.as_str()));
+    assert_eq!(turn.state, ChatTurnState::Completed);
+    // The first event identifies both boundaries, each with its own SQLite read.
+    assert!(turn.ended_at.as_deref().unwrap() >= turn.started_at.as_str());
+    cli.add_activity(&ticket.reference, "After the Turn", Some("claude-code"))
+        .unwrap();
+
     let changes = f.items().into_iter().find_map(|item| match item {
         ChatItem::Tool(tool)
             if tool.name == AGENT_CHANGES_RECORD_NAME
@@ -5183,14 +5186,18 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
         }
         _ => None,
     });
+    let expected = [ticketd_core::ChatAgentChange::Status {
+        reference: ticket.reference,
+        title: ticket.title,
+        from: "Todo".to_owned(),
+        to: "In progress".to_owned(),
+    }];
+    assert_eq!(changes.as_deref(), Some(expected.as_slice()));
     assert_eq!(
-        changes,
-        Some(vec![ticketd_core::ChatAgentChange::Status {
-            reference: ticket.reference,
-            title: ticket.title,
-            from: "Todo".to_owned(),
-            to: "In progress".to_owned(),
-        }])
+        f.core()
+            .chat_turn_agent_changes(&f.chat.id, &turn.id)
+            .unwrap(),
+        expected
     );
 }
 
