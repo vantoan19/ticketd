@@ -1587,7 +1587,7 @@ impl Supervisor {
             }
         };
         self.preview.overlay(&mut snapshot);
-        if start.is_none() && !load_earlier {
+        if !load_earlier {
             self.restore_streaming_responses(&mut snapshot);
         }
         let (publisher, subscription) = subscription::channel();
@@ -5803,7 +5803,15 @@ mod tests {
     #[tokio::test]
     async fn the_latest_cached_view_keeps_a_streamed_response_older_than_its_window() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("recent-step", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
         let (view, _updates) = supervisor.attach(None, false).unwrap();
         let mut snapshot = view.snapshot;
         snapshot.earlier = true;
@@ -5840,20 +5848,17 @@ mod tests {
         });
         supervisor.unpublished = true;
         let (late, _) = supervisor.attach(None, false).unwrap();
+        let start = late.snapshot.items.first().unwrap().position();
+        let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
-        let mut messages = late
-            .snapshot
-            .items
-            .into_iter()
-            .filter_map(|item| match item {
+        for snapshot in [late.snapshot, resynced.snapshot] {
+            let mut messages = snapshot.items.into_iter().filter_map(|item| match item {
                 ChatItem::Message(message) => Some(message.text),
                 _ => None,
             });
-        assert_eq!(
-            messages.next().as_deref(),
-            Some("older prefix and new text")
-        );
-        assert_eq!(messages.next(), None);
+            assert_eq!(messages.next().as_deref(), Some(text));
+            assert_eq!(messages.next(), None);
+        }
     }
 
     #[tokio::test]
