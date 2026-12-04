@@ -34,11 +34,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import {
-  ariaKeyShortcuts,
-  matchesShortcut,
-  shortcutLabel,
-} from "@/lib/shortcuts";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { HtmlPagePicker } from "./HtmlPagePicker";
 import { PreviewLoading } from "./PreviewState";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
@@ -60,27 +56,6 @@ export type HtmlStageCommands = {
   openFind: () => void;
   handleEscape: () => boolean;
 };
-
-export function openHtmlFindShortcut(
-  event: React.KeyboardEvent,
-  commands: HtmlStageCommands | null,
-) {
-  if (
-    commands &&
-    !(
-      event.target instanceof HTMLElement &&
-      event.target.closest(
-        "[data-html-page-picker], [role='listbox'], [role='menu']",
-      )
-    ) &&
-    matchesShortcut(event, "attachments-html-find")
-  ) {
-    event.preventDefault();
-    commands.openFind();
-    return true;
-  }
-  return false;
-}
 
 function previewPageBase(session: HtmlPreviewSession) {
   return `/p/${session.token}/`;
