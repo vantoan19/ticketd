@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { useState } from "react";
@@ -568,13 +569,27 @@ test("the arrows choose another result and Enter opens that one", async () => {
 });
 
 test("a connection's result opens Ticket sources and shows its row", async () => {
-  vi.mocked(sourcesClient.list).mockResolvedValue([connected]);
+  let receiveConnections!: (entries: (typeof connected)[]) => void;
+  vi.mocked(sourcesClient.list).mockReturnValue(
+    new Promise((resolve) => {
+      receiveConnections = resolve;
+    }),
+  );
   render(<Settings initial="about" />);
   await act(async () => {});
   fireEvent.change(field(), { target: { value: "github" } });
-  // The connection is read from the Workspace, so its row arrives a moment after the first results.
-  await screen.findByRole("link", { name: /^GitHub/ });
-  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { name: /settings? match/ });
+
+  receiveConnections([connected]);
+  await waitFor(() => {
+    const github = screen.getByRole("link", { name: /^GitHub/ });
+    expect(github.getAttribute("aria-current")).toBe("true");
+    // Press Enter as soon as the asynchronous result becomes selected.
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+
   await screen.findByRole("heading", { level: 1, name: "Ticket sources" });
   await vi.waitFor(() => expect(found()?.tagName).toBe("TR"));
   expect(found()?.textContent).toContain("GitHub");
