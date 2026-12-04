@@ -1,42 +1,96 @@
-import { useSyncExternalStore } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CirclePause,
+  CornerUpRight,
+  LoaderCircle,
+  MessageCircleQuestion,
+  Square,
+  Unplug,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
+import { Textarea } from "@/components/ui/textarea";
 import { useChatClient, type TranscriptItem } from "@/features/chats/client";
 import { ActivityDock } from "@/features/chats/ActivityDock";
 import { DockSlot } from "@/features/chats/DockSlot";
+import { focusFirstChoice } from "@/features/chats/dock-focus";
 import { draftOf } from "@/features/chats/drafts";
 import { prioritizeRequest, type PendingRequest } from "@/features/chats/model";
-import { SubAgentControl } from "@/features/chats/SubAgentView";
+import { subAgentDraftOf } from "@/features/chats/sub-agent-drafts";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 
 const none = () => {};
 
-/**
- * A sub-agent's tray: only what there is to act on. Its own pending request
- * (the card, with its name as plain text), a line when another agent needs the
- * person ("Check limiter test coverage needs you · Review"), and the control
- * row with Stop where the harness can stop it alone. With none of them, none.
- */
+const OUTCOME = {
+  running: "Working",
+  completed: "Completed",
+  failed: "Failed",
+  stopped: "Stopped",
+  lost: "Contact lost",
+} as const;
+
+const STATUS_ICON = {
+  running: LoaderCircle,
+  completed: CircleCheck,
+  failed: CircleAlert,
+  stopped: CirclePause,
+  lost: Unplug,
+} as const;
+
+const STOPPED_BY = {
+  person: "By you",
+  ticketd: "By ticketd",
+  main_agent: "By the main agent",
+} as const;
+
+/** The selected sub-agent's status and actions share the Chat composer tray. */
 export function SubAgentTray({
   view,
   items,
-  onStop,
   onReview,
-  onLeave,
+  focusConversation,
   target,
 }: {
   view: SubAgentViewData;
   /** Every item of the Chat. */
   items: TranscriptItem[];
-  onStop: () => void;
   /** Goes to the agent that needs the person: a sub-agent's id, or null for the main agent (the Chat). */
   onReview: (agent: string | null, requestId: string) => void;
-  /** After an answer: the view takes the keyboard back. */
-  onLeave: () => void;
+  focusConversation: () => void;
   target?: { id: string; n: number } | undefined;
 }) {
   const client = useChatClient();
   const { agent, chat } = view;
+  const child = agent.native_id ?? agent.id;
+  const directInput =
+    agent.capabilities.direct_message === true && chat.retention !== "trashed";
+  const message = subAgentDraftOf(client, chat.id, child);
+  const {
+    text,
+    sending,
+    failure: sendError,
+  } = useSyncExternalStore(message.subscribe, message.snapshot);
+  const formId = useId();
+  const errorId = useId();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  const leaveRequest = () => {
+    if (input.current) input.current.focus({ preventScroll: true });
+    else focusConversation();
+  };
   const drafts = draftOf(client, chat.id).questions;
   const answerDrafts = useSyncExternalStore(drafts.subscribe, drafts.snapshot);
   const pending = items.filter(
@@ -48,17 +102,171 @@ export function SubAgentTray({
     target?.id,
   );
   const other = pending.find((request) => request.owner !== agent.id);
-  const stoppable = agent.status === "running" && agent.capabilities.stop;
-  if (!own.length && !other && !stoppable) return null;
+  const running = agent.status === "running";
+  const stoppable = running && agent.capabilities.stop;
+  const approval = own[0]?.request === "approval";
+  const question = own[0]?.request === "question";
+  const status = approval
+    ? "Needs approval"
+    : question
+      ? "Question"
+      : agent.status === "completed" && !agent.capabilities.end
+        ? "Ended with the turn"
+        : OUTCOME[agent.status];
+  const Icon = question ? MessageCircleQuestion : STATUS_ICON[agent.status];
+  const detail =
+    running && !own[0]
+      ? agent.current_step
+      : agent.status === "stopped" && agent.stopped_by
+        ? STOPPED_BY[agent.stopped_by]
+        : undefined;
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<FailureDescription | null>(null);
+  const acted = useRef<{ kind: "stop" | "send"; element: Element } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    const action = acted.current;
+    if (!action || (action.kind === "stop" ? stoppable : directInput)) return;
+    const origin = action.element;
+    acted.current = null;
+    if (
+      origin &&
+      (!origin.isConnected || origin.closest("[inert]")) &&
+      (document.activeElement === origin ||
+        document.activeElement === document.body)
+    ) {
+      if (input.current) input.current.focus({ preventScroll: true });
+      else focusConversation();
+    }
+  }, [directInput, focusConversation, stoppable]);
+  const submit = () => {
+    if (!directInput || sending || !text.trim()) return;
+    const active = document.activeElement;
+    if (
+      active &&
+      (active === input.current ||
+        (active instanceof HTMLButtonElement && active.form?.id === formId))
+    )
+      acted.current = { kind: "send", element: active };
+    void message.send((draft) => client.sendSubAgent(chat.id, child, draft));
+  };
   const who = other
     ? (chat.sub_agents.find((one) => one.id === other.owner)?.title ??
       chat.harness.name)
     : "";
+  const stopButton = stoppable && (
+    <Button
+      variant="ghost"
+      size="compact"
+      aria-label={`Stop ${agent.title}`}
+      busy={stopping}
+      onClick={(event) => {
+        if (stopping) return;
+        const button = event.currentTarget;
+        if (document.activeElement === button)
+          acted.current = { kind: "stop", element: button };
+        setStopping(true);
+        setStopError(null);
+        void client.stopSubAgent(chat.id, agent.id).then(
+          () => setStopping(false),
+          (reason: unknown) => {
+            if (acted.current?.kind === "stop") acted.current = null;
+            setStopping(false);
+            setStopError(describeFailure(reason, `stop ${agent.title}`));
+          },
+        );
+      }}
+    >
+      <Square className="chat-stop-mark" fill="currentColor" aria-hidden />
+      Stop
+    </Button>
+  );
+  const verb = running ? "Steer" : "Send";
+  const actions = (stoppable || directInput) && (
+    <span className="chat-subagent-actions">
+      {stopButton}
+      {directInput && (
+        <Button
+          type="submit"
+          form={formId}
+          variant={running ? "secondary" : "default"}
+          size="compact"
+          disabled={!text.trim()}
+          busy={sending}
+          aria-label={`${verb} ${agent.title}`}
+        >
+          {running && <CornerUpRight aria-hidden />}
+          {verb}
+        </Button>
+      )}
+    </span>
+  );
+  const refusal = sendError && (
+    <div id={errorId} className="chat-subagent-error">
+      <FailureAlert size="compact" failure={sendError} />
+    </div>
+  );
   return (
     <div className="chat-tray">
+      <span
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {status}
+      </span>
+      {directInput && (
+        <form
+          id={formId}
+          className="chat-composer"
+          data-bare=""
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          {refusal}
+          <Textarea
+            ref={input}
+            rows={1}
+            aria-label={`Message ${agent.title}`}
+            placeholder={`Message ${agent.title}`}
+            aria-invalid={!!sendError || undefined}
+            aria-describedby={sendError ? errorId : undefined}
+            value={text}
+            readOnly={sending}
+            onChange={(event) => message.setText(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (
+                event.key === "ArrowUp" &&
+                own.length &&
+                !text &&
+                !event.shiftKey
+              ) {
+                event.preventDefault();
+                focusFirstChoice(dock.current);
+              }
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey
+              ) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+          />
+        </form>
+      )}
       <DockSlot className="chat-tray-top">
         <ActivityDock
           chat={chat}
+          dockRef={dock}
           requests={own}
           focusRequest={
             target?.id === own[0]?.id ? (target?.n ?? false) : false
@@ -66,6 +274,7 @@ export function SubAgentTray({
           asker={{ agents: chat.sub_agents }}
           answerDraft={own[0] && answerDrafts.get(own[0].id)}
           questionDrafts={drafts}
+          approvalHeading={{ label: "Needs approval", actions }}
           lead={
             other && (
               <section className="chat-needs-elsewhere">
@@ -88,7 +297,7 @@ export function SubAgentTray({
           onAnswer={(requestId, answer) =>
             client.answer(chat.id, requestId, answer)
           }
-          onLeave={onLeave}
+          onLeave={leaveRequest}
           onSendNow={async () => {}}
           queueEdits={[]}
           draftLocked={false}
@@ -97,7 +306,30 @@ export function SubAgentTray({
           onResume={none}
         />
       </DockSlot>
-      {stoppable && <SubAgentControl view={view} onStop={onStop} />}
+      {!approval && (
+        <div className="chat-subagent-foot">
+          <span className="chat-subagent-foot-words">
+            <Icon
+              size={12}
+              className={
+                running && !question ? "chat-spin shrink-0" : "shrink-0"
+              }
+              aria-hidden
+            />
+            <span className="font-medium text-foreground" aria-hidden>
+              {status}
+            </span>
+            {detail && <span className="text-muted-foreground">{detail}</span>}
+          </span>
+          {actions}
+        </div>
+      )}
+      {!directInput && refusal}
+      {stopError && (
+        <div className="chat-subagent-error">
+          <FailureAlert size="compact" failure={stopError} />
+        </div>
+      )}
     </div>
   );
 }

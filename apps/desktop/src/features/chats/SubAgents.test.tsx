@@ -109,17 +109,17 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   await open(subAgentFixtures().running);
   const running = row(/^Sub-agent Find limiter bypasses, working, 2m/);
   expect(running.getAttribute("data-running")).toBe("");
-  expect(running.textContent).toMatch(/Find limiter bypasses · 2m \d+s/);
+  expect(running.textContent).toMatch(/Find limiter bypasses.* · 2m \d+s/);
   cleanup();
   await open(subAgentFixtures().stopped);
-  expect(row(/^Sub-agent Find limiter bypasses, stopped/).textContent).toBe(
-    "Find limiter bypasses · Stopped",
+  expect(row(/^Sub-agent Find limiter bypasses, stopped/).textContent).toMatch(
+    /Find limiter bypasses.* · Stopped/,
   );
   cleanup();
   await open(subAgentFixtures().lost);
   expect(
     row(/^Sub-agent Find limiter bypasses, contact lost/).textContent,
-  ).toBe("Find limiter bypasses · Contact lost");
+  ).toMatch(/Find limiter bypasses.* · Contact lost/);
   cleanup();
   await open(subAgentFixtures().resumed);
   expect(
@@ -127,28 +127,45 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
       .getAllByRole("button", { name: /^Sub-agent Find limiter bypasses/ })
       .map((one) => one.textContent),
   ).toEqual([
-    "Find limiter bypasses · Contact lost",
-    expect.stringMatching(/^Find limiter bypasses · Resumed · \d+s$/),
+    expect.stringMatching(/^Find limiter bypasses.* · Contact lost$/),
+    expect.stringMatching(/^Find limiter bypasses.* · Resumed · \d+s$/),
   ]);
   cleanup();
   await open(failedChat());
-  expect(row(/^Sub-agent Review the retry backoff, failed/).textContent).toBe(
-    "Review the retry backoff · Failed",
-  );
+  expect(
+    row(/^Sub-agent Review the retry backoff, failed/).textContent,
+  ).toMatch(/Review the retry backoff.* · Failed/);
 });
 
 test("Antigravity's sub-agent ends with the turn", async () => {
   await open(antigravityChat());
   expect(
     row(/^Sub-agent Scan the session routes, ended with the turn/).textContent,
-  ).toBe("Scan the session routes · Ended with the turn");
+  ).toMatch(/Scan the session routes.* · Ended with the turn/);
 });
 
-test("only direct sub-agents are rows in the Chat", async () => {
-  await open(codexChat());
-  expect(
-    screen.getByRole("button", { name: /^Sub-agent Update the refund calls/ }),
-  ).toBeTruthy();
+test("only direct sub-agents are rows in Main Chat and their count includes every descendant", async () => {
+  const fixture = codexChat();
+  const nested = fixture.chat.sub_agents.find(
+    (agent) => agent.id === "sa-pay-tests",
+  )!;
+  await open({
+    ...fixture,
+    chat: {
+      ...fixture.chat,
+      sub_agents: [
+        ...fixture.chat.sub_agents,
+        {
+          ...nested,
+          id: "sa-fixtures",
+          parent: nested.id,
+          title: "Check refund fixtures",
+        },
+      ],
+    },
+  });
+  const refunds = row(/^Sub-agent Update the refund calls/);
+  expect(within(refunds).getByText("2 nested")).toBeTruthy();
   expect(
     within(
       screen.getByRole("region", { name: "Upgrade the payment client" }),
@@ -344,9 +361,19 @@ test("Antigravity's view says what ticketd cannot show", async () => {
   expect(
     screen.getByRole("button", { name: /^Ended with the turn after 2m/ }),
   ).toBeTruthy();
+  const footer = within(
+    screen.getByRole("region", { name: "Sub-agent status and actions" }),
+  );
+  expect(footer.getByRole("status").textContent).toBe("Ended with the turn");
+  expect(footer.queryByRole("textbox")).toBeNull();
+  expect(footer.queryByRole("button", { name: /^Stop/ })).toBeNull();
+  const details = within(
+    screen.getByRole("list", { name: "Sub-agent details" }),
+  );
+  expect(details.queryByText(/tokens|files changed/)).toBeNull();
 });
 
-test("a sub-agent just started says it is starting, and a running one has only its control row", async () => {
+test("a running read-only sub-agent shows Working and can be stopped", async () => {
   const states = subAgentFixtures();
   await open(states.running);
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));

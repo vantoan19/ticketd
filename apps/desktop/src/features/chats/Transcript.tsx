@@ -137,6 +137,7 @@ import {
   InSubAgent,
   SubAgentsContext,
 } from "@/features/chats/sub-agent-context";
+import { agentBranches } from "@/features/chats/sub-agents";
 
 /**
  * Opens a sub-agent's view by id, from the part that names it. `opener` is that
@@ -1996,6 +1997,10 @@ export function Transcript({
     () => ({ opening, waiting, harness }),
     [opening, waiting, harness],
   );
+  const subAgentBranch = useMemo(
+    () => agentBranches(chat.sub_agents, []).branchOf,
+    [chat.sub_agents],
+  );
   if (picked)
     return (
       <div className="chat-col" ref={connectContent}>
@@ -2059,7 +2064,7 @@ export function Transcript({
   );
   return (
     <ArrivalsContext value={arrivals}>
-      <SubAgentsContext value={chat.sub_agents}>
+      <SubAgentsContext value={subAgentBranch}>
         <ChatFilesContext.Provider value={files}>
           <SentLinksContext.Provider value={sentLinks}>
             <UserMessageContext.Provider value={userMessages}>

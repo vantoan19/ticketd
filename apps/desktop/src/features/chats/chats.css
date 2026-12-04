@@ -1161,6 +1161,15 @@
   padding: 16px 20px;
   overflow-y: auto;
 }
+[data-compact-approval] > .chat-approval-content {
+  padding-block-start: 0;
+}
+[data-compact-approval] .chat-approval-feedback > .invisible {
+  display: none;
+}
+[data-compact-approval][inert] > .chat-subagent-foot {
+  display: none;
+}
 [data-request="approval"] .chat-request-body {
   padding-left: 0;
 }
@@ -1786,12 +1795,44 @@
 
 /* Sub-agents (#609). A sub-agent's row is a step row: [bot] Title · suffix ›.
    The title gives way with an ellipsis; the clock or outcome never does. */
+.chat-subagent-lines {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: start;
+}
 .chat-subagent .chat-step-words[data-line] {
   display: inline-flex;
   flex-wrap: nowrap;
   align-items: baseline;
   min-width: 0;
   overflow: hidden;
+}
+.chat-subagent-model,
+.chat-subagent-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-subagent .chat-step-words[data-line] > .chat-subagent-model {
+  flex: 0 1 auto;
+}
+.chat-subagent-meta {
+  flex: none;
+  padding-inline: var(--chat-gutter)
+    calc(var(--chat-gutter) + var(--chat-track));
+}
+.chat-subagent-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  max-width: var(--chat-column);
+  min-height: 36px;
+  margin-inline: auto;
+  padding-block: 6px;
 }
 .chat-subagent .chat-step-words[data-line] > .chat-subagent-title {
   flex: 0 1 auto;
@@ -1882,17 +1923,25 @@
   padding: 0 8px 0 16px;
 }
 .chat-subagent-foot-words {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-subagent-foot .chat-spacer {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .chat-subagent-foot .chat-stop-mark {
   width: 10px;
   height: 10px;
+}
+.chat-subagent-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.chat-subagent-error {
+  padding: 4px 8px;
 }
 .chat-turn-unit + .chat-run-divider {
   margin-top: -34px;

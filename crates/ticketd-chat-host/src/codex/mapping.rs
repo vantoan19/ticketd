@@ -776,6 +776,15 @@ impl Session {
             match text(params, &["threadId"]).filter(|_| self.is_other_thread(params)) {
                 Some(thread) => {
                     let child_turn = text(params, &["turnId"]);
+                    if child_turn.is_some_and(|turn| self.is_other_known_child_turn(thread, turn)) {
+                        return (
+                            Vec::new(),
+                            Some(json!({"id": id, "error": {
+                                "code": -32000,
+                                "message": "The request belongs to a different sub-agent turn"
+                            }})),
+                        );
+                    }
                     let events = self.known(thread, child_turn, json!({}));
                     let owner = NativeSubAgentId::new(thread);
                     self.runtime

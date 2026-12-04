@@ -162,7 +162,6 @@ import {
 import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
-import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
 import { useBackLayer } from "@/lib/back-layers";
@@ -2000,35 +1999,23 @@ export function ChatDetail({
             <SubAgentView
               key={`${id}/${view.agent.id}`}
               view={view}
-              items={snapshot.items}
               actions={actionsOf}
               historyControl={historyControl}
               historyStart={snapshot.history_start ?? null}
-              tray={
-                <SubAgentTray
-                  view={view}
-                  items={snapshot.items}
-                  target={requestTarget}
-                  onStop={() =>
-                    retain(`stop ${view.agent.title}`, () =>
-                      client.stopSubAgent(id, view.agent.id),
-                    )
-                  }
-                  onReview={(agent, requestId) => {
-                    if (agent)
-                      openers.current.set(agent, { from, row: "needs-you" });
-                    if (!agent) returning.current = "";
-                    setSelected(agent);
-                    setRequestTarget((previous) => ({
-                      id: requestId,
-                      n: (previous?.n ?? 0) + 1,
-                    }));
-                  }}
-                  onLeave={() =>
-                    document.getElementById("chat-heading")?.focus()
-                  }
-                />
-              }
+              tray={{
+                items: snapshot.items,
+                target: requestTarget,
+                onReview: (agent, requestId) => {
+                  if (agent)
+                    openers.current.set(agent, { from, row: "needs-you" });
+                  if (!agent) returning.current = "";
+                  setSelected(agent);
+                  setRequestTarget((previous) => ({
+                    id: requestId,
+                    n: (previous?.n ?? 0) + 1,
+                  }));
+                },
+              }}
             />
           )}
           {!view && (

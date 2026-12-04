@@ -505,6 +505,7 @@ async fn a_direct_run_that_ended_during_another_run_is_recorded_once_in_any_arri
             "id": start["id"],
             "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
         }).to_string();
+        peer.send(&format!("{STARTED}\n")).await;
         let frames = [END, &reply, ECHO];
         for frame in order {
             peer.send(&format!("{}\n", frames[frame])).await;
@@ -561,6 +562,68 @@ async fn a_direct_run_that_ended_during_another_run_is_recorded_once_in_any_arri
             json!({"id": 90, "result": {"decision": "accept"}})
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conflicting_child_start_and_end_leave_the_live_turns_approval_answerable() {
+    let (mut peer, runtime, mut events) = open().await;
+    let started = |turn: &str| json!({"method":"turn/started","params":{"threadId":"child","turn":{"id":turn}}});
+    let ended = |turn: &str| json!({"method":"turn/completed","params":{"threadId":"child","turn":{"id":turn,"status":"completed"}}});
+    let approval = json!({
+        "id": 90,
+        "method": "item/commandExecution/requestApproval",
+        "params": {"threadId": "child", "turnId": "live", "itemId": "exec", "command": "ls"}
+    });
+    peer.send(&format!("{}\n{approval}\n", started("live")))
+        .await;
+    assert!(drain(&mut events).await.iter().any(|event| matches!(
+        event, EventKind::InteractionRequested(request) if request.request.0 == "90"
+    )));
+
+    let other_approval = json!({
+        "id": 91,
+        "method": "item/commandExecution/requestApproval",
+        "params": {"threadId": "child", "turnId": "overlap", "itemId": "other", "command": "pwd"}
+    });
+    peer.send(&format!(
+        "{}\n{other_approval}\n{}\n",
+        started("overlap"),
+        ended("overlap")
+    ))
+    .await;
+    let overlap = drain(&mut events).await;
+    let rejected = peer
+        .try_written()
+        .await
+        .unwrap()
+        .expect("the overlapping request was rejected");
+    assert_eq!(rejected["id"], 91);
+    assert!(rejected["error"].is_object());
+    assert_eq!(
+        runtime
+            .respond(approve("90", ApprovalDecision::Allow))
+            .await,
+        RespondOutcome::Sent
+    );
+    assert_eq!(
+        peer.try_written().await.unwrap(),
+        Some(json!({"id": 90, "result": {"decision": "accept"}}))
+    );
+    assert!(overlap.is_empty(), "{overlap:?}");
+
+    // A subsequent run announced early becomes current when the earlier turn ends.
+    peer.send(&format!("{}\n", started("next"))).await;
+    assert!(drain(&mut events).await.is_empty());
+    peer.send(&format!("{}\n{}\n", ended("live"), started("overlap")))
+        .await;
+    let later = drain(&mut events).await;
+    assert!(
+        matches!(later.as_slice(), [
+        EventKind::SubAgentEnded { run: Some(ended), .. },
+        EventKind::SubAgentStarted(next),
+    ] if ended == "live" && next.run.as_deref() == Some("next")),
+        "{later:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -2124,7 +2187,9 @@ fn a_late_end_of_an_older_turn_leaves_the_current_turns_approvals_and_commands_a
     open_thread(&mut session);
     let started =
         |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "rootTurnId": "turn_1"}});
+    let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     session.notification("turn/started", &started("turn_a"));
+    session.notification("turn/completed", &ended("turn_a"));
     session.notification("turn/started", &started("turn_b"));
     session.notification(
         "item/started",
@@ -2142,7 +2207,6 @@ fn a_late_end_of_an_older_turn_leaves_the_current_turns_approvals_and_commands_a
         "{asked:?}"
     );
 
-    let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     let late = session.notification("turn/completed", &ended("turn_a"));
     assert!(
         late.iter().all(|event| !matches!(
@@ -2197,6 +2261,10 @@ fn terminal_cleanup_is_refused_for_a_turn_a_later_turn_has_replaced_even_when_it
     let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     session.notification("turn/started", &started("turn_a"));
     assert!(session.child_cleanup_asked("thr_c", "turn_a").is_ok());
+    session.notification("turn/started", &started("overlap"));
+    session.notification("turn/completed", &ended("overlap"));
+    assert!(session.child_cleanup_asked("thr_c", "turn_a").is_err());
+    session.notification("turn/completed", &ended("turn_a"));
     session.notification("turn/started", &started("turn_b"));
     session.notification("turn/completed", &ended("turn_b"));
     assert!(session.child_cleanup_asked("thr_c", "turn_a").is_err());

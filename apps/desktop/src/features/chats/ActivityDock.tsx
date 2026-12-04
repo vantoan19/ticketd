@@ -59,6 +59,7 @@ import {
 type Queued = ChatState["queue"][number];
 
 type RequestFocus = boolean | number | (() => boolean);
+type ApprovalHeading = { label: string; actions: ReactNode };
 
 type IndexedOption = {
   option: PendingRequest["options"][number];
@@ -115,6 +116,7 @@ function Request({
   answerDraft,
   questionDrafts,
   focusTitle = false,
+  approvalHeading,
 }: {
   request: PendingRequest;
   /** Names the Chat's linked records by their titles. */
@@ -124,6 +126,8 @@ function Request({
   count: number;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
+  /** In a sub-agent, the approval shares the compact footer status row. */
+  approvalHeading?: ApprovalHeading;
   onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -151,10 +155,13 @@ function Request({
   const [error, setError] = useState<FailureDescription | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
+  const compactApproval = question ? undefined : approvalHeading;
   const showAnswerField = question && request.free_text && !answerInComposer;
   const structured = !!request.ticketd?.length;
   const command =
-    !question && !structured ? request.command || request.subject : undefined;
+    !question && (!structured || compactApproval)
+      ? request.command || (!structured ? request.subject : undefined)
+      : undefined;
   const subject =
     command && request.subject !== command ? request.subject : undefined;
   const exact = command
@@ -312,10 +319,40 @@ function Request({
       })}
     </div>
   );
+  const titleContent = question ? (
+    requestLabel(request)
+  ) : request.ticketd?.length ? (
+    <>
+      <AskerName request={request} asker={asker} />
+      {request.title}{" "}
+      {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && part.text !== "," && " "}
+          {part.code ? (
+            <code className="chat-mono">{part.text}</code>
+          ) : (
+            part.text
+          )}
+        </Fragment>
+      ))}
+    </>
+  ) : (
+    <>
+      <AskerName request={request} asker={asker} />
+      {request.title}
+    </>
+  );
   const header = (
-    <div className="chat-request-head">
+    <div
+      className={cn(
+        "chat-request-head",
+        compactApproval && "chat-subagent-foot",
+      )}
+    >
       {question ? (
         <MessageCircleQuestion size={16} aria-hidden />
+      ) : compactApproval ? (
+        <StatusDot tone="attention" size={6} />
       ) : (
         <StatusDot tone="attention" className="mt-1.5" />
       )}
@@ -327,33 +364,22 @@ function Request({
         tabIndex={-1}
         aria-describedby={command ? commandId : undefined}
       >
-        {question ? (
-          requestLabel(request)
-        ) : request.ticketd?.length ? (
+        {compactApproval ? (
           <>
-            <AskerName request={request} asker={asker} />
-            {request.title}{" "}
-            {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
-              <Fragment key={index}>
-                {index > 0 && part.text !== "," && " "}
-                {part.code ? (
-                  <code className="chat-mono">{part.text}</code>
-                ) : (
-                  part.text
-                )}
-              </Fragment>
-            ))}
+            <span aria-hidden>{compactApproval.label}</span>
+            <span className="sr-only">{titleContent}</span>
           </>
         ) : (
-          <>
-            <AskerName request={request} asker={asker} />
-            {request.title}
-          </>
+          titleContent
         )}
       </h3>
       {!question && (
         <span className="shrink-0 text-xs text-muted-foreground">
-          Asked <Time value={request.at} />
+          Asked{" "}
+          <Time
+            value={request.at}
+            format={compactApproval ? "compact" : "sentence"}
+          />
         </span>
       )}
       {count > 1 && (
@@ -361,12 +387,14 @@ function Request({
           {position} of {count}
         </span>
       )}
+      {compactApproval?.actions}
     </div>
   );
   return (
     <Rise
       role="group"
       data-request={request.request}
+      data-compact-approval={compactApproval ? "" : undefined}
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
@@ -450,9 +478,13 @@ function Request({
         </>
       ) : (
         <>
+          {compactApproval && header}
           <div className="chat-approval-content">
-            {header}
+            {!compactApproval && header}
             <div className="chat-request-body">
+              {compactApproval && (structured || !request.command) && (
+                <p className="chat-request-reason">{titleContent}</p>
+              )}
               {subject && (
                 <p id={subjectId} className="chat-request-reason">
                   <CodeSpans text={subject} />
@@ -660,10 +692,12 @@ export function ActivityDock({
   onReorder,
   onResume,
   focusRequest = false,
+  approvalHeading,
 }: {
   chat: ChatState;
   /** Focuses the request title. A callback checks whether to focus once mounted. */
   focusRequest?: RequestFocus;
+  approvalHeading?: ApprovalHeading;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
@@ -733,6 +767,7 @@ export function ActivityDock({
             name={recordNamer(chat.links)}
             {...(asker && { asker })}
             focusTitle={focusRequest}
+            {...(approvalHeading && { approvalHeading })}
           />
         )}
       </Presence>

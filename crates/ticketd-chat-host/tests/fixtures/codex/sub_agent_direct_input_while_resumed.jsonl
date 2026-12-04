@@ -12,6 +12,7 @@
 {"server":{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-parent","rootTurnId":"main-1"}}}}
 {"server":{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"child-1","turnId":"child-parent","itemId":"check","command":"ls"}}}
 {"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"stale","status":"completed","rootTurnId":"main-1"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-direct","rootTurnId":"child-direct"}}}}
 {"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-direct","status":"failed","rootTurnId":"child-direct","error":{"message":"The check failed"}}}}}
 {"mark":"the direct turn ended before it was acknowledged"}
 {"server":{"id":5,"result":{"turn":{"id":"child-direct","status":"inProgress","rootTurnId":"child-direct"}}}}

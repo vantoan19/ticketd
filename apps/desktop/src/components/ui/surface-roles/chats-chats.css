@@ -387,6 +387,10 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.chat-composer[data-bare] textarea:is(:focus-visible, [aria-invalid="true"]) {
+  box-shadow: none;
+  outline: none;
+}
 .chat-composer textarea::placeholder {
   color: var(--disabled-foreground);
 }
@@ -915,8 +919,18 @@ button.chat-steps:hover .chat-step-command {
 .chat-subagent-foot {
   color: var(--muted-foreground);
 }
-.chat-subagent-foot-words {
+.chat-subagent-meta {
+  border-bottom: 1px solid var(--group-hairline);
+}
+.chat-subagent-telemetry {
   font-variant-numeric: tabular-nums;
+}
+.chat-subagent-telemetry,
+.chat-subagent-detail,
+.chat-subagent-model {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 .chat-subagent-pill .chat-plan-pill-count {
   color: var(--foreground);

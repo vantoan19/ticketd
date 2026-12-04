@@ -614,7 +614,8 @@ pub struct SubAgentView {
     pub title: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -975,6 +976,7 @@ impl Tracker {
         let normalized = |file: &str| {
             std::path::Path::new(&shown_path(file, folder, None))
                 .components()
+                .filter(|component| *component != std::path::Component::CurDir)
                 .collect::<std::path::PathBuf>()
         };
         let mut files = HashSet::new();
@@ -1032,6 +1034,7 @@ impl Tracker {
             } else if tool.state == ChatToolState::Running
                 && active.is_some_and(|run| tool.position >= run.position)
                 && current.is_none_or(|last| last.position < tool.position)
+                && !self.awaits(&tool.id)
             {
                 current = Some(tool);
             }
@@ -2383,18 +2386,6 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
     items
 }
 
-/// How the model an agent reported reads, everywhere a model is named (the ticket's label,
-/// a sub-agent's brief and tooltip): the harness's own name for it, else the id as
-/// reported, else the harness.
-fn model_name(
-    reported: Option<&str>,
-    name: Option<&str>,
-    live: &ChatLive,
-    harness: &str,
-) -> String {
-    model_label(reported, name, live).unwrap_or_else(|| harness.to_owned())
-}
-
 /// The name the harness gives the model: the live session's list of models, else the
 /// name the host recorded for a sub-agent when it started (a list is gone once ticketd
 /// restarted), else the id as reported; `None` when none was reported.
@@ -2467,7 +2458,6 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
 fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option<SubAgentView> {
     let latest = record.latest()?;
-    let harness = harness_name(&chat.harness);
     let support = descriptor(&chat.harness).map(|descriptor| descriptor.sub_agents);
     let capabilities = support.map_or(
         SubAgentCapabilities {
@@ -2510,12 +2500,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
         parent: record.parent.clone(),
         title,
         kind: said("subagent_type"),
-        model: model_name(
-            said("model").filter(|_| capabilities.model).as_deref(),
-            said("model_name").as_deref(),
-            live,
-            harness,
-        ),
+        model: sub_agent_model(record, &chat.harness, live),
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
@@ -3030,7 +3015,6 @@ fn cut_title(title: &str) -> String {
 /// The requests a sub-agent asked that wait for the person, with who asked and the card's
 /// title: what the Chats list and a notification say.
 fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec<Asking> {
-    let agents = tracker.sub_agent_views(chat, live);
     live.interactions
         .iter()
         .filter_map(|waiting| {
@@ -3038,7 +3022,8 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             let ChatOwner::SubAgent { native_id } = &request.owner else {
                 return None;
             };
-            let agent = agents.iter().find(|agent| &agent.id == native_id)?;
+            let agent = tracker.sub_agent(native_id)?;
+            agent.latest()?;
             let rows = request
                 .tool_id
                 .as_deref()
@@ -3049,7 +3034,7 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             else {
                 return None;
             };
-            let asker = cut_title(&agent.title);
+            let asker = cut_title(&agent.title());
             let card = [
                 Some(asker.as_str()),
                 Some(title.as_str()),
@@ -5475,7 +5460,7 @@ mod tests {
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
         assert_eq!(view.title, "Find limiter bypasses");
         assert_eq!(view.kind.as_deref(), Some("Explore"));
-        assert_eq!(view.model, "claude-haiku-5-5-20260301");
+        assert_eq!(view.model.as_deref(), Some("claude-haiku-5-5-20260301"));
         assert_eq!(
             view.brief.as_ref().and_then(|brief| brief.text.as_deref()),
             Some("Find every way past the limiter.")
@@ -5507,8 +5492,8 @@ mod tests {
             changes: Vec::new(),
         }));
         assert_eq!(
-            tracker.sub_agent_views(&chat, &live)[0].model,
-            "Claude Haiku 5.5"
+            tracker.sub_agent_views(&chat, &live)[0].model.as_deref(),
+            Some("Claude Haiku 5.5")
         );
 
         // Claude Code lists a model by its alias ("haiku") and says which model that runs;
@@ -5544,8 +5529,8 @@ mod tests {
             changes: Vec::new(),
         }));
         assert_eq!(
-            tracker.sub_agent_views(&chat, &live)[0].model,
-            "Haiku 5.5",
+            tracker.sub_agent_views(&chat, &live)[0].model.as_deref(),
+            Some("Haiku 5.5"),
             "the model's id, with the date its listing leaves off, reads as the listed name"
         );
         // The main agent reads the same way, from the model in effect.
@@ -5561,7 +5546,7 @@ mod tests {
         );
         let after_restart = Tracker::from_snapshot(&[], &[named]);
         let view = &after_restart.sub_agent_views(&chat, &ChatLive::idle())[0];
-        assert_eq!(view.model, "Haiku 5.5");
+        assert_eq!(view.model.as_deref(), Some("Haiku 5.5"));
         assert_eq!(
             super::sub_agent_model(
                 &sub_agent_record(
@@ -5578,7 +5563,7 @@ mod tests {
             "the ticket's label says it too"
         );
 
-        // Nothing reported: the harness.
+        // Nothing reported: there is no model telemetry to show.
         let bare = sub_agent_record(
             "b",
             None,
@@ -5587,12 +5572,12 @@ mod tests {
         );
         let tracker = Tracker::from_snapshot(&[], &[bare]);
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
-        assert_eq!(
-            (view.title.as_str(), view.model.as_str()),
-            ("Sub-agent", "Claude Code")
-        );
+        assert_eq!(view.title, "Sub-agent");
+        assert_eq!(view.model, None);
         assert_eq!(view.kind, None);
-        assert!(serde_json::to_value(view).unwrap().get("usage").is_none());
+        let wire = serde_json::to_value(view).unwrap();
+        assert!(wire.get("model").is_none());
+        assert!(wire.get("usage").is_none());
     }
 
     fn said_by(native: &str, id: &str, position: i64, text: &str) -> ticketd_core::ChatMessage {
@@ -5849,20 +5834,22 @@ mod tests {
             r#"{"file_path":"/work/limiter/note.txt"}"#,
         );
         let second = report_by("a", "e2", 12, "Edit", r#"{"file_path":"note.txt"}"#);
+        let third = report_by("a", "e3", 13, "Edit", r#"{"file_path":"./note.txt"}"#);
         let current = ChatTool {
             state: ChatToolState::Running,
-            ..report_by("a", "r1", 13, "Read", r#"{"file_path":"src/limit.rs"}"#)
+            ..report_by("a", "r1", 14, "Read", r#"{"file_path":"src/limit.rs"}"#)
         };
         let pending_file = report_by(
             "a",
             "pending",
-            14,
+            15,
             ticketd_chat_host::records::FILES_RECORD_NAME,
             r#"{"files":[{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
         );
         let mut tracker = Tracker::from_snapshot(
             &[
                 ChatItem::Tool(second),
+                ChatItem::Tool(third),
                 ChatItem::Tool(current),
                 ChatItem::Tool(pending_file),
             ],
@@ -5875,7 +5862,7 @@ mod tests {
         };
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
-        assert_eq!(agent.steps_count, 3);
+        assert_eq!(agent.steps_count, 4);
         assert_eq!(agent.files_changed, 1);
         assert_eq!(
             serde_json::to_value(agent.usage.as_ref()).unwrap(),
@@ -6021,9 +6008,15 @@ mod tests {
         // Claude Code reports all three; Codex reports a child's messages and model but not
         // its reasoning; Antigravity reports no text and no reasoning, and the model its
         // sub-agent runs with is the Chat's, which ticketd records.
-        assert_eq!(seen("claude-code"), (true, true, true, "model-a".into()));
-        assert_eq!(seen("codex"), (true, false, true, "model-a".into()));
-        assert_eq!(seen("antigravity"), (false, false, true, "model-a".into()));
+        assert_eq!(
+            seen("claude-code"),
+            (true, true, true, Some("model-a".into()))
+        );
+        assert_eq!(seen("codex"), (true, false, true, Some("model-a".into())));
+        assert_eq!(
+            seen("antigravity"),
+            (false, false, true, Some("model-a".into()))
+        );
     }
 
     #[test]
@@ -6047,7 +6040,7 @@ mod tests {
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
         assert_eq!(view.title, "Refund calls");
         assert_eq!(view.kind, None);
-        assert_eq!(view.model, "gpt-test");
+        assert_eq!(view.model.as_deref(), Some("gpt-test"));
         assert!(!view.capabilities.brief && view.capabilities.text && view.capabilities.end);
         assert!(!view.capabilities.resume);
         let brief = view.brief.as_ref().expect("a brief entry for its source");
@@ -6577,6 +6570,29 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_agents_telemetry_reports_a_running_step_only_after_approval() {
+        let (stored, mut live, mut request) = pending_approval("codex");
+        let mut tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let current_step = |tracker: &Tracker, live: &ChatLive| {
+            tracker
+                .sub_agent_views(&stored.chat, live)
+                .into_iter()
+                .find(|agent| agent.id == "thr_a")
+                .expect("the sub-agent that requested approval")
+                .current_step
+        };
+        assert_eq!(current_step(&tracker, &live), None);
+
+        request.state = ChatInteractionState::Answered;
+        tracker.note(&ChatItem::Interaction(request));
+        live.interactions.clear();
+        assert_eq!(
+            current_step(&tracker, &live).as_deref(),
+            Some("Running touch notes.txt"),
+        );
+    }
+
+    #[test]
     fn a_sub_agents_approval_names_the_sub_agent_and_waits_with_no_turn_running() {
         for (harness, asker, run, subject) in [
             (
@@ -6717,7 +6733,7 @@ mod tests {
         assert_eq!(agent.title, "Session Auditor");
         assert_eq!(agent.status, "completed");
         // The name Antigravity gave the model when the sub-agent started, kept with it.
-        assert_eq!(agent.model, "Gemini 3.1 Pro");
+        assert_eq!(agent.model.as_deref(), Some("Gemini 3.1 Pro"));
         let capabilities = &agent.capabilities;
         assert_eq!(
             (
