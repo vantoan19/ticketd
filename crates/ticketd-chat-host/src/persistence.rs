@@ -430,6 +430,29 @@ impl Persistence {
         Ok(())
     }
 
+    fn record_wait(
+        &self,
+        waiting: &mut Option<Instant>,
+        state: &State,
+        span: &tracing::Span,
+        operation: &str,
+        position: u64,
+    ) {
+        if waiting.is_none() {
+            self.confirmation
+                .send_modify(|report| report.waiting_for_workspace = true);
+            span.in_scope(|| {
+                tracing::warn!(
+                    operation,
+                    error_kind = FailureKind::WorkspaceLocked.code(),
+                    pending_batches = state.accepted.saturating_sub(position) + 1,
+                    "chat save is waiting for workspace"
+                )
+            });
+            *waiting = Some(Instant::now());
+        }
+    }
+
     async fn apply(&self, entry: PendingObservation, span: tracing::Span, epoch: u64) -> bool {
         let mut waiting = None;
         loop {
@@ -450,23 +473,12 @@ impl Persistence {
             match attempt {
                 Ok(Ok(())) => break,
                 Ok(Err((operation, error))) if error.kind() == FailureKind::WorkspaceLocked => {
-                    if waiting.is_none() {
+                    {
                         let state = self.state();
                         if state.epoch != epoch {
                             return false;
                         }
-                        self.confirmation
-                            .send_modify(|report| report.waiting_for_workspace = true);
-                        span.in_scope(|| {
-                            tracing::warn!(
-                                operation,
-                                error_kind = error.kind().code(),
-                                pending_batches =
-                                    state.accepted.saturating_sub(entry.position()) + 1,
-                                "chat save is waiting for workspace"
-                            )
-                        });
-                        waiting = Some(Instant::now());
+                        self.record_wait(&mut waiting, &state, &span, operation, entry.position());
                     }
                     sleep(WORKSPACE_RETRY).await;
                 }
@@ -493,34 +505,171 @@ impl Persistence {
                 }
             }
         }
-        if let Some(started) = waiting {
-            span.in_scope(|| {
-                tracing::info!(
-                    wait_ms = started.elapsed().as_millis(),
-                    pending_batches = self.state().accepted.saturating_sub(entry.position()),
-                    "chat save caught up"
-                )
-            });
+        // The Workspace receipt has committed. Retry the same journal entry,
+        // allowing a replacement to advance the epoch between attempts.
+        loop {
+            {
+                let mut state = self.state();
+                if state.epoch != epoch {
+                    return false;
+                }
+                match state.store.committed(&entry) {
+                    Ok(()) => {
+                        if let Some(started) = waiting {
+                            span.in_scope(|| {
+                                tracing::info!(
+                                    wait_ms = started.elapsed().as_millis(),
+                                    pending_batches =
+                                        state.accepted.saturating_sub(entry.position()),
+                                    "chat save caught up"
+                                )
+                            });
+                        }
+                        self.confirmation.send_modify(|report| {
+                            report.committed = entry.position();
+                            report.waiting_for_workspace = false;
+                            report.failure = None;
+                        });
+                        return true;
+                    }
+                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                        self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
+                    }
+                    Err(error) => {
+                        span.in_scope(|| {
+                            tracing::error!(
+                                error_kind = error.kind().code(),
+                                "chat journal could not confirm the saved batch"
+                            )
+                        });
+                        self.fail(&mut state, error.to_string());
+                        return false;
+                    }
+                }
+            }
+            sleep(WORKSPACE_RETRY).await;
         }
-        let mut state = self.state();
-        if state.epoch != epoch {
-            return false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::{Connection, OpenFlags};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use ticketd_core::{ChatJournalCutoff, ChatObservation, NewChat, WorkspaceSession};
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_sidecar_reader_delays_confirmation_without_replaying_the_workspace_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let session = WorkspaceSession::for_file(&path).unwrap();
+        let receipt_reader = session.chat_receipt_reader();
+        let sidecar = path.with_extension("sqlite3.chat-journal.sqlite3");
+        let (reading, reader) = oneshot::channel();
+        let reading = Mutex::new(Some(reading));
+        let store = DurableStore::open(
+            &workspace,
+            MAX_PENDING_BYTES,
+            Some(Box::new(move |_| {
+                if let Some(reading) = reading.lock().unwrap().take() {
+                    let snapshot =
+                        Connection::open_with_flags(&sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                            .unwrap();
+                    snapshot.execute_batch("BEGIN").unwrap();
+                    let settled: u64 = snapshot
+                        .query_row("SELECT settled FROM chat_pending_journals", [], |row| {
+                            row.get(0)
+                        })
+                        .unwrap();
+                    assert_eq!(settled, 0);
+                    reading.send(snapshot).unwrap();
+                }
+            })),
+        )
+        .unwrap();
+        drop(workspace);
+        let opens = Arc::new(AtomicUsize::new(0));
+        let open = {
+            let opens = opens.clone();
+            Arc::new(move || {
+                opens.fetch_add(1, Ordering::Relaxed);
+                session.workspace()
+            })
+        };
+        let persistence = Persistence::new(
+            open,
+            Arc::new(HostLifecycle::default()),
+            receipt_reader,
+            Box::new(store),
+        );
+        let mut confirmations = persistence.confirmations();
+        let batch = |id: &str| {
+            ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::Notice {
+                    notice_id: id.into(),
+                    text: id.into(),
+                    from_harness: true,
+                }],
+            )
+        };
+        let first = persistence.accept(0, batch("first")).unwrap();
+        let reader = timeout(Duration::from_secs(10), reader)
+            .await
+            .unwrap()
+            .unwrap();
+        {
+            let waiting = timeout(
+                Duration::from_secs(10),
+                confirmations
+                    .wait_for(|report| report.waiting_for_workspace || report.failure.is_some()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(waiting.waiting_for_workspace);
+            assert!(waiting.failure.is_none());
+            assert!(waiting.committed < first);
         }
-        if let Err(error) = state.store.committed(&entry) {
-            span.in_scope(|| {
-                tracing::error!(
-                    error_kind = error.kind().code(),
-                    "chat journal could not confirm the saved batch"
-                )
-            });
-            self.fail(&mut state, error.to_string());
-            return false;
+        drop(reader);
+        {
+            let committed = timeout(
+                Duration::from_secs(10),
+                confirmations.wait_for(|report| report.committed == first),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(!committed.waiting_for_workspace);
+            assert!(committed.failure.is_none());
         }
-        self.confirmation.send_modify(|report| {
-            report.committed = entry.position();
-            report.waiting_for_workspace = false;
-            report.failure = None;
-        });
-        true
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+        let later = persistence.accept(0, batch("later")).unwrap();
+        timeout(
+            Duration::from_secs(10),
+            confirmations.wait_for(|report| report.committed == later),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let cutoff = ChatJournalCutoff::capture(path).unwrap();
+        assert_eq!(cutoff.accepted(), later);
+        assert!(cutoff.settled().unwrap());
     }
 }
