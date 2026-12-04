@@ -179,7 +179,10 @@ impl Workspace {
         // Another process holding the lock is not ours to remove.
         if let (Err(error), Some(lock)) = (&result, lock)
             && !lock_existed
-            && !matches!(error, Error::RestoreLock { .. })
+            && !matches!(
+                error,
+                Error::RestoreLock { .. } | Error::RestoreInstalled { .. }
+            )
         {
             let _ = fs::remove_file(lock);
         }
@@ -355,7 +358,6 @@ impl Workspace {
             staged
                 .persist(&workspace)
                 .map_err(|e| Error::Directory(e.error))?;
-            backup_archive::sync_directory(parent)?;
             Ok::<_, Error>(())
         })();
         if let Err(error) = result {
@@ -368,6 +370,14 @@ impl Workspace {
             return Err(Error::Restore {
                 safety,
                 source: Box::new(error),
+            });
+        }
+        // The database is installed. Retain the marker for recovery on the next
+        // open if the directory sync fails, and report the installed state.
+        if let Err(source) = backup_archive::sync_directory(parent) {
+            return Err(Error::RestoreInstalled {
+                safety,
+                source: Box::new(source),
             });
         }
         // A cleanup failure leaves a valid journal for the next exclusive open.

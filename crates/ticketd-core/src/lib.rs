@@ -363,6 +363,12 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
+    RestoreInstalled {
+        safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("workspace migration failed: {source}; the original data remains unchanged. Backup: {}. Restore it with `ticketd restore-workspace <backup>` or use the previous application version", backup.display())]
     Migration {
         backup: std::path::PathBuf,

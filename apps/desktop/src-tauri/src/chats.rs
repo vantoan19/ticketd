@@ -324,8 +324,13 @@ pub struct Restored {
     pub warning: Option<String>,
 }
 
-/// A successful replacement can still have an unconfirmed Stop or Chat check.
-fn restore_outcome(safety: PathBuf, reconciled: Outcome<()>, unconfirmed: usize) -> Restored {
+/// An installed replacement can still have a sync, Stop or Chat check warning.
+fn restore_outcome(
+    safety: PathBuf,
+    sync_warning: Option<String>,
+    reconciled: Outcome<()>,
+    unconfirmed: usize,
+) -> Restored {
     let unchecked = reconciled.err().map(|failure| {
         format!(
             "Its Chats could not be checked ({}); restart ticketd before using Chat.",
@@ -337,7 +342,11 @@ fn restore_outcome(safety: PathBuf, reconciled: Outcome<()>, unconfirmed: usize)
             "Stopping {unconfirmed} Chat(s) could not be confirmed; a harness process may still be running."
         )
     });
-    let warnings: Vec<String> = unchecked.into_iter().chain(unstopped).collect();
+    let warnings: Vec<String> = sync_warning
+        .into_iter()
+        .chain(unchecked)
+        .chain(unstopped)
+        .collect();
     Restored {
         safety_path: safety.display().to_string(),
         warning: Some(warnings.join(" ")).filter(|warning| !warning.is_empty()),
@@ -1332,13 +1341,12 @@ impl Chats {
         reconciled
     }
 
-    /// Replaces the workspace with a backup through `replace`, which returns the safety
-    /// copy. The backup is checked first, so one that cannot be restored stops nothing;
-    /// then running Chats are stopped and nothing restored is run.
+    /// Replaces the workspace with a backup through `replace`. A backup that fails
+    /// review stops nothing. Once installed, nothing restored runs automatically.
     pub async fn restore(
         self: &Arc<Self>,
         backup: PathBuf,
-        replace: impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static,
+        replace: impl FnOnce(PathBuf) -> Result<PathBuf, ticketd_core::Error> + Send + 'static,
     ) -> Result<Restored, String> {
         let chats = self.clone();
         // A cancelled caller cannot abandon a replacement already running on a blocking thread.
@@ -1368,9 +1376,24 @@ impl Chats {
             lock(&chats.restore_state).generation += 1;
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await
-                .map_err(|error| error.to_string())??;
+                .map_err(|error| error.to_string())?;
+            let (safety, sync_warning) = match restored {
+                Ok(safety) => (safety, None),
+                Err(ticketd_core::Error::RestoreInstalled { safety, source }) => (
+                    safety,
+                    Some(format!(
+                        "The final Workspace directory sync failed ({source})."
+                    )),
+                ),
+                Err(error) => return Err(error.to_string()),
+            };
             let reconciled = chats.reconcile_restored_workspace();
-            Ok(restore_outcome(restored, reconciled, unconfirmed.len()))
+            Ok(restore_outcome(
+                safety,
+                sync_warning,
+                reconciled,
+                unconfirmed.len(),
+            ))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1508,6 +1531,12 @@ impl Chats {
         id: u64,
         mut workspace: Outcome<WorkspaceGuard>,
     ) -> Option<Outcome<Option<Chat>>> {
+        // A restore may have begun during checkout. Leave any pending intent with
+        // its original feed, which survives only if replacement fails.
+        let restore = lock(&self.restore_state);
+        if restore.replacing {
+            return None;
+        }
         // Checkout and notification are outside this lock. Only the immediate write
         // shares ordering with feed close, focus, and explicit read-state changes.
         let feeds = lock(&self.feeds);
@@ -1521,7 +1550,12 @@ impl Chats {
     }
 
     async fn retry_seen(&self, id: u64, chat_id: &str) {
-        let workspace = self.host().and_then(|_| self.workspace());
+        let workspace = match self.automation_host() {
+            Err(HostError::Restoring) => return,
+            result => result
+                .map_err(ChatFailure::from)
+                .and_then(|_| self.workspace()),
+        };
         if let Some(seen) = self.apply_pending_seen(id, workspace) {
             self.publish_seen(chat_id, seen).await;
         }

@@ -990,9 +990,8 @@ pub async fn restore_workspace(
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
-            let path = ticketd_core::default_workspace_path().map_err(|error| error.to_string())?;
+            let path = ticketd_core::default_workspace_path()?;
             replace_workspace(&path, &backup, crate::workspace_session)
-                .map_err(|error| error.to_string())
         })
         .await;
     // Everything the background loops follow was replaced.

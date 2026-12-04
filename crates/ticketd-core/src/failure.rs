@@ -83,7 +83,9 @@ impl Error {
             | Self::SafetyCopy { source }
             | Self::ChatJournalUnavailable { source }
             | Self::ChatJournalBackupRecovery { source } => source.kind(),
-            Self::Restore { source, .. } | Self::Migration { source, .. } => match source.kind() {
+            Self::Restore { source, .. }
+            | Self::RestoreInstalled { source, .. }
+            | Self::Migration { source, .. } => match source.kind() {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
             },

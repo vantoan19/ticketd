@@ -2381,7 +2381,6 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
             crate::chat_commands::replace_workspace(&path, &backup, || {
                 WorkspaceSession::for_file(&path)
             })
-            .map_err(|error| error.to_string())
         })
         .await
         .unwrap();
@@ -2406,7 +2405,7 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
 }
 
 #[tokio::test(start_paused = true)]
-async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing() {
+async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatches_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     let (_, seen) = f.open(&id).await;
@@ -2426,14 +2425,25 @@ async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing()
     let restored = f
         .chats
         .restore(backup, move |backup| {
-            crate::chat_commands::replace_workspace(&live, &backup, || {
+            let safety = crate::chat_commands::replace_workspace(&live, &backup, || {
                 ticketd_core::WorkspaceSession::for_file(&live)
+            })?;
+            Err(ticketd_core::Error::RestoreInstalled {
+                safety,
+                source: Box::new(ticketd_core::Error::Directory(std::io::Error::other(
+                    "injected final directory sync failure",
+                ))),
             })
-            .map_err(|error| error.to_string())
         })
         .await
         .unwrap();
-    assert_eq!(restored.warning, None);
+    assert!(Path::new(&restored.safety_path).is_file());
+    assert!(
+        restored
+            .warning
+            .unwrap()
+            .contains("final directory sync failure")
+    );
     assert_eq!(f.chats.working(), 0);
     assert!(matches!(f.fake.written().last(), Some(Written::Close(_))));
     tokio::time::sleep(Duration::from_secs(3_600)).await;
@@ -2824,10 +2834,14 @@ async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
 
     let failed = f
         .chats
-        .restore(backup, |_| Err("The safety copy couldn't settle.".into()))
+        .restore(backup, |_| {
+            Err(ticketd_core::Error::Backup(
+                "The safety copy couldn't settle.".into(),
+            ))
+        })
         .await
         .unwrap_err();
-    assert_eq!(failed, "The safety copy couldn't settle.");
+    assert!(failed.contains("The safety copy couldn't settle."));
     assert!(
         f.core()
             .chat_latest_turn(&id)
@@ -2869,7 +2883,7 @@ async fn overlapping_restore_refuses_to_replace_or_reopen_admission() {
                 .restore(backup, move |_| {
                     started.send(()).unwrap();
                     finishing.blocking_recv().unwrap();
-                    Err("replacement failed".to_owned())
+                    Err(ticketd_core::Error::Backup("replacement failed".into()))
                 })
                 .await
         }
@@ -3215,7 +3229,6 @@ async fn restoring_while_new_chat_awaits_options_refuses_the_stale_save() {
         .restore(backup, move |backup| {
             ticketd_core::WorkspaceSession::for_file(live)
                 .and_then(|session| session.exclusive(|path| Workspace::restore(path, backup)))
-                .map_err(|error| error.to_string())
         })
         .await
         .unwrap();
@@ -4293,7 +4306,9 @@ async fn a_backup_that_cannot_be_restored_stops_no_chat() {
     for (backup, reason) in backups {
         let refused = f
             .chats
-            .restore(backup.clone(), |_| Err("replaced".to_owned()))
+            .restore(backup.clone(), |_| {
+                Err(ticketd_core::Error::Backup("replaced".into()))
+            })
             .await
             .unwrap_err();
 
@@ -4325,18 +4340,25 @@ fn an_incomplete_backup_is_refused_listing_what_it_lacks_without_calling_it_tabl
 #[test]
 fn a_restore_that_replaced_the_data_is_a_success_whatever_followed_it() {
     let safety = || PathBuf::from("/backups/safety.sqlite3");
-    let clean = restore_outcome(safety(), Ok(()), 0);
+    let clean = restore_outcome(safety(), None, Ok(()), 0);
     assert_eq!(clean.safety_path, "/backups/safety.sqlite3");
     assert_eq!(clean.warning, None);
 
-    let unstopped = restore_outcome(safety(), Ok(()), 2);
+    let unstopped = restore_outcome(safety(), None, Ok(()), 2);
     assert_eq!(unstopped.safety_path, "/backups/safety.sqlite3");
     assert!(unstopped.warning.unwrap().contains("2 Chat"));
 
-    let unchecked = restore_outcome(safety(), Err(failed("disk")), 1);
+    let unchecked = restore_outcome(
+        safety(),
+        Some("The final Workspace directory sync failed.".into()),
+        Err(failed("disk")),
+        1,
+    );
     assert_eq!(unchecked.safety_path, "/backups/safety.sqlite3");
     let warning = unchecked.warning.unwrap();
-    assert!(warning.contains("disk") && warning.contains("1 Chat"));
+    assert!(
+        warning.contains("sync failed") && warning.contains("disk") && warning.contains("1 Chat")
+    );
 }
 
 fn responses<'a>(changes: &'a [Value], item: &str) -> Vec<&'a str> {
@@ -4827,6 +4849,48 @@ async fn an_unseen_outcome_retries_after_a_writer_releases_only_while_in_view() 
     ));
     writer.execute_batch("ROLLBACK").unwrap();
     wait_until("the open Chat marks the outcome seen", || {
+        core.chat(&id).unwrap().seen_through > 0
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pending_seen_write_retries_when_restore_leaves_the_original_feed() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (visible, _) = f.open(&id).await;
+    let checked_out = Ok(f.chats.workspace().unwrap());
+
+    lock(&f.chats.restore_state).replacing = true;
+    let restore = RestoreAdmission(&f.chats);
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        f.chats
+            .apply_pending_seen(visible.subscription, checked_out)
+            .is_none()
+    );
+    f.chats.retry_seen(visible.subscription, &id).await;
+    assert!(
+        *lock(&f.chats.feeds)[&visible.subscription]
+            .seen_retry
+            .borrow()
+    );
+    let core = f.core();
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+
+    drop(restore);
+    wait_until("the original open Chat retries its seen write", || {
         core.chat(&id).unwrap().seen_through > 0
     })
     .await;
