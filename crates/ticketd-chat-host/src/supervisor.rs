@@ -1545,8 +1545,11 @@ impl Supervisor {
                 // A commit may have landed after publish. Existing views still
                 // need its change records, even if this snapshot includes them.
                 if self.subscribers.is_empty() {
-                    self.preview
-                        .committed(committed, |id| self.interactions.contains_key(id));
+                    self.preview.retire_committed(
+                        committed,
+                        |id| self.interactions.contains_key(id),
+                        None,
+                    );
                     self.cursor = snapshot.sequence;
                 }
                 self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
@@ -5354,28 +5357,46 @@ impl Supervisor {
                 self.attached_history = None;
             }
             if self.attached_history.is_none() {
-                self.preview
-                    .committed(committed, |id| self.interactions.contains_key(id));
+                self.preview.retire_committed(
+                    committed,
+                    |id| self.interactions.contains_key(id),
+                    None,
+                );
                 return;
             }
         }
 
         // A later batch can be blocked even when an earlier batch already committed.
         // Keep that prefix available to the preview feed until views can read it.
-        let new_commits = committed > self.preview.committed_through();
+        let new_commits = committed > self.preview.retired_through();
         if self.accepted <= committed && self.publish_changes(new_commits) {
             self.preview
-                .committed(committed, |id| self.interactions.contains_key(id));
+                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
         }
         self.publish_live(live);
-        if workspace_waiting && !self.subscribers.is_empty() {
-            for items in self.preview.for_feed() {
-                if !items.is_empty() {
-                    for subscriber in &self.subscribers {
-                        subscriber.push(ChatUpdate::Preview(items.clone()));
+        if !self.subscribers.is_empty() {
+            let through = if workspace_waiting {
+                Some(self.accepted)
+            } else {
+                self.preview.should_flush(committed).then_some(committed)
+            };
+            if let Some(through) = through {
+                for items in self.preview.for_feed(through) {
+                    if !items.is_empty() {
+                        for subscriber in &self.subscribers {
+                            subscriber.push(ChatUpdate::Preview(items.clone()));
+                        }
                     }
                 }
             }
+        }
+        let shown = self.preview.published_through().min(committed);
+        if shown > self.preview.retired_through() {
+            self.preview.retire_committed(
+                shown,
+                |id| self.interactions.contains_key(id),
+                self.attached_history.as_mut(),
+            );
         }
     }
 
@@ -5559,6 +5580,19 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let turn_id = "turn-1";
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![ChatObservation::TurnStarted {
+                        turn_id: turn_id.into(),
+                        native_turn_id: None,
+                        origin: None,
+                    }],
+                )
+            })
+            .unwrap();
         let (_, mut updates) = supervisor.attach(None, false).unwrap();
         let tool = |id: &str| ChatObservation::Tool {
             tool_id: id.into(),
@@ -5569,14 +5603,22 @@ mod tests {
             state: ChatToolState::Completed,
             output: None,
         };
-        for (position, id) in [(1, "first"), (2, "second")] {
-            let batch = ChatObservationBatch::new(chat.id.clone(), vec![tool(id)]);
+        let append = |offset, text: &str| ChatObservation::AssistantTextAppend {
+            message_id: "response".into(),
+            turn_id: turn_id.into(),
+            offset,
+            text: text.into(),
+        };
+        let first = vec![append(0, "é"), tool("first")];
+        let second = vec![append(2, "tail"), tool("second")];
+        for (position, observations) in [(1, &first), (2, &second)] {
+            let batch = ChatObservationBatch::new(chat.id.clone(), observations.clone());
             let items = supervisor.preview.observe(&batch, supervisor.cursor);
             supervisor.preview.accepted(position, items);
         }
         supervisor.accepted = 2;
         supervisor
-            .core(|core| core.record_chat_observations(&chat.id, vec![tool("first")]))
+            .core(|core| core.record_chat_observations(&chat.id, first))
             .unwrap();
         let report = Confirmation {
             committed: 1,
@@ -5605,9 +5647,27 @@ mod tests {
             [("first".into(), false), ("second".into(), false)]
         );
 
+        assert_eq!(supervisor.preview.retired_through(), 1);
+        let cursor = supervisor.cursor;
+        let (late, _) = supervisor.attach(None, false).unwrap();
+        assert_eq!(late.snapshot.sequence, cursor);
+        assert!(late.snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message) if message.id == "response" && message.text == "étail"
+        )));
+        let tools: Vec<_> = late
+            .snapshot
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Tool(tool) => Some(tool.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tools, ["first", "second"]);
+
         supervisor.open_workspace = opener;
         supervisor
-            .core(|core| core.record_chat_observations(&chat.id, vec![tool("second")]))
+            .core(|core| core.record_chat_observations(&chat.id, second))
             .unwrap();
         let report = Confirmation {
             committed: 2,
