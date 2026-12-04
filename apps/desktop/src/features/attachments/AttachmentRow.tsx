@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Eye, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -255,11 +255,13 @@ export function AttachmentRow({
               <DropdownMenuItem
                 onSelect={(event) => openFromMenu(event, onOpen)}
               >
+                <Eye aria-hidden="true" />
                 Open
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={(event) => openFromMenu(event, onRename)}
               >
+                <Pencil aria-hidden="true" />
                 Rename…
               </DropdownMenuItem>
               {menu}

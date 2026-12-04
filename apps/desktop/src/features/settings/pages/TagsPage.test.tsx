@@ -95,9 +95,13 @@ test.each([
         key: "Enter",
       },
     );
-    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Look" }), {
-      key: "ArrowRight",
-    });
+    if (menu === "Type") {
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Look" }), {
+        key: "ArrowRight",
+      });
+    } else {
+      expect(screen.queryByRole("menuitem", { name: "Look" })).toBeNull();
+    }
     const solid = await screen.findByRole("menuitemradio", { name: "Solid" });
     expect(
       within(solid).getByText(sample).closest("[data-tag-color]"),

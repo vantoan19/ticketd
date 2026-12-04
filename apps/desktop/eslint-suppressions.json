@@ -42,27 +42,12 @@
       "count": 1
     }
   },
-  "src/features/markdown/MermaidDiagram.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
   "src/features/tickets/Duplicates.tsx": {
     "shadcn/no-restyle": {
       "count": 1
     }
   },
   "src/features/tickets/Reminder.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
-  "src/features/tickets/ResolvePublication.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
-  "src/features/tickets/TakeOwnership.tsx": {
     "shadcn/no-restyle": {
       "count": 1
     }

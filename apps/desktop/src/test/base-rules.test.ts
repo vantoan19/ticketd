@@ -94,3 +94,267 @@ it("the settings page keeps its scrollbar gutter, so a longer page does not shif
   // track keeps the column from moving 5px between a short and a long page.
   expect(page).toMatch(/overflow-y:\s*scroll/);
 });
+
+it("inline button key hints keep the caption role and full destructive contrast", () => {
+  const hint = rules.find((rule) =>
+    rule.selectors.includes(".ui-button-key-hint"),
+  );
+  expect(hint?.body).toContain("font-family: var(--font-mono)");
+  expect(hint?.body).toContain("font-size: var(--text-caption)");
+  expect(hint?.body).toContain("background: transparent");
+  expect(hint?.body).toContain("box-shadow: none");
+
+  const primary = rules.find((rule) =>
+    rule.selectors.includes(".ui-button-primary .ui-button-key-hint"),
+  );
+  expect(primary?.body).toContain("color-mix(in srgb, currentColor");
+
+  for (const variant of ["destructive", "ghost-destructive"]) {
+    const destructive = rules.find((rule) =>
+      rule.selectors.includes(`.ui-button-${variant} .ui-button-key-hint`),
+    );
+    expect(destructive?.body).toMatch(/\bcolor:\s*inherit\s*;/);
+  }
+});
+
+it("CardFooter uses the transparent F2 Edge-to-Edge Hairline footer contract", () => {
+  const footer = rules.find((rule) =>
+    rule.selectors.includes(".ui-card-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 10px 16px");
+
+  const wide = rules.find((rule) =>
+    rule.selectors.includes('.ui-card-footer[data-size="wide"]'),
+  );
+  expect(wide?.body).toContain("padding: 11px 20px");
+
+  const trailing = rules.find((rule) =>
+    rule.selectors.includes(".ui-footer-trailing"),
+  );
+  expect(trailing?.body).toContain("margin-inline-start: auto");
+});
+
+it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for actions", () => {
+  const popoverCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "popover-footer.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const popoverRules = [...popoverCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const base = popoverRules.find((rule) =>
+    rule.selectors.includes(".ui-popover-footer"),
+  );
+  expect(base?.body).toContain("background: transparent");
+  expect(base?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+
+  const actions = popoverRules.find((rule) =>
+    rule.selectors.includes('.ui-popover-footer[data-variant="actions"]'),
+  );
+  expect(actions?.body).toContain("flex-direction: row");
+  expect(actions?.body).toContain("padding: 10px 16px");
+});
+
+it("searchable picker inputs use a 36px hairline-separated search row and the palette uses 44px", () => {
+  const wrapper = rules.find((rule) =>
+    rule.selectors.includes('[data-slot="command-input-wrapper"]'),
+  );
+  expect(wrapper?.body).toContain("height: 36px");
+  expect(wrapper?.body).toContain("box-shadow: 0 1px var(--group-hairline)");
+
+  const input = rules.find((rule) =>
+    rule.selectors.includes('[data-slot="command-input"]'),
+  );
+  expect(input?.body).toContain("height: 36px");
+
+  const paletteWrapper = rules.find((rule) =>
+    rule.selectors.includes(
+      '[data-variant="palette"] [data-slot="command-input-wrapper"]',
+    ),
+  );
+  expect(paletteWrapper?.body).toContain("height: 44px");
+});
+
+it("FloatingPromptCard uses the elevated popover surface tokens", () => {
+  const promptCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "floating-prompt-card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const promptRules = [...promptCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const card = promptRules.find((rule) =>
+    rule.selectors.includes(".ui-floating-prompt-card"),
+  );
+  expect(card?.body).toContain("background: var(--popover)");
+  expect(card?.body).toContain("border-radius: var(--radius-panel)");
+  expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
+});
+
+it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
+  const footer = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 11px 20px");
+
+  const compactHeader = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-compact-header"),
+  );
+  expect(compactHeader?.body).toContain("inset 0 -1px 0 var(--group-hairline)");
+});
+
+it("floating bars share --popover, 12px panel corners, 1px --group-hairline vertical dividers, and 14px icons", () => {
+  const editTools = rules.find((rule) =>
+    rule.selectors.includes(".floating-edit-tools"),
+  );
+  expect(editTools?.body).toContain("1px solid var(--group-hairline)");
+
+  const ticketChats = readFileSync(
+    join(__dirname, "..", "features", "chats", "ticket-chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const addBar = /\.add-to-chat-bar\s*\{([^}]*)\}/.exec(ticketChats)?.[1] ?? "";
+  expect(addBar).toContain("padding: 4px");
+  expect(ticketChats).toContain(
+    '@import "../../components/ui/surface-roles/chats-ticket-chats.css"',
+  );
+  const selectionRoles = readFileSync(
+    join(__dirname, "..", "components/ui/surface-roles/chats-ticket-chats.css"),
+    "utf8",
+  );
+  const selectionSurface = [
+    ...selectionRoles.matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].find((match) => {
+    const selectors = selectorList(match[1] ?? "");
+    return (
+      selectors.includes(".add-to-chat-bar") &&
+      selectors.includes(".add-to-chat-hint")
+    );
+  });
+  expect(selectionSurface?.[2]).toContain("background: var(--popover)");
+  expect(selectionSurface?.[2]).toContain("border-radius: var(--radius-panel)");
+
+  const ledger = readFileSync(
+    join(__dirname, "..", "components", "ui", "ledger.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(ledger).toMatch(
+    /\.bulk-divider\s*\{[^}]*background:\s*var\(--group-hairline\)/,
+  );
+
+  const editorRoles = readFileSync(
+    join(
+      __dirname,
+      "..",
+      "components",
+      "ui",
+      "surface-roles",
+      "markdown-markdown-editor.css",
+    ),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(editorRoles).toMatch(
+    /\.editor-bubble-divider\s*\{[^}]*background:\s*var\(--group-hairline\)/,
+  );
+});
+
+it("SheetFooter uses the transparent F2 Edge-to-Edge Hairline contract and nav sheet preserves 280px geometry", () => {
+  const sheetFooter = rules.find((rule) =>
+    rule.selectors.includes(".ui-sheet-footer"),
+  );
+  expect(sheetFooter?.body).toContain("background: transparent");
+  expect(sheetFooter?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(sheetFooter?.body).toContain("padding: 11px 20px");
+
+  const navSheet = rules.find((rule) =>
+    rule.selectors.includes('.ui-sheet[data-size="nav"]'),
+  );
+  expect(navSheet?.body).toContain("width: min(280px, calc(100vw - 32px))");
+});
+
+it("Settings and summary cards use paper surfaces, transparent footers, and accessible support icons", () => {
+  const settingsRoles = readFileSync(
+    join(
+      __dirname,
+      "..",
+      "components",
+      "ui",
+      "surface-roles",
+      "settings-layout-settings-layout.css",
+    ),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const settingsRules = [
+    ...settingsRoles.matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].map((match) => ({
+    selectors: selectorList(match[1] ?? ""),
+    body: match[2] ?? "",
+  }));
+  const footer = settingsRules.find((rule) =>
+    rule.selectors.includes(".settings-list-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).not.toContain("--recessed");
+  expect(footer?.body).not.toContain("--footer-band");
+
+  const supportCss = readFileSync(
+    join(__dirname, "..", "features", "settings", "pages", "support-cards.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(supportCss).toContain("var(--icon-caution)");
+  expect(supportCss).not.toContain("--status-blocked");
+
+  const summary = rules.find((rule) =>
+    rule.selectors.includes(".ui-card-summary"),
+  );
+  expect(summary?.body).toContain("background: var(--card)");
+  expect(summary?.body).toContain("border-radius: var(--radius-card)");
+  expect(summary?.body).toContain("box-shadow: var(--shadow-card)");
+  expect(
+    rules.find((rule) => rule.selectors.includes(".ui-card-footer-summary")),
+  ).toBeUndefined();
+});
+
+it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and AttachmentPreview uses group-hairline dividers", () => {
+  const paletteFooter = rules.find((rule) =>
+    rule.selectors.includes(".ui-palette-footer"),
+  );
+  expect(paletteFooter?.body).toContain("min-height: 36px");
+  expect(paletteFooter?.body).toContain("background: transparent");
+  expect(paletteFooter?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(paletteFooter?.body).not.toContain("--footer-band");
+
+  const paletteShortcut = rules.find((rule) =>
+    rule.selectors.includes(
+      '[data-variant="palette"] [data-slot="command-shortcut"]',
+    ),
+  );
+  expect(paletteShortcut?.body).toContain("font-family: var(--font-mono)");
+
+  const previewRoles = readFileSync(
+    join(
+      __dirname,
+      "..",
+      "components",
+      "ui",
+      "surface-roles",
+      "attachments-attachment-preview.css",
+    ),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(previewRoles).toMatch(
+    /\.attachment-preview-browse::after\s*\{[^}]*background:\s*var\(--group-hairline\)/,
+  );
+});

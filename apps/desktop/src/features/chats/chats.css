@@ -81,7 +81,7 @@
 .chat-row-item:has(.chat-row-more[data-open]) .chat-row-time {
   visibility: hidden;
 }
-.chat-row {
+.chat-row[data-slot="item"] {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   column-gap: 10px;
@@ -1108,6 +1108,12 @@
 .chat-picker-body > [data-slot="alert"] {
   padding-inline: 0;
 }
+.chat-picker-body
+  > [data-slot="alert"]
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  margin-inline: 0;
+  padding-inline: 0;
+}
 .chat-activity:empty {
   display: none;
 }
@@ -1124,21 +1130,38 @@
   padding: 8px 12px;
 }
 .chat-activity > [data-request="approval"] {
-  padding-inline: 14px;
+  display: flex;
+  flex-direction: column;
+  max-height: 45vh;
+  padding: 0;
+}
+.chat-approval-content {
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
 }
 [data-request="approval"] .chat-request-body {
   padding-left: 0;
 }
-[data-request="approval"] .chat-request-body > .chat-out {
+.chat-approval-command {
+  position: relative;
   margin: 8px 0 0;
-  padding-block: 8px;
+}
+.chat-approval-command > .chat-out {
+  margin: 0;
+  padding: 9px 11px;
+}
+.chat-approval-command:has(.chat-approval-copy) > .chat-out {
+  padding-inline-end: 40px;
+}
+.chat-approval-copy {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
 }
 [data-request="approval"] .chat-request-reason {
+  max-width: 64ch;
   margin-top: 8px;
-}
-.chat-activity [data-request="approval"] .chat-request-buttons {
-  margin-block: 12px -12px;
-  padding-top: 0;
 }
 /* The reason and recovery share one slot, sized for either at each width. */
 .chat-approval-feedback {
@@ -1174,34 +1197,27 @@
 .chat-request-reason {
   margin-top: 4px;
 }
-.chat-request-buttons {
+/* Put Deny left and the primary Allow right while the DOM keeps shortcut order. */
+.chat-request-footer {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 6px;
-  margin-top: 12px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 20px;
 }
-.chat-approval-choice {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
+.chat-request-footer > .ui-footer-leading {
+  order: -1;
 }
-.chat-approval-warning {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+.chat-request-footer .ui-footer-trailing > [data-approval-primary] {
+  order: 1;
 }
-/* A request taller than the dock scrolls under its buttons, which stay in
-   view. The row keeps 4px of room for the buttons' focus ring (CH-27). */
-.chat-activity .chat-request-buttons {
-  position: sticky;
-  bottom: 0;
-  margin-block: 4px -12px;
-  padding-block: 8px 12px;
+.chat-option-deny {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
-/* Question options: plain 40px rows with the accent hover and selected fill,
-   no border and no number badge; 1–9 still pick (CH-23). */
 .chat-request-options {
   display: flex;
   flex-direction: column;
@@ -1216,28 +1232,14 @@
   width: 100%;
   min-height: 40px;
   padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.chat-option small {
+  flex-basis: 100%;
+  white-space: pre-wrap;
 }
 .chat-request-command {
-  margin-top: 4px;
-}
-.chat-request-buttons > .chat-request-command,
-.chat-request-buttons > .chat-request-command > [data-slot="disclosure"] {
-  display: contents;
-}
-.chat-request-buttons
-  > .chat-request-command
-  > [data-slot="disclosure"]
-  > .ui-disclosure-trigger {
-  margin-left: auto;
-  min-height: 28px;
-  padding-inline: 6px;
-}
-.chat-request-buttons
-  > .chat-request-command
-  > [data-slot="disclosure"]
-  > .ui-disclosure-body {
-  flex-basis: 100%;
-  min-width: 0;
+  margin-top: 8px;
 }
 .chat-request-command-box {
   display: flex;
@@ -1485,9 +1487,8 @@
   display: flex;
   flex-direction: column;
 }
-.chat-pop > * + * {
-  margin-top: 12px;
-  padding-top: 12px;
+.chat-pop > * {
+  padding: 12px 16px;
 }
 .chat-pop section {
   display: flex;
@@ -1780,12 +1781,13 @@
 /* Group labels stay inside the one keyboard-navigable Chat list. */
 .chat-list-group {
   /* Left: the row's 8px margin and 10px padding, so label and row marks share an edge. */
-  padding: 16px 16px 6px 18px;
+  margin: 0 8px 4px;
+  padding: 16px 10px 6px;
 }
 
 /* Touch has a permanent trailing lane, so More never covers the time or subline. */
 @media (pointer: coarse) {
-  .chat-row {
+  .chat-row[data-slot="item"] {
     padding-right: 64px;
   }
   .chat-row-more {

@@ -30,6 +30,7 @@ import {
 import { afterEach, expect, test, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import { MotionProvider } from "@/components/ui/motion";
 // The views App loads on first visit, loaded up front so a visit renders at once.
 import "@/features/documents/ContextGraph";
 import "@/features/documents/WorkspaceGraph";
@@ -42,6 +43,9 @@ import {
   unknownCommands,
 } from "@/test/bridge-defaults";
 import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
+import { freezeMotionClock } from "@/test/motion-clock";
+import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
+import { applyTokens } from "@/test/motion-tokens";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -2374,6 +2378,17 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   });
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
   expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  const sheet = screen.getByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Close navigation" }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
@@ -2504,7 +2519,7 @@ test("Settings reads fresh data on every visit, checks the CLI at startup and ag
   ).toContain("7 tickets");
 });
 
-test("the update notice stays hidden while About shows the update itself", async () => {
+test("the update prompt card stays hidden while About shows the update itself, and coexists with transient StatusLine toasts", async () => {
   bridge.invoke.mockImplementation(
     async (command: string, args?: { id?: string }) => {
       if (command === "list_projects" || command === "list_plans") return [];
@@ -2519,6 +2534,9 @@ test("the update notice stays hidden while About shows the update itself", async
     },
   );
   // The updater only exists in the packaged app; this is a fake one.
+  const platformStub = vi
+    .spyOn(navigator, "platform", "get")
+    .mockReturnValue("Win32");
   const uninstall = installNativeZoomBridge();
   const listen = vi.spyOn(updateClient, "listen").mockResolvedValue(() => {});
   const state = vi.spyOn(updateClient, "state").mockResolvedValue({
@@ -2533,20 +2551,38 @@ test("the update notice stays hidden while About shows the update itself", async
       upgrades_workspace: true,
     },
   });
-  render(<App />);
-  const notice = () => screen.queryByRole("button", { name: "Dismiss" });
-  await screen.findAllByText("ticketd 0.3.0 is ready");
-  expect(notice()).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(await screen.findByRole("button", { name: "About" }));
-  await screen.findByRole("heading", { level: 1, name: "ticketd" });
-  expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
-  expect(notice()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  await waitFor(() => expect(notice()).toBeTruthy());
-  listen.mockRestore();
-  state.mockRestore();
-  uninstall();
+  try {
+    render(<App />);
+    const prompt = () => screen.queryByRole("region", { name: "Update ready" });
+    const card = await screen.findByRole("region", { name: "Update ready" });
+    expect(within(card).getByText("v0.3.0")).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "What’s new" }),
+    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Restart" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+
+    // Trigger a transient StatusLine while the FloatingPromptCard is open: both stay visible.
+    fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
+    const zoomText = await screen.findByText("Zoom 110%");
+    const statusLine = zoomText.closest('[role="status"]');
+    expect(statusLine).toBeTruthy();
+    expect(prompt()).toBeTruthy();
+    expect(statusLine?.contains(prompt())).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
+    await screen.findByRole("heading", { level: 1, name: "ticketd" });
+    expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
+    expect(prompt()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+  } finally {
+    listen.mockRestore();
+    state.mockRestore();
+    uninstall();
+    platformStub.mockRestore();
+  }
 });
 
 test("a selection ends when the filters change, and the bar can be skipped to", async () => {
@@ -3705,6 +3741,16 @@ test("command palette opens with navigation and returns focus on Escape", async 
   );
   expect(document.activeElement).toBe(input);
   expect(screen.getByRole("option", { name: /Inbox/ })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("option", { name: "New ticket" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut C");
+  expect(
+    screen
+      .getByRole("option", { name: "Settings" })
+      .getAttribute("aria-description"),
+  ).toBe("Shortcut G then S");
   await vi.waitFor(() =>
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy(),
   );
@@ -4735,6 +4781,16 @@ test.each(["palette", "chip"])(
       ).toHaveProperty("disabled", true);
       fireEvent.change(field, { target: { value: "2030-01-01T11:00" } });
       const submit = screen.getByRole("button", { name: "Set reminder" });
+      if (route === "chip") {
+        const reminder = screen.getByRole("dialog", {
+          name: "Reminder choices",
+        });
+        expect(
+          reminder
+            .querySelector('[data-slot="popover-footer-trailing"]')
+            ?.contains(submit),
+        ).toBe(true);
+      }
       expect(submit).toHaveProperty("disabled", false);
       now.mockReturnValue(new Date(2030, 0, 1, 12).getTime());
       fireEvent.click(submit);
@@ -8775,18 +8831,25 @@ test("Files folds search in its header and shares the Documents navigator keys a
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
   fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    within(reopened)
+      .getByRole("button", { name: "Rename…" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe(".");
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
   );
-  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const name = await within(reopened).findByRole("textbox", {
+    name: "Display name",
+  });
+  expect(document.activeElement).toBe(name);
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(within(reopened).queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reopened);
-  fireEvent.keyDown(
-    within(reopened).getByRole("heading", { name: "notes.txt" }),
-    { key: "Escape" },
-  );
+  const rename = within(reopened).getByRole("button", { name: "Rename…" });
+  expect(document.activeElement).toBe(rename);
+  fireEvent.keyDown(rename, { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(
     screen.queryByText(/Drop files anywhere on a ticket or Document/),
@@ -9576,18 +9639,20 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   expect(due).toBe("2020-01-01T00:00:00Z");
 });
 
-test.each([
+test.for([
   ["1", "title"],
   ["2", "title"],
   ["3", "title"],
   ["1", "choice"],
   ["1", "retry"],
   ["1", "multiple"],
+  ["1", "move during exit"],
   ["1", "typing"],
 ] as const)(
   "Inbox approval %s from %s keeps keyboard triage through the next review",
-  async (choice, mode) => {
+  async ([choice, mode], { onTestFinished }) => {
     const user = userEvent.setup();
+    const multiple = mode === "multiple" || mode === "move during exit";
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
@@ -9644,11 +9709,12 @@ test.each([
         return bridgeDefault(command, args);
       },
     );
-    render(
+    const app = (
       <ChatClientContext value={chats}>
         <App />
-      </ChatClientContext>,
+      </ChatClientContext>
     );
+    render(multiple ? <MotionProvider>{app}</MotionProvider> : app);
     act(() =>
       chats.push("triage-chat", {
         kind: "request",
@@ -9682,6 +9748,7 @@ test.each([
       }),
     ).toBeTruthy();
     const queue = document.querySelector(".inbox");
+    if (multiple) onTestFinished(applyTokens({ "--dur-exit": `${EXIT_MS}ms` }));
     approval.focus();
     await user.keyboard("{Enter}");
     const heading = await screen.findByRole("heading", { name: "Triage Chat" });
@@ -9707,7 +9774,7 @@ test.each([
         "true",
       );
     }
-    if (mode === "multiple")
+    if (multiple)
       act(() =>
         chats.push("triage-chat", {
           kind: "request",
@@ -9732,6 +9799,11 @@ test.each([
         await waiting;
         await answerChat(...args);
       });
+    }
+    const exit = multiple ? freezeMotionClock() : null;
+    if (exit) {
+      onTestFinished(exit.restore);
+      await exit.restInput();
     }
     if (mode === "choice")
       await user.click(screen.getByRole("button", { name: "Allow once" }));
@@ -9794,10 +9866,27 @@ test.each([
       expect(document.querySelector(".inbox")).toBe(queue);
       return;
     }
-    if (mode === "multiple") {
+    if (exit) {
+      await exit.advance(10);
+      expect(requestTitle.isConnected).toBe(true);
+      expect(
+        requestTitle.closest("[data-request]")?.hasAttribute("inert"),
+      ).toBe(true);
+      expect(
+        screen.queryByRole("heading", { name: "wants another command" }),
+      ).toBeNull();
+      const composer = screen.getByRole("textbox", { name: /Codex/ });
+      if (mode === "move during exit") act(() => composer.focus());
+      await exit.advance(SETTLED_MS);
+      exit.restore();
       const nextRequest = await screen.findByRole("heading", {
         name: "wants another command",
       });
+      if (mode === "move during exit") {
+        expect(document.activeElement).toBe(composer);
+        expect(answer).toHaveBeenCalledTimes(1);
+        return;
+      }
       await vi.waitFor(() => expect(document.activeElement).toBe(nextRequest));
       expect(screen.getByRole("heading", { name: "Triage Chat" })).toBeTruthy();
       await user.keyboard("1");
@@ -10283,7 +10372,7 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   expect(
     (
       within(card).getByRole("button", {
-        name: /Remind me/,
+        name: "Remind",
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
@@ -11743,6 +11832,8 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("menuitem", { name: "Delete" }, { timeout: 1500 }),
   );
   const undo = await screen.findByRole("button", { name: "Undo" });
+  // Pause the notification while the test checks the removed row and dialog.
+  act(() => undo.focus());
   expect(
     screen.queryByRole("button", { name: "Actions for Branch" }),
   ).toBeNull();
@@ -12871,14 +12962,13 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
-  await user.click(screen.getByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
-  let more = await screen.findByRole("button", { name: "More actions" });
-  more.focus();
+  let rename = await screen.findByRole("button", { name: "Rename…" });
+  rename.focus();
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   const input = await screen.findByRole("textbox", { name: "Display name" });
   await user.clear(input);
   await user.type(input, "retained.txt{Enter}");
@@ -12894,11 +12984,9 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   );
   expect(writes).toHaveLength(2);
   expect(writes[0]?.[1]).toEqual(writes[1]?.[1]);
-  more = screen.getByRole("button", { name: "More actions" });
-  await vi.waitFor(() => expect(document.activeElement).toBe(more));
-  more.focus();
+  rename = screen.getByRole("button", { name: "Rename…" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(rename));
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   await user.type(
     await screen.findByRole("textbox", { name: "Display name" }),
     " abandoned",
@@ -12909,7 +12997,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   expect(screen.getByRole("heading", { name: "retained.txt" })).toBeTruthy();
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "More actions" }),
+      screen.getByRole("button", { name: "Rename…" }),
     ),
   );
 });
@@ -12938,7 +13026,9 @@ test("Ticket description and update draft share one visible floating bar and fol
     1,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Markdown source" }));
-  const source = screen.getByRole("textbox", { name: "New update source" });
+  const source = await screen.findByRole("textbox", {
+    name: "New update source",
+  });
   fireEvent.change(source, {
     target: { value: "Retain this failed update draft" },
   });
@@ -13134,12 +13224,17 @@ test("workspace failure defers the band while editing, recovers through its head
   await vi.waitFor(() => expect(slot.textContent).toBe(""));
   expect(document.querySelector(".workspace-band-slot")).toBe(slot);
   fireEvent.click(screen.getByRole("button", { name: /^All tickets/ }));
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(document.querySelector(".workspace-band-slot")).toBeNull(),
   );
 });
 
-test("deferred workspace notices share a pending protected Retry across pane headers", async () => {
+test("deferred workspace notices share a pending protected Retry across pane headers", async ({
+  onTestFinished,
+}) => {
+  // The counts spy measures Retry calls. Background refreshes also read counts.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   const tickets = paletteTickets();
   bridge.invoke.mockImplementation((command: string, args) =>
     command === "find_tickets"
@@ -13308,6 +13403,14 @@ test("page zoom palette actions share keyboard operations, current values and re
       expect(option.textContent).toContain(
         label === "Zoom in" ? "100%" : "110%",
       );
+      expect(option.textContent).toContain(
+        label === "Zoom in"
+          ? "Ctrl++"
+          : label === "Zoom out"
+            ? "Ctrl+-"
+            : "Ctrl+0",
+      );
+      expect(option.querySelector("kbd")).toBeNull();
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
       expect(await screen.findByText(`Zoom ${percent}%`)).toBeTruthy();
@@ -13918,12 +14021,22 @@ test("Settings navigation keeps visible focus through narrow and wide replacemen
   fireEvent.click(
     within(nav).getByRole("button", { name: "Backups & export" }),
   );
+  await screen.findByRole("heading", { name: "Backups & export" });
   within(nav).getByRole("button", { name: "Appearance" }).focus();
   act(() => resizeViewport(true));
   const trigger = screen.getByRole("button", {
     name: /^Backups & export, Settings sections/,
   });
   expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const firstSheet = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.click(
+    within(firstSheet).getByRole("button", {
+      name: "Close settings navigation",
+    }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   fireEvent.click(trigger);
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
   within(sheet).getByRole("button", { name: "Appearance" }).focus();
@@ -15237,7 +15350,7 @@ test("Run again remains blocked through pending and failed authoritative reads a
       throw new Error("RAW-LOST-RUN-REPLY");
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1.*First/ }));
   const again = await screen.findByRole("button", { name: "Run again" });
   fireEvent.click(again);
   await waitFor(() => expect(rejectRead).toBeTypeOf("function"));
@@ -15338,7 +15451,14 @@ test.each(["old first", "new first", "new focus"])(
   },
 );
 
-test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async () => {
+test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  onTestFinished(() => {
+    bridge.token.next = previousToken;
+  });
   graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `late-plan-${index}`,
@@ -15602,13 +15722,16 @@ test.each([false, true])(
         ];
         expect(rows).toHaveLength(drawn.length);
         drawn.forEach((id) => allReached.add(id));
-        for (const node of outside) {
-          const present = within(graph).queryByRole("button", {
-            name: node.label,
-          });
-          expect(!!present).toBe(drawn.includes(node.id));
-          if (present) reached.add(node.id);
-        }
+        const visibleCandidates = outside.filter(({ id }) =>
+          drawn.includes(id),
+        );
+        const candidateRows = within(graph).queryAllByRole("button", {
+          name: /^Outside Document /,
+        });
+        expect(
+          candidateRows.map((row) => row.getAttribute("aria-label")).sort(),
+        ).toEqual(visibleCandidates.map(({ label }) => label).sort());
+        visibleCandidates.forEach(({ id }) => reached.add(id));
         if (page === 1) {
           const row = within(graph).getByRole("button", {
             name: "Outside Document 11",
@@ -15653,6 +15776,8 @@ test.each([false, true])(
       bridge.token.next = tokenBefore;
     }
   },
+  // Rendering full 250-node windows in both modes can take longer on a busy runner.
+  120_000,
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {

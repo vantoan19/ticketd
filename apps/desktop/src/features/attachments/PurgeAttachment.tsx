@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -94,6 +95,7 @@ export function PurgeAttachment({
       primaryLabel={
         protectedBy ? null : pending ? "Finish deleting" : "Delete permanently"
       }
+      primaryIcon={<Trash2 />}
       primaryVariant="destructive"
       cancelLabel={protectedBy ? "Close" : "Cancel"}
       blockedReason={

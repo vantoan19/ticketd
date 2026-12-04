@@ -1,13 +1,16 @@
 import { workspaceMessages } from "./workspace-messages";
-import { useRef, useState, type ReactNode } from "react";
+import { use, useRef, useState, type ReactNode } from "react";
+import { RotateCw } from "lucide-react";
 import { m, useIsPresent } from "motion/react";
 import { Expand, Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
 import { useHeldExpand } from "@/components/ui/use-held-expand";
 import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";
+import { PopoverBody, PopoverFooter } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusDot } from "@/components/ui/status-dot";
+import { WorkspaceNoticeContext } from "@/lib/workspace-notice-context";
 import { useWorkspaceState } from "@/lib/workspace-state";
 
 /**
@@ -65,6 +68,7 @@ export function WorkspaceBand({
 }: {
   onRetry: () => void | Promise<void>;
 }) {
+  const inPopover = use(WorkspaceNoticeContext);
   const busy = useRef(false);
   const [pending, setPending] = useState(false);
   const current = useWorkspaceState();
@@ -76,6 +80,46 @@ export function WorkspaceBand({
   if (current && current !== last) setLast(current);
   const state = current ?? (present ? null : last);
   if (!state) return null;
+  const retry = () => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    void Promise.resolve()
+      .then(onRetry)
+      .catch(() => {
+        // The failure remains visible; the bridge reports an updated cause.
+      })
+      .finally(() => {
+        busy.current = false;
+        setPending(false);
+      });
+  };
+  if (inPopover) {
+    return (
+      <div role="status" data-slot="workspace-band" className="workspace-band">
+        <PopoverBody>
+          <p className="workspace-band-message">
+            <StatusDot tone="attention" size={10} />
+            <span>{workspaceMessages[state.problem]}</span>
+          </p>
+        </PopoverBody>
+        <PopoverFooter
+          leading={<FailureDetails details={state.details} variant="popover" />}
+          trailing={
+            <Button
+              type="button"
+              size="compact"
+              disabled={pending}
+              onClick={retry}
+            >
+              <RotateCw aria-hidden="true" />
+              Retry
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
   return (
     <div role="status" data-slot="workspace-band" className="workspace-band">
       <p className="workspace-band-message">
@@ -90,20 +134,7 @@ export function WorkspaceBand({
         variant="outline"
         size="sm"
         disabled={pending}
-        onClick={() => {
-          if (busy.current) return;
-          busy.current = true;
-          setPending(true);
-          void Promise.resolve()
-            .then(onRetry)
-            .catch(() => {
-              // The failure remains visible; the bridge reports an updated cause.
-            })
-            .finally(() => {
-              busy.current = false;
-              setPending(false);
-            });
-        }}
+        onClick={retry}
       >
         Retry
       </Button>

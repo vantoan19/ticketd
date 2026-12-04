@@ -1250,3 +1250,99 @@ test("a saved update shows an attachment link alone on its line as a card", asyn
   const link = screen.getByRole("button", { name: "the log" });
   expect(link.closest(".file-card")).toBeNull();
 });
+
+test("deleting an update uses ConfirmPopover with safe Cancel focus, Escape return, and inline error retry", async () => {
+  let fail = true;
+  let feed = [
+    {
+      type: "authored" as const,
+      activity: {
+        id: "u1",
+        ticket_id: "ticket-1",
+        brief: "Authored outcome to remove",
+        reported_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+        editing_agent: null,
+        supporting_document_id: "doc-1",
+      },
+    },
+  ];
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "activity_feed") return feed;
+    if (command === "ticket_history") return [];
+    if (command === "list_documents") return [];
+    if (command === "list_sources") return [];
+    if (command === "delete_activity") {
+      if (fail) throw "database is locked";
+      feed = [];
+      return null;
+    }
+    return [];
+  });
+
+  render(<Activity reference="T-KQ1" projects={[]} active trashed={false} />);
+
+  await screen.findByText("Authored outcome to remove");
+  const trigger = screen.getByRole("button", {
+    name: /Actions for update from/,
+  });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Delete update" }),
+  );
+
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Delete this update?",
+  });
+  expect(
+    within(confirm).getByText("Its details stay in Documents."),
+  ).toBeTruthy();
+  expect(
+    confirm.querySelector('[data-slot="confirm-popover-icon"] svg'),
+  ).not.toBeNull();
+  expect(
+    confirm
+      .querySelector('[data-slot="popover-footer"]')
+      ?.getAttribute("data-variant"),
+  ).toBe("actions");
+
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  expect(cancel.querySelector("svg")).toBeNull();
+  const deleteButton = within(confirm).getByRole("button", {
+    name: "Delete update",
+  });
+  expect(deleteButton.querySelector("svg")).not.toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Delete update" }),
+  );
+  const reopened = await screen.findByRole("alertdialog", {
+    name: "Delete this update?",
+  });
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: "Delete update" }),
+  );
+  expect(
+    await within(reopened).findByText(/Couldn't delete the update/),
+  ).toBeTruthy();
+  expect(screen.getByText("Authored outcome to remove")).toBeTruthy();
+
+  fail = false;
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: "Delete update" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "delete_activity",
+    ),
+  ).toHaveLength(2);
+});

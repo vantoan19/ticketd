@@ -121,18 +121,19 @@ test("remote removal is explicit, keeps a Drive link and retries the same reques
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await choose("Uploaded diagnostic.zip", "Remove from ticketd…");
-  await screen.findByRole("dialog", {
+  const dialog = await screen.findByRole("dialog", {
     name: "Remove Uploaded diagnostic.zip from ticketd?",
   });
-  await waitFor(() =>
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Remove from ticketd",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
+  expect(dialog.getAttribute("data-size")).toBe("sm");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Cancel" }),
   );
+  const removeButton = screen.getByRole("button", {
+    name: "Remove from ticketd",
+  }) as HTMLButtonElement;
+  expect(removeButton.getAttribute("data-variant")).toBe("destructive");
+  expect(removeButton.querySelector("svg")).not.toBeNull();
+  await waitFor(() => expect(removeButton.disabled).toBe(false));
   expect(
     screen.getByText(/including for copies ticketd uploaded/i),
   ).toBeTruthy();

@@ -85,6 +85,16 @@ test("Take ownership asks first, explains the consequences, then applies once an
   // Nothing happens until the person confirms.
   expect(bridge.invoke).not.toHaveBeenCalled();
   const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("data-slot")).toBe("dialog-content");
+  expect(dialog.getAttribute("data-size")).toBe("sm");
+  expect(
+    within(dialog).getByRole("button", { name: "Cancel" }).querySelector("svg"),
+  ).toBeNull();
+  expect(
+    within(dialog)
+      .getByRole("button", { name: "Take ownership" })
+      .querySelector("svg"),
+  ).not.toBeNull();
   for (const text of [
     /last synced title, description and status/,
     /edit the title, description and status here/,
@@ -159,6 +169,43 @@ test("a failed takeover says why and a retry reuses the same request id", async 
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   const ids = bridge.invoke.mock.calls.map(([, args]) => args.requestId);
   expect(ids[0]).toBe(ids[1]);
+});
+
+test("while a takeover is in flight, Escape cannot close the dialog and the request is not sent twice", async () => {
+  let resolveTakeover!: (value: Ticket) => void;
+  bridge.invoke.mockImplementation(
+    () =>
+      new Promise<Ticket>((resolve) => {
+        resolveTakeover = resolve;
+      }),
+  );
+  const refresh = vi.fn(async () => {});
+  render(<SourceUnavailableNotice ticket={ticket()} refresh={refresh} />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Take ownership/ }));
+  const dialog = screen.getByRole("dialog", {
+    name: "Take ownership of T-KQ1?",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Take ownership" }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Taking ownership…" })
+        .getAttribute("aria-busy"),
+    ).toBe("true"),
+  );
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Taking ownership…" }),
+  );
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+
+  resolveTakeover(ticket());
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("the rail never offers Take ownership (the unavailable notice does), and local tickets show provenance only", () => {

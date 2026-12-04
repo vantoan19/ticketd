@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -98,7 +99,7 @@ function Picker({
   );
 }
 
-function chooseDocumentAction(name: string, item: string) {
+async function chooseDocumentAction(name: string, item: string) {
   fireEvent.pointerDown(
     screen.getByRole("button", { name: `Actions for ${name}` }),
     {
@@ -106,7 +107,19 @@ function chooseDocumentAction(name: string, item: string) {
       ctrlKey: false,
     },
   );
-  return screen.findByRole("menuitem", { name: item });
+  const row = await screen.findByRole("menuitem", { name: item });
+  const menu = row.closest('[role="menu"]') as HTMLElement;
+  for (const entry of within(menu).getAllByRole("menuitem")) {
+    expect(
+      entry.firstElementChild?.tagName.toLowerCase(),
+      entry.textContent,
+    ).toBe("svg");
+    expect(entry.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  if (item === "Remove from Plan") {
+    expect(row.getAttribute("data-variant")).toBe("destructive");
+  }
+  return row;
 }
 
 test("links a Document and offers Undo", async () => {

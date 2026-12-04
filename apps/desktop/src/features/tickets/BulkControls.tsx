@@ -2,13 +2,16 @@ import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  CheckSquare,
   ChevronDown,
   Circle,
   Folder,
   Layers,
+  ListChecks,
   MoreHorizontal,
   Shapes,
   Tag,
+  Unlink,
   X,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -30,11 +33,13 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { directStatuses } from "@/lib/statuses";
@@ -213,7 +218,7 @@ export function BulkControls({
           {failure.retryable && (
             <Button
               variant="ghost"
-              size="sm"
+              size="compact"
               autoFocus
               onClick={() => void retry.current()}
             >
@@ -243,6 +248,11 @@ export function BulkControls({
                   {pending ? "Applying…" : `${count} selected`}
                 </CrossfadeText>
               </span>
+              <span
+                data-slot="bar-divider"
+                className="bulk-divider"
+                aria-hidden="true"
+              />
               <DropdownMenu>
                 <Tooltip content="Status of selected tickets">
                   <DropdownMenuTrigger asChild>
@@ -329,6 +339,7 @@ export function BulkControls({
                           )
                         }
                       >
+                        <Folder aria-hidden="true" />
                         {project.name}
                       </DropdownMenuItem>
                     ))}
@@ -343,6 +354,7 @@ export function BulkControls({
                       )
                     }
                   >
+                    <X aria-hidden="true" />
                     No project
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -372,6 +384,7 @@ export function BulkControls({
                         )
                       }
                     >
+                      <Layers aria-hidden="true" />
                       {item.name}{" "}
                       <span className="bulk-menu-count">
                         {inPlan(item.id)} of {count}
@@ -387,6 +400,7 @@ export function BulkControls({
                       )
                     }
                   >
+                    <X aria-hidden="true" />
                     Remove from Plan
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -417,16 +431,18 @@ export function BulkControls({
                   {vocabulary && vocabulary.groups.length > 0 && (
                     <DropdownMenuSeparator />
                   )}
-                  {vocabulary?.groups.map((group) => (
-                    <DropdownMenuSub key={group.id}>
-                      <DropdownMenuSubTrigger>
-                        <Shapes aria-hidden="true" />
-                        {group.name}
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        {vocabulary.tags
-                          .filter((tag) => tag.group_id === group.id)
-                          .map((tag) => (
+                  {vocabulary?.groups.map((group) => {
+                    const groupTags = vocabulary.tags.filter(
+                      (tag) => tag.group_id === group.id,
+                    );
+                    return (
+                      <DropdownMenuSub key={group.id}>
+                        <DropdownMenuSubTrigger>
+                          <Shapes aria-hidden="true" />
+                          {group.name}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          {groupTags.map((tag) => (
                             <DropdownMenuItem
                               key={tag.id}
                               onSelect={() =>
@@ -441,28 +457,31 @@ export function BulkControls({
                                 )
                               }
                             >
+                              <Tag aria-hidden="true" />
                               {tag.name}
                             </DropdownMenuItem>
                           ))}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            organize(
-                              {
-                                set_tag_group: {
-                                  group_id: group.id,
-                                  tag_id: null,
+                          {groupTags.length > 0 && <DropdownMenuSeparator />}
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              organize(
+                                {
+                                  set_tag_group: {
+                                    group_id: group.id,
+                                    tag_id: null,
+                                  },
                                 },
-                              },
-                              `Cleared ${group.name} on ${tickets(count)}`,
-                            )
-                          }
-                        >
-                          No {group.name.toLowerCase()}
-                        </DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ))}
+                                `Cleared ${group.name} on ${tickets(count)}`,
+                              )
+                            }
+                          >
+                            <X aria-hidden="true" />
+                            No {group.name.toLowerCase()}
+                          </DropdownMenuItem>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    );
+                  })}
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
@@ -482,6 +501,7 @@ export function BulkControls({
                 <DropdownMenuContent align="end" side="top">
                   {canSelectMore && (
                     <DropdownMenuItem
+                      aria-keyshortcuts={ariaKeyShortcuts("list-select-all")}
                       disabled={pending}
                       onSelect={() =>
                         bulk.selectAll(
@@ -489,7 +509,11 @@ export function BulkControls({
                         )
                       }
                     >
+                      <CheckSquare aria-hidden="true" />
                       Select all {visible.length}
+                      <DropdownMenuShortcut>
+                        {shortcutLabel("list-select-all")}
+                      </DropdownMenuShortcut>
                     </DropdownMenuItem>
                   )}
                   {canSelectMatching && (
@@ -497,10 +521,13 @@ export function BulkControls({
                       disabled={pending || selecting}
                       onSelect={() => void selectMatching()}
                     >
+                      <ListChecks aria-hidden="true" />
                       Select all {total} matching
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuSeparator />
+                  {(canSelectMore || canSelectMatching) && (
+                    <DropdownMenuSeparator />
+                  )}
                   <DropdownMenuItem
                     onSelect={() =>
                       organize(
@@ -513,6 +540,19 @@ export function BulkControls({
                     No project
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    aria-label="Clear selection"
+                    aria-keyshortcuts={ariaKeyShortcuts("list-clear-selection")}
+                    onSelect={bulk.clearSelection}
+                  >
+                    <X aria-hidden="true" />
+                    Clear selection
+                    <DropdownMenuShortcut>
+                      {shortcutLabel("list-clear-selection")}
+                    </DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
                     onSelect={() =>
                       organize(
                         { plan_id: null },
@@ -520,15 +560,16 @@ export function BulkControls({
                       )
                     }
                   >
-                    <Layers aria-hidden="true" />
+                    <Unlink aria-hidden="true" />
                     Remove from Plan
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={bulk.clearSelection}>
-                    Clear selection
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <span
+                data-slot="bar-divider"
+                className="bulk-divider"
+                aria-hidden="true"
+              />
               <IconButton
                 label="Clear selection"
                 size="icon-compact"
@@ -537,7 +578,7 @@ export function BulkControls({
                 disabled={pending}
                 onClick={bulk.clearSelection}
               >
-                <X />
+                <X aria-hidden="true" />
               </IconButton>
             </m.div>
           )}

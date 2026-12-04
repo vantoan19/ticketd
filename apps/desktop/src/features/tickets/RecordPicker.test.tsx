@@ -97,3 +97,45 @@ test("a failed Document search reports the failure and reserves empty copy for a
   expect(screen.queryByRole("alert")).toBeNull();
   expect(await screen.findByText("No Documents match “Missing”")).toBeTruthy();
 });
+
+test("grouped RecordPicker separates titled groups with hairlines and aligns ticket references", async () => {
+  const search = vi.fn().mockResolvedValue({
+    groups: [
+      {
+        heading: "Linked to this ticket",
+        records: [
+          {
+            kind: "ticket" as const,
+            key: "ticket:T-KQ1",
+            reference: "T-KQ1",
+            title: "Ship unified pickers",
+            status: "In progress",
+          },
+        ],
+      },
+      {
+        heading: "Recent",
+        records: [
+          {
+            kind: "document" as const,
+            key: "doc:1",
+            title: "Design spec",
+          },
+        ],
+      },
+    ],
+  });
+  render(
+    <RecordPicker
+      things="tickets and Documents"
+      search={search}
+      onPick={vi.fn()}
+    />,
+  );
+
+  await screen.findByRole("option", { name: /T-KQ1/ });
+  expect(screen.getByText("Linked to this ticket")).toBeTruthy();
+  expect(screen.getByText("Recent")).toBeTruthy();
+  expect(screen.getByText("T-KQ1").dataset.slot).toBe("reference");
+  expect(screen.getAllByRole("separator")).toHaveLength(1);
+});

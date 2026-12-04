@@ -1,4 +1,5 @@
-import { X } from "lucide-react";
+import { Check, CircleDot, Folder, Tag, X } from "lucide-react";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -61,6 +62,7 @@ function Whether({
           key={String(choice)}
           onSelect={() => onChange(choice)}
         >
+          {choice ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
           {word(choice)}
         </DropdownMenuItem>
       ))}
@@ -147,6 +149,7 @@ export function IfFields({
                           key={status}
                           onSelect={() => set(index, { ...check, status })}
                         >
+                          <StatusIcon status={status} decorative />
                           {status}
                         </DropdownMenuItem>
                       ))}
@@ -170,6 +173,7 @@ export function IfFields({
                               set(index, { ...check, project_id: id })
                             }
                           >
+                            <Folder aria-hidden="true" />
                             {projectName(id, projects)}
                           </DropdownMenuItem>
                         ))}
@@ -182,6 +186,7 @@ export function IfFields({
                           set(index, { ...check, project_id: null })
                         }
                       >
+                        <X aria-hidden="true" />
                         {NO_PROJECT}
                       </DropdownMenuItem>
                     </Pick>
@@ -203,18 +208,27 @@ export function IfFields({
           className="w-70"
           aria-label="Add check"
         >
-          {ADDABLE.map(({ label, note, blank }) => (
-            <DropdownMenuItem
-              key={label}
-              className="items-start whitespace-normal"
-              onSelect={() => onChange([...checks, blank])}
-            >
-              <span className="flow-menu-item-text">
-                {label}
-                <small>{note}</small>
-              </span>
-            </DropdownMenuItem>
-          ))}
+          {ADDABLE.map(({ label, note, blank }) => {
+            const Icon =
+              blank.kind === "tag"
+                ? Tag
+                : blank.kind === "status"
+                  ? CircleDot
+                  : Folder;
+            return (
+              <DropdownMenuItem
+                key={label}
+                className="items-start whitespace-normal"
+                onSelect={() => onChange([...checks, blank])}
+              >
+                <Icon aria-hidden="true" className="mt-0.5" />
+                <span className="flow-menu-item-text">
+                  {label}
+                  <small>{note}</small>
+                </span>
+              </DropdownMenuItem>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
       <p className="flow-panel-note">
