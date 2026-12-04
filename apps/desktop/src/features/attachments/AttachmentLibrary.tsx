@@ -7,7 +7,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { Archive, File, Paperclip, Plus, Search, SearchX } from "lucide-react";
+import {
+  Archive,
+  CloudDownload,
+  File,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  Search,
+  SearchX,
+  Trash2,
+  Unlink,
+} from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -651,38 +662,49 @@ function Library({
   function fileActions(file: Attachment, inPreview: boolean) {
     const quarantined =
       Boolean(file.quarantined) && file.purge_state !== "purged";
+    const canDownload =
+      !inPreview && availability.of(file.id)?.state === "not_downloaded";
+    const canRestore = !inPreview && quarantined && !purged(file);
+    const canRemoveRemote = file.kind === "external_reference";
+    const hasDestructive = canRemoveRemote || quarantined;
+    if (!canDownload && !canRestore && !hasDestructive) return null;
     return (
       <>
-        {!inPreview && (
-          <>
-            {availability.of(file.id)?.state === "not_downloaded" && (
-              <DropdownMenuItem onSelect={() => download(file)}>
-                Download
-              </DropdownMenuItem>
-            )}
-            {quarantined && !purged(file) && (
-              <DropdownMenuItem onSelect={() => restore(file)}>
-                Restore
-              </DropdownMenuItem>
-            )}
-          </>
-        )}
-        {file.kind === "external_reference" && (
-          <DropdownMenuItem onSelect={() => setRemoving(file)}>
-            Remove from ticketd…
+        {canDownload && (
+          <DropdownMenuItem onSelect={() => download(file)}>
+            <CloudDownload aria-hidden="true" />
+            Download
           </DropdownMenuItem>
         )}
-        {quarantined && (
+        {canRestore && (
+          <DropdownMenuItem onSelect={() => restore(file)}>
+            <RotateCcw aria-hidden="true" />
+            Restore
+          </DropdownMenuItem>
+        )}
+        {hasDestructive && (
           <>
             {!inPreview && <DropdownMenuSeparator />}
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => setPurging(file)}
-            >
-              {file.purge_state === "pending"
-                ? "Finish deleting…"
-                : "Delete permanently…"}
-            </DropdownMenuItem>
+            {canRemoveRemote && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setRemoving(file)}
+              >
+                <Unlink aria-hidden="true" />
+                Remove from ticketd…
+              </DropdownMenuItem>
+            )}
+            {quarantined && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setPurging(file)}
+              >
+                <Trash2 aria-hidden="true" />
+                {file.purge_state === "pending"
+                  ? "Finish deleting…"
+                  : "Delete permanently…"}
+              </DropdownMenuItem>
+            )}
           </>
         )}
       </>

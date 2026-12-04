@@ -164,6 +164,11 @@ export async function addLink(
   }
 }
 
+export const isDuplicateKind = (
+  kind: LinkKind,
+): kind is "duplicate_of" | "duplicates" =>
+  kind === "duplicate_of" || kind === "duplicates";
+
 export async function removeLink(
   ticket: string,
   kind: LinkKind,

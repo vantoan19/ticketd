@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
+import { RefreshCw, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -198,6 +199,7 @@ export function WorktreeRemovalDialog({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
+      size="sm"
       title={blocked ? `Can’t remove ${name}` : `Remove ${name}?`}
       {...(canDelete && {
         description:
@@ -212,6 +214,7 @@ export function WorktreeRemovalDialog({
               ? "Remove worktree"
               : null
       }
+      primaryIcon={partial || retry ? <RefreshCw /> : <Trash2 />}
       primaryVariant={retry ? "default" : "destructive"}
       blockedReason={blockedReason}
       cancelLabel={blocked ? "Close" : "Cancel"}

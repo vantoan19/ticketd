@@ -13,27 +13,24 @@
 .plan-index-list {
   list-style: none;
 }
-.plan-index-open {
-  border-radius: inherit;
-}
-.plan-index-open:focus-visible {
+.ui-card-summary:has([data-plan-index-open]:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.plan-index-name,
-.plan-index-count {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+.ui-card-summary [data-plan-index-open]:focus-visible {
+  outline: none;
 }
 .plan-index-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
-.plan-index-state,
-.plan-index-time {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+.plan-index-summary {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
 }
-.plan-index-row[data-archived] .plan-index-name,
-.plan-index-row[data-archived] .plan-index-count {
+.ui-card-summary[data-archived] .plan-index-name {
   color: var(--muted-foreground);
 }

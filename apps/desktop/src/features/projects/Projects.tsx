@@ -8,6 +8,7 @@ import {
   Copy,
   Folder,
   FolderOpen,
+  FolderPlus,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -619,25 +620,27 @@ export function Projects({
                                     open({ kind: "edit", id: item.id })
                                   }
                                 >
-                                  <Pencil /> Edit project…
+                                  <Pencil aria-hidden="true" /> Edit project…
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onSelect={() => void copyId(item)}
                                 >
-                                  <Copy /> Copy project ID
+                                  <Copy aria-hidden="true" /> Copy project ID
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onSelect={() =>
                                     open({ kind: "checkout", id: item.id })
                                   }
                                 >
-                                  <Plus /> Register checkout…
+                                  <FolderPlus aria-hidden="true" /> Register
+                                  checkout…
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
+                                  variant="destructive"
                                   onSelect={() => changeArchiveState(item)}
                                 >
-                                  <Archive /> Archive project
+                                  <Archive aria-hidden="true" /> Archive project
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>

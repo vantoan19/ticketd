@@ -27,7 +27,7 @@ import type {
 } from "@/lib/api/attachments";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { matchesShortcut } from "@/lib/shortcuts";
+import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
@@ -792,11 +792,15 @@ export function AttachmentPreviewPane({
         }
         if (matchesShortcut(event, "attachments-more")) {
           event.preventDefault();
-          event.currentTarget
-            .querySelector<HTMLButtonElement>("[aria-label='More actions']")
-            ?.dispatchEvent(
+          const shortcut = ariaKeyShortcuts("attachments-more");
+          const action = event.currentTarget.querySelector<HTMLButtonElement>(
+            `button[aria-keyshortcuts="${shortcut}"]`,
+          );
+          if (action?.getAttribute("aria-haspopup") === "menu")
+            action.dispatchEvent(
               new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
             );
+          else action?.click();
         }
       }}
     >

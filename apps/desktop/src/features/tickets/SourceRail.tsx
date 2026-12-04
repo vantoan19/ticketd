@@ -213,6 +213,7 @@ export function SourceRail({
           </PopoverHeader>
         )}
         {body}
+        {availableOwner && refreshFailure}
       </PopoverBody>
       {availableOwner && (
         <PopoverFooter>
@@ -228,7 +229,6 @@ export function SourceRail({
           >
             Discovery settings
           </PopoverFooterRow>
-          {refreshFailure && <PopoverBody>{refreshFailure}</PopoverBody>}
         </PopoverFooter>
       )}
     </>

@@ -1,6 +1,7 @@
 "use client";
 
 import { searchMatch } from "@/lib/search-match";
+import { shortcut, spokenKeys, type ShortcutId } from "@/lib/shortcuts";
 
 import * as React from "react";
 import { Command as CommandPrimitive, useCommandState } from "cmdk";
@@ -106,7 +107,7 @@ function CommandInput({
       data-slot="command-input-wrapper"
       className="flex h-9 items-center gap-2 border-b px-3"
     >
-      {!scope && <SearchIcon className="size-4 shrink-0 opacity-50" />}
+      {!scope && <SearchIcon className="size-3.5 shrink-0 opacity-50" />}
       {scope}
       <CommandPrimitive.Input
         data-slot="command-input"
@@ -178,7 +179,7 @@ function CommandSeparator({
   return (
     <CommandPrimitive.Separator
       data-slot="command-separator"
-      className={cn("-mx-1 h-px bg-border", className)}
+      className={cn("-mx-1 h-px bg-(--group-hairline)", className)}
       {...props}
     />
   );
@@ -194,17 +195,26 @@ function CommandSeparator({
 function CommandItem({
   className,
   size = "default",
+  shortcutId,
   children,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Item> & {
   size?: "default" | "tall" | "icon";
+  /** Describes a displayed shortcut without changing the option's name. */
+  shortcutId?: ShortcutId | undefined;
 }) {
+  const binding = shortcutId ? shortcut(shortcutId) : undefined;
   return (
     <CommandPrimitive.Item
       data-slot="command-item"
       data-size={size}
+      aria-description={
+        binding
+          ? `Shortcut ${spokenKeys(binding.keys, undefined, binding.sequences)}`
+          : undefined
+      }
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:text-(--disabled-foreground) data-[selected=true]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:text-(--disabled-foreground) data-[selected=true]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       {...props}
@@ -244,7 +254,7 @@ function CommandShortcut({
     <span
       data-slot="command-shortcut"
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground",
+        "ml-auto font-mono text-xs tracking-normal text-muted-foreground",
         className,
       )}
       {...props}

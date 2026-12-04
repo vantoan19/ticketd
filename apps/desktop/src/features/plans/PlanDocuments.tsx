@@ -1,5 +1,5 @@
 import { useContext, useId, useState, type RefObject } from "react";
-import { FileText, MoreHorizontal } from "lucide-react";
+import { FileText, MoreHorizontal, Star, StarOff, Unlink } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -108,6 +108,7 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
                 <DropdownMenuContent align="end">
                   {doc.id === specId ? (
                     <DropdownMenuItem onSelect={() => setSpec(null)}>
+                      <StarOff aria-hidden="true" />
                       Stop using as spec
                     </DropdownMenuItem>
                   ) : (
@@ -115,11 +116,16 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
                       disabled={doc.trashed}
                       onSelect={() => setSpec(doc)}
                     >
+                      <Star aria-hidden="true" className="text-icon-caution" />
                       Set as spec
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => remove(doc)}>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => remove(doc)}
+                  >
+                    <Unlink aria-hidden="true" />
                     Remove from Plan
                   </DropdownMenuItem>
                 </DropdownMenuContent>

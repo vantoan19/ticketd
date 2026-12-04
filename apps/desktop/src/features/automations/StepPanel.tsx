@@ -1,6 +1,6 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useEffect, useRef, type ReactNode } from "react";
-import { Bot, ChevronDown, Folder, X } from "lucide-react";
+import { Bot, ChevronDown, Folder, FolderOpen, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -92,11 +92,12 @@ export function RunAgentFields({
   /** Their folders are offered as the step's folder. */
   projects: Project[];
   onChange: (patch: { agent_id?: string; execution_folder?: string }) => void;
-  onNewAgent: () => void;
+  onNewAgent: (opener: HTMLButtonElement | null) => void;
   onEditAgent: (id: string) => void;
   onFail: (reason: unknown) => void;
 }) {
   const chat = useChatClient();
+  const agentPicker = useRef<HTMLButtonElement>(null);
   const agent = agents.find((item) => item.id === agentId);
   const agentName = agent ? agent.name.trim() || "New agent" : null;
   const statusOf = useHarnessStatus();
@@ -120,6 +121,7 @@ export function RunAgentFields({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={agentPicker}
               variant="outline"
               className="w-full justify-start"
               aria-label={agentName ? `Agent: ${agentName}` : "Agent"}
@@ -142,6 +144,7 @@ export function RunAgentFields({
                 className="items-start whitespace-normal"
                 onSelect={() => onChange({ agent_id: item.id })}
               >
+                <Bot aria-hidden="true" className="mt-0.5" />
                 <span className="flow-menu-item-text">
                   {item.name.trim() || "New agent"}
                   <small>{info(item.harness)?.name ?? item.harness}</small>
@@ -149,7 +152,8 @@ export function RunAgentFields({
               </DropdownMenuItem>
             ))}
             {agents.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem onSelect={onNewAgent}>
+            <DropdownMenuItem onSelect={() => onNewAgent(agentPicker.current)}>
+              <Plus aria-hidden="true" />
               New agent…
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -198,6 +202,7 @@ export function RunAgentFields({
                   className="items-start whitespace-normal"
                   onSelect={() => onChange({ execution_folder: path })}
                 >
+                  <Folder aria-hidden="true" className="mt-0.5" />
                   <span className="flow-menu-item-text min-w-0">
                     {project.name}
                     <small className="break-all">{path}</small>
@@ -218,6 +223,7 @@ export function RunAgentFields({
                   )
               }
             >
+              <FolderOpen aria-hidden="true" />
               Choose a folder…
             </DropdownMenuItem>
           </DropdownMenuContent>
