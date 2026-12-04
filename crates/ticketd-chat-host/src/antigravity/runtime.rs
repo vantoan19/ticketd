@@ -2,7 +2,9 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io,
-    sync::Arc,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};
@@ -11,8 +13,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
-use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::attachment_input::AttachmentFiles;
 use crate::json_rpc::{
@@ -28,14 +30,20 @@ use crate::{
     NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Plan, PlanStep, PlanStepStatus, Problem,
     ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
     SessionStart, SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart,
-    Submission, SubmissionId, TurnOutcome,
+    SubAgentStopper, Submission, SubmissionId, TurnOutcome,
 };
 
+use super::brain::{
+    BrainChildOutcome, BrainDelta, BrainObserver, TRIGGER_TOOLS, default_brain_root,
+};
 use super::{QUESTION_TOOL, capabilities, problem, settings, steps};
 
 const MIN_THOUGHT_CHECKPOINT_BYTES: usize = 256;
 // Include answered IDs so reusing an ID in the same Prompt can't reopen an approval.
 const MAX_PERMISSION_REQUESTS_PER_PROMPT: usize = 32;
+const BRAIN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+const BRAIN_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_SESSION_CHILDREN: usize = 256;
 
 enum Call {
     Initialize,
@@ -47,7 +55,7 @@ enum Call {
 
 /// The tool the main agent calls to start a sub-agent. It completes at launch and names
 /// no child.
-const LAUNCH_TOOL: &str = "invoke_subagent";
+pub(super) const LAUNCH_TOOL: &str = "invoke_subagent";
 
 /// The child conversation a tool call belongs to: its ID is `<childId>:<call id>` when a
 /// sub-agent made the call, and a bare call ID when the main agent did.
@@ -64,24 +72,105 @@ struct Launch {
     /// The child that made the call; `None` for the main agent.
     owner: Option<String>,
     role: Option<String>,
+    type_name: Option<String>,
     brief: Option<String>,
     claimed: bool,
 }
 
-/// A sub-agent of this Prompt: a child conversation that made a tool call.
-struct Child {
-    id: String,
-    /// The files its calls changed, apart from the main agent's.
+struct AcpToolEntry {
+    norm_name: String,
+    fp: String,
+    consumed: bool,
+}
+
+/// A sub-agent or swarm worker tracked across the session (or within one Prompt).
+#[derive(Default)]
+struct TrackedChild {
+    active_run: Option<String>,
+    is_swarm: bool,
+    reported_model: bool,
     files: BTreeMap<String, FileChange>,
+    acp_tools: HashMap<acp::ToolCallId, AcpToolEntry>,
+    brain_tools: HashMap<u64, steps::Tool>,
+    suppressed_result_steps: HashSet<u64>,
+}
+
+impl TrackedChild {
+    fn reset_run_tracking(&mut self) {
+        self.acp_tools.clear();
+        self.brain_tools.clear();
+        self.suppressed_result_steps.clear();
+        self.reported_model = false;
+    }
+
+    fn record_acp_tool(
+        &mut self,
+        id: &acp::ToolCallId,
+        raw_name: Option<&str>,
+        raw_input: Option<&Value>,
+        tool: Option<&steps::Tool>,
+    ) {
+        if let Some(name) = raw_name {
+            let (norm_name, fp) =
+                steps::Tool::dedup_fingerprint(name, raw_input.unwrap_or(&Value::Null));
+            let entry = self.acp_tools.entry(id.clone()).or_insert(AcpToolEntry {
+                norm_name: norm_name.clone(),
+                fp: fp.clone(),
+                consumed: false,
+            });
+            entry.norm_name = norm_name;
+            if !fp.is_empty() {
+                entry.fp = fp;
+            }
+            return;
+        }
+        if let Some(tool) = tool
+            && let Some((norm_name, fp)) = tool.acp_fingerprint()
+        {
+            let entry = self.acp_tools.entry(id.clone()).or_insert(AcpToolEntry {
+                norm_name: norm_name.clone(),
+                fp: fp.clone(),
+                consumed: false,
+            });
+            entry.norm_name = norm_name;
+            if !fp.is_empty() {
+                entry.fp = fp;
+            }
+        }
+    }
+
+    fn claim_acp_dedup(&mut self, name: &str, args: &Value) -> bool {
+        let (norm_name, fp) = steps::Tool::dedup_fingerprint(name, args);
+        let exact = self
+            .acp_tools
+            .iter()
+            .find(|(_, entry)| !entry.consumed && entry.norm_name == norm_name && entry.fp == fp)
+            .map(|(id, _)| id.clone());
+        let fallback = exact.or_else(|| {
+            self.acp_tools
+                .iter()
+                .find(|(_, entry)| {
+                    !entry.consumed
+                        && entry.norm_name == norm_name
+                        && (entry.fp.is_empty() || fp.is_empty())
+                })
+                .map(|(id, _)| id.clone())
+        });
+        let Some(matched_id) = fallback else {
+            return false;
+        };
+        if let Some(entry) = self.acp_tools.get_mut(&matched_id) {
+            entry.consumed = true;
+        }
+        true
+    }
 }
 
 struct Prompt {
     turn: NativeTurnId,
     submission: SubmissionId,
-    /// The model the Chat's session ran with when the Prompt was sent. Antigravity names
-    /// no model for a sub-agent: it runs with the Chat's.
+    /// The model the Chat's session ran with when the Prompt was sent.
     model: Option<String>,
-    children: Vec<Child>,
     launches: Vec<Launch>,
     message: String,
     message_number: usize,
@@ -101,7 +190,6 @@ impl Prompt {
             turn,
             submission,
             model,
-            children: Vec::new(),
             launches: Vec::new(),
             message: String::new(),
             message_number: 0,
@@ -197,7 +285,12 @@ impl Prompt {
             heading: None,
         }
     }
-    fn tool_update(&mut self, update: acp::ToolCallUpdate, events: &mut Vec<EventKind>) -> bool {
+    fn tool_update(
+        &mut self,
+        update: acp::ToolCallUpdate,
+        children: &mut BTreeMap<String, TrackedChild>,
+        events: &mut Vec<EventKind>,
+    ) -> bool {
         let id = update.tool_call_id;
         let tool = self
             .tools
@@ -206,7 +299,7 @@ impl Prompt {
         let update_files =
             update.fields.content.is_some() || tool.status() != acp::ToolCallStatus::Completed;
         tool.merge(update.fields);
-        self.report_tool(&id, update_files, events)
+        self.report_tool(&id, update_files, children, events)
     }
     fn cancel_approval(&mut self, id: &acp::ToolCallId) {
         // An output-only update can repeat a failure the harness already reported.
@@ -234,39 +327,96 @@ impl Prompt {
             call.raw_input
                 .as_ref()
                 .and_then(|input| input[key].as_str())
-                .filter(|said| !said.trim().is_empty())
+                .map(str::trim)
+                .filter(|said| !said.is_empty())
                 .map(str::to_owned)
         };
         self.launches.push(Launch {
             item: call.tool_call_id.clone(),
             owner: child_of(&call.tool_call_id).map(str::to_owned),
             role: said("Role"),
+            type_name: said("TypeName"),
             brief: said("Prompt"),
             claimed: false,
         });
     }
 
-    /// A child made its first call in this Prompt: it is a sub-agent from now on. Its launch
-    /// call names no child, so it is tied to this one only when it is the single launch no
-    /// child has claimed: with several parallel launches the order the children appear in
-    /// says nothing of which was which, and a wrong brief is worse than none.
-    fn announce(&mut self, child: &str, events: &mut Vec<EventKind>) {
-        if self.children.iter().any(|known| known.id == child) {
+    fn claim_single_launch(&mut self) -> Option<&mut Launch> {
+        let mut open = self.launches.iter_mut().filter(|launch| !launch.claimed);
+        match (open.next(), open.next()) {
+            (Some(only), None) => {
+                only.claimed = true;
+                Some(only)
+            }
+            _ => None,
+        }
+    }
+
+    fn claim_launch_for_brain(
+        &mut self,
+        parent: Option<&str>,
+        role: Option<&str>,
+        type_name: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Option<&mut Launch> {
+        let mut eligible_count = 0usize;
+        let mut best: Option<(usize, i32)> = None;
+        for (idx, launch) in self.launches.iter().enumerate() {
+            if launch.claimed || launch.owner.as_deref() != parent {
+                continue;
+            }
+            let mismatch =
+                |a: Option<&str>, b: Option<&str>| matches!((a, b), (Some(l), Some(r)) if l != r);
+            if mismatch(launch.role.as_deref(), role)
+                || mismatch(launch.type_name.as_deref(), type_name)
+                || mismatch(launch.brief.as_deref(), prompt)
+            {
+                continue;
+            }
+            eligible_count += 1;
+            let mut score = 0;
+            if matches!((launch.brief.as_deref(), prompt), (Some(l), Some(r)) if l == r) {
+                score += 8;
+            }
+            if matches!((launch.role.as_deref(), role), (Some(l), Some(r)) if l == r) {
+                score += 4;
+            }
+            if matches!((launch.type_name.as_deref(), type_name), (Some(l), Some(r)) if l == r) {
+                score += 2;
+            }
+            if best.is_none_or(|(_, best_score)| score > best_score) {
+                best = Some((idx, score));
+            }
+        }
+        let (idx, best_score) = best?;
+        if best_score == 0 && eligible_count != 1 {
+            return None;
+        }
+        let launch = self.launches.get_mut(idx)?;
+        launch.claimed = true;
+        Some(launch)
+    }
+
+    /// A child made its first call in this Prompt over ACP: ensure a run is open for it.
+    fn announce_acp(
+        &mut self,
+        child: &str,
+        children: &mut BTreeMap<String, TrackedChild>,
+        events: &mut Vec<EventKind>,
+    ) {
+        let entry = children.entry(child.to_owned()).or_default();
+        if entry.active_run.is_some() {
             return;
         }
-        self.children.push(Child {
-            id: child.to_owned(),
-            files: BTreeMap::new(),
-        });
-        let mut open = self.launches.iter_mut().filter(|launch| !launch.claimed);
-        let launch = match (open.next(), open.next()) {
-            (Some(only), None) => Some(only),
-            _ => None,
-        };
+        entry.reset_run_tracking();
+        entry.files.clear();
+        entry.is_swarm = false;
+        let run_id = self.turn.0.clone();
+        entry.active_run = Some(run_id.clone());
+
         let mut native = json!({"model": self.model});
         let (mut parent, mut tool) = (None, None);
-        if let Some(launch) = launch {
-            launch.claimed = true;
+        if let Some(launch) = self.claim_single_launch() {
             native["description"] = json!(launch.role);
             native["prompt"] = json!(launch.brief);
             parent = launch.owner.as_deref().map(NativeSubAgentId::new);
@@ -274,11 +424,10 @@ impl Prompt {
         }
         events.push(EventKind::SubAgentStarted(SubAgentStart {
             sub_agent: NativeSubAgentId::new(child),
-            // Each Prompt is one run: a child seen again in a later one was resumed.
-            run: Some(self.turn.0.clone()),
+            // Each Prompt is one run unless brain/ opened or resumed a run explicitly.
+            run: Some(run_id),
             parent,
             tool,
-            // The Prompt is held open until its children finish.
             background: false,
             native,
         }));
@@ -288,11 +437,12 @@ impl Prompt {
         &mut self,
         id: &acp::ToolCallId,
         update_files: bool,
+        children: &mut BTreeMap<String, TrackedChild>,
         events: &mut Vec<EventKind>,
     ) -> bool {
         let child = child_of(id).map(str::to_owned);
         if let Some(child) = &child {
-            self.announce(child, events);
+            self.announce_acp(child, children, events);
         }
         let Some(tool) = self.tools.get(id) else {
             return false;
@@ -308,11 +458,7 @@ impl Prompt {
             None => event,
         });
         let files = match &child {
-            Some(child) => self
-                .children
-                .iter_mut()
-                .find(|known| known.id == *child)
-                .map(|known| &mut known.files),
+            Some(child) => children.get_mut(child).map(|known| &mut known.files),
             None => Some(&mut self.files),
         };
         let mut files_changed = false;
@@ -329,26 +475,26 @@ impl Prompt {
             }
         }
         if files_changed {
-            let changed: Vec<_> = match &child {
-                Some(child) => self
-                    .children
-                    .iter()
-                    .find(|known| known.id == *child)
-                    .map(|known| known.files.values().cloned().collect())
-                    .unwrap_or_default(),
-                None => self.files.values().cloned().collect(),
-            };
-            events.push(match child {
-                Some(child) => EventKind::SubAgentFilesChanged {
-                    sub_agent: NativeSubAgentId::new(child),
-                    run: Some(self.turn.0.clone()),
-                    files: changed,
-                },
-                None => EventKind::FilesChanged {
+            match child {
+                Some(child) => {
+                    if let Some(known) = children.get(&child) {
+                        let changed = known.files.values().cloned().collect();
+                        let run = known
+                            .active_run
+                            .clone()
+                            .or_else(|| Some(self.turn.0.clone()));
+                        events.push(EventKind::SubAgentFilesChanged {
+                            sub_agent: NativeSubAgentId::new(child),
+                            run,
+                            files: changed,
+                        });
+                    }
+                }
+                None => events.push(EventKind::FilesChanged {
                     turn: self.turn.clone(),
-                    files: changed,
-                },
-            });
+                    files: self.files.values().cloned().collect(),
+                }),
+            }
         }
         command_unavailable
     }
@@ -390,10 +536,20 @@ enum PermissionPolicy {
     Full,
 }
 
+struct BrainSync {
+    observer: BrainObserver,
+    staged: Vec<BrainDelta>,
+}
+
 #[derive(Default)]
 struct Session {
     runtime: RuntimeState<Permission>,
     id: Option<acp::SessionId>,
+    native_subagents: bool,
+    brain_root: Option<PathBuf>,
+    brain: Option<Arc<Mutex<BrainSync>>>,
+    brain_wake: Arc<Notify>,
+    children: BTreeMap<String, TrackedChild>,
     image_input: bool,
     prompt: Option<Prompt>,
     attachment_files: Vec<AttachmentFiles>,
@@ -424,6 +580,54 @@ impl Session {
         self.id = Some(session);
         self.configs = configs.unwrap_or_default();
         vec![EventKind::SessionIdentified { native_session }]
+    }
+
+    fn note_brain_trigger(&self, tool_name: Option<&str>, raw_input: Option<&Value>) {
+        if self.native_subagents {
+            return;
+        }
+        let Some(name) = tool_name else {
+            return;
+        };
+        if !TRIGGER_TOOLS.contains(&name) {
+            return;
+        }
+        let Some(brain) = &self.brain else {
+            return;
+        };
+        if let Ok(mut sync) = brain.lock() {
+            sync.observer.note_acp_trigger(name, raw_input);
+            if sync.observer.is_active() {
+                self.brain_wake.notify_one();
+            }
+        }
+    }
+
+    fn note_brain_child(&self, child_id: &str) {
+        if self.native_subagents {
+            return;
+        }
+        let Some(brain) = &self.brain else {
+            return;
+        };
+        if let Ok(mut sync) = brain.lock() {
+            sync.observer.note_acp_child_seen(child_id);
+            if sync.observer.is_active() {
+                self.brain_wake.notify_one();
+            }
+        }
+    }
+
+    fn apply_brain_deltas(&mut self, deltas: Vec<BrainDelta>) -> Vec<EventKind> {
+        let mut events = Vec::new();
+        apply_brain_deltas_into(
+            &mut events,
+            &self.id,
+            &mut self.prompt,
+            &mut self.children,
+            deltas,
+        );
+        events
     }
 
     fn current_permission(&self) -> Option<&str> {
@@ -502,7 +706,7 @@ impl Session {
             }
             _ => {}
         }
-        let Some(prompt) = self.prompt.as_mut() else {
+        if self.prompt.is_none() {
             // A pending `ask_question` can finish between prompts; retire its tracked ID so a
             // later ordinary tool call reusing that ID is never swallowed.
             if let acp::SessionUpdate::ToolCallUpdate(update) = update
@@ -515,7 +719,7 @@ impl Session {
                 self.question_tools.remove(&update.tool_call_id);
             }
             return Vec::new();
-        };
+        }
         let mut events = Vec::new();
         match update {
             acp::SessionUpdate::AgentMessageChunk(_)
@@ -524,10 +728,12 @@ impl Session {
             | acp::SessionUpdate::ToolCall(_)
             | acp::SessionUpdate::ToolCallUpdate(_)
             | acp::SessionUpdate::Plan(_) => {
-                events.extend(
-                    self.runtime
-                        .processing(prompt.submission.clone(), prompt.turn.clone()),
-                );
+                if let Some(prompt) = &self.prompt {
+                    events.extend(
+                        self.runtime
+                            .processing(prompt.submission.clone(), prompt.turn.clone()),
+                    );
+                }
             }
             _ => return events,
         }
@@ -535,22 +741,26 @@ impl Session {
             acp::SessionUpdate::AgentMessageChunk(ref chunk)
                 if let acp::ContentBlock::Text(text) = &chunk.content =>
             {
-                prompt.flush_thought(&mut events);
-                prompt.quota_diagnostic =
-                    is_quota_diagnostic(&text.text).then(|| text.text.clone());
-                let delta = prompt.append_message(&text.text);
-                events.push(EventKind::TextDelta {
-                    turn: prompt.turn.clone(),
-                    item: prompt.message_item(),
-                    text: delta,
-                });
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.flush_thought(&mut events);
+                    prompt.quota_diagnostic =
+                        is_quota_diagnostic(&text.text).then(|| text.text.clone());
+                    let delta = prompt.append_message(&text.text);
+                    events.push(EventKind::TextDelta {
+                        turn: prompt.turn.clone(),
+                        item: prompt.message_item(),
+                        text: delta,
+                    });
+                }
             }
             acp::SessionUpdate::AgentThoughtChunk(ref chunk)
                 if let acp::ContentBlock::Text(text) = &chunk.content =>
             {
                 // All thoughts in a Prompt share one reasoning item; mid-turn thoughts must not
                 // split the visible response into a folded progress note.
-                prompt.add_thought(&text.text, &mut events);
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.add_thought(&text.text, &mut events);
+                }
             }
             acp::SessionUpdate::ToolCall(tool) => {
                 if child_of(&tool.tool_call_id).is_none()
@@ -558,32 +768,55 @@ impl Session {
                 {
                     // agy renders `ask_question` into the following `agent_message_chunk`; keep it
                     // attached to any preceding explanation with a clean paragraph break.
-                    if self.question_tools.insert(tool.tool_call_id) && !prompt.message.is_empty() {
+                    if self.question_tools.insert(tool.tool_call_id)
+                        && let Some(prompt) = &mut self.prompt
+                        && !prompt.message.is_empty()
+                    {
                         prompt.separate_next_message = true;
                     }
                 } else {
-                    // A sub-agent's call is not the main agent's: its words go on through it.
-                    if child_of(&tool.tool_call_id).is_none() {
-                        self.question_tools.remove(&tool.tool_call_id);
-                        prompt.flush_message(&mut events);
-                        prompt.flush_thought(&mut events);
-                    }
-                    // The caller is a sub-agent from its first call, so it claims its own launch
-                    // before the launch it makes is noted.
-                    if let Some(caller) = child_of(&tool.tool_call_id) {
-                        prompt.announce(caller, &mut events);
-                    }
-                    prompt.note_launch(&tool);
                     let id = tool.tool_call_id.clone();
-                    prompt
-                        .tools
-                        .insert(id.clone(), steps::Tool::from_call(tool));
-                    prompt.report_tool(&id, true, &mut events);
+                    let raw_name = tool.name.clone();
+                    let raw_input = tool.raw_input.clone();
+                    let owner_child = child_of(&id).map(str::to_owned);
+                    if owner_child.is_none() {
+                        self.question_tools.remove(&id);
+                        if let Some(prompt) = &mut self.prompt {
+                            prompt.flush_message(&mut events);
+                            prompt.flush_thought(&mut events);
+                        }
+                        self.note_brain_trigger(raw_name.as_deref(), raw_input.as_ref());
+                    } else if let Some(caller) = &owner_child {
+                        self.note_brain_child(caller);
+                    }
+                    if let Some(prompt) = &mut self.prompt {
+                        if let Some(caller) = &owner_child {
+                            prompt.announce_acp(caller, &mut self.children, &mut events);
+                        }
+                        prompt.note_launch(&tool);
+                        prompt
+                            .tools
+                            .insert(id.clone(), steps::Tool::from_call(tool));
+                        if let Some(caller) = &owner_child
+                            && let Some(entry) = self.children.get_mut(caller)
+                        {
+                            entry.record_acp_tool(
+                                &id,
+                                raw_name.as_deref(),
+                                raw_input.as_ref(),
+                                prompt.tools.get(&id),
+                            );
+                        }
+                        prompt.report_tool(&id, true, &mut self.children, &mut events);
+                    }
                 }
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let is_question = child_of(&update.tool_call_id).is_none()
-                    && !prompt.tools.contains_key(&update.tool_call_id)
+                    && self
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|prompt| !prompt.tools.contains_key(&update.tool_call_id))
                     && (update.fields.name.as_deref() == Some(QUESTION_TOOL)
                         || (update.fields.name.is_none()
                             && self.question_tools.contains(&update.tool_call_id)));
@@ -594,39 +827,67 @@ impl Session {
                     ) {
                         self.question_tools.remove(&update.tool_call_id);
                     } else if self.question_tools.insert(update.tool_call_id)
+                        && let Some(prompt) = &mut self.prompt
                         && !prompt.message.is_empty()
                     {
                         prompt.separate_next_message = true;
                     }
                 } else {
-                    if child_of(&update.tool_call_id).is_none() {
-                        self.question_tools.remove(&update.tool_call_id);
-                        prompt.flush_thought(&mut events);
+                    let id = update.tool_call_id.clone();
+                    let raw_name = update.fields.name.clone();
+                    let raw_input = update.fields.raw_input.clone();
+                    let owner_child = child_of(&id).map(str::to_owned);
+                    if owner_child.is_none() {
+                        self.question_tools.remove(&id);
+                        if let Some(prompt) = &mut self.prompt {
+                            prompt.flush_thought(&mut events);
+                        }
+                        self.note_brain_trigger(raw_name.as_deref(), raw_input.as_ref());
+                    } else if let Some(caller) = &owner_child {
+                        self.note_brain_child(caller);
                     }
-                    prompt.tool_update(update, &mut events);
+                    if let Some(prompt) = &mut self.prompt {
+                        prompt.tool_update(update, &mut self.children, &mut events);
+                        if let Some(caller) = &owner_child
+                            && let Some(entry) = self.children.get_mut(caller)
+                        {
+                            entry.record_acp_tool(
+                                &id,
+                                raw_name.as_deref(),
+                                raw_input.as_ref(),
+                                prompt.tools.get(&id),
+                            );
+                        }
+                    }
                 }
             }
             acp::SessionUpdate::Plan(plan) => {
-                prompt.flush_thought(&mut events);
-                events.push(EventKind::PlanUpdated {
-                    turn: prompt.turn.clone(),
-                    plan: Plan {
-                        explanation: None,
-                        steps: plan
-                            .entries
-                            .into_iter()
-                            .map(|entry| PlanStep {
-                                text: entry.content,
-                                active_label: None,
-                                status: match entry.status {
-                                    acp::PlanEntryStatus::Completed => PlanStepStatus::Completed,
-                                    acp::PlanEntryStatus::InProgress => PlanStepStatus::InProgress,
-                                    _ => PlanStepStatus::Pending,
-                                },
-                            })
-                            .collect(),
-                    },
-                });
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.flush_thought(&mut events);
+                    events.push(EventKind::PlanUpdated {
+                        turn: prompt.turn.clone(),
+                        plan: Plan {
+                            explanation: None,
+                            steps: plan
+                                .entries
+                                .into_iter()
+                                .map(|entry| PlanStep {
+                                    text: entry.content,
+                                    active_label: None,
+                                    status: match entry.status {
+                                        acp::PlanEntryStatus::Completed => {
+                                            PlanStepStatus::Completed
+                                        }
+                                        acp::PlanEntryStatus::InProgress => {
+                                            PlanStepStatus::InProgress
+                                        }
+                                        _ => PlanStepStatus::Pending,
+                                    },
+                                })
+                                .collect(),
+                        },
+                    });
+                }
             }
             _ => {}
         }
@@ -669,6 +930,8 @@ impl Session {
             );
         }
         let tool = request.tool_call.tool_call_id.clone();
+        let raw_name = request.tool_call.fields.name.clone();
+        let raw_input = request.tool_call.fields.raw_input.clone();
         let mut seen = HashSet::new();
         let options: Vec<_> = request
             .options
@@ -719,30 +982,44 @@ impl Session {
             .processing(prompt.submission.clone(), prompt.turn.clone())
             .into_iter()
             .collect();
-        if child_of(&tool).is_none() {
+        let owner_child = child_of(&tool).map(str::to_owned);
+        if owner_child.is_none() {
             self.question_tools.remove(&tool);
             prompt.flush_message(&mut events);
             prompt.flush_thought(&mut events);
         }
-        if prompt.tool_update(request.tool_call, &mut events) {
+        if prompt.tool_update(request.tool_call, &mut self.children, &mut events) {
             if !reason.is_empty() {
                 reason.insert(0, '\n');
             }
             reason.insert_str(0, "The command is too large for ticketd to show in full.");
+        }
+        let request_description = prompt.tools.get(&tool).map_or_else(
+            || "Tool permission".to_owned(),
+            |item| item.title().to_owned(),
+        );
+        let request_turn = prompt.turn.clone();
+        if let Some(caller) = &owner_child {
+            if let Some(entry) = self.children.get_mut(caller) {
+                entry.record_acp_tool(
+                    &tool,
+                    raw_name.as_deref(),
+                    raw_input.as_ref(),
+                    self.prompt.as_ref().and_then(|p| p.tools.get(&tool)),
+                );
+            }
+            self.note_brain_child(caller);
         }
         events.push(EventKind::InteractionRequested(InteractionRequest {
             request: native,
             // Registered under the Prompt's turn: Antigravity holds the Prompt open until its
             // children finish, so a child's approval cannot outlive it, and the Prompt's end
             // withdraws it. It is the child's all the same.
-            turn: Some(prompt.turn.clone()),
-            owner: child_of(&tool).map(NativeSubAgentId::new),
+            turn: Some(request_turn),
+            owner: owner_child.map(NativeSubAgentId::new),
             item: Some(NativeItemId::new(tool.0.as_ref())),
             kind: InteractionKind::NativeApproval {
-                description: prompt.tools.get(&tool).map_or_else(
-                    || "Tool permission".to_owned(),
-                    |tool| tool.title().to_owned(),
-                ),
+                description: request_description,
                 reason: (!reason.is_empty()).then_some(reason),
                 options: shown,
             },
@@ -752,55 +1029,373 @@ impl Session {
     }
 
     fn finished(&mut self, turn: NativeTurnId, reply: &Reply) -> Vec<EventKind> {
-        let Some(mut prompt) = self.prompt.take_if(|prompt| prompt.turn == turn) else {
+        let matches_turn = self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.turn == turn);
+        if !matches_turn {
             return Vec::new();
+        }
+        let (submission, thought_nonempty, quota_diagnostic) = {
+            let Some(prompt) = self.prompt.as_ref() else {
+                return Vec::new();
+            };
+            (
+                prompt.submission.clone(),
+                !prompt.thought.is_empty(),
+                prompt.quota_diagnostic.clone(),
+            )
         };
-        let processing = self
-            .runtime
-            .processing(prompt.submission.clone(), turn.clone());
+        let processing = self.runtime.processing(submission.clone(), turn.clone());
         if let Err(error) = reply
             && processing.is_some()
             && matches!(error.code, -32601 | -32602)
         {
+            self.prompt = None;
             self.runtime
                 .end_turn(turn, prompt_outcome(reply), |_| Default::default());
             return vec![EventKind::SubmissionEvidence {
-                submission: prompt.submission,
+                submission,
                 evidence: DeliveryEvidence::Rejected {
                     reason: error.message.clone(),
                 },
             }];
         }
         let mut events: Vec<_> = processing.into_iter().collect();
-        prompt.flush_message(&mut events);
-        if !prompt.thought.is_empty() {
-            events.push(prompt.take_thought(false));
+        if let Some(prompt) = &mut self.prompt {
+            prompt.flush_message(&mut events);
+            if thought_nonempty {
+                events.push(prompt.take_thought(false));
+            }
         }
-        let outcome = match (prompt_outcome(reply), prompt.quota_diagnostic) {
+        let outcome = match (prompt_outcome(reply), quota_diagnostic) {
             (TurnOutcome::Completed, Some(diagnostic)) => {
                 TurnOutcome::Failed(problem(ProblemKind::QuotaExhausted, diagnostic))
             }
             (outcome, _) => outcome,
         };
-        // Antigravity says nothing of when a sub-agent finishes, and holds the Prompt open
-        // until they all have: they end with it. Only a Prompt that succeeded says they
-        // did. A Stop cancels them with it, and a failed Prompt says nothing of them: both
-        // are left to end with the turn, the way it ended, as in every harness.
-        if outcome == TurnOutcome::Completed {
-            events.extend(
-                prompt
-                    .children
-                    .iter()
-                    .map(|child| EventKind::SubAgentEnded {
-                        sub_agent: NativeSubAgentId::new(&child.id),
-                        run: Some(turn.0.clone()),
+        // Synchronous bounded drain before TurnEnded / SubAgentEnded so every child event
+        // strictly precedes TurnEnded in the supervisor stream.
+        if !self.native_subagents
+            && let Some(brain) = self.brain.clone()
+        {
+            let deltas = brain
+                .lock()
+                .ok()
+                .map(|mut sync| {
+                    let mut deltas = std::mem::take(&mut sync.staged);
+                    if sync.observer.is_active() {
+                        deltas.extend(sync.observer.poll(outcome == TurnOutcome::Completed));
+                    }
+                    deltas
+                })
+                .unwrap_or_default();
+            if !deltas.is_empty() {
+                apply_brain_deltas_into(
+                    &mut events,
+                    &self.id,
+                    &mut self.prompt,
+                    &mut self.children,
+                    deltas,
+                );
+            }
+        }
+        self.prompt = None;
+
+        // Antigravity holds the Prompt open until foreground sub-agents finish; only a
+        // completed Prompt says any remaining pure-ACP / non-swarm foreground children
+        // completed cleanly. Failed/interrupted Prompts leave them to end with the turn.
+        for (child_id, child) in &mut self.children {
+            if child.is_swarm {
+                continue;
+            }
+            if let Some(run_id) = child.active_run.take() {
+                child.reset_run_tracking();
+                child.files.clear();
+                if outcome == TurnOutcome::Completed {
+                    events.push(EventKind::SubAgentEnded {
+                        sub_agent: NativeSubAgentId::new(child_id),
+                        run: Some(run_id),
                         outcome: SubAgentOutcome::Completed,
                         detail: None,
-                    }),
-            );
+                    });
+                }
+            }
+        }
+        if self.children.len() > MAX_SESSION_CHILDREN {
+            self.children
+                .retain(|_, child| child.active_run.is_some() || child.is_swarm);
         }
         events.extend(self.runtime.end_turn(turn, outcome, |_| Default::default()));
         events
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn apply_brain_deltas_into(
+    events: &mut Vec<EventKind>,
+    session_id: &Option<acp::SessionId>,
+    prompt_ref: &mut Option<Prompt>,
+    children: &mut BTreeMap<String, TrackedChild>,
+    deltas: Vec<BrainDelta>,
+) {
+    let prompt_model = prompt_ref.as_ref().and_then(|p| p.model.clone());
+    for delta in deltas {
+        match delta {
+            BrainDelta::Started {
+                child_id,
+                parent_id,
+                run,
+                role,
+                subagent_type,
+                prompt,
+                model,
+                is_swarm,
+            } => {
+                let claimed_launch = prompt_ref.as_mut().and_then(|p| {
+                    p.claim_launch_for_brain(
+                        parent_id.as_deref(),
+                        role.as_deref(),
+                        subagent_type.as_deref(),
+                        prompt.as_deref(),
+                    )
+                    .map(|launch| {
+                        (
+                            launch.item.clone(),
+                            launch.role.clone(),
+                            launch.type_name.clone(),
+                            launch.brief.clone(),
+                        )
+                    })
+                });
+
+                let (tool_id, launch_role, launch_type, launch_brief) = match claimed_launch {
+                    Some((item, r, t, b)) => (Some(NativeItemId::new(item.0.as_ref())), r, t, b),
+                    None => (None, None, None, None),
+                };
+
+                let entry = children.entry(child_id.clone()).or_default();
+                let run_id = match (entry.active_run.clone(), run, is_swarm) {
+                    (Some(existing), 1, false) => existing,
+                    _ => {
+                        let allocated = if let Some(p) = prompt_ref.as_ref() {
+                            format!("{}:brain:{run}", p.turn.0)
+                        } else if let Some(session) = session_id {
+                            format!("swarm:{}:{}:{run}", session.0, child_id)
+                        } else {
+                            format!("brain:{child_id}:{run}")
+                        };
+                        entry.reset_run_tracking();
+                        entry.files.clear();
+                        entry.active_run = Some(allocated.clone());
+                        allocated
+                    }
+                };
+                entry.is_swarm = is_swarm;
+
+                let mut native = serde_json::Map::new();
+                if let Some(value) = role.or(launch_role) {
+                    native.insert("description".to_owned(), json!(value));
+                }
+                if let Some(value) = subagent_type.or(launch_type) {
+                    native.insert("subagent_type".to_owned(), json!(value));
+                }
+                if let Some(value) = prompt.or(launch_brief) {
+                    native.insert("prompt".to_owned(), json!(value));
+                }
+                if let Some(model_name) = model {
+                    entry.reported_model = true;
+                    native.insert("model".to_owned(), json!(model_name));
+                }
+
+                events.push(EventKind::SubAgentStarted(SubAgentStart {
+                    sub_agent: NativeSubAgentId::new(child_id),
+                    run: Some(run_id),
+                    parent: parent_id.as_deref().map(NativeSubAgentId::new),
+                    tool: tool_id,
+                    background: is_swarm,
+                    native: Value::Object(native),
+                }));
+            }
+            BrainDelta::MetadataUpdated {
+                child_id,
+                role,
+                subagent_type,
+                prompt,
+                model,
+                ..
+            } => {
+                let Some(entry) = children.get_mut(&child_id) else {
+                    continue;
+                };
+                let mut native = serde_json::Map::new();
+                if let Some(value) = role {
+                    native.insert("description".to_owned(), json!(value));
+                }
+                if let Some(value) = subagent_type {
+                    native.insert("subagent_type".to_owned(), json!(value));
+                }
+                if let Some(value) = prompt {
+                    native.insert("prompt".to_owned(), json!(value));
+                }
+                if let Some(model_name) = model {
+                    entry.reported_model = true;
+                    native.insert("model".to_owned(), json!(model_name));
+                }
+                if !native.is_empty() {
+                    events.push(EventKind::SubAgentUpdated {
+                        sub_agent: NativeSubAgentId::new(child_id),
+                        run: entry.active_run.clone(),
+                        background: None,
+                        native: Some(Value::Object(native)),
+                    });
+                }
+            }
+            BrainDelta::Reasoning {
+                child_id,
+                run,
+                step_index,
+                text,
+                running,
+                created_at: _,
+            } => {
+                let run_id = children
+                    .get(&child_id)
+                    .and_then(|entry| entry.active_run.clone());
+                events.push(EventKind::SubAgentReasoningUpdated {
+                    sub_agent: NativeSubAgentId::new(&child_id),
+                    run: run_id,
+                    item: NativeItemId::new(format!("brain:{child_id}:r:{run}:t:{step_index}")),
+                    running,
+                    started_at: None,
+                    ended_at: None,
+                    text: Some(text),
+                });
+            }
+            BrainDelta::Message {
+                child_id,
+                run,
+                step_index,
+                text,
+            } => {
+                events.push(EventKind::SubAgentMessage {
+                    sub_agent: NativeSubAgentId::new(&child_id),
+                    item: NativeItemId::new(format!("brain:{child_id}:r:{run}:m:{step_index}")),
+                    text,
+                });
+            }
+            BrainDelta::ToolCall {
+                child_id,
+                run,
+                step_index,
+                tool_index,
+                expected_result_step,
+                name,
+                args,
+            } => {
+                let entry = children.entry(child_id.clone()).or_default();
+                if entry.claim_acp_dedup(&name, &args) {
+                    entry.suppressed_result_steps.insert(expected_result_step);
+                    continue;
+                }
+                let item_id = format!("brain:{child_id}:r:{run}:s:{step_index}:t:{tool_index}");
+                if name == LAUNCH_TOOL
+                    && let Some(prompt) = prompt_ref.as_mut()
+                {
+                    let call_id = acp::ToolCallId::new(item_id.clone());
+                    if !prompt.launches.iter().any(|launch| launch.item == call_id) {
+                        let said = |key: &str| {
+                            args.get(key)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned)
+                        };
+                        prompt.launches.push(Launch {
+                            item: call_id,
+                            owner: Some(child_id.clone()),
+                            role: said("Role"),
+                            type_name: said("TypeName"),
+                            brief: said("Prompt"),
+                            claimed: false,
+                        });
+                    }
+                }
+                let tool = steps::Tool::from_brain_call(item_id, &name, &args);
+                let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
+                events.push(owned_by(event, &child_id));
+                entry.brain_tools.insert(expected_result_step, tool);
+            }
+            BrainDelta::ToolResult {
+                child_id,
+                step_index,
+                output,
+                failed,
+                ..
+            } => {
+                let Some(entry) = children.get_mut(&child_id) else {
+                    continue;
+                };
+                if entry.suppressed_result_steps.remove(&step_index) {
+                    continue;
+                }
+                let Some(mut tool) = entry.brain_tools.remove(&step_index) else {
+                    continue;
+                };
+                tool.complete_from_brain(&output, failed);
+                let (event, _) = tool.observed(NativeTurnId::new("brain"), false, false);
+                events.push(owned_by(event, &child_id));
+                if !failed {
+                    let mut changed = false;
+                    for file in tool.changes() {
+                        if entry.files.get(&file.path) != Some(&file) {
+                            entry.files.insert(file.path.clone(), file);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        events.push(EventKind::SubAgentFilesChanged {
+                            sub_agent: NativeSubAgentId::new(&child_id),
+                            run: entry.active_run.clone(),
+                            files: entry.files.values().cloned().collect(),
+                        });
+                    }
+                }
+            }
+            BrainDelta::Ended {
+                child_id, outcome, ..
+            } => {
+                let Some(entry) = children.get_mut(&child_id) else {
+                    continue;
+                };
+                if !entry.reported_model
+                    && let Some(fallback_model) = &prompt_model
+                {
+                    events.push(EventKind::SubAgentUpdated {
+                        sub_agent: NativeSubAgentId::new(&child_id),
+                        run: entry.active_run.clone(),
+                        background: None,
+                        native: Some(json!({ "model": fallback_model })),
+                    });
+                }
+                let run_id = entry.active_run.take();
+                entry.reset_run_tracking();
+                entry.files.clear();
+                let outcome = match outcome {
+                    BrainChildOutcome::Completed => SubAgentOutcome::Completed,
+                    BrainChildOutcome::Failed => SubAgentOutcome::Failed,
+                    BrainChildOutcome::StoppedByMainAgent => {
+                        SubAgentOutcome::Stopped(SubAgentStopper::MainAgent)
+                    }
+                };
+                events.push(EventKind::SubAgentEnded {
+                    sub_agent: NativeSubAgentId::new(child_id),
+                    run: run_id,
+                    outcome,
+                    detail: None,
+                });
+            }
+        }
     }
 }
 
@@ -914,8 +1509,10 @@ impl Peer for Session {
     fn disconnected(&mut self) {
         self.runtime.disconnected();
         self.prompt = None;
+        self.children.clear();
         self.attachment_files.clear();
         self.question_tools.clear();
+        self.brain_wake.notify_one();
     }
 }
 
@@ -1022,6 +1619,7 @@ impl AcpRuntime {
         let value = self
             .request("initialize", params(hello)?, Call::Initialize)
             .await?;
+        let native_subagents = native_subagent_capability(&value);
         let hello: acp::InitializeResponse = serde_json::from_value(value).map_err(|_| {
             problem(
                 ProblemKind::IncompatibleVersion,
@@ -1034,8 +1632,12 @@ impl AcpRuntime {
                 "Antigravity did not negotiate ACP v1",
             ));
         }
-        self.connection.state().peer.image_input =
-            hello.agent_capabilities.prompt_capabilities.image;
+        {
+            let mut state = self.connection.state();
+            state.peer.image_input = hello.agent_capabilities.prompt_capabilities.image;
+            state.peer.native_subagents = native_subagents;
+        }
+        let resumed = matches!(request.session, SessionStart::Resume(_));
         let folder = request.working_directory;
         match &request.session {
             SessionStart::New => {
@@ -1068,14 +1670,35 @@ impl AcpRuntime {
                 .await?;
             }
         }
-        if self.connection.state().peer.id.is_some() {
-            Ok(())
-        } else {
-            Err(problem(
+        let (session_id, brain_root) = {
+            let state = self.connection.state();
+            (state.peer.id.clone(), state.peer.brain_root.clone())
+        };
+        let Some(session_id) = session_id else {
+            return Err(problem(
                 ProblemKind::Other,
                 "Antigravity did not identify the session",
-            ))
+            ));
+        };
+        if !native_subagents && let Some(root) = brain_root {
+            let sid = session_id.0.to_string();
+            if let Ok(observer) =
+                tokio::task::spawn_blocking(move || BrainObserver::new(sid, root, resumed)).await
+            {
+                let active = observer.is_active();
+                let mut state = self.connection.state();
+                if !state.is_closed() {
+                    state.peer.brain = Some(Arc::new(Mutex::new(BrainSync {
+                        observer,
+                        staged: Vec::new(),
+                    })));
+                    if active {
+                        state.peer.brain_wake.notify_one();
+                    }
+                }
+            }
         }
+        Ok(())
     }
 
     async fn start(
@@ -1152,6 +1775,25 @@ impl AcpRuntime {
             permit.send(RuntimeEvent { generation, kind });
         }
         state.peer.settings_confirmed = true;
+        let poller = (!state.peer.native_subagents)
+            .then(|| {
+                state
+                    .peer
+                    .brain
+                    .clone()
+                    .map(|brain| (brain, Arc::clone(&state.peer.brain_wake)))
+            })
+            .flatten();
+        drop(state);
+        if let Some((brain, wake)) = poller {
+            tokio::spawn(brain_poller(
+                Arc::clone(&self.connection),
+                brain,
+                wake,
+                events,
+                generation,
+            ));
+        }
         Ok(())
     }
 
@@ -1307,14 +1949,144 @@ pub(super) async fn probe_login(io: Io) -> LoginState {
     login
 }
 
+fn native_subagent_capability(initialize_reply: &Value) -> bool {
+    initialize_reply
+        .pointer("/agentCapabilities/subagents")
+        .or_else(|| initialize_reply.pointer("/agentCapabilities/sessionCapabilities/subagents"))
+        .or_else(|| initialize_reply.pointer("/agentCapabilities/session_capabilities/subagents"))
+        .is_some_and(|cap| !cap.is_null() && cap.as_bool() != Some(false))
+}
+
+async fn brain_poller(
+    connection: Arc<Connection<Session>>,
+    brain: Arc<Mutex<BrainSync>>,
+    wake: Arc<Notify>,
+    events: mpsc::Sender<RuntimeEvent>,
+    generation: RuntimeGeneration,
+) {
+    let mut next_periodic: Option<Instant> = None;
+    loop {
+        if events.is_closed() || connection.state().is_closed() {
+            break;
+        }
+        let active = brain.lock().is_ok_and(|sync| sync.observer.is_active());
+        if !active {
+            next_periodic = None;
+            tokio::select! {
+                _ = wake.notified() => {}
+                _ = events.closed() => break,
+            }
+            continue;
+        }
+
+        if let Some(due) = next_periodic {
+            tokio::select! {
+                _ = sleep_until(due) => {
+                    next_periodic = Some(Instant::now() + BRAIN_POLL_INTERVAL);
+                }
+                _ = wake.notified() => {}
+                _ = events.closed() => break,
+            }
+        } else {
+            next_periodic = Some(Instant::now() + BRAIN_POLL_INTERVAL);
+        }
+
+        if events.is_closed() || connection.state().is_closed() {
+            break;
+        }
+
+        let brain_for_poll = Arc::clone(&brain);
+        let Ok(has_staged) = tokio::task::spawn_blocking(move || {
+            let Ok(mut sync) = brain_for_poll.lock() else {
+                return false;
+            };
+            if sync.observer.is_active() {
+                let polled = sync.observer.poll(false);
+                sync.staged.extend(polled);
+            }
+            !sync.staged.is_empty()
+        })
+        .await
+        else {
+            break;
+        };
+
+        if !has_staged {
+            continue;
+        }
+
+        let blocked_batch = {
+            let mut state = connection.state();
+            if state.is_closed() {
+                break;
+            }
+            let deltas = brain
+                .lock()
+                .map(|mut sync| std::mem::take(&mut sync.staged))
+                .unwrap_or_default();
+            if deltas.is_empty() {
+                continue;
+            }
+            let emitted = state.peer.apply_brain_deltas(deltas);
+            match events.try_reserve_many(emitted.len()) {
+                Ok(permits) => {
+                    for (permit, kind) in permits.zip(emitted) {
+                        permit.send(RuntimeEvent { generation, kind });
+                    }
+                    None
+                }
+                Err(mpsc::error::TrySendError::Full(())) => Some(emitted),
+                Err(mpsc::error::TrySendError::Closed(())) => return,
+            }
+        };
+
+        if let Some(emitted) = blocked_batch {
+            for kind in emitted {
+                let event = RuntimeEvent { generation, kind };
+                match timeout(BRAIN_SEND_TIMEOUT, events.send(event)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return,
+                    Err(_) => {
+                        tracing::debug!(
+                            generation = generation.0,
+                            "antigravity brain poller timed out delivering event batch"
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(super) async fn open(
     io: Io,
     request: OpenRequest,
     permission: String,
 ) -> Result<OpenedRuntime, Problem> {
+    open_session_with_brain_root(io, request, permission, default_brain_root()).await
+}
+
+#[cfg(test)]
+pub(super) async fn open_with_brain_root(
+    io: Io,
+    request: OpenRequest,
+    permission: String,
+    brain_root: Option<PathBuf>,
+) -> Result<OpenedRuntime, Problem> {
+    open_session_with_brain_root(io, request, permission, brain_root).await
+}
+
+async fn open_session_with_brain_root(
+    io: Io,
+    request: OpenRequest,
+    permission: String,
+    brain_root: Option<PathBuf>,
+) -> Result<OpenedRuntime, Problem> {
     let (connection, events, sender) = Connection::start(
         io,
         Session {
+            brain_root,
             permission_policy: if permission == settings::FULL {
                 PermissionPolicy::Full
             } else {

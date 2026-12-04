@@ -40,6 +40,7 @@ pub(crate) struct ByteTailer {
 }
 
 impl ByteTailer {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }

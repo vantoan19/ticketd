@@ -384,6 +384,7 @@ impl BrainObserver {
     }
 
     /// Permanently disables `brain/` polling for this session because native ACP sub-agents are active.
+    #[cfg(test)]
     pub(crate) fn yield_to_native(&mut self) {
         self.yielded = true;
         self.active = false;
@@ -399,10 +400,12 @@ impl BrainObserver {
         self.active && !self.yielded && !self.invalid_session
     }
 
+    #[cfg(test)]
     pub(crate) fn is_yielded(&self) -> bool {
         self.yielded
     }
 
+    #[cfg(test)]
     pub(crate) fn activate(&mut self) {
         if !self.invalid_session && !self.yielded {
             self.active = true;

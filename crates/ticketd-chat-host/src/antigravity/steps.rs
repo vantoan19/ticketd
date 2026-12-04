@@ -14,14 +14,20 @@ const COMMAND: &[&str] = &["CommandLine", "command"];
 const WORKING_DIRECTORY: &[&str] = &["Cwd", "cwd", "WorkingDirectory"];
 const FILE_PATH: &[&str] = &[
     "AbsolutePath",
+    "Path",
     "TargetFile",
     "SourcePath",
     "DestinationPath",
+    "DirectoryPath",
     "path",
 ];
 const QUERY: &[&str] = &["Query", "Pattern", "query"];
-const SEARCH_PATH: &[&str] = &["SearchPath", "path"];
+const SEARCH_PATH: &[&str] = &["SearchPath", "DirectoryPath", "path"];
 const URL: &[&str] = &["Url", "URL", "url"];
+const LAUNCH_ROLE: &[&str] = &["Role", "role"];
+const LAUNCH_TYPE: &[&str] = &["TypeName", "typeName", "type_name"];
+const LAUNCH_PROMPT: &[&str] = &["Prompt", "prompt"];
+const MAX_LAUNCH_PROMPT_BYTES: usize = 2048;
 const ALL_FILES_ADDED: &str = "_ticketdAllFilesAdded";
 const ADDED_LINES: &str = "_ticketdAddedLines";
 const INPUT_FIELDS: &[&[&str]] = &[
@@ -31,6 +37,9 @@ const INPUT_FIELDS: &[&[&str]] = &[
     QUERY,
     SEARCH_PATH,
     URL,
+    LAUNCH_ROLE,
+    LAUNCH_TYPE,
+    LAUNCH_PROMPT,
 ];
 
 pub(crate) fn read_steps(evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
@@ -184,6 +193,16 @@ pub(crate) fn read_steps(evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
             },
         },
         acp::ToolKind::Think => return Vec::new(),
+        _ if tool.name.as_deref() == Some(super::runtime::LAUNCH_TOOL) => {
+            let role = text(LAUNCH_ROLE).map(str::trim).filter(|s| !s.is_empty());
+            let kind = text(LAUNCH_TYPE).map(str::trim).filter(|s| !s.is_empty());
+            let name = match (role, kind) {
+                (Some(role), Some(kind)) => format!("Sub-agent: {role} ({kind})"),
+                (Some(role), None) => format!("Sub-agent: {role}"),
+                _ => evidence.name.to_owned(),
+            };
+            StepAction::Other { name }
+        }
         _ => StepAction::Other {
             name: evidence.name.to_owned(),
         },
@@ -338,6 +357,111 @@ impl Tool {
         self.native.update(update);
     }
 
+    pub(super) fn from_brain_call(item_id: String, name: &str, args: &Value) -> Self {
+        let lower = name.trim().to_ascii_lowercase();
+        let kind = classify_brain_tool(&lower);
+        let mut native = acp::ToolCall::new(acp::ToolCallId::new(item_id), name.to_owned())
+            .kind(kind)
+            .status(acp::ToolCallStatus::InProgress);
+        native.name = Some(name.to_owned());
+
+        let mut files = Vec::new();
+        if let Some(path) = input_text(args, FILE_PATH).filter(|path| !path.trim().is_empty()) {
+            let trimmed = path.trim();
+            native.locations = vec![acp::ToolCallLocation::new(trimmed)];
+            if kind == acp::ToolKind::Edit {
+                let is_write = matches!(lower.as_str(), "write_file" | "write_to_file");
+                let overwrite = args.get("Overwrite").and_then(Value::as_bool) == Some(true);
+                let change_kind = if is_write && !overwrite {
+                    FileChangeKind::Added
+                } else {
+                    FileChangeKind::Modified
+                };
+                let removed_lines = (change_kind == FileChangeKind::Added).then_some(0);
+                files.push(FileChange {
+                    path: trimmed.to_owned(),
+                    kind: change_kind,
+                    added_lines: None,
+                    removed_lines,
+                    confirmed: false,
+                });
+            } else if kind == acp::ToolKind::Delete {
+                files.push(FileChange {
+                    path: trimmed.to_owned(),
+                    kind: FileChangeKind::Deleted,
+                    added_lines: None,
+                    removed_lines: None,
+                    confirmed: false,
+                });
+            }
+        } else if let Some(path) =
+            input_text(args, SEARCH_PATH).filter(|path| !path.trim().is_empty())
+        {
+            native.locations = vec![acp::ToolCallLocation::new(path.trim())];
+        }
+
+        let mut tool = Self {
+            native,
+            raw_output: None,
+            content_output: None,
+            files,
+        };
+        if !args.is_null() {
+            tool.merge_input(args.clone());
+        }
+        tool
+    }
+
+    pub(super) fn complete_from_brain(&mut self, output: &str, failed: bool) {
+        self.native.status = if failed {
+            acp::ToolCallStatus::Failed
+        } else {
+            acp::ToolCallStatus::Completed
+        };
+        if !output.is_empty() {
+            self.raw_output = Some(output_tail(output));
+        }
+    }
+
+    pub(super) fn acp_fingerprint(&self) -> Option<(String, String)> {
+        let name = self.native.name.as_deref()?;
+        let args = self.native.raw_input.as_ref().unwrap_or(&Value::Null);
+        Some(Self::dedup_fingerprint(name, args))
+    }
+
+    pub(super) fn dedup_fingerprint(name: &str, args: &Value) -> (String, String) {
+        let lower = name.trim().to_ascii_lowercase();
+        let kind = classify_brain_tool(&lower);
+        let arg_fp = match kind {
+            acp::ToolKind::Execute => first_trimmed(args, COMMAND).unwrap_or_default().to_owned(),
+            acp::ToolKind::Read | acp::ToolKind::Edit | acp::ToolKind::Delete => {
+                first_trimmed(args, FILE_PATH)
+                    .or_else(|| first_trimmed(args, SEARCH_PATH))
+                    .unwrap_or_default()
+                    .to_owned()
+            }
+            acp::ToolKind::Search => {
+                match (first_trimmed(args, QUERY), first_trimmed(args, SEARCH_PATH)) {
+                    (Some(query), Some(path)) => format!("{query}\0{path}"),
+                    (Some(query), None) => query.to_owned(),
+                    (None, Some(path)) => path.to_owned(),
+                    (None, None) => String::new(),
+                }
+            }
+            acp::ToolKind::Fetch => first_trimmed(args, URL).unwrap_or_default().to_owned(),
+            acp::ToolKind::Move => match (
+                first_trimmed(args, &["SourcePath"]),
+                first_trimmed(args, &["DestinationPath"]),
+            ) {
+                (Some(src), Some(dst)) => format!("{src}\0{dst}"),
+                (Some(src), None) | (None, Some(src)) => src.to_owned(),
+                (None, None) => String::new(),
+            },
+            _ => canonical_args_fingerprint(args),
+        };
+        (lower, arg_fp)
+    }
+
     fn merge_input(&mut self, input: Value) {
         let Value::Object(fields) = input else {
             self.native.raw_input = None;
@@ -350,6 +474,12 @@ impl Tool {
                 .filter(|(key, _)| INPUT_FIELDS.iter().any(|keys| keys.contains(&key.as_str())))
             {
                 match value {
+                    Value::String(text) if LAUNCH_PROMPT.contains(&key.as_str()) => {
+                        known.insert(
+                            key,
+                            Value::String(truncate_utf8(&text, MAX_LAUNCH_PROMPT_BYTES).to_owned()),
+                        );
+                    }
                     Value::String(text) if text.len() <= MAX_PROVIDER_DETAIL_BYTES => {
                         known.insert(key, Value::String(text));
                     }
@@ -524,4 +654,63 @@ fn output_tail(output: &str) -> String {
         start -= 1;
     }
     output[start..].to_owned()
+}
+
+fn classify_brain_tool(lower_name: &str) -> acp::ToolKind {
+    match lower_name {
+        "run_command" | "command" | "shell" | "bash" => acp::ToolKind::Execute,
+        "read_file" | "view_file" | "view_file_outline" | "view_code_item" | "list_dir"
+        | "list_directory" => acp::ToolKind::Read,
+        "write_file"
+        | "write_to_file"
+        | "edit_file"
+        | "replace_file_content"
+        | "multi_replace_file_content" => acp::ToolKind::Edit,
+        "delete_file" | "remove_file" => acp::ToolKind::Delete,
+        "grep_search" | "find_by_name" | "search_files" | "glob" | "search_web" => {
+            acp::ToolKind::Search
+        }
+        "read_url_content" | "fetch_url" | "web_fetch" => acp::ToolKind::Fetch,
+        _ => acp::ToolKind::Other,
+    }
+}
+
+fn first_trimmed<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| args.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn canonical_args_fingerprint(value: &Value) -> String {
+    fn normalize(value: &Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(text.trim().to_owned()),
+            Value::Array(items) => Value::Array(items.iter().map(normalize).collect()),
+            Value::Object(map) => {
+                let ordered: std::collections::BTreeMap<String, Value> = map
+                    .iter()
+                    .filter(|(_, item)| !item.is_null())
+                    .map(|(key, item)| (key.clone(), normalize(item)))
+                    .collect();
+                Value::Object(ordered.into_iter().collect())
+            }
+            other => other.clone(),
+        }
+    }
+    if value.is_null() {
+        return String::new();
+    }
+    serde_json::to_string(&normalize(value)).unwrap_or_default()
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    &text[..end]
 }

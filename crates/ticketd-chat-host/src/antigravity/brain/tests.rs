@@ -11,11 +11,10 @@ use super::codec::{
     parse_spawn_conversation_id, parse_subagent_metadata, parse_swarm_members,
     parse_transcript_line, unquote_transcript_arg,
 };
+use super::observer::{MAX_ACTIVE_CHILDREN, MAX_PENDING_LAUNCHES_PER_PARENT, MAX_RETIRED_CURSORS};
+use super::paths::is_valid_conversation_id;
 use super::paths::{subagent_meta_path, swarm_members_path, transcript_path};
-use super::{
-    BrainChildOutcome, BrainDelta, BrainObserver, MAX_ACTIVE_CHILDREN,
-    MAX_PENDING_LAUNCHES_PER_PARENT, MAX_RETIRED_CURSORS, is_valid_conversation_id,
-};
+use super::{BrainChildOutcome, BrainDelta, BrainObserver};
 
 fn setup_session(root: &Path, id: &str) {
     let sys = root.join(id).join(".system_generated");

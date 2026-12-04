@@ -3131,3 +3131,1211 @@ async fn ordinary_tool_reusing_a_prior_ask_question_id_keeps_its_completion_upda
     }
     opened.runtime.close().await;
 }
+
+async fn open_with_brain(
+    fixture: &str,
+    start: SessionStart,
+    mode: &str,
+    brain_root: Option<PathBuf>,
+) -> (Peer, OpenedRuntime) {
+    let (mut peer, io) = pipes();
+    let opening = tokio::spawn(runtime::open_with_brain_root(
+        io,
+        request(start),
+        mode.to_owned(),
+        brain_root,
+    ));
+    startup(&mut peer, fixture).await;
+    (peer, opening.await.unwrap().unwrap())
+}
+
+fn ensure_brain_session(root: &std::path::Path, conv_id: &str) {
+    let sys = root.join(conv_id).join(".system_generated");
+    std::fs::create_dir_all(sys.join("logs")).unwrap();
+    std::fs::create_dir_all(sys.join("subagents")).unwrap();
+    std::fs::create_dir_all(sys.join("swarm")).unwrap();
+}
+
+fn append_brain_jsonl(root: &std::path::Path, conv_id: &str, entry: &Value) {
+    ensure_brain_session(root, conv_id);
+    let path = root
+        .join(conv_id)
+        .join(".system_generated/logs/transcript.jsonl");
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(file, "{entry}").unwrap();
+}
+
+fn write_brain_subagent_meta(
+    root: &std::path::Path,
+    parent_id: &str,
+    child_id: &str,
+    role: &str,
+    type_name: &str,
+    state: &str,
+    spawn_step_index: u64,
+) {
+    ensure_brain_session(root, parent_id);
+    let path = root
+        .join(parent_id)
+        .join(".system_generated/subagents")
+        .join(format!("{child_id}.json"));
+    let payload = json!({
+        "conversationId": child_id,
+        "subagentDescriptor": {
+            "typeName": type_name,
+            "role": role,
+        },
+        "state": state,
+        "spawnStepIndex": spawn_step_index,
+    });
+    std::fs::write(path, payload.to_string()).unwrap();
+}
+
+fn write_brain_swarm_members(root: &std::path::Path, root_id: &str, members: Value) {
+    ensure_brain_session(root, root_id);
+    let path = root
+        .join(root_id)
+        .join(".system_generated/swarm/members.json");
+    std::fs::write(path, json!({ "members": members }).to_string()).unwrap();
+}
+
+fn session_update(update: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "session-1",
+            "update": update,
+        }
+    })
+}
+
+async fn next_matching_event<T>(
+    events: &mut crate::EventStream,
+    description: &str,
+    mut predicate: impl FnMut(EventKind) -> Option<T>,
+) -> T {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events
+                .recv()
+                .await
+                .unwrap_or_else(|| panic!("event stream closed while waiting for {description}"));
+            if let Some(found) = predicate(event.kind) {
+                return found;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
+}
+
+#[tokio::test]
+async fn full_access_brain_subagent_emits_full_fidelity_before_turn_end() {
+    use crate::{FileChangeKind, SubAgentOutcome, ToolStatus};
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-full-1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("full-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_full",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Auth Auditor",
+                "TypeName": "research",
+                "Prompt": "Inspect auth middleware for fixation bugs."
+            }
+        })),
+    )
+    .await;
+
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Auth Auditor",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "model": "gemini-3-pro",
+            "thinking": "Reading middleware first.",
+            "tool_calls": [
+                {"name": "view_file", "args": {"AbsolutePath": "\"/workspace/src/auth.rs\""}},
+                {"name": "write_to_file", "args": {"TargetFile": "\"/workspace/notes.md\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "fn login() {}"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Wrote notes.md"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 4,
+            "model": "gemini-3-pro",
+            "content": "Confirmed session id is rotated after login."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": format!("<SYSTEM_MESSAGE>\nSubagent {child_id} has gone idle.\n</SYSTEM_MESSAGE>")
+        }),
+    );
+
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "full-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == child_id
+                && !start.background
+                && start.tool.as_ref().is_some_and(|id| id.0 == "call_launch_full")
+                && start.native["description"] == "Auth Auditor"
+                && start.native["subagent_type"] == "research"
+                && start.native["prompt"] == "Inspect auth middleware for fixation bugs."
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentUpdated {
+            sub_agent,
+            native: Some(native),
+            ..
+        } if sub_agent.0 == child_id && native["model"] == "gemini-3-pro"
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentReasoningUpdated { sub_agent, text: Some(text), .. }
+            if sub_agent.0 == child_id && text == "Reading middleware first."
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentToolUpdated {
+            sub_agent,
+            status: ToolStatus::Succeeded,
+            title,
+            detail: Some(detail),
+            ..
+        } if sub_agent.0 == child_id
+            && title == "view_file"
+            && detail.payload().contains("auth.rs")
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentFilesChanged { sub_agent, files, .. }
+            if sub_agent.0 == child_id
+                && files.iter().any(|file| file.path == "/workspace/notes.md" && file.kind == FileChangeKind::Added)
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == child_id && text == "Confirmed session id is rotated after login."
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded { sub_agent, outcome: SubAgentOutcome::Completed, .. }
+            if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn ask_for_approval_deduplicates_acp_permissioned_child_call() {
+    use crate::{SubAgentOutcome, ToolStatus};
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-perm-1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::OWN,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("perm-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_perm",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Test Runner",
+                "TypeName": "self",
+                "Prompt": "Run cargo test and read lib.rs"
+            }
+        })),
+    )
+    .await;
+
+    let mut permission = recorded_permission();
+    permission["id"] = json!("perm-child-cmd");
+    permission["params"]["sessionId"] = json!("session-1");
+    permission["params"]["toolCall"]["toolCallId"] = json!(format!("{child_id}:call_perm"));
+    permission["params"]["toolCall"]["name"] = json!("run_command");
+    permission["params"]["toolCall"]["title"] = json!("Run cargo test");
+    permission["params"]["toolCall"]["kind"] = json!("execute");
+    permission["params"]["toolCall"]["rawInput"] = json!({"CommandLine": "cargo test"});
+    send(&mut peer, &permission).await;
+
+    let req_id = next_approval(&mut opened.events).await;
+    assert_eq!(
+        opened.runtime.respond(allow_approval(req_id)).await,
+        RespondOutcome::Sent
+    );
+    let _perm_reply = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": format!("{child_id}:call_perm"),
+            "status": "completed",
+            "rawOutput": "test result: ok"
+        })),
+    )
+    .await;
+
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Test Runner",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "model": "gemini-3-flash",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "\"cargo test\""}},
+                {"name": "view_file", "args": {"AbsolutePath": "\"/workspace/src/lib.rs\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "test result: ok"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "pub fn lib_entry() {}"
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 4,
+            "model": "gemini-3-flash",
+            "content": "All tests pass."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": format!("Subagent {child_id} has gone idle.")
+        }),
+    );
+
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "perm-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    let acp_cmd_updates: Vec<_> = events
+        .iter()
+        .filter(|kind| {
+            matches!(
+                kind,
+                EventKind::SubAgentToolUpdated { sub_agent, item, status: ToolStatus::Succeeded, .. }
+                    if sub_agent.0 == child_id && item.0 == format!("{child_id}:call_perm")
+            )
+        })
+        .collect();
+    assert!(!acp_cmd_updates.is_empty(), "{events:?}");
+
+    let brain_dup_cmd = events.iter().any(|kind| {
+        matches!(
+            kind,
+            EventKind::SubAgentToolUpdated { sub_agent, item, detail: Some(detail), .. }
+                if sub_agent.0 == child_id
+                    && item.0.starts_with("brain:")
+                    && detail.payload().contains("run_command")
+        )
+    });
+    assert!(
+        !brain_dup_cmd,
+        "permissioned ACP command must not duplicate as a brain step: {events:?}"
+    );
+
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentToolUpdated {
+            sub_agent,
+            item,
+            status: ToolStatus::Succeeded,
+            title,
+            detail: Some(detail),
+            ..
+        } if sub_agent.0 == child_id
+            && item.0.starts_with("brain:")
+            && title == "view_file"
+            && detail.payload().contains("lib.rs")
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == child_id && text == "All tests pass."
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded { sub_agent, outcome: SubAgentOutcome::Completed, .. }
+            if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn parallel_and_recursive_grandchild_launches_preserve_attribution() {
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let alpha_id = "child-alpha";
+    let beta_id = "child-beta";
+    let gamma_id = "child-gamma";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("parallel-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    for (call_id, role, brief) in [
+        ("call_alpha", "Alpha", "Check frontend routes"),
+        ("call_beta", "Beta", "Check backend handlers"),
+    ] {
+        send(
+            &mut peer,
+            &session_update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "kind": "other",
+                "title": "Run invoke_subagent",
+                "rawInput": {
+                    "Role": role,
+                    "TypeName": "research",
+                    "Prompt": brief
+                }
+            })),
+        )
+        .await;
+    }
+
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [
+                {"name": "invoke_subagent", "args": {"Role": "\"Alpha\"", "TypeName": "\"research\"", "Prompt": "\"Check frontend routes\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Beta\"", "TypeName": "\"research\"", "Prompt": "\"Check backend handlers\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": alpha_id}))
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "GENERIC",
+            "step_index": 3,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": beta_id}))
+        }),
+    );
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        alpha_id,
+        "Alpha",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        beta_id,
+        "Beta",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        3,
+    );
+
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [
+                {"name": "invoke_subagent", "args": {"Role": "\"Gamma\"", "TypeName": "\"self\"", "Prompt": "\"Inspect router helper\""}}
+            ]
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{}", json!({"conversationId": gamma_id}))
+        }),
+    );
+    write_brain_subagent_meta(
+        &brain_root,
+        alpha_id,
+        gamma_id,
+        "Gamma",
+        "self",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        gamma_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "content": "Router helper verified."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        alpha_id,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": format!("Subagent {gamma_id} has gone idle.")
+        }),
+    );
+
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "parallel-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == alpha_id
+                && start.parent.is_none()
+                && start.tool.as_ref().is_some_and(|id| id.0 == "call_alpha")
+                && start.native["prompt"] == "Check frontend routes"
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == beta_id
+                && start.parent.is_none()
+                && start.tool.as_ref().is_some_and(|id| id.0 == "call_beta")
+                && start.native["prompt"] == "Check backend handlers"
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start)
+            if start.sub_agent.0 == gamma_id
+                && start.parent.as_ref().is_some_and(|parent| parent.0 == alpha_id)
+                && start.tool.as_ref().is_some_and(|id| id.0.starts_with("brain:child-alpha:"))
+                && start.native["description"] == "Gamma"
+    )));
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == gamma_id && text == "Router helper verified."
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn send_message_wakeup_opens_second_subagent_run() {
+    use crate::SubAgentOutcome;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-wake-1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("wake-1")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_wake",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Responder",
+                "TypeName": "research",
+                "Prompt": "Initial check"
+            }
+        })),
+    )
+    .await;
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Responder",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "content": "First run answer."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": format!("Subagent {child_id} has gone idle.")
+        }),
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome1, events1) = prompt_end(&mut opened.events, "wake-1").await;
+    assert_eq!(outcome1, TurnOutcome::Completed);
+
+    let run1 = events1
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("run 1 started");
+    assert!(events1.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded { sub_agent, outcome: SubAgentOutcome::Completed, .. }
+            if sub_agent.0 == child_id
+    )));
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("wake-2")).await,
+        DispatchOutcome::Written
+    );
+    let p2 = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_wake_child",
+            "name": "send_message",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run send_message",
+            "rawInput": {
+                "Recipient": child_id,
+                "Message": "Please follow up."
+            }
+        })),
+    )
+    .await;
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "thinking": "Follow-up reasoning.",
+            "content": "Second run answer."
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 4,
+            "content": format!("Subagent {child_id} has gone idle.")
+        }),
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p2["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome2, events2) = prompt_end(&mut opened.events, "wake-2").await;
+    assert_eq!(outcome2, TurnOutcome::Completed);
+
+    let run2 = events2
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("run 2 started");
+    assert_ne!(run1, run2);
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentReasoningUpdated { sub_agent, text: Some(text), .. }
+            if sub_agent.0 == child_id && text == "Follow-up reasoning."
+    )));
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentMessage { sub_agent, text, .. }
+            if sub_agent.0 == child_id && text == "Second run answer."
+    )));
+    assert!(
+        !events2.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentMessage { sub_agent, text, .. }
+                if sub_agent.0 == child_id && text == "First run answer."
+        )),
+        "run 1 message must not replay in run 2: {events2:?}"
+    );
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded { sub_agent, outcome: SubAgentOutcome::Completed, .. }
+            if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn swarm_members_emit_running_completed_wakeup_and_stopped() {
+    use crate::{SubAgentOutcome, SubAgentStopper};
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let worker_id = "swarm-w1";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("swarm-turn")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    write_brain_swarm_members(
+        &brain_root,
+        "session-1",
+        json!({
+            "w1": {
+                "conversation_id": worker_id,
+                "role": "Researcher",
+                "model": "gemini-3-pro",
+                "phase": "working"
+            }
+        }),
+    );
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_swarm",
+            "name": "swarm",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run swarm",
+            "rawInput": {"action": "add", "name": "w1"}
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "swarm-turn").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    let run1 = events
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start)
+                if start.sub_agent.0 == worker_id && start.background =>
+            {
+                start.run.clone()
+            }
+            _ => None,
+        })
+        .expect("swarm worker started as background sub-agent");
+    assert!(
+        !events
+            .iter()
+            .any(|kind| matches!(kind, EventKind::SubAgentEnded { sub_agent, .. } if sub_agent.0 == worker_id)),
+        "running swarm worker must remain running across TurnEnded: {events:?}"
+    );
+
+    write_brain_swarm_members(
+        &brain_root,
+        "session-1",
+        json!({
+            "w1": {
+                "conversation_id": worker_id,
+                "role": "Researcher",
+                "model": "gemini-3-pro",
+                "phase": "idle"
+            }
+        }),
+    );
+    next_matching_event(
+        &mut opened.events,
+        "swarm idle completion",
+        |kind| match kind {
+            EventKind::SubAgentEnded {
+                sub_agent,
+                outcome: SubAgentOutcome::Completed,
+                ..
+            } if sub_agent.0 == worker_id => Some(()),
+            _ => None,
+        },
+    )
+    .await;
+
+    write_brain_swarm_members(
+        &brain_root,
+        "session-1",
+        json!({
+            "w1": {
+                "conversation_id": worker_id,
+                "role": "Researcher",
+                "model": "gemini-3-pro",
+                "phase": "working"
+            }
+        }),
+    );
+    let run2 = next_matching_event(
+        &mut opened.events,
+        "swarm wakeup start",
+        |kind| match kind {
+            EventKind::SubAgentStarted(start)
+                if start.sub_agent.0 == worker_id && start.background =>
+            {
+                start.run
+            }
+            _ => None,
+        },
+    )
+    .await;
+    assert_ne!(Some(run2), Some(run1));
+
+    write_brain_swarm_members(
+        &brain_root,
+        "session-1",
+        json!({
+            "w1": {
+                "conversation_id": worker_id,
+                "role": "Researcher",
+                "model": "gemini-3-pro",
+                "phase": "killed"
+            }
+        }),
+    );
+    next_matching_event(&mut opened.events, "swarm killed stop", |kind| match kind {
+        EventKind::SubAgentEnded {
+            sub_agent,
+            outcome: SubAgentOutcome::Stopped(SubAgentStopper::MainAgent),
+            ..
+        } if sub_agent.0 == worker_id => Some(()),
+        _ => None,
+    })
+    .await;
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn pure_acp_fallback_without_brain_files_keeps_invoke_subagent_readable() {
+    use ticketd_core::{ChatToolState, harnesses::ANTIGRAVITY};
+
+    use crate::{StepAction, SubAgentOutcome, ToolEvidence, ToolStatus, read_tool_steps};
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+
+    let (mut peer, mut opened) =
+        open_with_brain(PROMPT, SessionStart::New, settings::OWN, Some(brain_root)).await;
+
+    // Turn 1: no brain/ files and no ACP child calls; invoke_subagent remains readable with zero synthetic IDs.
+    assert_eq!(
+        opened.runtime.submit(start_turn("fallback-1")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_unclaimed",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Audit",
+                "TypeName": "research",
+                "Prompt": "Check auth"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome1, events1) = prompt_end(&mut opened.events, "fallback-1").await;
+    assert_eq!(outcome1, TurnOutcome::Completed);
+    assert!(
+        !events1
+            .iter()
+            .any(|kind| matches!(kind, EventKind::SubAgentStarted(_))),
+        "fallback without child frames must emit no synthetic sub-agents: {events1:?}"
+    );
+    let raw_input = events1
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::ToolUpdated {
+                item,
+                status: ToolStatus::Succeeded,
+                detail: Some(detail),
+                ..
+            } if item.0 == "call_unclaimed" => Some(detail.payload().to_owned()),
+            _ => None,
+        })
+        .expect("invoke_subagent tool step");
+    let parsed: Value = serde_json::from_str(&raw_input).unwrap();
+    assert_eq!(parsed["rawInput"]["Role"], "Audit");
+    assert_eq!(parsed["rawInput"]["TypeName"], "research");
+    assert_eq!(parsed["rawInput"]["Prompt"], "Check auth");
+
+    let steps = read_tool_steps(
+        ANTIGRAVITY.key.as_str(),
+        ToolEvidence {
+            name: "Run invoke_subagent",
+            input: &raw_input,
+            state: ChatToolState::Completed,
+            output: None,
+            working_directory: "/workspace",
+        },
+    );
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        steps[0].action,
+        StepAction::Other {
+            name: "Sub-agent: Audit (research)".to_owned()
+        }
+    );
+
+    // Turn 2: pure-ACP child call `<child>:call_1` still opens a sub-agent and ends with Prompt.
+    assert_eq!(
+        opened.runtime.submit(start_turn("fallback-2")).await,
+        DispatchOutcome::Written
+    );
+    let p2 = peer.written().await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_2",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Helper",
+                "TypeName": "self",
+                "Prompt": "Inspect routes"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "acp-child:call_1",
+            "name": "view_file",
+            "status": "completed",
+            "kind": "read",
+            "title": "View lib.rs"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p2["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome2, events2) = prompt_end(&mut opened.events, "fallback-2").await;
+    assert_eq!(outcome2, TurnOutcome::Completed);
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentStarted(start) if start.sub_agent.0 == "acp-child"
+    )));
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded { sub_agent, outcome: SubAgentOutcome::Completed, .. }
+            if sub_agent.0 == "acp-child"
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn native_acp_subagents_capability_yields_brain_observer() {
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-native-yield";
+
+    let native_fixture = PROMPT.replacen(
+        "\"promptCapabilities\":",
+        "\"subagents\":true,\"promptCapabilities\":",
+        1,
+    );
+    assert_ne!(native_fixture, PROMPT);
+
+    let (mut peer, mut opened) = open_with_brain(
+        &native_fixture,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("yield-1")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_yield",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Yielded",
+                "TypeName": "research",
+                "Prompt": "Should not be read from brain"
+            }
+        })),
+    )
+    .await;
+
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Yielded",
+        "research",
+        "CONVERSATION_STATE_ALIVE",
+        2,
+    );
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "thinking": "Ignored thinking",
+            "content": "Ignored message"
+        }),
+    );
+
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "yield-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(
+        !events.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentStarted(_)
+                | EventKind::SubAgentMessage { .. }
+                | EventKind::SubAgentReasoningUpdated { .. }
+        )),
+        "brain observer must stay disabled when ACP advertises subagents capability: {events:?}"
+    );
+
+    opened.runtime.close().await;
+}
