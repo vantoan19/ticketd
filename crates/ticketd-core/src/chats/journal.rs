@@ -983,32 +983,49 @@ mod tests {
         assert!(!destination.exists());
     }
 
-    fn leave_hot_rollback(sidecar: &Path, interrupted_write: &str) -> PathBuf {
-        let rollback = sibling(sidecar, "-journal");
-        let mut connection = Connection::open(sidecar).unwrap();
+    const INTERRUPTED_SIDECAR: &str = "TICKETD_TEST_INTERRUPTED_SIDECAR";
+    const INTERRUPTED_WRITE: &str = "TICKETD_TEST_INTERRUPTED_SIDECAR_WRITE";
+    const INTERRUPTED_EXIT: i32 = 42;
+
+    #[test]
+    #[ignore = "runs inside the hot rollback fixture"]
+    fn exit_after_flushing_an_uncommitted_sidecar_write() {
+        let Some(path) = std::env::var_os(INTERRUPTED_SIDECAR) else {
+            return;
+        };
+        let write = std::env::var(INTERRUPTED_WRITE).unwrap();
+        let mut connection =
+            open_sqlite(Path::new(&path), OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
         connection
-            .execute_batch(
-                "PRAGMA cache_size = 2;
-                 CREATE TABLE write_probe (bytes BLOB);
-                 WITH RECURSIVE pages(n) AS (
-                     VALUES (1) UNION ALL SELECT n + 1 FROM pages WHERE n < 32
-                 )
-                 INSERT INTO write_probe SELECT zeroblob(4096) FROM pages;",
-            )
+            .pragma_update(None, "synchronous", "EXTRA")
             .unwrap();
         let transaction = connection.transaction().unwrap();
-        transaction.execute(interrupted_write, []).unwrap();
-        transaction
-            .execute("UPDATE write_probe SET bytes = randomblob(4096)", [])
+        transaction.execute(&write, []).unwrap();
+        // Flush the dirty database page and its rollback record before exiting
+        // without running SQLite's transaction or connection destructors.
+        transaction.cache_flush().unwrap();
+        std::process::exit(INTERRUPTED_EXIT);
+    }
+
+    fn leave_hot_rollback(sidecar: &Path, interrupted_write: &str) -> PathBuf {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "chats::journal::tests::exit_after_flushing_an_uncommitted_sidecar_write",
+            ])
+            .env(INTERRUPTED_SIDECAR, sidecar)
+            .env(INTERRUPTED_WRITE, interrupted_write)
+            .output()
             .unwrap();
-        // Copy the files after dirty pages spill. Restoring these copies after
-        // closing the connection leaves the same hot journal as an abrupt exit.
-        let interrupted_database = std::fs::read(sidecar).unwrap();
-        let interrupted_rollback = std::fs::read(&rollback).unwrap();
-        drop(transaction);
-        drop(connection);
-        std::fs::write(sidecar, interrupted_database).unwrap();
-        std::fs::write(&rollback, interrupted_rollback).unwrap();
+        assert_eq!(
+            child.status.code(),
+            Some(INTERRUPTED_EXIT),
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+
         let reader =
             Connection::open_with_flags(sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let error: Error = reader
@@ -1018,7 +1035,7 @@ mod tests {
             .unwrap_err()
             .into();
         assert!(needs_rollback(&error));
-        rollback
+        sibling(sidecar, "-journal")
     }
 
     #[test]
