@@ -1,6 +1,6 @@
 //! Live history from locally accepted observations that have yet to reach the Workspace.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use ticketd_core::{
     CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState, ChatItem,
@@ -11,6 +11,8 @@ use ticketd_core::{
 #[derive(Default)]
 pub(crate) struct Preview {
     history: VecDeque<(u64, Vec<ChatItem>)>,
+    /// Requests whose own batch has committed while the Harness still awaits a decision.
+    live_requests: HashMap<String, ChatItem>,
     next_position: i64,
     published_through: u64,
 }
@@ -38,13 +40,19 @@ impl Preview {
         }
     }
 
-    pub(crate) fn committed(&mut self, position: u64) {
-        while self
+    pub(crate) fn committed(&mut self, position: u64, is_live: impl Fn(&str) -> bool) {
+        self.live_requests.retain(|id, _| is_live(id));
+        while let Some((_, items)) = self
             .history
-            .front()
-            .is_some_and(|(pending, _)| *pending <= position)
+            .pop_front_if(|(pending, _)| *pending <= position)
         {
-            self.history.pop_front();
+            for item in items {
+                if let ChatItem::Interaction(request) = &item
+                    && is_live(&request.id)
+                {
+                    self.live_requests.insert(request.id.clone(), item);
+                }
+            }
         }
     }
 
@@ -63,7 +71,7 @@ impl Preview {
     }
 
     pub(crate) fn overlay(&self, snapshot: &mut ChatSnapshot) {
-        let mut positions: std::collections::HashMap<String, usize> = snapshot
+        let mut positions: HashMap<String, usize> = snapshot
             .items
             .iter()
             .enumerate()
@@ -206,7 +214,10 @@ impl Preview {
                 state,
                 response,
             } => {
-                let ChatItem::Interaction(original) = self.latest(interaction_id)? else {
+                let original = self
+                    .latest(interaction_id)
+                    .or_else(|| self.live_requests.get(interaction_id))?;
+                let ChatItem::Interaction(original) = original else {
                     return None;
                 };
                 ChatItem::Interaction(ChatInteraction {

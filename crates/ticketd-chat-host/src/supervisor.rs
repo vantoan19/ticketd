@@ -32,7 +32,7 @@ use crate::host::{
     SNAPSHOT_ITEMS, SendMode, SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
-use crate::persistence::{Confirmation, Persistence};
+use crate::persistence::{Confirmation, MAX_PENDING_BYTES, Persistence};
 use crate::preview::{AttachedHistory, Preview};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
@@ -492,6 +492,8 @@ pub(crate) struct Supervisor {
     problem: Option<ChatProblem>,
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
+    /// One rejected ending can be retried while this supervisor remains alive.
+    pending_ending: Option<(String, ChatObservationBatch)>,
     subscribers: Vec<Publisher>,
     cursor: i64,
     last_live: Option<ChatLive>,
@@ -523,10 +525,9 @@ pub(crate) struct Supervisor {
     /// explicitly chooses a fresh session. The restriction survives failed opens.
     permission_restart_pending: bool,
     lifecycle: Arc<HostLifecycle>,
-    /// What the Chat's sessions last reported in effect, as recorded with the Chat
-    /// (`Chat::effective_settings`): what a session opened for it again starts with.
+    /// The latest settings accepted for this Chat, including permission choices.
+    /// Shared with the next session even while the Workspace save is pending.
     recorded_settings: Option<String>,
-    pending_recorded_settings: Option<(u64, String)>,
 }
 
 async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
@@ -645,6 +646,7 @@ impl Supervisor {
             problem: None,
             storage_failed: None,
             pending_runtime_loss: None,
+            pending_ending: None,
             subscribers: Vec::new(),
             cursor: 0,
             last_live: None,
@@ -675,7 +677,6 @@ impl Supervisor {
             permission_restart_pending: false,
             lifecycle,
             recorded_settings: chat.effective_settings.clone(),
-            pending_recorded_settings: None,
         };
         (supervisor, sender)
     }
@@ -708,7 +709,7 @@ impl Supervisor {
                         }
                         self.publish();
                         if why == StopReason::TurnedOff
-                            && (keep_permission_recovery || self.pending_runtime_loss.is_some() || self.saving())
+                            && (keep_permission_recovery || self.pending_runtime_loss.is_some() || self.pending_ending.is_some() || self.saving())
                         {
                             // Keep recovery state for when Chat is enabled again.
                             self.subscribers.clear();
@@ -944,23 +945,39 @@ impl Supervisor {
         Ok(())
     }
 
+    fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
+        // An earlier rejected observation leaves a gap in the Turn. Recover
+        // the observed ending only when its own batch is the first to fail.
+        if self.storage_failed.is_none()
+            && self.stage_ending(batch.clone(), &turn_id).is_err()
+            && serde_json::to_vec(&batch).is_ok_and(|bytes| bytes.len() <= MAX_PENDING_BYTES)
+        {
+            self.pending_ending = Some((turn_id, batch));
+        }
+    }
+
+    fn settle_observed_ending(&mut self) -> Result<(), HostError> {
+        if let Some((turn_id, batch)) = self.pending_ending.take()
+            && let Err(error) = self.stage_ending(batch.clone(), &turn_id)
+        {
+            self.pending_ending = Some((turn_id, batch));
+            return Err(HostError::StorageFailed(error));
+        }
+        Ok(())
+    }
+
     fn saving(&self) -> bool {
         self.accepted > self.confirmations.borrow().committed
     }
 
     fn on_confirmation(&mut self, report: Confirmation) {
         self.unpublished = true;
-        self.preview.committed(report.committed);
+        self.preview
+            .committed(report.committed, |id| self.interactions.contains_key(id));
         if self.accepted > report.committed
             && let Some(error) = report.failure
         {
             self.storage_failed = Some(error);
-        }
-        if let Some((_, settings)) = self
-            .pending_recorded_settings
-            .take_if(|(position, _)| *position <= report.committed)
-        {
-            self.recorded_settings = Some(settings);
         }
     }
 
@@ -990,7 +1007,9 @@ impl Supervisor {
 
     fn stage_pause(&mut self) -> Result<(), String> {
         self.queue_paused = true;
-        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), Vec::new());
+        let observations = self.observation_batch(Vec::new());
+        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
+        batch.turn_start = self.turn_start.take();
         batch.pause_queue = true;
         self.stage(batch)
     }
@@ -1181,8 +1200,10 @@ impl Supervisor {
                 let result = async {
                     self.write(|core| core.set_chat_trashed(&chat, true))?;
                     let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
+                    // Retention already committed. A pending history save has its
+                    // own status and must not change the result of moving to Trash.
                     if self.saving() {
-                        self.wait_for_save_bounded().await?;
+                        let _ = self.wait_for_save_bounded().await;
                     }
                     Ok(unconfirmed)
                 }
@@ -1263,7 +1284,7 @@ impl Supervisor {
             return SettingChangeState::Done(SettingOutcome::Refused { reason });
         }
         match setting {
-            // Taken only once saved: the shown mode must be the one the Chat reopens in.
+            // The shown mode must be the one the Chat reopens in.
             SettingKey::Permission if self.record_permission(&value).is_err() => {
                 return refused("the change could not be saved");
             }
@@ -1275,17 +1296,22 @@ impl Supervisor {
     }
 
     /// Saves `value` with the Chat as the permission its next session opens with, as
-    /// soon as the change is accepted, so a restart before the next message cannot bring
-    /// back a mode the person left. The record views read changes only once it is saved.
-    fn record_permission(&mut self, value: &str) -> Result<(), Error> {
+    /// soon as the change is accepted, ordered with the Harness's settings reports.
+    fn record_permission(&mut self, value: &str) -> Result<(), HostError> {
         let Some(updated) = self.adapter.as_ref().and_then(|adapter| {
             adapter.record_permission(self.recorded_settings.as_deref(), value)
         }) else {
             return Ok(());
         };
-        let chat = self.chat_id.clone();
-        self.write(|core| core.set_chat_effective_settings(&chat, &updated))?;
-        self.recorded_settings = Some(updated);
+        self.record_effective_settings(updated)
+            .map_err(HostError::StorageFailed)
+    }
+
+    fn record_effective_settings(&mut self, settings: String) -> Result<(), String> {
+        self.stage_observations(vec![ChatObservation::EffectiveSettings {
+            settings: settings.clone(),
+        }])?;
+        self.recorded_settings = Some(settings);
         Ok(())
     }
 
@@ -1506,7 +1532,8 @@ impl Supervisor {
             .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
         {
             Ok(mut snapshot) => {
-                self.preview.committed(committed);
+                self.preview
+                    .committed(committed, |id| self.interactions.contains_key(id));
                 self.preview.overlay(&mut snapshot);
                 self.cursor = snapshot.sequence;
                 self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
@@ -1760,9 +1787,11 @@ impl Supervisor {
             ));
         }
         self.storage_failed = None;
+        let has_observed_ending = self.pending_ending.is_some();
+        self.settle_observed_ending()?;
         if self.pending_runtime_loss.is_some() {
             self.settle_runtime_loss()?;
-        } else {
+        } else if !has_observed_ending {
             let ending = TurnEnding::StoppedByTicketd(StopReason::StorageFailed);
             self.core(|core| {
                 core.mark_chat_contact_lost(
@@ -2852,7 +2881,7 @@ impl Supervisor {
             // with before is in `recorded_settings`.
             settings: self.start_settings.clone(),
             session,
-            recorded_settings: chat.effective_settings.clone(),
+            recorded_settings: self.recorded_settings.clone(),
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
             taken_over,
@@ -3123,6 +3152,10 @@ impl Supervisor {
     }
 
     fn settle_runtime_loss(&mut self) -> Result<(), HostError> {
+        // Journal recovery must admit the real ending before runtime cleanup.
+        if self.pending_ending.is_some() {
+            return Ok(());
+        }
         let Some(loss) = self.pending_runtime_loss.take() else {
             return Ok(());
         };
@@ -4680,6 +4713,9 @@ impl Supervisor {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
                     return;
                 };
+                let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
+                let receipt =
+                    is_active.then(|| self.persistence.receipt_reader.capture(turn_id.clone()));
                 for submission in submissions {
                     if self.unconfirmed_start.as_ref() == Some(&submission.0) {
                         self.unconfirmed_start = None;
@@ -4702,7 +4738,6 @@ impl Supervisor {
                         complete: true,
                     }
                 }));
-                let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
                 // A turn the person stopped is theirs to have stopped, even when the
                 // harness ends it as completed (Codex can, once interrupted).
                 let stopped = self.stop.is_some() && is_active;
@@ -4725,16 +4760,8 @@ impl Supervisor {
                 let pause_queue = ending != TurnEnding::Completed
                     && self.shut_down_for != Some(StopReason::TakenOver)
                     && !by_itself;
-                if is_active {
+                if let Some(receipt) = receipt {
                     self.observe_ending(&turn_id, &ending, observed_at);
-                    let receipt = self
-                        .turn_start
-                        .as_ref()
-                        .filter(|receipt| receipt.turn_id() == turn_id)
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            self.persistence.receipt_reader.capture(turn_id.clone())
-                        });
                     let mut preceding = self.observation_batch(observations);
                     preceding.push(ending.observation(turn_id.clone()));
                     preceding.push(ChatObservation::CaptureAgentChanges {
@@ -4744,7 +4771,7 @@ impl Supervisor {
                     batch.turn_start = self.turn_start.take();
                     batch.turn_end = Some(receipt);
                     batch.pause_queue = pause_queue;
-                    let _ = self.stage_ending(batch, &turn_id);
+                    self.record_observed_ending(batch, turn_id.clone());
                 } else {
                     observations.push(ending.observation(turn_id.clone()));
                     self.record(observations);
@@ -4756,7 +4783,9 @@ impl Supervisor {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.
                     self.sub_agents.retain(|_, background| *background);
-                    if stopped {
+                    // Takeover also shows Stop in the dock. Its remaining background
+                    // sub-agents are attributed to ticketd once closing is confirmed.
+                    if stopped && self.shut_down_for != Some(StopReason::TakenOver) {
                         self.end_sub_agents_stopped(&mut Vec::new(), None);
                     }
                     self.active = None;
@@ -4794,14 +4823,7 @@ impl Supervisor {
                 }
                 NoticeKind::EffectiveSettings => {
                     let settings = detail.map_or(message, |detail| detail.payload().to_owned());
-                    if self
-                        .stage_observations(vec![ChatObservation::EffectiveSettings {
-                            settings: settings.clone(),
-                        }])
-                        .is_ok()
-                    {
-                        self.pending_recorded_settings = Some((self.accepted, settings));
-                    }
+                    let _ = self.record_effective_settings(settings);
                 }
             },
             EventKind::ReasoningUpdated {
@@ -6096,6 +6118,103 @@ mod tests {
                     .queue_paused
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_stop_pause_saves_the_preceding_output_before_the_harness_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        let tool = NativeItemId::new("tool");
+        let tool_update = |output| RuntimeEvent {
+            generation,
+            kind: EventKind::ToolUpdated {
+                turn: turn.clone(),
+                item: tool.clone(),
+                title: "Run checks".to_owned(),
+                status: ToolStatus::Running,
+                output,
+                detail: None,
+            },
+        };
+        supervisor.on_event(Some(tool_update(None)));
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::TextDelta {
+                turn: turn.clone(),
+                item: NativeItemId::new("answer"),
+                text: "Before Stop".to_owned(),
+            },
+        }));
+        supervisor.on_event(Some(tool_update(Some("Checks underway".to_owned()))));
+
+        supervisor.request_stop().unwrap();
+        supervisor.wait_for_save().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.chat.queue_paused);
+        assert!(snapshot.chat.active_turn.is_some());
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message) if message.text == "Before Stop" && !message.complete
+        )));
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn takeover_stop_attributes_background_sub_agents_to_ticketd_after_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        let started = EventKind::TurnStarted {
+            turn: turn.clone(),
+            origin: None,
+        };
+        assert!(fake.emit(started).await);
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        start_child(&mut supervisor, generation, "child", None);
+
+        // Deliver the main Turn's ending once the takeover interrupt is acknowledged.
+        let (unconfirmed, emitted) =
+            tokio::join!(supervisor.stop_runtime(StopReason::TakenOver), async {
+                assert!(
+                    fake.written()
+                        .iter()
+                        .any(|command| matches!(command, crate::testing::Written::Interrupt(_)))
+                );
+                fake.emit(EventKind::TurnEnded {
+                    turn,
+                    outcome: TurnOutcome::Interrupted,
+                    submissions: Vec::new(),
+                })
+                .await
+            },);
+        assert!(emitted);
+        assert!(unconfirmed.is_none());
+        supervisor.wait_for_save().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Turn(turn) if turn.state == ChatTurnState::Interrupted
+        )));
+        let run = snapshot.sub_agents[0].latest().unwrap();
+        assert_eq!(run.state, ChatSubAgentState::Stopped);
+        assert_eq!(run.stopped_by, Some(ChatSubAgentStopper::Ticketd));
+        assert_eq!(
+            run.stop_reason.as_deref(),
+            Some(StopReason::TakenOver.marker())
+        );
+        assert!(!snapshot.chat.queue_paused);
     }
 
     #[tokio::test(start_paused = true)]
