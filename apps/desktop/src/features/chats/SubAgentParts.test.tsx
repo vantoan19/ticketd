@@ -42,7 +42,14 @@ async function open(
       <ChatClientContext value={client}>
         <ChatProvider>
           <TestReads>
-            <ChatsView />
+            <ChatsView
+              {...(onOpenTicket && {
+                beside: null,
+                onBeside: (reference: string | null, how: "open" | "close") => {
+                  if (how === "open" && reference) onOpenTicket(reference);
+                },
+              })}
+            />
           </TestReads>
         </ChatProvider>
       </ChatClientContext>
