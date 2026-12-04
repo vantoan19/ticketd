@@ -4533,9 +4533,14 @@ async fn an_unseen_outcome_retries_after_a_writer_releases_only_while_in_view() 
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (first, _) = f.open(&id).await;
     assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    let checked_out = Ok(f.chats.workspace().unwrap());
     f.chats.close(first.subscription);
     writer.execute_batch("ROLLBACK").unwrap();
-    tokio::time::sleep(SEEN_RETRY_INTERVAL * 2).await;
+    assert!(
+        f.chats
+            .apply_pending_seen(first.subscription, checked_out)
+            .is_none()
+    );
     assert_eq!(core.chat(&id).unwrap().seen_through, 0);
 
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -4546,6 +4551,44 @@ async fn an_unseen_outcome_retries_after_a_writer_releases_only_while_in_view() 
         core.chat(&id).unwrap().seen_through > 0
     })
     .await;
+}
+
+#[tokio::test]
+async fn explicit_mark_unread_cancels_a_seen_retry_that_already_checked_out_the_workspace() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (visible, _) = f.open(&id).await;
+    assert!(
+        *lock(&f.chats.feeds)[&visible.subscription]
+            .seen_retry
+            .borrow()
+    );
+    let checked_out = Ok(f.chats.workspace().unwrap());
+
+    writer.execute_batch("ROLLBACK").unwrap();
+    f.chats.mark_unread(&id).await.unwrap();
+    assert!(
+        f.chats
+            .apply_pending_seen(visible.subscription, checked_out)
+            .is_none()
+    );
+    assert!(f.core().chat(&id).unwrap().marked_unread);
+
+    f.chats.set_focused(false).await;
+    let (unfocused, _) = f.open(&id).await;
+    assert!(!unfocused.snapshot.chat.unseen);
+    assert!(!f.core().chat(&id).unwrap().marked_unread);
 }
 
 #[test]

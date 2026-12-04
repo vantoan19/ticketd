@@ -2718,7 +2718,14 @@ impl Workspace {
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let mut retry_available = true;
+        self.chat_write_with_retry(write, true)
+    }
+
+    fn chat_write_with_retry<T>(
+        &mut self,
+        write: impl FnOnce(&Connection) -> Result<T, Error>,
+        mut retry_available: bool,
+    ) -> Result<T, Error> {
         loop {
             match self
                 .connection
@@ -2747,13 +2754,25 @@ impl Workspace {
         id: &str,
         update: impl FnOnce(&Connection) -> Result<(), Error>,
     ) -> Result<Chat, Error> {
-        self.chat_write(|connection| {
-            read_chat(connection, id)?;
-            update(connection)?;
-            log(connection, id, "chat", id)?;
-            trim(connection, id)?;
-            read_chat(connection, id)
-        })
+        self.update_chat_with_retry(id, update, true)
+    }
+
+    fn update_chat_with_retry(
+        &mut self,
+        id: &str,
+        update: impl FnOnce(&Connection) -> Result<(), Error>,
+        retry: bool,
+    ) -> Result<Chat, Error> {
+        self.chat_write_with_retry(
+            |connection| {
+                read_chat(connection, id)?;
+                update(connection)?;
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+                read_chat(connection, id)
+            },
+            retry,
+        )
     }
 
     /// Create a Chat. Repeating `command_id` with the same content returns the first Chat.
@@ -3163,30 +3182,42 @@ impl Workspace {
         })
     }
 
-    /// A view opening must stay usable when its incidental mark-as-seen write waits.
-    pub fn try_mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
-        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
-            workspace.mark_chat_seen(id)
+    /// A view's incidental mark-as-seen write makes one attempt without waiting for
+    /// another writer and returns the Chat only when the seen state changed.
+    pub fn try_mark_chat_seen(&mut self, id: &str) -> Result<Option<Chat>, Error> {
+        self.try_chat_write(|workspace| {
+            let (chat, changed) = workspace.mark_chat_seen_with_retry(id, false)?;
+            Ok(changed.then_some(chat))
         })
     }
 
     /// The person saw the Chat's outcome: every turn that has ended is seen. Changes
     /// nothing, and logs nothing, when nothing ended unseen.
     pub fn mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
+        let (chat, _) = self.mark_chat_seen_with_retry(id, true)?;
+        Ok(chat)
+    }
+
+    fn mark_chat_seen_with_retry(&mut self, id: &str, retry: bool) -> Result<(Chat, bool), Error> {
         let chat = self.chat(id)?;
         let through = self
             .last_ended_turn(id)?
             .filter(|through| *through > chat.seen_through);
         if through.is_none() && !chat.marked_unread {
-            return Ok(chat);
+            return Ok((chat, false));
         }
-        self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0 WHERE id = ?1",
-                params![id, through.unwrap_or(0)],
-            )?;
-            Ok(())
-        })
+        let updated = self.update_chat_with_retry(
+            id,
+            |connection| {
+                connection.execute(
+                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0 WHERE id = ?1",
+                    params![id, through.unwrap_or(0)],
+                )?;
+                Ok(())
+            },
+            retry,
+        )?;
+        Ok((updated, true))
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome

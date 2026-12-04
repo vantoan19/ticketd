@@ -975,13 +975,26 @@ fn messages(workspace: &Workspace, chat_id: &str) -> Result<Vec<ChatMessage>, ti
 /// One open view's feed, so it can be closed or told to read a new snapshot.
 struct Feed {
     chat_id: String,
+    /// Pending seen intent changes under the feed map lock.
     seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
     _end: oneshot::Sender<()>,
 }
 
+impl Feed {
+    fn set_seen_retry(&self, retry: bool) {
+        self.seen_retry
+            .send_if_modified(|pending| std::mem::replace(pending, retry) != retry);
+    }
+}
+
+fn seen_workspace_locked(failure: &ChatFailure) -> bool {
+    failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
+}
+
 /// What a view's feed remembers between updates.
 struct View {
+    id: u64,
     chat: Chat,
     seen_retry: watch::Receiver<bool>,
     live: ChatLive,
@@ -1405,34 +1418,36 @@ impl Chats {
 
     /// Chats open in a view while the window has focus. A visible list row is not a view.
     pub fn in_view(&self) -> HashSet<String> {
-        if !self.focused.load(Ordering::SeqCst) {
+        let feeds = lock(&self.feeds);
+        if !self.is_focused() {
             return HashSet::new();
         }
-        lock(&self.feeds)
-            .values()
-            .map(|feed| feed.chat_id.clone())
-            .collect()
+        feeds.values().map(|feed| feed.chat_id.clone()).collect()
     }
 
     /// The window gained or lost focus. Regaining it marks the open Chats seen and
     /// reads them again, so a branch switched outside ticketd shows.
     pub async fn set_focused(&self, focused: bool) {
-        self.focused.store(focused, Ordering::SeqCst);
+        let visible = {
+            let feeds = lock(&self.feeds);
+            self.focused.store(focused, Ordering::SeqCst);
+            let mut visible = HashMap::new();
+            for (&id, feed) in feeds.iter() {
+                feed.set_seen_retry(focused);
+                if focused {
+                    visible.insert(feed.chat_id.clone(), id);
+                }
+            }
+            visible
+        };
         self.wake_usage();
-        if focused {
-            for chat_id in self.in_view() {
-                let retry = self.try_mark_seen(&chat_id).await;
-                self.set_seen_retry(&chat_id, retry);
-                log_failure(
-                    Some(&chat_id),
-                    "read the Chat again",
-                    self.reread(&chat_id).await,
-                );
-            }
-        } else {
-            for feed in lock(&self.feeds).values() {
-                feed.seen_retry.send_if_modified(std::mem::take);
-            }
+        for (chat_id, id) in visible {
+            self.retry_seen(id, &chat_id).await;
+            log_failure(
+                Some(&chat_id),
+                "read the Chat again",
+                self.reread(&chat_id).await,
+            );
         }
     }
 
@@ -1449,17 +1464,74 @@ impl Chats {
         self.notify.store(notify, Ordering::SeqCst);
     }
 
-    /// The person saw the Chat's outcome. Rows and counts follow when that changed.
-    async fn mark_seen(&self, chat_id: &str, wait: bool) -> Outcome<()> {
+    fn try_mark_seen(
+        workspace: &mut Outcome<WorkspaceGuard>,
+        chat_id: &str,
+    ) -> Outcome<Option<Chat>> {
+        let workspace = workspace.as_mut().map_err(|failure| failure.clone())?;
+        Ok(workspace.try_mark_chat_seen(chat_id)?)
+    }
+
+    async fn publish_seen(&self, chat_id: &str, seen: Outcome<Option<Chat>>) {
+        let result = match seen {
+            Ok(Some(_)) => self.reread(chat_id).await,
+            Ok(None) => Ok(()),
+            Err(failure) if seen_workspace_locked(&failure) => return,
+            Err(failure) => Err(failure),
+        };
+        log_failure(Some(chat_id), "mark the Chat seen", result);
+    }
+
+    fn request_seen(&self, id: u64) -> bool {
+        let feeds = lock(&self.feeds);
+        if self.is_focused()
+            && let Some(feed) = feeds.get(&id)
+        {
+            feed.set_seen_retry(true);
+            return true;
+        }
+        false
+    }
+
+    fn apply_pending_seen(
+        &self,
+        id: u64,
+        mut workspace: Outcome<WorkspaceGuard>,
+    ) -> Option<Outcome<Option<Chat>>> {
+        // Checkout and notification are outside this lock. Only the immediate write
+        // shares ordering with feed close, focus, and explicit read-state changes.
+        let feeds = lock(&self.feeds);
+        let feed = feeds.get(&id)?;
+        if !self.is_focused() || !*feed.seen_retry.borrow() {
+            return None;
+        }
+        let seen = Self::try_mark_seen(&mut workspace, &feed.chat_id);
+        feed.set_seen_retry(seen.as_ref().is_err_and(seen_workspace_locked));
+        Some(seen)
+    }
+
+    async fn retry_seen(&self, id: u64, chat_id: &str) {
+        let workspace = self.host().and_then(|_| self.workspace());
+        if let Some(seen) = self.apply_pending_seen(id, workspace) {
+            self.publish_seen(chat_id, seen).await;
+        }
+    }
+
+    fn cancel_seen_retries(&self, chat_id: &str) {
+        let feeds = lock(&self.feeds);
+        for feed in feeds.values().filter(|feed| feed.chat_id == chat_id) {
+            feed.set_seen_retry(false);
+        }
+    }
+
+    /// Mark as read: clears an unseen outcome, never a live request.
+    pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         let mut workspace = self.workspace()?;
+        self.cancel_seen_retries(chat_id);
         let seen = |chat: &Chat| (chat.seen_through, chat.marked_unread);
         let before = seen(&workspace.chat(chat_id)?);
-        let updated = if wait {
-            workspace.mark_chat_seen(chat_id)?
-        } else {
-            workspace.try_mark_chat_seen(chat_id)?
-        };
+        let updated = workspace.mark_chat_seen(chat_id)?;
         if seen(&updated) != before {
             drop(workspace);
             host.notify_changed(chat_id).await?;
@@ -1467,40 +1539,13 @@ impl Chats {
         Ok(())
     }
 
-    /// A visible Chat can try again after contention without delaying its view.
-    async fn try_mark_seen(&self, chat_id: &str) -> bool {
-        match self.mark_seen(chat_id, false).await {
-            Err(failure) if failure.code == ticketd_core::FailureKind::WorkspaceLocked.code() => {
-                true
-            }
-            result => {
-                log_failure(Some(chat_id), "mark the Chat seen", result);
-                false
-            }
-        }
-    }
-
-    fn set_seen_retry(&self, chat_id: &str, retry: bool) {
-        let feeds = lock(&self.feeds);
-        let retry = retry && self.is_focused();
-        for feed in feeds.values().filter(|feed| feed.chat_id == chat_id) {
-            feed.seen_retry
-                .send_if_modified(|pending| std::mem::replace(pending, retry) != retry);
-        }
-    }
-
-    /// Mark as read: clears an unseen outcome, never a live request.
-    pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
-        self.mark_seen(chat_id, true).await?;
-        self.set_seen_retry(chat_id, false);
-        Ok(())
-    }
-
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
-        self.workspace()?.mark_chat_unread(chat_id)?;
-        self.set_seen_retry(chat_id, false);
+        let mut workspace = self.workspace()?;
+        self.cancel_seen_retries(chat_id);
+        workspace.mark_chat_unread(chat_id)?;
+        drop(workspace);
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -2321,8 +2366,6 @@ impl Chats {
         sink: Sink,
     ) -> Outcome<Opened> {
         let host = self.host()?;
-        // A view keeps working when its incidental mark-as-seen write has to wait.
-        let retry = self.try_mark_seen(chat_id).await;
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
@@ -2331,18 +2374,19 @@ impl Chats {
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
-        let chat = attached.snapshot.chat;
-        let workspace = match self.workspace() {
+        let mut chat = attached.snapshot.chat;
+        let mut workspace = self.workspace();
+        let stored = match &workspace {
             Ok(workspace) => Some(workspace),
             Err(failure)
-                if failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
+                if seen_workspace_locked(failure)
                     && (attached.live.running || attached.live.saving) =>
             {
                 None
             }
-            Err(failure) => return Err(failure),
+            Err(failure) => return Err(failure.clone()),
         };
-        let around = if let Some(workspace) = &workspace {
+        let around = if let Some(workspace) = stored {
             let mut around = surroundings(
                 workspace,
                 &chat,
@@ -2365,14 +2409,13 @@ impl Chats {
                 ..self.live_surroundings(&chat)
             }
         };
-        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
         let fresh = self.fresh(chat_id);
         let items: Vec<Item> = attached
             .snapshot
             .items
             .iter()
             .flat_map(|item| chat_view::items(item, &chat, &attached.live, fresh, &tracker))
-            .map(|item| match &workspace {
+            .map(|item| match stored {
                 Some(workspace) => with_gone(workspace, item),
                 None => item,
             })
@@ -2384,8 +2427,33 @@ impl Chats {
                 Some((item["id"].as_str()?.to_owned(), item))
             })
             .collect();
-        let (seen_retry, seen_pending) = watch::channel(retry && self.is_focused());
+        let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
+        let (resync, resynced) = oneshot::channel();
+        let (seen, seen_pending) = {
+            let mut feeds = lock(&self.feeds);
+            // Opening always marks the Chat seen. Any retry is registered with the
+            // feed before an explicit read-state change can cancel it.
+            let seen = Self::try_mark_seen(&mut workspace, chat_id);
+            let retry = self.is_focused() && seen.as_ref().is_err_and(seen_workspace_locked);
+            let (seen_retry, seen_pending) = watch::channel(retry);
+            feeds.insert(
+                id,
+                Feed {
+                    chat_id: chat_id.to_owned(),
+                    seen_retry,
+                    _end: resync,
+                },
+            );
+            (seen, seen_pending)
+        };
+        drop(workspace);
+        if let Ok(Some(updated)) = &seen {
+            chat.seen_through = updated.seen_through;
+            chat.marked_unread = updated.marked_unread;
+        }
+        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
         let view = View {
+            id,
             chat,
             seen_retry: seen_pending,
             live: attached.live,
@@ -2396,18 +2464,9 @@ impl Chats {
             sent,
             around: Some(around),
         };
-        let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
-        let (resync, resynced) = oneshot::channel();
-        lock(&self.feeds).insert(
-            id,
-            Feed {
-                chat_id: chat_id.to_owned(),
-                seen_retry,
-                _end: resync,
-            },
-        );
         let chats = self.clone();
         tokio::spawn(async move {
+            chats.publish_seen(&view.chat.id, seen).await;
             chats
                 .feed(
                     view,
@@ -2479,16 +2538,7 @@ impl Chats {
                     continue;
                 }
                 _ = retry_seen.tick(), if pending => {
-                    if view.seen_retry.has_changed().is_err() {
-                        break;
-                    }
-                    let pending = *view.seen_retry.borrow();
-                    if pending {
-                        let retry = self.is_focused() && self.try_mark_seen(&view.chat.id).await;
-                        if !retry {
-                            self.set_seen_retry(&view.chat.id, false);
-                        }
-                    }
+                    self.retry_seen(view.id, &view.chat.id).await;
                     continue;
                 }
             };
@@ -2662,9 +2712,8 @@ impl Chats {
                 Update::Chat(Some(ChatUpdate::Resync) | None) => break,
             };
             // A turn that ends while its Chat is in view is seen.
-            if ended && self.is_focused() {
-                let retry = self.try_mark_seen(&view.chat.id).await;
-                self.set_seen_retry(&view.chat.id, retry);
+            if ended && self.request_seen(view.id) {
+                self.retry_seen(view.id, &view.chat.id).await;
             }
             // At most one workspace use per update, and only when something needs it.
             let mut lent = None;
