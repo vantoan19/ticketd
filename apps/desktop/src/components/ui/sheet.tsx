@@ -45,6 +45,7 @@ function SheetContent({
   className,
   ref,
   children,
+  container,
   side = "right",
   size = "default",
   showCloseButton = true,
@@ -55,6 +56,8 @@ function SheetContent({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left";
+  /** Scope the sheet and its scrim to a positioned pane. */
+  container?: HTMLElement;
   /**
    * `nav`: a navigation sheet (DESIGN section 5), at most 280px or the window
    * less 32px, with no inset: the nav inside sets its own.
@@ -77,8 +80,8 @@ function SheetContent({
     resolveReturnFocus,
   );
   return (
-    <SheetPortal>
-      <SheetOverlay />
+    <SheetPortal {...(container && { container })}>
+      <SheetOverlay className={container ? "absolute" : undefined} />
       <SheetPrimitive.Content
         ref={contentRef}
         data-slot="sheet-content"
@@ -86,6 +89,7 @@ function SheetContent({
         data-size={size}
         className={cn(
           "ui-sheet fixed z-50 flex flex-col",
+          container && "absolute",
           size === "default" && "gap-4",
           side === "right" && "inset-y-0 right-0 h-full",
           side === "left" && "inset-y-0 left-0 h-full",
