@@ -353,6 +353,18 @@ struct PendingRuntimeLoss {
     pause_queue: bool,
 }
 
+struct PendingStopPause {
+    batch: ChatObservationBatch,
+    /// The serialized size while this still covers the prefix for a later ending.
+    checkpoint_bytes: Option<usize>,
+}
+
+struct PendingObservedEnding {
+    turn_id: String,
+    batch: ChatObservationBatch,
+    after_stop_pause: bool,
+}
+
 struct LiveRequest {
     generation: RuntimeGeneration,
     request: NativeRequestId,
@@ -503,9 +515,9 @@ pub(crate) struct Supervisor {
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
     /// At most one rejected Stop checkpoint survives runtime cleanup for Retry storage.
-    pending_stop_pause: Option<ChatObservationBatch>,
+    pending_stop_pause: Option<PendingStopPause>,
     /// One rejected ending can be retried while this supervisor remains alive.
-    pending_ending: Option<(String, ChatObservationBatch)>,
+    pending_ending: Option<PendingObservedEnding>,
     subscribers: Vec<AttachedView>,
     cursor: i64,
     last_live: Option<ChatLive>,
@@ -926,8 +938,11 @@ impl Supervisor {
     }
 
     fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
-        if let Some(error) = &self.storage_failed {
-            return Err(error.clone());
+        if let Some(error) = self.storage_failed.clone() {
+            if !batch.observations.is_empty() || batch.turn_start.is_some() {
+                self.lose_stop_checkpoint_prefix();
+            }
+            return Err(error);
         }
         let preview = self.preview.observe(&batch, self.cursor);
         match self.persistence.accept(self.workspace_generation, batch) {
@@ -968,21 +983,44 @@ impl Supervisor {
     }
 
     fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
-        // An earlier rejected observation leaves a gap in the Turn. Recover
-        // the observed ending only when its own batch is the first to fail.
-        if self.storage_failed.is_none()
-            && self.stage_ending(batch.clone(), &turn_id).is_err()
-            && fits_recovery_buffer(&batch)
+        let after_stop_pause = self.storage_failed.is_some();
+        let remaining_bytes = if !after_stop_pause {
+            if self.stage_ending(batch.clone(), &turn_id).is_ok() {
+                return;
+            }
+            MAX_PENDING_BYTES
+        } else if let Some(checkpoint_bytes) = self
+            .pending_stop_pause
+            .as_mut()
+            .and_then(|pause| pause.checkpoint_bytes.take())
         {
-            self.pending_ending = Some((turn_id, batch));
+            // Retry can save this ending after the full Stop checkpoint if no
+            // intervening observation was lost. Both use the one recovery budget.
+            MAX_PENDING_BYTES - checkpoint_bytes
+        } else {
+            return;
+        };
+        if recovery_batch_bytes(&batch).is_some_and(|bytes| bytes <= remaining_bytes) {
+            self.pending_ending = Some(PendingObservedEnding {
+                turn_id,
+                batch,
+                after_stop_pause,
+            });
         }
     }
 
     fn settle_observed_ending(&mut self) -> Result<(), HostError> {
-        if let Some((turn_id, batch)) = self.pending_ending.take()
-            && let Err(error) = self.stage_ending(batch.clone(), &turn_id)
+        if self
+            .pending_ending
+            .as_ref()
+            .is_some_and(|ending| ending.after_stop_pause)
         {
-            self.pending_ending = Some((turn_id, batch));
+            self.settle_stop_pause()?;
+        }
+        if let Some(ending) = self.pending_ending.take()
+            && let Err(error) = self.stage_ending(ending.batch.clone(), &ending.turn_id)
+        {
+            self.pending_ending = Some(ending);
             return Err(HostError::StorageFailed(error));
         }
         Ok(())
@@ -1044,7 +1082,12 @@ impl Supervisor {
         let batch = self.pause_batch();
         self.stage(batch.clone()).inspect_err(|_| {
             self.pending_stop_pause.get_or_insert_with(|| {
-                if preserve_checkpoint && fits_recovery_buffer(&batch) {
+                let checkpoint_bytes = if preserve_checkpoint {
+                    recovery_batch_bytes(&batch)
+                } else {
+                    None
+                };
+                let batch = if checkpoint_bytes.is_some() {
                     batch
                 } else {
                     // A gap or oversized checkpoint still leaves the person's Stop in effect.
@@ -1052,16 +1095,26 @@ impl Supervisor {
                         pause_queue: true,
                         ..ChatObservationBatch::new(batch.chat_id, Vec::new())
                     }
+                };
+                PendingStopPause {
+                    batch,
+                    checkpoint_bytes,
                 }
             });
         })
     }
 
+    fn lose_stop_checkpoint_prefix(&mut self) {
+        if let Some(pause) = &mut self.pending_stop_pause {
+            pause.checkpoint_bytes = None;
+        }
+    }
+
     fn settle_stop_pause(&mut self) -> Result<(), HostError> {
-        if let Some(batch) = self.pending_stop_pause.take()
-            && let Err(error) = self.stage(batch.clone())
+        if let Some(pause) = self.pending_stop_pause.take()
+            && let Err(error) = self.stage(pause.batch.clone())
         {
-            self.pending_stop_pause = Some(batch);
+            self.pending_stop_pause = Some(pause);
             return Err(HostError::StorageFailed(error));
         }
         Ok(())
@@ -4540,6 +4593,7 @@ impl Supervisor {
                 let message_id = format!("{run}:{}", item.0);
                 let buffered: usize = self.text.iter().map(|buffer| buffer.text.len()).sum();
                 if text.len() > TEXT_BUFFER_BYTES.saturating_sub(buffered) {
+                    self.lose_stop_checkpoint_prefix();
                     self.storage_failed =
                         Some("The Harness response exceeded the Chat history limit.".into());
                     return;
@@ -5656,8 +5710,9 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
-fn fits_recovery_buffer(batch: &ChatObservationBatch) -> bool {
-    serde_json::to_vec(batch).is_ok_and(|bytes| bytes.len() <= MAX_PENDING_BYTES)
+fn recovery_batch_bytes(batch: &ChatObservationBatch) -> Option<usize> {
+    let bytes = serde_json::to_vec(batch).ok()?.len();
+    (bytes <= MAX_PENDING_BYTES).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -5724,6 +5779,7 @@ mod tests {
     struct AdmissionGate {
         blocked: Arc<AtomicBool>,
         store: MemoryStore,
+        committed_batches: Arc<std::sync::Mutex<Vec<Arc<ChatObservationBatch>>>>,
     }
 
     impl PendingStore for AdmissionGate {
@@ -5737,7 +5793,11 @@ mod tests {
         }
 
         fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
-            self.store.committed(entry)
+            self.store.committed(entry)?;
+            if let PendingObservation::Memory { batch, .. } = entry {
+                self.committed_batches.lock().unwrap().push(batch.clone());
+            }
+            Ok(())
         }
 
         fn check_writable(&mut self) -> Result<(), Error> {
@@ -6996,6 +7056,135 @@ mod tests {
                 .iter()
                 .any(|written| matches!(written, Written::Submit(_)))
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_retry_saves_an_observed_ending_after_an_intact_stop_checkpoint() {
+        for lost_observation in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = FakeAdapter::codex();
+            let store = AdmissionGate::default();
+            let blocked = store.blocked.clone();
+            let committed = store.committed_batches.clone();
+            let (mut supervisor, chat) = supervisor_with_store(
+                dir.path().join("workspace.sqlite3"),
+                fake.clone(),
+                Box::new(store),
+            );
+            open(&mut supervisor, &chat).await;
+            let turn = NativeTurnId::new("turn-1");
+            let response = NativeItemId::new("response");
+            assert!(
+                fake.emit(EventKind::TurnStarted {
+                    turn: turn.clone(),
+                    origin: None,
+                })
+                .await
+            );
+            let event = next_event(&mut supervisor.runtime).await;
+            supervisor.on_event(event);
+            supervisor.wait_for_save().await.unwrap();
+            committed.lock().unwrap().clear();
+
+            assert!(
+                fake.emit(EventKind::TextDelta {
+                    turn: turn.clone(),
+                    item: response.clone(),
+                    text: "before Stop".to_owned(),
+                })
+                .await
+            );
+            let event = next_event(&mut supervisor.runtime).await;
+            supervisor.on_event(event);
+            blocked.store(true, Ordering::SeqCst);
+            let (reply, result) = oneshot::channel();
+            supervisor.on_command(Command::Stop(reply)).await;
+            assert!(matches!(
+                result.await.unwrap(),
+                Err(HostError::StorageFailed(_))
+            ));
+            let interrupted = supervisor.finished.recv().await.unwrap();
+            supervisor.on_done(interrupted);
+
+            tokio::join!(supervisor.stop_if_storage_failed(), async {
+                if lost_observation {
+                    assert!(
+                        fake.emit(EventKind::MessageCompleted {
+                            turn: turn.clone(),
+                            item: NativeItemId::new("other-response"),
+                            text: "a rejected final response before the ending".to_owned(),
+                        })
+                        .await
+                    );
+                }
+                assert!(
+                    fake.emit(EventKind::TurnEnded {
+                        turn,
+                        outcome: TurnOutcome::Failed(Problem {
+                            kind: crate::ProblemKind::Other,
+                            message: "the Harness reported a failure".to_owned(),
+                            detail: None,
+                            resets_at: None,
+                        }),
+                        submissions: Vec::new(),
+                    })
+                    .await
+                );
+            });
+            assert!(supervisor.runtime.is_none());
+            assert!(committed.lock().unwrap().is_empty());
+
+            blocked.store(false, Ordering::SeqCst);
+            for _ in 0..2 {
+                let (reply, result) = oneshot::channel();
+                supervisor.on_command(Command::RecoverStorage(reply)).await;
+                result.await.unwrap().unwrap();
+            }
+            let snapshot = supervisor
+                .core(|core| core.chat_snapshot(&chat.id, 10))
+                .unwrap();
+            let saved_turn = supervisor
+                .core(|core| core.chat_latest_turn(&chat.id))
+                .unwrap()
+                .unwrap();
+            let batches = committed.lock().unwrap();
+            assert_eq!(batches.len(), if lost_observation { 2 } else { 3 });
+            let checkpoint = &batches[0];
+            assert!(checkpoint.pause_queue);
+            assert!(matches!(
+                checkpoint.observations.as_slice(),
+                [ChatObservation::AssistantTextAppend { text, .. }] if text == "before Stop"
+            ));
+            assert!(checkpoint.turn_end.is_none());
+            let cleanup = batches.last().unwrap();
+            assert!(cleanup.runtime_loss.is_some());
+            assert!(cleanup.turn_end.is_none());
+            if lost_observation {
+                assert_eq!(saved_turn.state, ChatTurnState::Unknown);
+            } else {
+                let ending = &batches[1];
+                assert_eq!(ending.turn_end.as_ref().unwrap().turn_id(), saved_turn.id);
+                assert!(matches!(
+                    ending.observations.as_slice(),
+                    [
+                        ChatObservation::AssistantText { complete: true, .. },
+                        ChatObservation::TurnEnded {
+                            state: ChatTurnState::Failed,
+                            ..
+                        },
+                        ChatObservation::CaptureAgentChanges { .. }
+                    ]
+                ));
+                assert_eq!(saved_turn.state, ChatTurnState::Failed);
+            }
+            assert!(snapshot.chat.queue_paused);
+            assert!(snapshot.chat.active_turn.is_none());
+            assert!(snapshot.items.iter().any(|item| matches!(
+                item, ChatItem::Message(message)
+                    if message.text == "before Stop" && message.complete != lost_observation
+            )));
+            assert!(!supervisor.saving());
+        }
     }
 
     #[tokio::test(start_paused = true)]
