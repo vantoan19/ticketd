@@ -2754,25 +2754,13 @@ impl Workspace {
         id: &str,
         update: impl FnOnce(&Connection) -> Result<(), Error>,
     ) -> Result<Chat, Error> {
-        self.update_chat_with_retry(id, update, true)
-    }
-
-    fn update_chat_with_retry(
-        &mut self,
-        id: &str,
-        update: impl FnOnce(&Connection) -> Result<(), Error>,
-        retry: bool,
-    ) -> Result<Chat, Error> {
-        self.chat_write_with_retry(
-            |connection| {
-                read_chat(connection, id)?;
-                update(connection)?;
-                log(connection, id, "chat", id)?;
-                trim(connection, id)?;
-                read_chat(connection, id)
-            },
-            retry,
-        )
+        self.chat_write(|connection| {
+            read_chat(connection, id)?;
+            update(connection)?;
+            log(connection, id, "chat", id)?;
+            trim(connection, id)?;
+            read_chat(connection, id)
+        })
     }
 
     /// Create a Chat. Repeating `command_id` with the same content returns the first Chat.
@@ -3206,18 +3194,23 @@ impl Workspace {
         if through.is_none() && !chat.marked_unread {
             return Ok((chat, false));
         }
-        let updated = self.update_chat_with_retry(
-            id,
+        self.chat_write_with_retry(
             |connection| {
-                connection.execute(
-                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0 WHERE id = ?1",
+                // Another view may have marked the same outcome while this write
+                // waited. Keep the observed position and log only a change we made.
+                let changed = connection.execute(
+                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
+                     WHERE id = ?1 AND (seen_through < ?2 OR marked_unread = 1)",
                     params![id, through.unwrap_or(0)],
-                )?;
-                Ok(())
+                )? != 0;
+                if changed {
+                    log(connection, id, "chat", id)?;
+                    trim(connection, id)?;
+                }
+                Ok((read_chat(connection, id)?, changed))
             },
             retry,
-        )?;
-        Ok((updated, true))
+        )
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
