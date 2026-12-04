@@ -32,6 +32,15 @@
 .settings-back {
   gap: 8px;
 }
+.settings-nav-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.settings-nav-heading > .settings-back {
+  flex: 1;
+  min-width: 0;
+}
 /* The search field above the groups: a field, not a row, as wide as the nav. */
 .settings-nav-search {
   display: flex;

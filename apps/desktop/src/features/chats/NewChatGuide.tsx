@@ -3,7 +3,9 @@ import { BookOpenText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
@@ -93,6 +95,7 @@ function GuidePopover({
       <PopoverContent
         aria-label="Workflow guide"
         align="start"
+        variant="form-footer"
         className="w-70 max-w-(--radix-popover-content-available-width)"
         tabIndex={-1}
         onOpenAutoFocus={(event) => {
@@ -111,41 +114,53 @@ function GuidePopover({
           }
         }}
       >
-        <div className="chat-pop">
+        <PopoverBody>
           <section aria-label="Workflow guide">
             <div className="chat-pop-title">
               <span className="wrap-anywhere">{guide.heading}</span>
             </div>
-            <small className="mt-1 block">
+            <small className="mt-1 block text-xs text-muted-foreground">
               Workflow guide, sent with your first message. It isn't shown in
               the Chat.
             </small>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                busy={loading}
-                onClick={() => void openGuide(guide.id)}
+            {failure && (
+              <small
+                role="alert"
+                className="mt-2 block text-xs text-muted-foreground"
               >
-                Open guide
-              </Button>
-              {openSettings && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    cancel();
-                    setOpen(false);
-                    openSettings("instructions");
-                  }}
-                >
-                  Open Instructions
-                </Button>
-              )}
-            </div>
-            {failure && <small role="alert">{failure}</small>}
+                {failure}
+              </small>
+            )}
           </section>
-        </div>
+        </PopoverBody>
+        <PopoverFooter
+          leading={
+            openSettings ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  cancel();
+                  setOpen(false);
+                  openSettings("instructions");
+                }}
+              >
+                Open Instructions
+              </Button>
+            ) : undefined
+          }
+          trailing={
+            <Button
+              type="button"
+              size="compact"
+              busy={loading}
+              onClick={() => void openGuide(guide.id)}
+            >
+              Open guide
+            </Button>
+          }
+        />
       </PopoverContent>
     </Popover>
   );

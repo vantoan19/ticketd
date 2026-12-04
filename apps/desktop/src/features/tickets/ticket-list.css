@@ -335,7 +335,17 @@
   align-items: center;
   gap: 4px;
   height: 40px;
-  padding: 0 4px 0 12px;
+  padding: 0 6px 0 12px;
+}
+.bulk-bar [data-slot="button"] > svg {
+  width: 14px;
+  height: 14px;
+}
+.bulk-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
 }
 .bulk-spacer {
   flex: 1;

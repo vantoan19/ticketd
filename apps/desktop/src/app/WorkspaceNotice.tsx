@@ -6,6 +6,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { WorkspaceNoticeContext } from "@/lib/workspace-notice-context";
 
 /** A reserved header control reports the failure before it is safe to move the pane. */
 export function WorkspaceNotice({
@@ -32,7 +33,7 @@ export function WorkspaceNotice({
         aria-label="Workspace notice"
         variant="workspace"
       >
-        {children}
+        <WorkspaceNoticeContext value={true}>{children}</WorkspaceNoticeContext>
       </PopoverContent>
     </Popover>
   );

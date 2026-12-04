@@ -3237,6 +3237,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::capture_attachment,
             attachment_commands::cancel_attachment_upload,
             automation_commands::automation_agent_list,
+            automation_commands::automation_agent_defaults,
             automation_commands::automation_agent_create,
             automation_commands::automation_agent_update,
             automation_commands::automation_agent_delete,

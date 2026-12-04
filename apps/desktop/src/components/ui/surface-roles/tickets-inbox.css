@@ -78,8 +78,10 @@
 }
 .inbox-snooze-time {
   color: var(--muted-foreground);
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .inbox-agent-name {
@@ -92,6 +94,10 @@
 
 .inbox-triage-document {
   animation: inbox-detail-enter var(--dur-2) var(--ease-out);
+}
+.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 @keyframes inbox-detail-enter {
   from {

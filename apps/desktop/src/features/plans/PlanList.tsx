@@ -27,8 +27,8 @@ import { usePlanIndexData, type PlanIndexData } from "./plan-index-data";
 import "./plan-index.css";
 /**
  * The Plans page (DESIGN.md section 10): a management page with "New Plan"
- * in its header, Active and Archived as one segmented choice, and one row per
- * Plan with its progress. An archived row reactivates with Undo.
+ * in its header, Active and Archived as one segmented choice, and one card per
+ * Plan with its progress. An archived Plan reactivates with Undo.
  */
 export function PlanList({
   plans,
@@ -295,7 +295,7 @@ function PlanIndexRows({
                   >
                     <Button
                       variant="outline"
-                      size="sm"
+                      size="compact"
                       disabled={pending === id}
                       aria-label={`Reactivate ${plan.name}`}
                       onClick={() => void reactivate(plan)}

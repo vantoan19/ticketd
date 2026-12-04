@@ -1,5 +1,15 @@
 import { useId, useRef, useState } from "react";
-import { Ellipsis } from "lucide-react";
+import {
+  Archive,
+  Bell,
+  BellOff,
+  Ellipsis,
+  Link2,
+  Mail,
+  MailOpen,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -121,86 +131,109 @@ export function ChatActionsMenu({
           movingFocus.current = false;
         }}
       >
-        <DropdownMenuItem
-          onSelect={() =>
-            act(
-              chat.unseen ? "mark the Chat as read" : "mark the Chat as unread",
-              () =>
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            onSelect={() =>
+              act(
                 chat.unseen
-                  ? client.markRead(chat.id)
-                  : client.markUnread(chat.id),
-            )
-          }
-        >
-          {chat.unseen ? "Mark as read" : "Mark as unread"}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() =>
-            act(chat.muted ? "unmute the Chat" : "mute the Chat", () =>
-              client.setMuted(chat.id, !chat.muted),
-            )
-          }
-        >
-          {chat.muted ? "Unmute notifications" : "Mute notifications"}
-        </DropdownMenuItem>
-        {!trashed && (
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              onSelect={() => {
-                movingFocus.current = true;
-                setDraftTitle(chat.title);
-                setRenameFailure(null);
-                setRenameOpen(true);
-              }}
-            >
-              Rename Chat…
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        )}
-        {onLink && !trashed && (
-          <DropdownMenuItem
-            onSelect={() => {
-              movingFocus.current = true;
-              onLink();
-            }}
-          >
-            Link a record…
-          </DropdownMenuItem>
-        )}
-        {!trashed && <DropdownMenuSeparator />}
-        {chat.retention === "active" && (
-          <DropdownMenuItem
-            onSelect={() =>
-              act(
-                "archive the Chat",
-                () => client.archive(chat.id),
+                  ? "mark the Chat as read"
+                  : "mark the Chat as unread",
                 () =>
-                  statusLine.show({
-                    message: "Archived the Chat",
-                    undo: () => client.unarchive(chat.id),
-                  }),
+                  chat.unseen
+                    ? client.markRead(chat.id)
+                    : client.markUnread(chat.id),
               )
             }
           >
-            Archive
+            {chat.unseen ? (
+              <MailOpen aria-hidden="true" />
+            ) : (
+              <Mail aria-hidden="true" />
+            )}
+            {chat.unseen ? "Mark as read" : "Mark as unread"}
           </DropdownMenuItem>
-        )}
-        {!trashed && (
           <DropdownMenuItem
             onSelect={() =>
-              act(
-                "move the Chat to Trash",
-                () => client.trash(chat.id),
-                () =>
-                  statusLine.show({
-                    message: "Moved the Chat to Trash",
-                    undo: () => client.restore(chat.id),
-                  }),
+              act(chat.muted ? "unmute the Chat" : "mute the Chat", () =>
+                client.setMuted(chat.id, !chat.muted),
               )
             }
           >
-            Move to Trash
+            {chat.muted ? (
+              <Bell aria-hidden="true" />
+            ) : (
+              <BellOff aria-hidden="true" />
+            )}
+            {chat.muted ? "Unmute notifications" : "Mute notifications"}
           </DropdownMenuItem>
+        </DropdownMenuGroup>
+        {!trashed && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem
+                onSelect={() => {
+                  movingFocus.current = true;
+                  setDraftTitle(chat.title);
+                  setRenameFailure(null);
+                  setRenameOpen(true);
+                }}
+              >
+                <Pencil aria-hidden="true" />
+                Rename Chat…
+              </DropdownMenuItem>
+              {onLink && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    movingFocus.current = true;
+                    onLink();
+                  }}
+                >
+                  <Link2 aria-hidden="true" />
+                  Link a record…
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              {chat.retention === "active" && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() =>
+                    act(
+                      "archive the Chat",
+                      () => client.archive(chat.id),
+                      () =>
+                        statusLine.show({
+                          message: "Archived the Chat",
+                          undo: () => client.unarchive(chat.id),
+                        }),
+                    )
+                  }
+                >
+                  <Archive aria-hidden="true" />
+                  Archive
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() =>
+                  act(
+                    "move the Chat to Trash",
+                    () => client.trash(chat.id),
+                    () =>
+                      statusLine.show({
+                        message: "Moved the Chat to Trash",
+                        undo: () => client.restore(chat.id),
+                      }),
+                  )
+                }
+              >
+                <Trash2 aria-hidden="true" />
+                Move to Trash
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </>
         )}
       </DropdownMenuContent>
       <DialogShell

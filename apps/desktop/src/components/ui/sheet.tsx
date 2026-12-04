@@ -121,13 +121,62 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
+function hasSlotContent(node: React.ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * Transparent Edge-to-Edge Hairline footer strip (`1px --group-hairline`,
+ * `11px 20px`) for editor sheets. Pass `leading` (bottom-left, e.g. destructive
+ * `Delete`) and/or `trailing` (bottom-right, `[Cancel] [Save]`) for the shared
+ * F2 layout, or plain `children` for custom sheet footers.
+ */
+function SheetFooter({
+  className,
+  leading,
+  trailing,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & {
+  leading?: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
+  const hasSlotProp = leading !== undefined || trailing !== undefined;
+  const hasLeading = hasSlotContent(leading);
+  const trailingContent = trailing !== undefined ? trailing : children;
+  const hasTrailing = hasSlotContent(trailingContent);
+
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex flex-col gap-2 p-4", className)}
+      className={cn(
+        hasSlotProp
+          ? "ui-sheet-footer mt-auto"
+          : "mt-auto flex flex-col gap-2 p-4",
+        className,
+      )}
       {...props}
-    />
+    >
+      {hasSlotProp ? (
+        <>
+          {hasLeading && (
+            <div data-slot="sheet-footer-leading" className="ui-footer-leading">
+              {leading}
+            </div>
+          )}
+          {hasTrailing && (
+            <div
+              data-slot="sheet-footer-trailing"
+              className="ui-footer-trailing"
+            >
+              {trailingContent}
+            </div>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </div>
   );
 }
 

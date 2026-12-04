@@ -10,7 +10,6 @@ import {
   type RefObject,
 } from "react";
 import { ArrowRight, Check, ListChecks, Undo2 } from "lucide-react";
-import { Kbd } from "@/components/ui/kbd";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -34,8 +33,8 @@ import type {
   TicketReviewDecision,
 } from "./use-ticket-review-decision";
 import { SourceLink } from "./SourceLink";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Clamp } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
@@ -308,6 +307,7 @@ export function TicketDecisionCard({
     panel = (
       <DecisionPanel
         state={review ? "Ready for review" : "Latest update"}
+        variant={review ? "summary" : "well"}
         cardRef={card}
       >
         <TicketReport
@@ -347,47 +347,61 @@ export function TicketDecisionCard({
           </>
         )}
         {review && !draft && (
-          <div className="ticket-decision-row ticket-report-actions">
-            {owner ? (
-              <Button asChild variant="outline" size="sm">
-                <SourceLink url={owner.url}>
-                  Open on {owner.provider_name}
-                </SourceLink>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant={blockerCount ? "outline" : "default"}
-                disabled={!canMove}
-                busy={pending}
-                onClick={startMove}
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
-              >
-                <Check aria-hidden="true" data-icon="inline-start" />
-                Move to Done
-                <Kbd aria-hidden="true">
-                  {shortcutLabel("ticket-review-done")}
-                </Kbd>
-              </Button>
-            )}
-            <Button
-              ref={sendButton}
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!canSend || pending}
-              onClick={openSendBack}
-              aria-keyshortcuts={ariaKeyShortcuts("ticket-review-send-back")}
-            >
-              <Undo2 aria-hidden="true" data-icon="inline-start" />
-              Send back
-              <Kbd aria-hidden="true">
-                {shortcutLabel("ticket-review-send-back")}
-              </Kbd>
-            </Button>
-            {criteria}
-          </div>
+          <CardFooter
+            size="wide"
+            leading={
+              owner ? (
+                <>
+                  <Button asChild variant="ghost" size="compact">
+                    <SourceLink url={owner.url}>
+                      Open on {owner.provider_name}
+                    </SourceLink>
+                  </Button>
+                  {criteria}
+                </>
+              ) : (
+                criteria
+              )
+            }
+            trailing={
+              <>
+                <Button
+                  ref={sendButton}
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  disabled={!canSend || pending}
+                  onClick={openSendBack}
+                  aria-keyshortcuts={ariaKeyShortcuts(
+                    "ticket-review-send-back",
+                  )}
+                >
+                  <Undo2 aria-hidden="true" data-icon="inline-start" />
+                  Send back
+                  <ButtonKeyHint>
+                    {shortcutLabel("ticket-review-send-back")}
+                  </ButtonKeyHint>
+                </Button>
+                {!owner && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant={blockerCount ? "outline" : "default"}
+                    disabled={!canMove}
+                    busy={pending}
+                    onClick={startMove}
+                    aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
+                  >
+                    <Check aria-hidden="true" data-icon="inline-start" />
+                    Move to Done
+                    <ButtonKeyHint>
+                      {shortcutLabel("ticket-review-done")}
+                    </ButtonKeyHint>
+                  </Button>
+                )}
+              </>
+            }
+          />
         )}
       </DecisionPanel>
     );
@@ -641,16 +655,18 @@ function ReviewHandoffNote({
 export function DecisionPanel({
   state,
   stateKey = state,
+  variant = "well",
   cardRef,
   children,
 }: {
   state: string;
   stateKey?: string;
+  variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
 }) {
   return (
-    <Card asChild variant="well">
+    <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
         ref={cardRef}
@@ -702,6 +718,12 @@ function TicketReport({
       ? "Update"
       : "You");
   const state = review ? "Ready for review" : "Latest update";
+  const reviewWithoutReport = review && !update;
+  const reportNotice = loading
+    ? "Loading update…"
+    : review
+      ? "No report yet"
+      : "No update yet";
   return (
     <>
       <div className="ticket-decision-byline ticket-report-byline">
@@ -718,7 +740,19 @@ function TicketReport({
             {newUpdate && <NewUpdateDot />}
           </>
         )}
-        <h3 className="ticket-report-state ms-auto">{state}</h3>
+        <h3
+          className={
+            reviewWithoutReport
+              ? "ticket-report-review-heading"
+              : "ticket-report-state ms-auto"
+          }
+        >
+          {reviewWithoutReport && <StatusDot tone="attention" />}
+          {state}
+        </h3>
+        {reviewWithoutReport && !failure && (
+          <span className="ticket-report-state">{reportNotice}</span>
+        )}
       </div>
       {failure && (
         <FailureState size="inline" failure={failure} onRetry={retry} />
@@ -742,15 +776,8 @@ function TicketReport({
           )}
         </div>
       ) : (
-        !failure && (
-          <p className="ticket-decision-byline">
-            {loading
-              ? "Loading update…"
-              : review
-                ? "No report yet"
-                : "No update yet"}
-          </p>
-        )
+        !reviewWithoutReport &&
+        !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
       <TicketReviewProof
         onEvidence={onEvidence}

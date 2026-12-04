@@ -1,7 +1,6 @@
 /* Support ticketd: two cards side by side. Each is a list surface with an
-   icon tile, one line and an outline button. The tints are mixed from
-   existing tokens, so both themes follow: amber is --status-blocked, warm
-   brown is that amber mixed with the foreground. */
+   icon tile, one line, and a transparent F2 hairline footer. Tints derive from
+   --icon-caution so icons remain WCAG-safe in both light and dark themes. */
 .support-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -9,33 +8,30 @@
 }
 .support-card {
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
+}
+.support-card-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
   gap: 14px;
   padding: 16px;
 }
-.support-card > .ui-icon-tile {
-  align-self: flex-start;
+.support-card-main > .ui-icon-tile {
+  flex: none;
   box-shadow: none;
   background: color-mix(in srgb, var(--tint) 14%, var(--surface));
   color: var(--tint);
 }
-.support-card-body {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  padding-top: 1px;
-}
 .support-card[data-kind="star"] {
-  --tint: color-mix(in srgb, var(--status-blocked) 88%, var(--foreground));
+  --tint: var(--icon-caution);
 }
 .support-card[data-kind="coffee"] {
-  --tint: color-mix(in srgb, var(--status-blocked) 50%, var(--foreground));
+  --tint: color-mix(in srgb, var(--icon-caution) 72%, var(--foreground));
 }
 .support-card p {
   margin: 0;
+  min-width: 0;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   color: var(--muted-foreground);

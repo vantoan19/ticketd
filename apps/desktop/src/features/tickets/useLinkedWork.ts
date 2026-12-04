@@ -6,6 +6,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import {
+  isDuplicateKind,
   linkLabel,
   linkRows,
   addLink,
@@ -54,6 +55,7 @@ export function useLinkedWork() {
   // × already showing, so clicks on that slot wait out 400ms: a double-click
   // never removes a second relationship.
   const settling = useRef(false);
+  const removing = useRef(false);
   const current: Loaded | null =
     links || read.failure ? { reference, links, failure: read.failure } : null;
   const rowKey = (row: Pick<LinkRow, "kind" | "reference">) =>
@@ -71,26 +73,34 @@ export function useLinkedWork() {
       return { from: links, keys };
     });
 
-  async function remove(row: LinkRow) {
-    if (settling.current) return;
+  function hideRemovedRow(key: string) {
     settling.current = true;
     window.setTimeout(() => {
       settling.current = false;
     }, 400);
+    show(key, false);
+  }
+
+  async function remove(row: LinkRow) {
+    if (removing.current || settling.current) return;
+    removing.current = true;
+    const kind = row.kind;
+    const duplicate = isDuplicateKind(kind);
     statusLine.dismiss();
     const key = rowKey(row);
     const id = attempts.current.get(key) ?? crypto.randomUUID();
     attempts.current.set(key, id);
     setPending(true);
     setError(null);
-    show(key, false);
+    // A duplicate's confirmation stays anchored until the write succeeds.
+    if (!duplicate) hideRemovedRow(key);
     try {
       await removeLink(reference, row.kind, row.reference, id);
       attempts.current.delete(key);
+      if (duplicate) hideRemovedRow(key);
       await changed();
-      const kind = row.kind;
       // A duplicate link is undone through its own review, not by Undo.
-      if (kind === "duplicate_of" || kind === "duplicates")
+      if (duplicate)
         statusLine.show({
           message: `Removed the duplicate link to ${row.reference}`,
           action: {
@@ -103,15 +113,19 @@ export function useLinkedWork() {
           message: `Removed ${row.reference} from ${linkLabel(kind)}`,
           undo: () => putBack(kind, row.reference),
         });
+      return null;
     } catch (reason) {
-      show(key, true);
-      setError(
-        describeFailure(
-          reason,
-          `remove ${linkLabel(row.kind)} ${row.reference}`,
-        ),
+      const failure = describeFailure(
+        reason,
+        duplicate
+          ? "remove the duplicate link"
+          : `remove ${linkLabel(row.kind)} ${row.reference}`,
       );
+      if (duplicate) return failure;
+      show(key, true);
+      setError(failure);
     } finally {
+      removing.current = false;
       setPending(false);
     }
   }

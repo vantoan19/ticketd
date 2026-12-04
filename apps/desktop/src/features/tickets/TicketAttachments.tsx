@@ -1,6 +1,6 @@
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Unlink } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -118,10 +118,11 @@ export function AttachmentDialogs({
           menuItems={
             !ticket.trashed && (
               <DropdownMenuItem
+                variant="destructive"
                 disabled={busy}
                 onSelect={() => void detach(selected)}
               >
-                <X aria-hidden="true" />
+                <Unlink aria-hidden="true" />
                 Detach from ticket
               </DropdownMenuItem>
             )
