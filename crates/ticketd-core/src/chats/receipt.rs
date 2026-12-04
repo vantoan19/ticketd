@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
-use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, named_params, params};
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, functions::FunctionFlags, named_params, params,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange, NOW, invalid};
@@ -224,6 +226,38 @@ fn decode_boundary(payload: Option<&str>) -> Result<Option<FeedHeads>, Error> {
         .map_err(Into::into)
 }
 
+/// Sync keeps the original RFC 3339 spelling of an Activity's time. Compare
+/// UTC seconds and the original fractional digits without rounding the window.
+fn timestamp_key(value: String) -> String {
+    let Ok(instant) = DateTime::parse_from_rfc3339(&value) else {
+        return value;
+    };
+    let mut key = instant.to_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
+    if key.starts_with('+') {
+        // An offset can carry UTC into year 10000. Sort it after four-digit years.
+        key.replace_range(..1, "~");
+    }
+    if let Some(fraction) = value.get(19..).and_then(|suffix| suffix.strip_prefix('.')) {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        let fraction = fraction[..digits].trim_end_matches('0');
+        if !fraction.is_empty() {
+            key.push('.');
+            key.push_str(fraction);
+        }
+    }
+    key
+}
+
+pub(crate) fn register_receipt_timestamp(connection: &Connection) -> Result<(), Error> {
+    connection.create_scalar_function(
+        "ticketd_receipt_timestamp",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| Ok(context.get::<Option<String>>(0)?.map(timestamp_key)),
+    )?;
+    Ok(())
+}
+
 /// Tag writes in the CLI's own transaction. A BLOB in the unused slot identifies
 /// writes from current CLIs. When a legacy Turn lacks a recorded end boundary,
 /// its receipt keeps old tags at an exact time tie and skips these newer tags.
@@ -355,13 +389,13 @@ pub(super) fn read_changes(
     let mut statement = connection.prepare(
         "WITH changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
-                    h.timestamp AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
+                    ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
                     w.activity_id IS X'' AS ordered_writer
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
              WHERE h.kind = 'status' AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
-             SELECT 'update', t.reference, t.title, '', a.brief, a.reported_at, 1, a.number, a.editing_agent, w.chat_id,
+             SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
                     w.history_number IS X''
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
@@ -375,8 +409,8 @@ pub(super) fn read_changes(
              OR (at = :observed_start AND NOT :missing_start))
              AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
-                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND o.started_at <= at
-                   AND (o.ended_at IS NULL OR o.ended_at >= at)))
+                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND ticketd_receipt_timestamp(o.started_at) <= at
+                   AND (o.ended_at IS NULL OR ticketd_receipt_timestamp(o.ended_at) >= at)))
          ORDER BY at, source, seq LIMIT :limit",
     )?;
     let changes = statement
@@ -384,9 +418,9 @@ pub(super) fn read_changes(
             named_params! {
                 ":chat_id": chat_id,
                 ":harness": harness,
-                ":attributed_start": attributed_start,
-                ":observed_start": observed_start,
-                ":ended_at": ended_at,
+                ":attributed_start": timestamp_key(attributed_start),
+                ":observed_start": timestamp_key(observed_start),
+                ":ended_at": ended_at.map(timestamp_key),
                 ":ordered_start": ordered_start,
                 ":ordered_end": ordered_end,
                 ":missing_start": missing_start,
@@ -665,6 +699,95 @@ mod tests {
                 "Turn observed at {observed_at}, steer recorded at {steer_at:?}"
             );
         }
+    }
+
+    #[test]
+    fn receipt_windows_compare_synced_activity_instants_at_full_precision() {
+        const START: &str = "2026-01-01T03:00:00.000Z";
+        const END: &str = "2026-01-01T04:00:00.000Z";
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        // These are the original strings that can already exist in a Workspace
+        // after sync, alongside locally authored and older unzoned Activity times.
+        for (brief, at) in [
+            ("Offset inside", "2026-01-01T00:30:00-03:00"),
+            ("Offset earlier", "2026-01-01T05:15:00+02:00"),
+            ("Just after start", "2026-01-01T03:00:00.000001Z"),
+            ("Exact start", "2026-01-01T03:00:00Z"),
+            ("Exact end", "2026-01-01T04:00:00.0000000Z"),
+            ("Offset outside", "2026-01-01T03:30:00-02:00"),
+            ("Legacy time", "2026-01-01T03:20:00"),
+            ("Last", "2026-01-01T03:59:59.9999999992Z"),
+            ("Before last", "2026-01-01T03:59:59.9999999991Z"),
+        ] {
+            let activity = workspace
+                .add_activity(&ticket.reference, brief, Some("codex"))
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                    params![at, activity.id],
+                )
+                .unwrap();
+        }
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                },
+            ],
+        );
+        let unavailable = |at: &str| ChatTurnReceipt {
+            turn_id: "turn".into(),
+            end: Some(EndBoundary {
+                at: at.into(),
+                feed_heads: None,
+            }),
+        };
+        batch.turn_start = Some(unavailable(START));
+        batch.turn_end = Some(unavailable(END));
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        let expected = [
+            "Just after start",
+            "Offset earlier",
+            "Legacy time",
+            "Offset inside",
+            "Before last",
+            "Last",
+        ]
+        .map(|excerpt| ChatAgentChange::Update {
+            reference: ticket.reference.clone(),
+            excerpt: excerpt.into(),
+        });
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            expected
+        );
     }
 
     #[cfg(unix)]

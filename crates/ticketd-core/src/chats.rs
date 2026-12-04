@@ -26,6 +26,7 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
 pub(crate) fn origin_chat(
