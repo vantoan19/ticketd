@@ -2795,15 +2795,17 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
         vec![Arc::new(codex.clone()), Arc::new(claude.clone())];
     let host = ChatHost::new(opener, adapters).unwrap();
 
+    let core = Workspace::open(&path).unwrap();
     host.send(&codex_chat.id, None, "one", SendMode::Auto)
         .await
         .unwrap();
+    // Leave Codex working after its start commits, so Claude's send can write.
+    eventually(|| core.chat(&codex_chat.id).unwrap().active_turn.is_some()).await;
     host.send(&claude_chat.id, None, "two", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    eventually(|| core.chat(&claude_chat.id).unwrap().active_turn.is_some()).await;
 
-    let core = Workspace::open(&path).unwrap();
     for (chat, fake) in [(&codex_chat, &codex), (&claude_chat, &claude)] {
         assert!(core.chat(&chat.id).unwrap().active_turn.is_some());
         assert_eq!(fake.opens().len(), 1);
@@ -3605,7 +3607,7 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
             .host
             .live()
             .get(&f.chat.id)
-            .is_some_and(|live| live.steering.is_some())
+            .is_some_and(|live| live.steering.is_some() && !live.saving)
         {
             changed.changed().await.unwrap();
         }
@@ -3620,7 +3622,8 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
         100,
     ).unwrap();
 
-    f.host
+    let steered = f
+        .host
         .send_linking(
             &f.chat.id,
             "This image can steer",
@@ -3632,6 +3635,14 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
         .unwrap();
     let submissions = f.wait_for_submissions(2).await;
     assert!(matches!(submissions[1].kind, SubmissionKind::Steer { .. }));
+    // The harness write precedes the acknowledgment's Workspace commit.
+    eventually(|| {
+        f.message(&steered.id)
+            .attempts
+            .iter()
+            .any(|attempt| attempt.delivery == ChatDelivery::Acknowledged)
+    })
+    .await;
 
     let original = f.queue("Keep this held input").await;
     assert!(
