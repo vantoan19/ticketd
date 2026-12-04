@@ -1,0 +1,730 @@
+//! The live HTML origin is ordinary HTTP, outside Tauri's custom protocols and IPC.
+use std::{
+    collections::HashSet,
+    io,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use percent_encoding::percent_decode_str;
+use serde::Serialize;
+use tauri::http::StatusCode;
+use tauri_plugin_opener::OpenerExt;
+use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, PreviewStatus, Workspace};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    task::{JoinHandle, JoinSet},
+    time::{Instant, sleep_until, timeout},
+};
+
+use crate::{BridgeFailure, attachment_media::byte_range, open_workspace};
+
+mod html_response;
+mod link;
+use html_response::HtmlResponse;
+use link::preview_link;
+
+const MAX_SESSIONS: usize = 16;
+const MAX_CONNECTIONS: usize = 32;
+const MAX_CONNECTIONS_PER_ORIGIN: usize = 8;
+const MAX_READS: usize = 4;
+const MAX_HEADER_BYTES: usize = 8192;
+const MAX_HEADERS: usize = 48;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
+
+const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
+
+type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PreviewSession {
+    url: String,
+    origin: String,
+    token: String,
+    nonce: String,
+    link_nonce: String,
+    pages: Vec<String>,
+}
+
+#[derive(Default)]
+struct Registry {
+    closed: bool,
+    listeners: Vec<RegisteredListener>,
+    last_external_link: Option<Instant>,
+    // A reused port would reuse the browser origin and its state. The set has at most
+    // one item per TCP port, irrespective of how many previews the process opens.
+    used_ports: HashSet<u16>,
+}
+
+struct RegisteredListener {
+    token: String,
+    lease: watch::Sender<Option<Instant>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for RegisteredListener {
+    fn drop(&mut self) {
+        self.lease.send_replace(None);
+        self.task.abort();
+    }
+}
+
+pub(crate) struct PreviewHost {
+    registry: Mutex<Registry>,
+    connections: Arc<Semaphore>,
+    reads: Arc<Semaphore>,
+}
+
+impl Default for PreviewHost {
+    fn default() -> Self {
+        Self {
+            registry: Mutex::default(),
+            connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            reads: Arc::new(Semaphore::new(MAX_READS)),
+        }
+    }
+}
+
+impl PreviewHost {
+    async fn open(
+        &self,
+        authorize: impl FnOnce() -> Result<(String, Vec<String>), Error> + Send + 'static,
+        read: EntryReader,
+        parent_origin: String,
+    ) -> Result<PreviewSession, BridgeFailure> {
+        let permit = Arc::clone(&self.reads)
+            .acquire_owned()
+            .await
+            .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
+        let (default_entry, pages) = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            authorize()
+        })
+        .await
+        .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
+        .map_err(BridgeFailure::from)?;
+
+        let token = capability()?;
+        let nonce = capability()?;
+        let link_nonce = capability()?;
+        let (listener, host) = self.bind().await?;
+        let origin = format!("http://{host}");
+        let invalid_url = |_| BridgeFailure::plain("Could not address the HTML preview.");
+        let mut url = tauri::Url::parse(&origin).map_err(invalid_url)?;
+        url.path_segments_mut()
+            .map_err(|()| BridgeFailure::plain("Could not address the HTML preview."))?
+            .clear()
+            .push("p")
+            .push(&token)
+            .extend(default_entry.split('/'));
+        let (lease, _) = watch::channel(Some(Instant::now()));
+        let server = Server {
+            host,
+            token: token.clone(),
+            page_response: HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
+            pages: pages.clone(),
+            lease: lease.clone(),
+            read,
+            connections: Arc::clone(&self.connections),
+            reads: Arc::clone(&self.reads),
+        };
+
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
+        if registry.closed {
+            return Err(BridgeFailure::plain("HTML previews are unavailable."));
+        }
+        registry.listeners.retain(|entry| !entry.task.is_finished());
+        if registry.listeners.len() == MAX_SESSIONS {
+            // Retired listeners rank first. Among active ones, evict the least recently used.
+            if let Some(index) = registry
+                .listeners
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| *entry.lease.borrow())
+                .map(|(index, _)| index)
+            {
+                registry.listeners.swap_remove(index);
+            }
+        }
+        registry.listeners.push(RegisteredListener {
+            token: token.clone(),
+            lease,
+            task: tokio::spawn(Arc::new(server).serve(listener)),
+        });
+        Ok(PreviewSession {
+            url: url.into(),
+            origin,
+            token,
+            nonce,
+            link_nonce,
+            pages,
+        })
+    }
+
+    async fn bind(&self) -> Result<(TcpListener, String), BridgeFailure> {
+        for _ in 0..32 {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .map_err(|_| BridgeFailure::plain("Could not start the local HTML preview."))?;
+            let address = listener
+                .local_addr()
+                .map_err(|_| BridgeFailure::plain("Could not locate the local HTML preview."))?;
+            let mut registry = self
+                .registry
+                .lock()
+                .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
+            if registry.used_ports.insert(address.port()) {
+                return Ok((listener, address.to_string()));
+            }
+        }
+        Err(BridgeFailure::plain(
+            "Could not allocate a new local HTML preview origin.",
+        ))
+    }
+
+    fn close(&self, token: &str) {
+        if let Ok(registry) = self.registry.lock()
+            && let Some(entry) = registry.listeners.iter().find(|entry| entry.token == token)
+        {
+            // Retain a short-lived listener so a request to a closed preview gets 404.
+            entry
+                .lease
+                .send_if_modified(|activity| activity.take().is_some());
+        }
+    }
+
+    fn authorize_external_link(&self, token: &str) -> Result<(), BridgeFailure> {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
+        let now = Instant::now();
+        if !registry.listeners.iter().any(|entry| {
+            entry.token == token
+                && !entry.task.is_finished()
+                && entry
+                    .lease
+                    .borrow()
+                    .is_some_and(|last| now < last + SESSION_IDLE_TIMEOUT)
+        }) {
+            return Err(BridgeFailure::plain("This HTML preview has expired."));
+        }
+        if registry
+            .last_external_link
+            .is_some_and(|previous| now - previous < EXTERNAL_LINK_INTERVAL)
+        {
+            return Err(BridgeFailure::coded(
+                "rate_limited",
+                "Wait a moment before opening another preview link.".into(),
+            ));
+        }
+        registry.last_external_link = Some(now);
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&self) {
+        if let Ok(mut registry) = self.registry.lock() {
+            registry.closed = true;
+            registry.listeners.clear();
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(crate) fn recognizes_origin(&self, url: &tauri::Url) -> bool {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port().is_some_and(|port| {
+                self.registry
+                    .lock()
+                    .map_or(true, |registry| registry.used_ports.contains(&port))
+            })
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn install_navigation_guard(webview: &webkit2gtk::WebView, app: tauri::AppHandle) {
+    use gtk::glib::object::Cast;
+    use tauri::Manager;
+    use webkit2gtk::{
+        PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
+        URIRequestExt, WebViewExt,
+    };
+
+    webview.connect_decide_policy(move |_, decision, kind| {
+        if kind != PolicyDecisionType::Response {
+            return false;
+        }
+        let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else {
+            return false;
+        };
+        if response.is_main_frame_main_resource()
+            && response
+                .request()
+                .and_then(|request| request.uri())
+                .and_then(|uri| tauri::Url::parse(&uri).ok())
+                .is_some_and(|url| app.state::<PreviewHost>().recognizes_origin(&url))
+        {
+            decision.ignore();
+            true
+        } else {
+            false
+        }
+    });
+}
+
+fn capability() -> Result<String, BridgeFailure> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| BridgeFailure::plain("Could not secure the local HTML preview."))?;
+    Ok(hex::encode(bytes))
+}
+
+struct Server {
+    host: String,
+    token: String,
+    page_response: HtmlResponse,
+    pages: Vec<String>,
+    lease: watch::Sender<Option<Instant>>,
+    read: EntryReader,
+    connections: Arc<Semaphore>,
+    reads: Arc<Semaphore>,
+}
+
+impl Server {
+    async fn serve(self: Arc<Self>, listener: TcpListener) {
+        let mut activity = self.lease.subscribe();
+        let mut deadline = Self::deadline(*activity.borrow());
+        let mut requests = JoinSet::new();
+        loop {
+            tokio::select! {
+                biased;
+                _ = activity.changed() => {
+                    deadline = Self::deadline(*activity.borrow_and_update());
+                }
+                _ = sleep_until(deadline) => {
+                    // A request may renew the lease after the watch arm was polled.
+                    let Some(last) = *activity.borrow_and_update() else { break };
+                    deadline = Self::deadline(Some(last));
+                    if deadline <= Instant::now() { break; }
+                }
+                _ = requests.join_next(), if !requests.is_empty() => {}
+                next = listener.accept() => {
+                    let Ok((stream, _)) = next else { break };
+                    if let Some(permit) = connection_permit(&self.connections, requests.len()) {
+                        let server = Arc::clone(&self);
+                        requests.spawn(async move {
+                            let _permit = permit;
+                            let _ = timeout(REQUEST_TIMEOUT, server.respond(stream)).await;
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn deadline(activity: Option<Instant>) -> Instant {
+        match activity {
+            Some(last) => last + SESSION_IDLE_TIMEOUT,
+            None => Instant::now() + RETIRED_TIMEOUT,
+        }
+    }
+
+    async fn respond(&self, mut stream: TcpStream) -> io::Result<()> {
+        let Some(head) = read_head(&mut stream).await? else {
+            return response(
+                &mut stream,
+                StatusCode::BAD_REQUEST,
+                ResponseBody::Empty,
+                false,
+            )
+            .await;
+        };
+        let request = match parse_request(&head, &self.host, &self.token) {
+            Ok(request) => request,
+            Err(status) => return response(&mut stream, status, ResponseBody::Empty, true).await,
+        };
+        if !self.lease.send_if_modified(|activity| {
+            if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
+                *activity = Some(Instant::now());
+                true
+            } else {
+                false
+            }
+        }) {
+            return response(
+                &mut stream,
+                StatusCode::NOT_FOUND,
+                ResponseBody::Empty,
+                request.head,
+            )
+            .await;
+        }
+
+        if request.document {
+            // A 204 aborts the navigation without replacing the trusted app document.
+            return response(
+                &mut stream,
+                StatusCode::NO_CONTENT,
+                ResponseBody::Empty,
+                request.head,
+            )
+            .await;
+        }
+
+        let mut lease = self.lease.subscribe();
+        let read_response = async {
+            let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
+                return Ok(());
+            };
+            let read = Arc::clone(&self.read);
+            let known_page = self.pages.contains(&request.path);
+            let result = tokio::task::spawn_blocking(move || (read(&request.path), permit)).await;
+            if let Ok((Ok(entry), _permit)) = result {
+                response(
+                    &mut stream,
+                    StatusCode::OK,
+                    ResponseBody::Entry {
+                        entry: &entry,
+                        page: &self.page_response,
+                        range: request.range,
+                        iframe_navigation: request.iframe_navigation,
+                    },
+                    request.head,
+                )
+                .await
+            } else if known_page {
+                response(
+                    &mut stream,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    ResponseBody::PageUnavailable(&self.page_response),
+                    request.head,
+                )
+                .await
+            } else {
+                response(
+                    &mut stream,
+                    StatusCode::NOT_FOUND,
+                    ResponseBody::Empty,
+                    request.head,
+                )
+                .await
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = lease.wait_for(Option::is_none) => Ok(()),
+            result = read_response => result,
+        }
+    }
+}
+
+fn connection_permit(
+    shared: &Arc<Semaphore>,
+    active_on_origin: usize,
+) -> Option<OwnedSemaphorePermit> {
+    if active_on_origin >= MAX_CONNECTIONS_PER_ORIGIN {
+        return None;
+    }
+    Arc::clone(shared).try_acquire_owned().ok()
+}
+
+async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while head.len() < MAX_HEADER_BYTES {
+        let room = (MAX_HEADER_BYTES - head.len()).min(chunk.len());
+        let read = stream.read(&mut chunk[..room]).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        let previous = head.len();
+        head.extend_from_slice(&chunk[..read]);
+        if head[previous.saturating_sub(3)..]
+            .windows(4)
+            .any(|bytes| bytes == b"\r\n\r\n")
+        {
+            return Ok(Some(head));
+        }
+    }
+    Ok(None)
+}
+
+struct Request<'a> {
+    head: bool,
+    document: bool,
+    iframe_navigation: bool,
+    path: String,
+    range: Option<&'a str>,
+}
+
+fn parse_request<'a>(head: &'a [u8], host: &str, token: &str) -> Result<Request<'a>, StatusCode> {
+    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut request = httparse::Request::new(&mut headers);
+    if !request.parse(head).is_ok_and(|status| status.is_complete()) || request.version != Some(1) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut hosts = request
+        .headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("Host"));
+    if !hosts
+        .next()
+        .is_some_and(|header| header.value == host.as_bytes())
+        || hosts.next().is_some()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let head = match request.method {
+        Some("GET") => false,
+        Some("HEAD") => true,
+        _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
+    };
+    if request.headers.iter().any(|h| {
+        h.name.eq_ignore_ascii_case("Transfer-Encoding")
+            || (h.name.eq_ignore_ascii_case("Content-Length") && h.value != b"0")
+    }) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    // Native navigation callbacks cannot distinguish subframes on all platforms.
+    // Browsers identify top-level navigations and service-worker scripts at the request.
+    if request.headers.iter().any(|h| {
+        (h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && matches!(h.value, b"object" | b"embed"))
+            || h.name.eq_ignore_ascii_case("Service-Worker")
+    }) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let target = request.path.ok_or(StatusCode::BAD_REQUEST)?;
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    let (supplied_token, path) = path
+        .strip_prefix("/p/")
+        .and_then(|rest| rest.split_once('/'))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if supplied_token != token {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let segments: Option<Vec<_>> = path
+        .split('/')
+        .map(|segment| {
+            let decoded = percent_decode_str(segment).decode_utf8().ok()?;
+            if matches!(decoded.as_ref(), "" | "." | "..")
+                || decoded.contains(['/', '\\', ':'])
+                || decoded.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some(decoded)
+        })
+        .collect();
+    let path = segments.ok_or(StatusCode::NOT_FOUND)?.join("/");
+    let document = request
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && h.value == b"document");
+    // Fetch Metadata is browser-controlled. Only a frame document load can
+    // receive the private link nonce, never a script's read of the response.
+    let iframe_navigation = !head
+        && exact_header(request.headers, "Sec-Fetch-Dest", b"iframe")
+        && exact_header(request.headers, "Sec-Fetch-Mode", b"navigate");
+    let mut ranges = request
+        .headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("Range"));
+    // Only GET defines range handling. This server provides no validators for If-Range.
+    let range = match (ranges.next(), ranges.next()) {
+        (Some(range), None)
+            if !head
+                && !request
+                    .headers
+                    .iter()
+                    .any(|header| header.name.eq_ignore_ascii_case("If-Range")) =>
+        {
+            std::str::from_utf8(range.value).ok()
+        }
+        _ => None,
+    };
+    Ok(Request {
+        head,
+        document,
+        iframe_navigation,
+        path,
+        range,
+    })
+}
+
+fn exact_header(headers: &[httparse::Header<'_>], name: &str, value: &[u8]) -> bool {
+    let mut values = headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case(name));
+    values.next().is_some_and(|header| header.value == value) && values.next().is_none()
+}
+
+enum ResponseBody<'a> {
+    Empty,
+    Entry {
+        entry: &'a AttachmentHtmlEntry,
+        page: &'a HtmlResponse,
+        range: Option<&'a str>,
+        iframe_navigation: bool,
+    },
+    PageUnavailable(&'a HtmlResponse),
+}
+
+async fn response(
+    stream: &mut TcpStream,
+    mut status: StatusCode,
+    body: ResponseBody<'_>,
+    head: bool,
+) -> io::Result<()> {
+    let (media_type, csp, mut parts, range) = match body {
+        ResponseBody::Entry {
+            entry,
+            page,
+            range,
+            iframe_navigation,
+        } => {
+            let (csp, parts) = page.prepare(entry.media_type, &entry.bytes, iframe_navigation);
+            (entry.media_type, csp, parts, range)
+        }
+        ResponseBody::PageUnavailable(page) => {
+            let (media_type, csp, parts) = page.unavailable();
+            (media_type, csp, parts, None)
+        }
+        ResponseBody::Empty => ("text/plain; charset=utf-8", None, [&[][..], &[], &[]], None),
+    };
+    let supports_range = media_type.starts_with("audio/") || media_type.starts_with("video/");
+    let mut content_range = None;
+    if supports_range {
+        // Media responses carry only the original bytes, with no injected script.
+        let total = parts[0].len() as u64;
+        match byte_range(range, total) {
+            Ok(Some((start, end))) => {
+                status = StatusCode::PARTIAL_CONTENT;
+                parts[0] = &parts[0][start as usize..=end as usize];
+                content_range = Some(format!("bytes {start}-{end}/{total}"));
+            }
+            Ok(None) => {}
+            Err(()) => {
+                status = StatusCode::RANGE_NOT_SATISFIABLE;
+                parts[0] = &[];
+                content_range = Some(format!("bytes */{total}"));
+            }
+        }
+    }
+    let content_length = parts.iter().map(|part| part.len()).sum::<usize>();
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+    );
+    if status != StatusCode::NO_CONTENT {
+        headers.push_str(&format!("Content-Length: {content_length}\r\n"));
+    }
+    if supports_range {
+        headers.push_str("Accept-Ranges: bytes\r\n");
+    }
+    if let Some(range) = content_range {
+        headers.push_str(&format!("Content-Range: {range}\r\n"));
+    }
+    if let Some(csp) = csp {
+        headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
+    }
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        headers.push_str("Allow: GET, HEAD\r\n");
+    }
+    headers.push_str("\r\n");
+    stream.write_all(headers.as_bytes()).await?;
+    if !head && status != StatusCode::NO_CONTENT {
+        for bytes in parts {
+            stream.write_all(bytes).await?;
+        }
+    }
+    stream.shutdown().await
+}
+
+fn authorize_attachment(
+    workspace: &Workspace,
+    identity: &str,
+    id: &str,
+) -> Result<(String, Vec<String>), Error> {
+    let preview = workspace.attachment_preview(identity, id)?;
+    if let Some(bundle) = preview.html_bundle {
+        // A bundle can still be navigable when its default entry fails to read.
+        return Ok((bundle.default_entry, bundle.pages));
+    }
+    if preview.html {
+        return Ok((HTML_PREVIEW_ENTRY.to_owned(), Vec::new()));
+    }
+    if preview.status == PreviewStatus::Unsupported && !preview.pdf {
+        // Keep the checked read's explanation for unsupported standalone reports.
+        workspace.attachment_html_entry(identity, id, HTML_PREVIEW_ENTRY)?;
+    }
+    Err(Error::Attachment(preview.message.unwrap_or_else(|| {
+        "This Attachment has no HTML preview.".into()
+    })))
+}
+
+#[tauri::command]
+pub(crate) async fn open_html_preview(
+    webview: tauri::WebviewWindow,
+    host: tauri::State<'_, PreviewHost>,
+    workspace: String,
+    id: String,
+) -> Result<PreviewSession, BridgeFailure> {
+    let url = webview
+        .url()
+        .map_err(|_| BridgeFailure::plain("Could not locate the desktop viewer."))?;
+    let parent_origin = match url.scheme() {
+        // WebKit gives the Tauri custom scheme this origin for postMessage.
+        "tauri" if url.host_str() == Some("localhost") => "tauri://localhost".to_owned(),
+        "http" | "https" => url.origin().ascii_serialization(),
+        _ => return Err(BridgeFailure::plain("Could not locate the desktop viewer.")),
+    };
+    let read_workspace = workspace.clone();
+    let read_id = id.clone();
+    host.open(
+        move || {
+            let current = open_workspace()?;
+            authorize_attachment(&current, &workspace, &id)
+        },
+        Arc::new(move |path| {
+            open_workspace()?.attachment_html_entry(&read_workspace, &read_id, path)
+        }),
+        parent_origin,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn close_html_preview(host: tauri::State<'_, PreviewHost>, token: String) {
+    host.close(&token);
+}
+
+#[tauri::command]
+pub(crate) fn open_html_preview_link(
+    app: tauri::AppHandle,
+    host: tauri::State<'_, PreviewHost>,
+    token: String,
+    url: String,
+) -> Result<(), BridgeFailure> {
+    let target = preview_link(&url)
+        .ok_or_else(|| BridgeFailure::plain("This HTML preview link is invalid."))?;
+    host.authorize_external_link(&token)?;
+    app.opener()
+        .open_url(target.as_str(), None::<&str>)
+        .map_err(|_| BridgeFailure::plain("Could not open the HTML preview link."))
+}
+
+#[cfg(test)]
+mod tests;

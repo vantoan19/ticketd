@@ -1,0 +1,456 @@
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+
+use super::{
+    MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
+    connection_permit,
+};
+use ticketd_core::Workspace;
+
+const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
+const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
+const IFRAME_NAVIGATION: &str = "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n";
+
+#[test]
+fn one_origin_cannot_consume_the_shared_connection_budget() {
+    let host = PreviewHost::default();
+    let first_origin: Vec<_> = (0..MAX_CONNECTIONS_PER_ORIGIN)
+        .map(|active| connection_permit(&host.connections, active).unwrap())
+        .collect();
+    assert!(connection_permit(&host.connections, first_origin.len()).is_none());
+
+    let _second_origin = connection_permit(&host.connections, 0).unwrap();
+    let _remaining = host
+        .connections
+        .try_acquire_many(host.connections.available_permits() as u32)
+        .unwrap();
+    assert!(connection_permit(&host.connections, 1).is_none());
+}
+
+#[tokio::test]
+async fn external_links_require_a_live_preview() {
+    let host = PreviewHost::default();
+    let session = host
+        .open(
+            || Ok(("index.html".into(), Vec::new())),
+            std::sync::Arc::new(|_| unreachable!("link authorization does not read attachments")),
+            "tauri://localhost".into(),
+        )
+        .await
+        .unwrap();
+    tokio::time::pause();
+
+    let expired = "This HTML preview has expired.";
+    assert_eq!(
+        host.authorize_external_link("unknown").unwrap_err().message,
+        expired
+    );
+    host.authorize_external_link(&session.token).unwrap();
+    assert_eq!(
+        host.authorize_external_link(&session.token)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    host.close(&session.token);
+    assert_eq!(
+        host.authorize_external_link(&session.token)
+            .unwrap_err()
+            .message,
+        expired
+    );
+}
+
+#[tokio::test]
+async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let first = workspace
+        .import_attachment_bytes("first", "first.html", FIRST, |_, _| true)
+        .unwrap();
+    let second = workspace
+        .import_attachment_bytes("second", "second.htm", SECOND, |_, _| true)
+        .unwrap();
+    drop(workspace);
+
+    let host = PreviewHost::default();
+    let one = open_attachment(&host, &db, &identity, first.id)
+        .await
+        .unwrap();
+    let two = open_attachment(&host, &db, &identity, second.id)
+        .await
+        .unwrap();
+
+    assert_ne!(one.origin, two.origin);
+    assert_eq!(one.token.len(), 64);
+    assert_ne!(one.token, one.nonce);
+    assert_eq!(one.link_nonce.len(), 64);
+    assert_ne!(one.link_nonce, one.token);
+    assert_ne!(one.link_nonce, one.nonce);
+    assert_ne!(one.link_nonce, two.link_nonce);
+    assert_eq!(
+        serde_json::to_value(&one).unwrap()["linkNonce"],
+        one.link_nonce
+    );
+    let (headers, body) = fetch(&one, "GET", &path(&one.token), "Range: bytes=0-1\r\n").await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(!headers.contains("Content-Range:"));
+    let report = std::str::from_utf8(&body).unwrap();
+    assert!(report.starts_with("\u{feff}<!-- header -->\n<!DOCTYPE html><script>"));
+    assert!(report.contains(&one.nonce));
+    assert!(report.contains("tauri://localhost"));
+    assert!(!report.contains(&two.nonce));
+    assert!(!report.contains(&one.link_nonce));
+    assert!(report.ends_with("<main>First report</main>"));
+    let response_length = body.len();
+    let headers = headers.to_ascii_lowercase();
+    for header in [
+        "content-type: text/html; charset=utf-8",
+        "x-content-type-options: nosniff",
+        "cache-control: no-store",
+        "referrer-policy: no-referrer",
+        "content-security-policy:",
+        "frame-ancestors 'self' tauri://localhost;",
+        "frame-src 'self' https: data: blob: about:;",
+        "worker-src blob:;",
+        "object-src 'none';",
+        "base-uri 'self';",
+        "form-action 'self' https:;",
+        "'unsafe-eval'",
+    ] {
+        assert!(headers.contains(header), "missing {header} in {headers}");
+    }
+    for source in ["ipc:", "asset:", "file:", "attachment-media:", "http:"] {
+        assert!(!headers.contains(source));
+    }
+
+    let (head, body) = fetch(&one, "HEAD", &path(&one.token), IFRAME_NAVIGATION).await;
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(head.contains(&format!("Content-Length: {response_length}\r\n")));
+    assert!(body.is_empty());
+    let (headers, body) = fetch(&one, "GET", &path(&one.token), IFRAME_NAVIGATION).await;
+    let report = std::str::from_utf8(&body).unwrap();
+    assert!(headers.contains("Cache-Control: no-store\r\n"));
+    assert!(report.contains(&format!("\"linkNonce\":\"{}\"", one.link_nonce)));
+    assert!(!report.contains(&two.link_nonce));
+
+    for metadata in [
+        "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: same-origin\r\n",
+        "Sec-Fetch-Dest: iframe\r\n",
+        "Sec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nsEc-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Mode: navigate\r\n",
+    ] {
+        let (headers, body) = fetch(&one, "GET", &path(&one.token), metadata).await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        let report = std::str::from_utf8(&body).unwrap();
+        assert!(report.contains("\"linkNonce\":null"));
+        assert!(!report.contains(&one.link_nonce));
+    }
+
+    let second = fetch(&two, "GET", &path(&two.token), "").await.1;
+    let second = std::str::from_utf8(&second).unwrap();
+    assert!(second.contains(&two.nonce));
+    assert!(second.ends_with("<main>Second report</main>"));
+
+    for target in [
+        path(&two.token),
+        path(&"0".repeat(64)),
+        format!("/p/{}/../index.html", one.token),
+    ] {
+        assert!(
+            fetch(&one, "GET", &target, "")
+                .await
+                .0
+                .starts_with("HTTP/1.1 404 Not Found\r\n")
+        );
+    }
+    let (headers, body) = fetch(
+        &one,
+        "GET",
+        &path(&one.token),
+        "Sec-Fetch-Dest: document\r\n",
+    )
+    .await;
+    assert!(headers.starts_with("HTTP/1.1 204 No Content\r\n"));
+    assert!(!headers.contains("Content-Length:"));
+    assert!(body.is_empty());
+    assert!(
+        fetch(&one, "POST", &path(&one.token), "Content-Length: 16\r\n")
+            .await
+            .0
+            .starts_with("HTTP/1.1 405 Method Not Allowed\r\n")
+    );
+    host.close(&one.token);
+    assert!(
+        fetch(&one, "GET", &path(&one.token), "")
+            .await
+            .0
+            .starts_with("HTTP/1.1 404 Not Found\r\n")
+    );
+    host.shutdown();
+}
+
+fn path(token: &str) -> String {
+    format!("/p/{token}/index.html")
+}
+
+async fn fetch(
+    session: &PreviewSession,
+    method: &str,
+    path: &str,
+    extra_headers: &str,
+) -> (String, Vec<u8>) {
+    let host = session.origin.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(host).await.unwrap();
+    stream
+        .write_all(
+            format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{extra_headers}\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).await.unwrap();
+    let head = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    (
+        String::from_utf8(bytes[..head].to_vec()).unwrap(),
+        bytes[head..].to_vec(),
+    )
+}
+
+#[tokio::test]
+async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capability() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let contents: [(&str, &str, &[u8]); 10] = [
+        ("01 page #1.html", "text/html; charset=utf-8", FIRST),
+        ("02 page.htm", "text/html; charset=utf-8", SECOND),
+        (
+            "assets/site.css",
+            "text/css; charset=utf-8",
+            b"article { color: navy }",
+        ),
+        (
+            "assets/main.mjs",
+            "text/javascript; charset=utf-8",
+            b"export const ready = true;",
+        ),
+        (
+            "assets/mark.svg",
+            "image/svg+xml",
+            b"<svg xmlns='http://www.w3.org/2000/svg' />",
+        ),
+        ("assets/data.xml", "application/xml", b"<data />"),
+        ("assets/sample.woff2", "font/woff2", b"wOF2"),
+        ("assets/pixel.png", "image/png", b"\x89PNG\r\n\x1a\n"),
+        ("assets/sample.wav", "audio/wav", b"0123456789"),
+        ("assets/sample.webm", "video/webm", b"0123456789"),
+    ];
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, _, content) in contents {
+        writer
+            .start_file(format!("wrapper/{path}"), SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content).unwrap();
+    }
+    let archive = writer.finish().unwrap().into_inner();
+    let bundle = workspace
+        .import_attachment_bytes("bundle", "bundle.zip", &archive, |_, _| true)
+        .unwrap();
+    let report = workspace
+        .import_attachment_bytes("report", "report.html", SECOND, |_, _| true)
+        .unwrap();
+    drop(workspace);
+
+    let host = PreviewHost::default();
+    let bundle = open_attachment(&host, &db, &identity, bundle.id)
+        .await
+        .unwrap();
+    let report = open_attachment(&host, &db, &identity, report.id)
+        .await
+        .unwrap();
+    assert_eq!(bundle.pages, ["01 page #1.html", "02 page.htm"]);
+    let base = format!("/p/{}/", bundle.token);
+    let first = format!("{base}01%20page%20%231.html");
+    assert_eq!(bundle.url, format!("{}{first}", bundle.origin));
+    for (path, marker) in [
+        (first, "<main>First report</main>"),
+        (format!("{base}02%20page.htm"), "<main>Second report</main>"),
+    ] {
+        let (headers, body) = fetch(&bundle, "GET", &path, "").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains("frame-ancestors 'self' tauri://localhost;"));
+        let page = String::from_utf8(body).unwrap();
+        assert!(page.contains(&format!("\"scope\":\"{base}\"")));
+        assert!(page.contains(&bundle.nonce));
+        assert!(!page.contains(&report.nonce));
+        assert!(page.ends_with(marker));
+    }
+
+    for (name, mime, expected) in &contents[2..] {
+        let (headers, bytes) = fetch(&bundle, "GET", &format!("{base}{name}?v=1"), "").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains(&format!("Content-Type: {mime}\r\n")));
+        assert_eq!(bytes, *expected);
+        if matches!(*mime, "image/svg+xml" | "application/xml") {
+            assert!(headers.contains("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox;\r\n"));
+        }
+    }
+
+    for (name, mime, expected) in &contents[8..] {
+        let asset = format!("{base}{name}");
+        for (range, content_range, expected) in [
+            ("bytes=2-5", "bytes 2-5/10", b"2345".as_slice()),
+            ("bytes=7-", "bytes 7-9/10", b"789"),
+            ("bytes=-3", "bytes 7-9/10", b"789"),
+        ] {
+            let (headers, bytes) =
+                fetch(&bundle, "GET", &asset, &format!("Range: {range}\r\n")).await;
+            assert!(headers.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+            assert!(headers.contains(&format!("Content-Type: {mime}\r\n")));
+            assert!(headers.contains("Accept-Ranges: bytes\r\n"));
+            assert!(headers.contains(&format!("Content-Range: {content_range}\r\n")));
+            assert!(headers.contains(&format!("Content-Length: {}\r\n", expected.len())));
+            assert_eq!(bytes, expected);
+        }
+
+        let (headers, body) = fetch(&bundle, "GET", &asset, "Range: bytes=10-\r\n").await;
+        assert!(headers.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"));
+        assert!(headers.contains("Content-Range: bytes */10\r\n"));
+        assert!(headers.contains("Content-Length: 0\r\n"));
+        assert!(body.is_empty());
+
+        let (headers, body) = fetch(&bundle, "HEAD", &asset, "Range: bytes=2-5\r\n").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains("Content-Length: 10\r\n"));
+        assert!(headers.contains("Accept-Ranges: bytes\r\n"));
+        assert!(!headers.contains("Content-Range:"));
+        assert!(body.is_empty());
+
+        for ignored in [
+            "Range: bytes=2-5,7-\r\n",
+            "Range: bytes=2-5\r\nRange: bytes=7-\r\n",
+            "Range: bytes=2-5\r\nIf-Range: \"different-representation\"\r\n",
+        ] {
+            let (headers, body) = fetch(&bundle, "GET", &asset, ignored).await;
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(headers.contains("Content-Length: 10\r\n"));
+            assert!(!headers.contains("Content-Range:"));
+            assert_eq!(body, *expected);
+        }
+    }
+
+    for (session, target) in [
+        (&report, format!("{base}assets/main.mjs")),
+        (&report, format!("/p/{}/assets/main.mjs", report.token)),
+        (&bundle, format!("{base}%2e%2e/assets/main.mjs")),
+    ] {
+        assert!(
+            fetch(session, "GET", &target, "")
+                .await
+                .0
+                .starts_with("HTTP/1.1 404 Not Found\r\n")
+        );
+    }
+    host.shutdown();
+}
+
+#[tokio::test]
+async fn unreadable_zip_pages_get_recovery_documents_under_a_live_capability() {
+    use std::io::{Cursor, Write};
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let broken_crc = b"CRC fixture marker";
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("index.html", b"\xff".as_slice()),
+        ("linked.html", broken_crc.as_slice()),
+        ("readable.html", SECOND),
+    ] {
+        writer
+            .start_file(
+                name,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    let mut archive = writer.finish().unwrap().into_inner();
+    let payload = archive
+        .windows(broken_crc.len())
+        .position(|bytes| bytes == broken_crc)
+        .unwrap();
+    archive[payload] = b'X';
+    let bundle = workspace
+        .import_attachment_bytes("bundle", "bundle.zip", &archive, |_, _| true)
+        .unwrap();
+    drop(workspace);
+
+    let host = PreviewHost::default();
+    let session = open_attachment(&host, &db, &identity, bundle.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        session.pages,
+        ["index.html", "linked.html", "readable.html"]
+    );
+    let path = |entry: &str| format!("/p/{}/{entry}", session.token);
+    for name in ["index.html", "linked.html"] {
+        let (headers, body) = fetch(&session, "GET", &path(name), IFRAME_NAVIGATION).await;
+        assert!(headers.starts_with("HTTP/1.1 422"), "{headers}");
+        assert!(headers.contains("Content-Type: text/html; charset=utf-8"));
+        assert!(headers.contains("Content-Security-Policy: default-src 'none';"));
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains(&session.nonce));
+        assert!(!body.contains(&session.link_nonce));
+        assert!(body.contains("\"page-failed\""));
+        assert!(!body.contains("fixture marker"));
+    }
+    let (headers, body) = fetch(&session, "GET", &path("readable.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    let body = std::str::from_utf8(&body).unwrap();
+    assert!(body.starts_with("<!doctype html><script>"));
+    assert!(body.contains(&session.nonce));
+    assert!(body.ends_with("<main>Second report</main>"));
+    let (headers, body) = fetch(&session, "GET", &path("absent.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(body.is_empty());
+    host.close(&session.token);
+    let (headers, body) = fetch(&session, "GET", &path("linked.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(body.is_empty());
+}
+
+async fn open_attachment(
+    host: &PreviewHost,
+    db: &std::path::Path,
+    identity: &str,
+    id: String,
+) -> Result<PreviewSession, crate::BridgeFailure> {
+    let db = db.to_owned();
+    let identity = identity.to_owned();
+    let read_db = db.clone();
+    let read_identity = identity.clone();
+    let read_id = id.clone();
+    host.open(
+        move || authorize_attachment(&Workspace::open(db)?, &identity, &id),
+        std::sync::Arc::new(move |path| {
+            Workspace::open(&read_db)?.attachment_html_entry(&read_identity, &read_id, path)
+        }),
+        "tauri://localhost".to_owned(),
+    )
+    .await
+}
