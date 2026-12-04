@@ -2,6 +2,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { ItemOf, LinkedRecord, SubAgent, TranscriptItem } from "./client";
+import { splitStepPath } from "./files";
 import {
   markerText,
   partsText,
@@ -75,7 +76,14 @@ export function findChatMatches(
     const target = { anchor: row.key, turn, ...(stretch && { stretch }) };
     if (row.kind === "step") {
       const words = stepWords(row.step, name);
-      add(partsText(words.parts), target);
+      const label = partsText(
+        words.parts.map((part) => {
+          if (!part.path) return part;
+          const { folder, name } = splitStepPath(part.text);
+          return { ...part, text: folder + name };
+        }),
+      );
+      add(words.suffix ? `${label} · ${words.suffix.text}` : label, target);
     }
     if (row.kind === "progress") add(replyText(row.item), target);
     if (row.kind === "note") add(markerText(row.item, harness, false), target);
@@ -110,7 +118,9 @@ export function chatMatchRanges(element: HTMLElement, query: string) {
   const nodes: { node: Text; start: number; end: number }[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
-      node.parentElement?.closest(".sr-only, [hidden], [aria-hidden=true]")
+      node.parentElement?.closest(
+        ".sr-only, [hidden], [aria-hidden=true]:not([data-chat-search-text])",
+      )
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });

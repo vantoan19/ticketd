@@ -1,4 +1,5 @@
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{Error, Workspace, attachment_previews, attachments};
 
-use super::{files::open_regular, invalid};
+use super::{files::open_selected_file, invalid};
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -56,6 +57,56 @@ pub struct ChatAttachmentContent {
     bytes: Vec<u8>,
 }
 
+/// An ordinary file selected through the platform, held by handle until captured.
+pub struct SelectedChatFile {
+    name: String,
+    file: File,
+}
+
+impl SelectedChatFile {
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let unreadable = |_| invalid("The dropped file could not be read.");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| attachments::valid_filename(name))
+            .ok_or_else(|| invalid("The attachment has an invalid file name."))?;
+        // The platform can name a directory alias (for example /var on macOS).
+        // Resolve the parent only. The selected name itself must be an ordinary file.
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid("The dropped file could not be read."))?
+            .canonicalize()
+            .map_err(unreadable)?;
+        let file = open_selected_file(&parent.join(name)).map_err(unreadable)?;
+        if !file.metadata().map_err(unreadable)?.is_file() {
+            return Err(invalid("Drop a regular file to attach it."));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            file,
+        })
+    }
+
+    pub fn capture(self, limit: u64) -> Result<ChatAttachmentContent, Error> {
+        let unreadable = |_| invalid("The dropped file could not be read.");
+        if self.file.metadata().map_err(unreadable)?.len() > limit {
+            return Err(Error::UploadLimit { limit });
+        }
+        let mut bytes = Vec::new();
+        self.file
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        let media_type = if svg_name(&self.name) {
+            "image/svg+xml"
+        } else {
+            ""
+        };
+        ChatAttachmentContent::from_bytes(&self.name, media_type, bytes, limit)
+    }
+}
+
 impl fmt::Debug for ChatAttachmentContent {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("ChatAttachmentContent")
@@ -77,37 +128,6 @@ impl ChatAttachmentContent {
     /// Takes ownership of the PNG snapshot read by the platform's clipboard adapter.
     pub fn from_clipboard_png(bytes: Vec<u8>, limit: u64) -> Result<Self, Error> {
         Self::from_bytes("Screenshot.png", "image/png", bytes, limit)
-    }
-
-    /// Snapshots a file the person selected through the platform.
-    pub fn from_selected_file(path: &Path, limit: u64) -> Result<Self, Error> {
-        let unreadable = |_| invalid("The dropped file could not be read.");
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| attachments::valid_filename(name))
-            .ok_or_else(|| invalid("The attachment has an invalid file name."))?;
-        // The platform can name a directory alias (for example /var on macOS).
-        // Resolve the parent only. The selected name itself must be an ordinary file.
-        let parent = path
-            .parent()
-            .ok_or_else(|| invalid("The dropped file could not be read."))?
-            .canonicalize()
-            .map_err(unreadable)?;
-        let file = open_regular(&parent.join(name)).map_err(unreadable)?;
-        let metadata = file.metadata().map_err(unreadable)?;
-        if !metadata.is_file() {
-            return Err(invalid("Drop a regular file to attach it."));
-        }
-        if metadata.len() > limit {
-            return Err(Error::UploadLimit { limit });
-        }
-        let mut bytes = Vec::new();
-        file.take(limit.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(unreadable)?;
-        let media_type = if svg_name(name) { "image/svg+xml" } else { "" };
-        Self::from_bytes(name, media_type, bytes, limit)
     }
 
     /// Takes the byte snapshot supplied by the composer, without opening any source path.
@@ -519,12 +539,14 @@ mod tests {
         let link = folder.join("link.txt");
         symlink(&regular, &link).unwrap();
         assert_eq!(
-            ChatAttachmentContent::from_selected_file(&alias.join("notes.txt"), 5)
+            SelectedChatFile::open(&alias.join("notes.txt"))
+                .unwrap()
+                .capture(5)
                 .unwrap()
                 .bytes(),
             b"hello",
         );
-        assert!(ChatAttachmentContent::from_selected_file(&link, 5).is_err());
+        assert!(SelectedChatFile::open(&link).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -536,7 +558,7 @@ mod tests {
         let pipe = directory.path().join("pipe.txt");
         mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
 
-        assert!(ChatAttachmentContent::from_selected_file(&pipe, 5).is_err());
+        assert!(SelectedChatFile::open(&pipe).is_err());
     }
 
     #[test]

@@ -3519,7 +3519,15 @@ impl Chats {
                 .into());
             };
             let chat = workspace.chat(chat_id)?;
-            ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+            if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
+                workspace
+                    .chat_steps_for_report(chat_id, &tool)?
+                    .iter()
+                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .collect()
+            } else {
+                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+            }
         } else {
             Vec::new()
         };

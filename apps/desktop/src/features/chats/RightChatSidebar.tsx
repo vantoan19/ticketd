@@ -1,6 +1,8 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -10,6 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { cardWorkspace } from "@/features/attachments/card-preview";
+import {
+  ATTACHMENT_LINK_PREFIX,
+  markdownFileDestinations,
+} from "@/features/markdown/attachment-order";
 import { ContextGroup, FolderGroup } from "@/features/chats/ChatContext";
 import type {
   ChangedFile,
@@ -27,27 +34,64 @@ import type { Attachment } from "@/lib/api/attachments";
 import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
 import { FileRow, PlanSteps } from "@/features/chats/TurnReports";
 import type { AgentBranch } from "@/features/chats/sub-agents";
+import { localChatImagePath } from "./files";
 
 type DockSection = "files" | "plan" | "context";
 
 function conversationFiles(items: readonly TranscriptItem[]) {
-  const files = new Map<string, ChangedFile>();
+  const files = new Map<string, { file: ChangedFile; reportId: string }>();
   const attachments = new Map<string, ChatAttachment>();
   const images = new Map<string, Attachment>();
+  const links = new Map<string, ChatFileTarget>();
   for (const item of items) {
     if (item.kind === "files")
-      for (const file of item.files) files.set(file.open_path, file);
+      for (const file of item.files)
+        files.set(file.open_path, { file, reportId: item.id });
     if (item.kind === "user") {
       for (const file of item.attachments ?? []) attachments.set(file.id, file);
       for (const image of item.images ?? []) images.set(image.id, image);
+    }
+    if ((item.kind === "response" || item.kind === "reasoning") && item.text) {
+      const destinations =
+        fileDestinations.get(item) ?? markdownFileDestinations(item.text);
+      fileDestinations.set(item, destinations);
+      for (const { url, label, image } of destinations) {
+        if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
+          if (!links.has(url))
+            links.set(url, {
+              kind: "attachment",
+              title: label || "Attachment",
+              target: { uri: url },
+            });
+        } else if (image) {
+          const path = localChatImagePath(url);
+          if (
+            path &&
+            !path.split(/[/\\]/).includes("..") &&
+            /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path) &&
+            !links.has(path)
+          )
+            links.set(path, {
+              kind: "image",
+              path,
+              title: label || path.split(/[/\\]/).at(-1) || path,
+            });
+        }
+      }
     }
   }
   return {
     files: [...files.values()],
     attachments: [...attachments.values()],
     images: [...images.values()],
+    links: [...links.entries()],
   };
 }
+
+const fileDestinations = new WeakMap<
+  TranscriptItem,
+  ReturnType<typeof markdownFileDestinations>
+>();
 
 export function RightChatSidebar({
   id,
@@ -82,8 +126,33 @@ export function RightChatSidebar({
     showEarlier: false,
     expanded: new Map(),
   }));
-  const { files, attachments, images } = conversationFiles(items);
-  const fileCount = files.length + attachments.length + images.length;
+  const { files, attachments, images, links } = useMemo(
+    () => conversationFiles(items),
+    [items],
+  );
+  const [workspace, setWorkspace] = useState<string>();
+  const needsWorkspace = !!(images.length && links.length);
+  useEffect(() => {
+    if (!needsWorkspace) return;
+    let shown = true;
+    void cardWorkspace().then(
+      (id) => {
+        if (shown) setWorkspace(id);
+      },
+      () => {},
+    );
+    return () => {
+      shown = false;
+    };
+  }, [needsWorkspace]);
+  const knownImages = new Set(
+    images.map((file) => `${ATTACHMENT_LINK_PREFIX}${workspace}/${file.id}`),
+  );
+  const linkedFiles = links.filter(
+    ([key]) => !workspace || !knownImages.has(key),
+  );
+  const fileCount =
+    files.length + attachments.length + images.length + linkedFiles.length;
   const previewFromDrawer = useRef(false);
   const openPreview = (file: ChatFileTarget, opener?: HTMLElement) => {
     previewFromDrawer.current = drawerHost !== null;
@@ -173,10 +242,11 @@ export function RightChatSidebar({
               onOpenChange={changeDock("files")}
             >
               <ul className="chat-details-files">
-                {files.map((file) => (
+                {files.map(({ file, reportId }) => (
                   <FileRow
                     key={file.open_path}
                     file={file}
+                    reportId={reportId}
                     onOpen={onOpenFile}
                     onPreview={openPreview}
                   />
@@ -220,6 +290,26 @@ export function RightChatSidebar({
                     >
                       <Image data-icon="inline-start" aria-hidden />{" "}
                       <span className="truncate">{file.display_name}</span>
+                    </Button>
+                  </li>
+                ))}
+                {linkedFiles.map(([key, file]) => (
+                  <li key={key}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      className="w-full justify-start"
+                      onClick={(event) =>
+                        openPreview(file, event.currentTarget)
+                      }
+                    >
+                      {file.kind === "image" ? (
+                        <Image data-icon="inline-start" aria-hidden />
+                      ) : (
+                        <File data-icon="inline-start" aria-hidden />
+                      )}{" "}
+                      <span className="truncate">{file.title}</span>
                     </Button>
                   </li>
                 ))}

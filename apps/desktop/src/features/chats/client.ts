@@ -538,6 +538,7 @@ export const chatImageSource = z
 export const chatFileDiffSchema = z.object({
   path: z.string(),
   binary: z.boolean(),
+  baseline_missing: z.boolean().optional(),
   change: z.enum(["added", "deleted"]).optional(),
   hunks: z.array(
     z.object({
@@ -1293,7 +1294,7 @@ export interface ChatClient {
   openFile(id: string, path: string): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
-  /** One bounded unified diff, preferring the named Step's captured patch. */
+  /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;

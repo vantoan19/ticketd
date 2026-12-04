@@ -150,6 +150,9 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     Ok(File::from(openat(&at, name, REGULAR, Mode::empty())?))
 }
 
+#[cfg(unix)]
+pub(super) use open_regular as open_selected_file;
+
 #[cfg(windows)]
 fn open_directories(path: &Path) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -184,17 +187,27 @@ const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 #[cfg(windows)]
 pub(super) fn open_regular(path: &Path) -> io::Result<File> {
+    open_regular_with_sharing(path, 3)
+}
+
+#[cfg(windows)]
+pub(super) fn open_selected_file(path: &Path) -> io::Result<File> {
+    // Permit renaming the selected file while the drop holds its original handle.
+    open_regular_with_sharing(path, 7)
+}
+
+#[cfg(windows)]
+fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
-    const SHARE_READ_WRITE: u32 = 3;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent folder"))?;
     let _directories = open_directories(parent)?;
     let file = File::options()
         .read(true)
-        .share_mode(SHARE_READ_WRITE)
+        .share_mode(share_mode)
         .custom_flags(OPEN_REPARSE_POINT)
         .open(path)?;
     if file.metadata()?.file_attributes() & REPARSE != 0 {
@@ -238,6 +251,8 @@ pub enum ChatPatch {
 pub struct ChatFileDiff {
     pub path: String,
     pub binary: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub baseline_missing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<ChatFileDiffKind>,
     pub hunks: Vec<ChatDiffHunk>,
@@ -294,23 +309,26 @@ impl Workspace {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| invalid("The file path is not valid Unicode."))?
             .join("/");
-        for patch in patches {
-            if ScopedPath::new(folder, Path::new(&patch.path), true)
+        let mut matching = patches.iter().filter(|patch| {
+            ScopedPath::new(folder, Path::new(&patch.path), true)
                 .is_ok_and(|other| other.path == scoped.path)
-            {
-                match &patch.change {
-                    ChatPatch::Unified(patch) => {
-                        let diff = read_patch(&name, patch)?;
-                        if diff.binary || !diff.hunks.is_empty() {
-                            return Ok(diff);
-                        }
+        });
+        // Several different patches for the same file are not a single report diff.
+        if let Some(patch) = matching.next()
+            && matching.all(|other| other.change == patch.change)
+        {
+            match &patch.change {
+                ChatPatch::Unified(patch) => {
+                    let diff = read_patch(&name, patch)?;
+                    if diff.binary || !diff.hunks.is_empty() {
+                        return Ok(diff);
                     }
-                    ChatPatch::Added(after) => {
-                        return diff_bytes(&name, None, Some(after.as_bytes()));
-                    }
-                    ChatPatch::Deleted(before) => {
-                        return diff_bytes(&name, Some(before.as_bytes()), None);
-                    }
+                }
+                ChatPatch::Added(after) => {
+                    return diff_bytes(&name, None, Some(after.as_bytes()));
+                }
+                ChatPatch::Deleted(before) => {
+                    return diff_bytes(&name, Some(before.as_bytes()), None);
                 }
             }
         }
@@ -323,7 +341,19 @@ impl Workspace {
         folder.verify(&scoped.root)?;
         let before = head_file(&scoped.root, &name);
         folder.verify(&scoped.root)?;
-        let before = before?;
+        let before = match before? {
+            HeadFile::Tracked(before) => Some(before),
+            HeadFile::Untracked => None,
+            HeadFile::NoWorktree => {
+                return Ok(ChatFileDiff {
+                    path: name,
+                    binary: false,
+                    baseline_missing: true,
+                    change: None,
+                    hunks: Vec::new(),
+                });
+            }
+        };
         if current.is_none() && before.is_none() {
             return Err(invalid("This file is no longer in the Chat's folder."));
         }
@@ -394,7 +424,13 @@ fn git_failure(action: &str, output: &Output) -> Error {
     }
 }
 
-fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
+enum HeadFile {
+    Tracked(Vec<u8>),
+    Untracked,
+    NoWorktree,
+}
+
+fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     // ls-tree can read a checkout's HEAD from inside its .git directory. Only a
     // Chat folder inside an actual worktree has a baseline scoped to the folder.
     let context = read_git(root)
@@ -402,12 +438,12 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
         .output()?;
     if !context.status.success() {
         if context.stderr.starts_with(b"fatal: not a git repository") {
-            return Ok(None);
+            return Ok(HeadFile::NoWorktree);
         }
         return Err(git_failure("identify the Chat's worktree", &context));
     }
     match String::from_utf8_lossy(&context.stdout).trim() {
-        "false" => return Ok(None),
+        "false" => return Ok(HeadFile::NoWorktree),
         "true" => {}
         _ => return Err(invalid("Git did not identify the Chat's worktree.")),
     }
@@ -432,13 +468,13 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
                 .output()?;
             if head.status.code() == Some(1) && head.stderr.is_empty() {
                 // A new Git repository can have an unborn HEAD.
-                return Ok(None);
+                return Ok(HeadFile::Untracked);
             }
         }
         return Err(git_failure("read the file's HEAD version", &tree));
     }
     if tree.stdout.is_empty() {
-        return Ok(None);
+        return Ok(HeadFile::Untracked);
     }
     let record = String::from_utf8_lossy(&tree.stdout);
     let Some((header, _)) = record.split_once('\t') else {
@@ -484,7 +520,7 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
             "Git returned an incomplete copy of the original file.",
         ));
     }
-    Ok(Some(bytes))
+    Ok(HeadFile::Tracked(bytes))
 }
 
 fn diff_bytes(
@@ -544,6 +580,7 @@ fn diff_bytes(
         Err(_) => ChatFileDiff {
             path: name.to_owned(),
             binary: true,
+            baseline_missing: false,
             change: None,
             hunks: Vec::new(),
         },
@@ -563,6 +600,7 @@ fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
     let mut result = ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        baseline_missing: false,
         change: None,
         hunks: Vec::new(),
     };

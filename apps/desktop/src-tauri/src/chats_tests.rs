@@ -6337,16 +6337,11 @@ async fn a_chat_opened_in_git_metadata_cannot_read_the_checkouts_head() {
         )
         .unwrap();
 
-    assert!(f.chats.file_diff(&chat.id, "file.txt", None).is_err());
+    let absent = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
+    assert!(absent.baseline_missing && absent.hunks.is_empty());
     std::fs::write(metadata.join("file.txt"), "inside the Chat\n").unwrap();
-    let diff = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
-    assert_eq!(diff.change, Some(ticketd_core::ChatFileDiffKind::Added));
-    assert_eq!(
-        serde_json::to_value(&diff.hunks[0].lines).unwrap(),
-        json!([
-            {"kind":"add", "text":"inside the Chat"},
-        ])
-    );
+    let present = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
+    assert!(present.baseline_missing && present.hunks.is_empty());
 }
 
 #[tokio::test]
@@ -6464,6 +6459,88 @@ async fn an_edit_step_can_preview_its_recorded_diff_after_the_file_changes_again
         ["old", "new"]
     );
     assert!(f.chats.file_diff(&other, "file.txt", Some("edit")).is_err());
+}
+
+#[tokio::test]
+async fn a_changed_file_report_uses_its_steps_patch_or_reports_a_missing_baseline() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".to_owned(),
+                execution_folder: f.dir.path().to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let turn = "turn-for-report".to_owned();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: turn.clone(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    std::fs::write(f.dir.path().join("matched.txt"), "newer\n").unwrap();
+    std::fs::write(f.dir.path().join("unmatched.txt"), "existing file\n").unwrap();
+
+    for (id, name, input) in [
+        (
+            "edit",
+            "Edit",
+            json!({"type": "fileChange", "changes": [{
+                "path": "matched.txt", "kind": {"type": "update"},
+                "diff": "@@ -3 +3 @@\n-old\n+new\n",
+            }]}),
+        ),
+        (
+            "files",
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            json!({"files": [
+                {"path": "matched.txt", "kind": "modified", "confirmed": true},
+                {"path": "unmatched.txt", "kind": "modified", "confirmed": true},
+            ]}),
+        ),
+    ] {
+        workspace
+            .record_chat_observations(
+                &chat,
+                vec![ticketd_core::ChatObservation::Tool {
+                    tool_id: id.to_owned(),
+                    turn_id: Some(turn.clone()),
+                    owner: ChatOwner::Main,
+                    name: name.to_owned(),
+                    input: input.to_string(),
+                    state: ticketd_core::ChatToolState::Completed,
+                    output: None,
+                }],
+            )
+            .unwrap();
+    }
+
+    let absolute = f.dir.path().join("matched.txt");
+    let patch = f
+        .chats
+        .file_diff(&chat, absolute.to_str().unwrap(), Some("files"))
+        .unwrap();
+    assert_eq!(patch.path, "matched.txt");
+    assert_eq!(patch.hunks[0].old_start, 3);
+    assert_eq!(patch.hunks[0].lines[0].text, "old");
+    let unmatched = f
+        .chats
+        .file_diff(&chat, "unmatched.txt", Some("files"))
+        .unwrap();
+    assert!(unmatched.baseline_missing);
+    assert!(unmatched.hunks.is_empty());
+    assert!(unmatched.change.is_none());
 }
 
 #[tokio::test]

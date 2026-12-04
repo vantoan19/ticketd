@@ -6,7 +6,7 @@ export type ChatOutput = { command: string; text: string; wrap: boolean };
 export type ChatFileTarget = { title: string } & (
   | { kind: "attachment"; target: PreviewTarget }
   | { kind: "sent"; file: ChatAttachment }
-  | { kind: "image"; path: string; src: string }
+  | { kind: "image"; path: string; src?: string }
   | { kind: "diff"; path: string; toolId?: string }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
 );

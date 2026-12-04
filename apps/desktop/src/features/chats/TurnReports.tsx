@@ -283,10 +283,12 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
 
 export function FileRow({
   file,
+  reportId,
   onOpen,
   onPreview,
 }: {
   file: ChangedFile;
+  reportId: string;
   onOpen: (path: string) => Promise<void>;
   onPreview?: OpenChatFile | undefined;
 }) {
@@ -328,11 +330,16 @@ export function FileRow({
             <button
               type="button"
               className="chat-file-main"
-              aria-label={fileLabel(file)}
+              aria-label={fileLabel(file, !!onPreview)}
               onClick={(event) => {
                 if (onPreview) {
                   onPreview(
-                    { kind: "diff", path: file.open_path, title: file.path },
+                    {
+                      kind: "diff",
+                      path: file.open_path,
+                      title: file.path,
+                      toolId: reportId,
+                    },
                     event.currentTarget,
                   );
                   return;
@@ -340,7 +347,7 @@ export function FileRow({
                 void onOpen(file.open_path).then(
                   () => setFailure(""),
                   (reason: unknown) =>
-                    setFailure(failureText(reason, `open ${fileLabel(file)}`)),
+                    setFailure(failureText(reason, `open ${file.path}`)),
                 );
               }}
             >
@@ -416,6 +423,7 @@ export function FilesSummary({
               <FileRow
                 key={file.open_path}
                 file={file}
+                reportId={item.id}
                 onOpen={onOpen}
                 onPreview={onPreview}
               />

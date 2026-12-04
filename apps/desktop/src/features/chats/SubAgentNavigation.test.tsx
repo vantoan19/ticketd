@@ -517,6 +517,84 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
   ).toBeNull();
 });
 
+test("Files & Attachments includes the distinct Workspace files linked in transcript Markdown", async () => {
+  const base = deepApprovalChat();
+  const uri = (id: string) => `ticketd://attachment/workspace/${id}`;
+  const at = new Date().toISOString();
+  const chat: MockChat = {
+    chat: { ...base.chat, activity: "idle", sub_agents: [] },
+    items: [
+      {
+        id: "files-reply",
+        kind: "response",
+        turn_id: "first-turn",
+        state: "complete",
+        at,
+        text: [
+          `[Proposal.html](${uri("proposal")})`,
+          "[Results.pdf][results]",
+          `![Diagram.png](${uri("diagram")})`,
+          `See [Raw files.zip](${uri("bundle")}) and [the proposal](${uri("proposal")}).`,
+          "```md",
+          `[Example.pdf](${uri("example")})`,
+          "```",
+          `[results]: ${uri("results")}`,
+        ].join("\n\n"),
+      },
+      {
+        id: "files-thinking",
+        kind: "reasoning",
+        state: "done",
+        turn_id: "first-turn",
+        at,
+        text: "![Sketch](art/sketch.png)\n\n![Outside](../outside.png)",
+      },
+    ],
+  };
+  const client = show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+  });
+  const readImage = vi
+    .spyOn(client, "readLocalImage")
+    .mockResolvedValue("data:image/png;base64,AAAA");
+  await ask(chat.chat.title);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show Chat details" }),
+  );
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  expect(
+    sidebar.getByRole("button", { name: /^Files & Attachments/ }),
+  ).toHaveProperty("ariaExpanded", "true");
+  expect(
+    sidebar.getAllByRole("listitem").map((row) => row.textContent?.trim()),
+  ).toEqual([
+    "Proposal.html",
+    "Results.pdf",
+    "Diagram.png",
+    "Raw files.zip",
+    "Sketch",
+  ]);
+  expect(readImage).not.toHaveBeenCalled();
+  fireEvent.click(sidebar.getByRole("button", { name: "Proposal.html" }));
+  expect(
+    screen.getByRole("tab", { name: "Proposal.html", selected: true }),
+  ).toBeTruthy();
+  fireEvent.click(sidebar.getByRole("button", { name: "Sketch" }));
+  expect(
+    screen.getByRole("tab", { name: "Sketch", selected: true }),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(readImage).toHaveBeenCalledExactlyOnceWith(
+      chat.chat.id,
+      "art/sketch.png",
+    ),
+  );
+});
+
 test("returning from a child with Chat details hidden focuses the Main Chat heading", async () => {
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });

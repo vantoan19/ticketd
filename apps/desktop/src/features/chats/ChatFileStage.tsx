@@ -33,7 +33,11 @@ import {
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
 import type { ChatFileTab } from "./chat-file-tabs";
-import { useChatClient, type ChatAttachmentPreview } from "./client";
+import {
+  chatImageSource,
+  useChatClient,
+  type ChatAttachmentPreview,
+} from "./client";
 import "@/features/attachments/attachment-preview.css";
 
 type Result<T> = { value: T } | { failure: FailureDescription };
@@ -358,6 +362,38 @@ function DiffStage({
   );
 }
 
+function LocalImageStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<ChatFileTab, { kind: "image" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    async () =>
+      chatImageSource.parse(await client.readLocalImage(chatId, tab.path)),
+    [client, chatId, tab.path],
+  );
+  const { result, retry, attempt } = useStageRead(read, "load the image");
+  return (
+    <InsetStage>
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <SnapshotStage
+          title={tab.title}
+          preview={{ kind: "image", src: result.value }}
+          attempt={attempt}
+          retry={retry}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
 function OutputStage({
   chatId,
   tab,
@@ -366,31 +402,28 @@ function OutputStage({
   tab: Extract<ChatFileTab, { kind: "output" }>;
 }) {
   const client = useChatClient();
-  const read = useCallback(
-    () =>
-      tab.toolId
-        ? client.stepOutput(chatId, tab.toolId)
-        : Promise.resolve(null),
-    [client, chatId, tab.toolId],
-  );
-  const { result } = useStageRead(read, "read the command output");
-  if (tab.toolId && !result)
-    return (
-      <InsetStage>
-        <PreviewLoading />
-      </InsetStage>
-    );
+  const read = useCallback(async () => {
+    if (tab.toolId === undefined) return tab.output.text;
+    const output = await client.stepOutput(chatId, tab.toolId);
+    if (output === null) throw new Error("The full log is unavailable.");
+    return output;
+  }, [client, chatId, tab.toolId, tab.output.text]);
+  const { result, retry } = useStageRead(read, "read the full command output");
   return (
     <InsetStage>
-      <OutputBox
-        id={`log-preview-${tab.id}`}
-        command={tab.output.command}
-        output={
-          (result && "value" in result ? result.value : null) ?? tab.output.text
-        }
-        expanded
-        initialWrap={tab.output.wrap}
-      />
+      {tab.toolId && !result ? (
+        <PreviewLoading />
+      ) : result && "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <OutputBox
+          id={`log-preview-${tab.id}`}
+          command={tab.output.command}
+          output={result?.value ?? tab.output.text}
+          expanded
+          initialWrap={tab.output.wrap}
+        />
+      )}
     </InsetStage>
   );
 }
@@ -414,7 +447,7 @@ export const ChatFileStage = memo(function ChatFileStage({
     case "output":
       return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
     case "image":
-      return (
+      return tab.src ? (
         <InsetStage key={tab.key}>
           <SnapshotStage
             title={tab.title}
@@ -423,6 +456,8 @@ export const ChatFileStage = memo(function ChatFileStage({
             retry={() => {}}
           />
         </InsetStage>
+      ) : (
+        <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
       );
   }
 });

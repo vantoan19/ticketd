@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useId,
   useLayoutEffect,
   useRef,
@@ -122,6 +123,28 @@ export function SubAgentTray({
         : undefined;
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<FailureDescription | null>(null);
+  const focusedAction = useRef<string | undefined>(undefined);
+  const actionRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    // Approval moves these same actions into the request header. Keep the
+    // person's focus on the equivalent action through that change.
+    if (focusedAction.current === button.type) {
+      focusedAction.current = undefined;
+      if (document.activeElement === document.body)
+        button.focus({ preventScroll: true });
+    }
+    return () => {
+      if (document.activeElement === button)
+        focusedAction.current = button.type;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (
+      (focusedAction.current === "button" && !stoppable) ||
+      (focusedAction.current === "submit" && !directInput)
+    )
+      focusedAction.current = undefined;
+  }, [stoppable, directInput]);
   const acted = useRef<{ kind: "stop" | "send"; element: Element } | null>(
     null,
   );
@@ -157,6 +180,8 @@ export function SubAgentTray({
     : "";
   const stopButton = stoppable && (
     <Button
+      ref={actionRef}
+      type="button"
       variant="ghost"
       size="compact"
       aria-label={`Stop ${agent.title}`}
@@ -188,6 +213,7 @@ export function SubAgentTray({
       {stopButton}
       {directInput && (
         <Button
+          ref={actionRef}
           type="submit"
           form={formId}
           variant={running ? "secondary" : "default"}
