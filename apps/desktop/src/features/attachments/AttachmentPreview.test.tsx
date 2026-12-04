@@ -1317,6 +1317,10 @@ test.each([
     scenario: "settles when restoring the width triggers a resize handler",
     restoreChange: "resize handler",
   },
+  {
+    scenario: "catches a collapse during the second width restoration",
+    restoreChange: "second collapse",
+  },
 ])(
   "HTML Fit remeasurement of a wide report $scenario",
   async ({ changePage = false, restoreChange }) => {
@@ -1340,6 +1344,7 @@ test.each([
         width: number,
         viewportWidth: number,
         shrinkRevision: number,
+        rightEdgeBoxes = 1,
       ) =>
         reportMessage(
           frame,
@@ -1350,6 +1355,7 @@ test.each([
             viewportWidth,
             clientWidth: viewportWidth,
             shrinkRevision,
+            ...(width === viewportWidth && { rightEdgeBoxes }),
           },
           session,
         );
@@ -1373,8 +1379,17 @@ test.each([
           return;
         }
         metrics(1680, 1168, 2);
-        metrics(1680, 1680, 3);
+        metrics(1680, 1680, 3, restoreChange === "second collapse" ? 0 : 1);
         await act(() => vi.advanceTimersByTimeAsync(250));
+        if (restoreChange === "second collapse") {
+          expect(frame.style.width).toBe("1168px");
+          metrics(1168, 1168, 3);
+          expect(
+            screen.getByRole("button", { name: "Actual size (100%)" })
+              .textContent,
+          ).toBe("100%");
+          return;
+        }
         expect(frame.style.width).toBe("1680px");
         metrics(1680, 1680, 4);
         expect(frame.style.width).toBe("1168px");

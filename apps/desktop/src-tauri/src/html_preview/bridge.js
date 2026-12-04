@@ -102,6 +102,18 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     if (!animation) animation = requestAnimationFrame(reportLayout);
   }
 
+  function countRightEdgeBoxes(body, clientWidth) {
+    if (!body) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const edge = clientWidth - window.scrollX - 1;
+    let boxes = 0;
+    for (const rect of range.getClientRects()) {
+      if (rect.width && rect.height && rect.right >= edge) boxes++;
+    }
+    return boxes;
+  }
+
   function reportLayout() {
     animation = 0;
     const root = document.documentElement;
@@ -121,6 +133,22 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const viewportWidth = window.innerWidth;
     const clientWidth =
       document.scrollingElement?.clientWidth ?? root.clientWidth;
+    // scrollWidth stops shrinking at the viewport edge. When the frame widens
+    // back to Fit, count the actual boxes that still reach that edge.
+    let rightEdgeBoxes;
+    if (width === clientWidth && lastMetrics) {
+      if (
+        viewportWidth === lastMetrics.viewportWidth &&
+        clientWidth === lastMetrics.clientWidth
+      ) {
+        rightEdgeBoxes = lastMetrics.rightEdgeBoxes;
+      } else if (
+        viewportWidth > lastMetrics.viewportWidth &&
+        lastMetrics.width > lastMetrics.clientWidth
+      ) {
+        rightEdgeBoxes = countRightEdgeBoxes(body, clientWidth);
+      }
+    }
     sampleCanvas(root);
     const metrics = {
       width,
@@ -128,6 +156,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       viewportWidth,
       clientWidth,
       shrinkRevision,
+      rightEdgeBoxes,
       canvasColor,
     };
     if (

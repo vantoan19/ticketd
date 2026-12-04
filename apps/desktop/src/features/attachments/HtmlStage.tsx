@@ -263,6 +263,7 @@ function HtmlReport({
     triedBreakpoint: boolean;
     shrinkRevision: number;
     fromNaturalWidthProbe: boolean;
+    edge: { viewport: number; boxes: number } | undefined;
   } | null>(null);
   const lastRemeasure = useRef(-Infinity);
   const followedUpAfterProbe = useRef(false);
@@ -342,6 +343,7 @@ function HtmlReport({
       viewportWidth,
       clientWidth,
       shrinkRevision,
+      rightEdgeBoxes,
       canvas,
     }) => {
       if (canvas)
@@ -365,6 +367,7 @@ function HtmlReport({
           triedBreakpoint: false,
           shrinkRevision,
           fromNaturalWidthProbe: true,
+          edge: previous?.edge,
         };
         return;
       }
@@ -389,6 +392,18 @@ function HtmlReport({
           responsiveOverflow = overflow;
         else triedBreakpoint = true;
       }
+      const restoring = previous?.fromNaturalWidthProbe ?? false;
+      const previousEdge = previous?.edge;
+      const comparableEdge = previousEdge?.viewport === viewportWidth;
+      const lostEdgeBoxes =
+        rightEdgeBoxes !== undefined &&
+        comparableEdge &&
+        rightEdgeBoxes < previousEdge.boxes;
+      const edge =
+        rightEdgeBoxes !== undefined &&
+        (!restoring || !comparableEdge || lostEdgeBoxes)
+          ? { viewport: viewportWidth, boxes: rightEdgeBoxes }
+          : previousEdge;
       lastWidth.current = {
         viewport: viewportWidth,
         overflow,
@@ -396,18 +411,18 @@ function HtmlReport({
         triedBreakpoint,
         shrinkRevision,
         fromNaturalWidthProbe: false,
+        edge,
       };
       if (
         canRemeasure &&
         overflow === 0 &&
         previous &&
-        (!previous.fromNaturalWidthProbe || !followedUpAfterProbe.current) &&
+        (!restoring || !followedUpAfterProbe.current || lostEdgeBoxes) &&
         previous.shrinkRevision !== shrinkRevision
       ) {
-        // A report can collapse while the frame widens or restores its width.
-        // Give a change during restoration one follow-up measurement so
-        // resize handlers cannot start an endless chain of width probes.
-        followedUpAfterProbe.current = previous.fromNaturalWidthProbe;
+        // One follow-up catches changes during restoration. Further probes
+        // require fewer boxes at the same edge so resize-only mutations settle.
+        followedUpAfterProbe.current = restoring;
         if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
           startRemeasure();
         else setRemeasurePending(true);
