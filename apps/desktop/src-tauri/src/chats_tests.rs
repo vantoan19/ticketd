@@ -2194,6 +2194,18 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
     let created = f.chats.create(input).await.unwrap();
     assert_eq!(created.send_error, None);
     let id = created.chat_id;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let workspace = f.core();
+        while !workspace
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first turn starts before workspace access is blocked");
     assert_eq!(f.chats.working(), 1);
 
     let before = ChatJournalCutoff::capture(&path).unwrap().accepted();
