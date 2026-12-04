@@ -707,12 +707,24 @@ impl Supervisor {
                         if why == StopReason::TurnedOff && self.unattended.is_some() {
                             self.finish_unattended_shutdown(why);
                         }
+                        let keep_automation_recovery = why == StopReason::RunEnded
+                            && self.unattended.is_some()
+                            && self.pending_ending.is_some();
+                        if keep_automation_recovery {
+                            // The run has stopped. Keep its observed ending available
+                            // to Retry storage after releasing the unattended settings.
+                            self.unattended = None;
+                        }
                         self.publish();
-                        if why == StopReason::TurnedOff
-                            && (keep_permission_recovery || self.pending_runtime_loss.is_some() || self.pending_ending.is_some() || self.saving())
-                        {
-                            // Keep recovery state for when Chat is enabled again.
+                        let keep_off_recovery = why == StopReason::TurnedOff
+                            && (keep_permission_recovery
+                                || self.pending_runtime_loss.is_some()
+                                || self.pending_ending.is_some()
+                                || self.saving());
+                        if keep_off_recovery {
                             self.subscribers.clear();
+                        }
+                        if keep_automation_recovery || keep_off_recovery {
                             self.queue_start = None;
                             let _ = reply.send(unconfirmed);
                             continue;

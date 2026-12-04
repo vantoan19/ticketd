@@ -2143,7 +2143,7 @@ impl ChatHost {
                 let chat_id = chat_id.to_owned();
                 let generation = self.workspace_generation();
                 tokio::spawn(async move {
-                    let cleanup = match commands {
+                    let shutdown = match &commands {
                         Some(commands) => Self::close_unattended(commands, why).await,
                         None => None,
                     };
@@ -2163,8 +2163,22 @@ impl ChatHost {
                                 .await;
                         }
                     }
+                    // A RunEnded supervisor leaves its receiver open only when
+                    // Retry storage still needs its observed ending.
+                    if why == StopReason::RunEnded
+                        && shutdown.is_some()
+                        && let Some(commands) = commands.filter(|commands| !commands.is_closed())
+                    {
+                        let mut chats = host.chats();
+                        if host.workspace_generation() == generation
+                            && !host.inner.lifecycle.stopping_for_workspace()
+                        {
+                            chats.entry(chat_id.clone()).or_insert(commands);
+                        }
+                    }
                     host.inner.board.notify(&chat_id);
                     let mut closing = host.closing_agents();
+                    let cleanup = shutdown.flatten();
                     let confirmed = cleanup.is_none();
                     finished.send_replace(Some(Closed {
                         unconfirmed: cleanup,
