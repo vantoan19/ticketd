@@ -579,7 +579,7 @@ mod tests {
             )
             .unwrap();
         let session = WorkspaceSession::for_file(&path).unwrap();
-        let receipt_reader = session.chat_receipt_reader();
+        let receipt_reader = session.workspace().unwrap().chat_receipt_reader();
         let sidecar = path.with_extension("sqlite3.chat-journal.sqlite3");
         let (reading, reader) = oneshot::channel();
         let reading = Mutex::new(Some(reading));
