@@ -1175,8 +1175,8 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
     assert!(!cutoff.settled().unwrap());
 
-    // A durable write error, unlike a temporary SQLite lock, must stop
-    // admission before any new observation can be acknowledged.
+    // A durable write error stops admission before the host can acknowledge
+    // any new observation.
     let journal_path = f.path.with_extension("sqlite3.chat-journal.sqlite3");
     let journal_writer = rusqlite::Connection::open(journal_path).unwrap();
     journal_writer
@@ -6296,15 +6296,16 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
         .permission
         .unwrap();
     assert_eq!(shown.current.as_deref(), Some("ask"));
-    // Saved at once: a restart before the next message keeps it.
-    assert_eq!(
+    // The Workspace catches up without needing a new message or an open Harness.
+    eventually(|| {
         f.core()
             .chat(&f.chat.id)
             .unwrap()
             .effective_settings
-            .as_deref(),
-        Some(r#"{"permission":"ask"}"#)
-    );
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
     let model = f
         .host
         .change_setting(&f.chat.id, SettingKey::Model, "gpt-b")

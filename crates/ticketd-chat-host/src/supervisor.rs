@@ -1430,7 +1430,22 @@ impl Supervisor {
                 value,
                 reply,
             } => {
-                let _ = reply.send(Ok(self.change_setting(setting, value)));
+                let state = self.change_setting(setting, value);
+                let result = async {
+                    if self.runtime.is_none()
+                        && state == SettingChangeState::Held
+                        && !self.deferred.is_empty()
+                    {
+                        // An idle permission pick should survive a restart before
+                        // the person sends the next message.
+                        timeout(CLOSE_TIMEOUT, self.wait_for_admission())
+                            .await
+                            .map_err(|_| HostError::Working)??;
+                    }
+                    Ok(state)
+                }
+                .await;
+                let _ = reply.send(result);
             }
             Command::StartWith(settings) => self.start_settings = settings,
             Command::PrepareFirstSend { settings, reply } => {
