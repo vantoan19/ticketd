@@ -610,7 +610,34 @@ supporting Documents with `plan document PLAN_ID DOCUMENT_ID [--remove]`. `plan
 context PLAN_ID` returns the Plan, its Documents, a status count, tickets, and dependencies
 as bounded JSON; add `--bodies` to include Document text. Each Document entry has a
 `fetch` command for reading the rest. A ticket's own Plan is available through
-`ticketd context T-KQ1 --plan`.
+`ticketd context T-KQ1 --plan`. `plan context` also returns the latest Plan update, the
+Plan's evidence (newest 20) and its files (up to 20), each with an `omitted` flag.
+
+### Report on the Plan
+
+Record run-level progress on the Plan itself, never on a master ticket. `--plan
+PLAN_ID` replaces the ticket reference on every `activity`, `evidence` and
+`attachment` command. Giving both a ticket and `--plan`, or neither where one is
+required, is a usage error with exit code 2.
+
+```sh
+ticketd activity add --plan PLAN_ID --brief 'Wave 1 merged' --agent agent-name
+ticketd activity add --plan PLAN_ID --file update.md --details-file notes.md
+ticketd activity list --plan PLAN_ID --updates
+ticketd evidence add --plan PLAN_ID --kind pull-request --name 'Integration PR' --value URL
+ticketd evidence delete --plan PLAN_ID EVIDENCE_ID
+ticketd attachment add report.pdf --plan PLAN_ID
+ticketd attachment link FILE_ID --plan PLAN_ID
+ticketd attachment detach FILE_ID --plan PLAN_ID
+```
+
+With `--plan`, `activity edit|delete|show` and `evidence edit|delete` take the update
+or evidence ID as their first argument. `activity list` shows updates and automatic
+Plan events together (`--all`, the default) or authored updates only (`--updates`);
+`--updates` works for tickets too. A Plan's list entries are `{"type":"authored",
+"update":...}` or `{"type":"automatic","event":...}`. Evidence is removed with
+`evidence delete`. Archived Plans accept all of these writes. Plan records never
+mix with member tickets' records, and are not mirrored to GitHub.
 
 ## Documents
 
