@@ -2316,6 +2316,9 @@ html[data-window-bar] {
   font-weight: 600;
   letter-spacing: -0.3px;
 }
+.sidebar-wordmark-cursor {
+  color: var(--muted-foreground);
+}
 .sidebar-jump {
   margin-bottom: 6px;
 }
