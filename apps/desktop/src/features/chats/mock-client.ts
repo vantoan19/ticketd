@@ -6,6 +6,7 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  type BackgroundTaskKind,
   type ChatChange,
   type ChatClient,
   type ChatOverview,
@@ -201,6 +202,13 @@ function firstChange(items: TranscriptItem[]) {
   return (last?.net ?? turn.flatMap((item) => item.changes)).at(0);
 }
 
+/** The kinds of background task that hold a Chat in Monitoring while they run. */
+export const HOLDS_MONITORING: ReadonlySet<BackgroundTaskKind> = new Set([
+  "command",
+  "mcp_task",
+  "workflow",
+]);
+
 /**
  * The host's ranked status (spec 21.3), simplified for fixtures: the mock has no
  * turns, so a Failed or finished Chat is unseen until it is opened.
@@ -281,6 +289,16 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
       unseen ? "failed" : "idle",
       "Interrupted",
       `${chat.harness.name} stopped mid-turn`,
+    );
+  // The turn ended cleanly while finite background work runs: calm, never blocks Send.
+  const holding = chat.background_tasks.filter(
+    (task) => task.state === "running" && HOLDS_MONITORING.has(task.kind),
+  ).length;
+  if (holding > 0)
+    return make(
+      "monitoring",
+      "Monitoring",
+      `${holding} background ${holding === 1 ? "task" : "tasks"}`,
     );
   const condition = problem && !problem.past && CONDITION_WORDS[problem.kind];
   if (condition) return make("idle", condition);
@@ -393,6 +411,8 @@ export type MockChatClient = ChatClient & {
   setHarnesses(harnesses: HarnessInput[]): void;
   /** What each harness reports it offers; a harness without an entry reports none. */
   options: Map<string, HarnessOptions>;
+  /** Log text by `${chatId}/${taskId}`, what `backgroundTaskOutput` reads. */
+  taskOutputs: Map<string, string>;
   /** What each createChat was asked with, in order. */
   created: Parameters<ChatClient["createChat"]>[0][];
   requestQuit(): void;
@@ -1127,6 +1147,7 @@ export function createMockChatClient(
     ),
     created: [],
     readThroughs: [],
+    taskOutputs: new Map(),
     folderProjects: new Map(),
     projectFolders: new Map(),
     projectCheckouts: [],
@@ -1521,6 +1542,49 @@ export function createMockChatClient(
         stopAgents(id, [subAgent]);
         restIfQuiet(id);
       });
+    },
+    async stopBackgroundTask(id, taskId) {
+      const entry = get(id);
+      const task = entry.chat.background_tasks.find((one) => one.id === taskId);
+      if (task?.state !== "running")
+        throw new ChatError("stale", "That task is no longer running.");
+      if (!task.stoppable)
+        throw new ChatError("failed", "This harness can't stop one task.");
+      const at = new Date().toISOString();
+      commit(entry, () => {
+        patch(id, {
+          background_tasks: entry.chat.background_tasks.map((one) =>
+            one.id === taskId
+              ? {
+                  ...one,
+                  state: "stopped",
+                  stopped_by: "person",
+                  ended_at: at,
+                  stoppable: false,
+                }
+              : one,
+          ),
+        });
+        restIfQuiet(id);
+      });
+    },
+    async backgroundTaskOutput(id, taskId, offset = 0) {
+      const task = get(id).chat.background_tasks.find(
+        (one) => one.id === taskId,
+      );
+      if (!task) throw new ChatError("stale", "That task no longer exists.");
+      const bytes = new TextEncoder().encode(
+        client.taskOutputs.get(`${id}/${taskId}`) ?? "",
+      );
+      const from = Math.min(Math.max(0, offset), bytes.length);
+      return {
+        text: new TextDecoder().decode(bytes.slice(from)),
+        offset: from,
+        next_offset: bytes.length,
+        size: bytes.length,
+        truncated: false,
+        complete: task.state !== "running",
+      };
     },
     async sendSubAgent() {
       throw new ChatError("failed", "This sub-agent does not accept messages.");

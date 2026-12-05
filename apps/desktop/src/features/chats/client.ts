@@ -131,6 +131,8 @@ export const rankSchema = z.enum([
   "question",
   "working",
   "failed",
+  /** The turn ended cleanly while finite background tasks still run. */
+  "monitoring",
   "done",
   "idle",
 ]);
@@ -499,6 +501,86 @@ export const subAgentSchema = z.object({
   }),
 });
 export type SubAgent = z.infer<typeof subAgentSchema>;
+
+/** What a background task is: Shell, Monitor, MCP task, Workflow, Long-running, other. */
+export const backgroundTaskKindSchema = z.enum([
+  "command",
+  "monitor",
+  "mcp_task",
+  "workflow",
+  "daemon",
+  "other",
+]);
+export type BackgroundTaskKind = z.infer<typeof backgroundTaskKindSchema>;
+
+/** How a background task stands. */
+export const backgroundTaskStateSchema = z.enum([
+  "running",
+  "completed",
+  "failed",
+  "stopped",
+  /** ticketd quit while it ran: nothing says whether it still does. */
+  "lost",
+]);
+export type BackgroundTaskState = z.infer<typeof backgroundTaskStateSchema>;
+
+/** Who ended a stopped background task. */
+export const backgroundTaskStopperSchema = z.enum([
+  "person",
+  "ticketd",
+  "main_agent",
+  "harness",
+]);
+
+/** Where a task's log comes from: stored by ticketd, a bounded file read, or nowhere. */
+export const backgroundTaskOutputSourceSchema = z.enum(["rpc", "file", "none"]);
+
+/**
+ * One background task of a Chat: non-agent work the harness runs beside a turn.
+ * Kinds `command`, `mcp_task` and `workflow` hold the Chat in Monitoring while they
+ * run; `monitor` and `daemon` are a quiet indicator only.
+ */
+export const backgroundTaskSchema = z.object({
+  /** Stable within the Chat. */
+  id: z.string(),
+  native_id: z.string(),
+  kind: backgroundTaskKindSchema,
+  state: backgroundTaskStateSchema,
+  /** `SubAgent.id` of the owning sub-agent; null or absent for the Main Chat. */
+  owner: z.string().nullish(),
+  /** The Step (transcript item id) that started it, when known. */
+  tool_id: z.string().nullish(),
+  title: z.string(),
+  command: z.string().nullish(),
+  summary: z.string().nullish(),
+  /** Who stopped it, when `state` is `stopped`. */
+  stopped_by: backgroundTaskStopperSchema.nullish(),
+  stop_reason: z.string().nullish(),
+  started_at: z.string(),
+  ended_at: z.string().nullish(),
+  elapsed_ms: z.number().int().nonnegative().nullish(),
+  /** Running, and the Chat's harness can stop one task alone: offer Stop. */
+  stoppable: z.boolean().default(false),
+  /** The log tab has output to show. */
+  output_available: z.boolean().default(false),
+  output_source: backgroundTaskOutputSourceSchema.default("none"),
+});
+export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
+
+/** One read of a task's log: `text` from `offset` on; ask again from `next_offset`. */
+export const backgroundTaskOutputSchema = z.object({
+  text: z.string(),
+  /** Byte offset `text` starts at. */
+  offset: z.number().int().nonnegative(),
+  next_offset: z.number().int().nonnegative(),
+  /** Bytes of output known now. */
+  size: z.number().int().nonnegative(),
+  /** The start was dropped to stay within the viewer's limit. */
+  truncated: z.boolean(),
+  /** The task ended and `next_offset` is its end: no more will come. */
+  complete: z.boolean(),
+});
+export type BackgroundTaskOutput = z.infer<typeof backgroundTaskOutputSchema>;
 
 const planStepSchema = z.object({
   text: z.string(),
@@ -969,6 +1051,8 @@ export const chatStateSchema = z.object({
   read_through: z.string().nullish(),
   /** Every sub-agent the harness started in this Chat, oldest first. */
   sub_agents: z.array(subAgentSchema).default([]),
+  /** Every background task of this Chat, oldest first; empty or absent when none. */
+  background_tasks: z.array(backgroundTaskSchema).default([]),
   /**
    * Whether a main-agent turn is running. Absent or null: what `activity` says
    * (working or waiting means a turn runs). `false` while `activity` is working
@@ -1251,6 +1335,14 @@ export interface ChatClient {
   stop(id: string): Promise<void>;
   /** Stops one sub-agent, where its record's `capabilities.stop` allows. No confirmation. */
   stopSubAgent(id: string, subAgent: string): Promise<void>;
+  /** Stops one background task, where its record's `stoppable` allows. No confirmation. */
+  stopBackgroundTask(id: string, task: string): Promise<void>;
+  /** Reads a task's log from `offset` (default 0); rejects `stale` for an unknown task. */
+  backgroundTaskOutput(
+    id: string,
+    task: string,
+    offset?: number,
+  ): Promise<BackgroundTaskOutput>;
   /** Sends directly to a loaded sub-agent whose capability confirms support. */
   sendSubAgent(id: string, subAgent: string, text: string): Promise<void>;
   /** Rejects with a `stale` ChatError unless the request is the live one. */

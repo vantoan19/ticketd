@@ -7,6 +7,7 @@ import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
@@ -470,6 +471,16 @@ export function createHostChatClient(
     stop: (id) => run("chat_stop", { chatId: id }),
     stopSubAgent: (id, subAgent) =>
       run("chat_stop_sub_agent", { chatId: id, subAgent }),
+    stopBackgroundTask: (id, task) =>
+      run("chat_stop_background_task", { chatId: id, taskId: task }),
+    backgroundTaskOutput: async (id, task, offset) =>
+      backgroundTaskOutputSchema.parse(
+        await call("chat_background_task_output", {
+          chatId: id,
+          taskId: task,
+          offset: offset ?? null,
+        }),
+      ),
     sendSubAgent: (id, subAgent, text) =>
       run("chat_send_sub_agent", { chatId: id, subAgent, text }),
     answer: (id, requestId, answer) =>
