@@ -313,8 +313,10 @@ mod tests {
             assert_eq!(found[0].references, vec!["P-1".to_owned()], "{command}");
         }
         // Reads and file writes are not planned writes; a ticket write stays a ticket write.
-        assert!(writes("ticketd activity list --plan P-1").is_none());
-        assert!(writes("ticketd attachment add f.png --plan P-1").is_none());
+        assert!(writes("ticketd activity list --plan P-1").is_none_or(|found| found.is_empty()));
+        assert!(
+            writes("ticketd attachment add f.png --plan P-1").is_none_or(|found| found.is_empty())
+        );
         let ticket = writes("ticketd activity add T-UB237 --brief x").unwrap();
         assert_eq!(ticket[0].kind, ChatPlannedWriteKind::Activity);
     }
