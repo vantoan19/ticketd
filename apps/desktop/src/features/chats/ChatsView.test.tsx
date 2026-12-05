@@ -3479,6 +3479,96 @@ const readFile = (id: string): TranscriptItem =>
     ],
   });
 
+test("a folded turn keeps its background task's Step row, with the badge, under the work line", async () => {
+  const task = {
+    id: "bt-1",
+    native_id: "native-bt-1",
+    kind: "monitor" as const,
+    state: "running" as const,
+    title: "Watch the limiter log",
+    tool_id: "bg1",
+    started_at: at,
+    stoppable: false,
+    output_available: true,
+    output_source: "rpc" as const,
+  };
+  await open(
+    one({ id: "c-bg", title: "Limiter", background_tasks: [task] }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      readFile("s1"),
+      inTurn({
+        id: "bg1",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "tail -f logs/limiter.log",
+            command: "tail -f logs/limiter.log",
+            state: "done",
+          },
+        ],
+      }),
+      inTurn(reply("r1", "The limiter is in.")),
+    ]),
+  );
+  // The work is folded: the plain read is out of sight, the task's row is not.
+  expect(screen.queryByText(/src\/auth\/limiter\.ts/)).toBeNull();
+  const badge = button(/^Background task, monitoring/);
+  const row = badge.closest(".chat-steps")!;
+  expect(row.textContent).toContain("tail -f logs/limiter.log");
+  // A monitor wears the Activity icon, not the terminal's.
+  expect(row.querySelector(".lucide-activity")).toBeTruthy();
+  expect(row.querySelector(".lucide-terminal")).toBeNull();
+});
+
+test("a turn whose only work started background tasks keeps its work line, with the Step visible beneath it", async () => {
+  const task = {
+    id: "bt-1",
+    native_id: "native-bt-1",
+    kind: "command" as const,
+    state: "completed" as const,
+    title: "Run the tests",
+    tool_id: "bg1",
+    started_at: at,
+    ended_at: at,
+    elapsed_ms: 50_000,
+    stoppable: false,
+    output_available: true,
+    output_source: "rpc" as const,
+  };
+  await open(
+    one({ id: "c-bg2", title: "Limiter", background_tasks: [task] }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn({
+        id: "bg1",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      }),
+      inTurn(reply("r1", "Started.")),
+    ]),
+  );
+  expect(button("Worked for 2m 13s").getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  expect(button(/^Background task, completed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
+  fireEvent.click(button("Worked for 2m 13s"));
+  expect(button(/^Background task, completed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+});
+
 test("a finished turn with only an answer still shows its time, on a quiet line where a work line would be", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 20, 12));

@@ -78,6 +78,22 @@ function sourceWords(task: BackgroundTask, harness: string) {
   return null;
 }
 
+/**
+ * Where the output comes from, as the footer's second word: Claude Code's
+ * recorded file, or the id the harness gave the call that holds it.
+ */
+function outputId(task: BackgroundTask, harness: string) {
+  if (task.output_file) return task.output_file;
+  if (task.output_source !== "rpc" && task.state !== "lost") return null;
+  const [thread, item] = task.native_id.split(":");
+  if (harness === "Codex")
+    return thread && item
+      ? `command ${item} · thread ${thread}`
+      : `command ${task.native_id}`;
+  if (harness === "Antigravity") return `execute call ${task.native_id}`;
+  return null;
+}
+
 /** The Log & Details tab of one background task. */
 export function BackgroundTaskStage({
   chatId,
@@ -149,6 +165,7 @@ function TaskLog({
   const spinning = running && !isPersistent(task);
   const ended = task.ended_at ? new Date(task.ended_at) : null;
   const source = sourceWords(task, harness);
+  const id = outputId(task, harness);
   const lines = text ? text.replace(/\n$/, "").split("\n").length : 0;
   const stop = () => {
     setStopping(true);
@@ -283,18 +300,19 @@ function TaskLog({
           }}
         >
           {text}
+          {!text && !running && (
+            <span className="task-log-empty">No output.</span>
+          )}
           {running && <span className="task-log-caret" aria-hidden />}
         </pre>
       )}
       {(source || copyError) && (
         <div className="task-log-foot">
           {source && <span>{source}</span>}
-          {task.output_file && task.state !== "lost" && (
-            <span className="task-log-path">{task.output_file}</span>
-          )}
+          {id && <span className="task-log-path">{id}</span>}
           {log.truncated && (
             <span className="task-log-cap">
-              Earlier output not kept · Last {lines.toLocaleString()} lines ·{" "}
+              Last {lines.toLocaleString()} lines ·{" "}
               {binarySize(new TextEncoder().encode(log.text).length)}
             </span>
           )}

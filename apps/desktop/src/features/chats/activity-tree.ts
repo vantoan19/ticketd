@@ -1,5 +1,4 @@
 import type { BackgroundTask } from "@/features/chats/client";
-import { isPersistent } from "@/features/chats/background-task-words";
 import { duration } from "@/features/chats/model";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 
@@ -43,20 +42,17 @@ export type OwnerLeaves = {
   foldable: boolean;
 };
 
-/** Running first (oldest first), then the latest finished ones, capped. */
+/** Running first (newest first), then the latest finished ones, capped. */
 export function leavesOf(
   tasks: readonly BackgroundTask[] | undefined,
   options: { liveOnly: boolean; expanded: boolean },
 ): OwnerLeaves {
   const own = tasks ?? [];
-  // Finite tasks first, then the monitors and long-running processes that stay.
   const running = own
     .filter((task) => task.state === "running")
-    .sort(
-      (a, b) =>
-        Number(isPersistent(a)) - Number(isPersistent(b)) ||
-        a.started_at.localeCompare(b.started_at),
-    );
+    // Newest first, as the finished ones are: the design's lists run newest to oldest and
+    // keep a monitor where it started, not after the finite tasks.
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
   if (options.liveOnly) return { shown: running, hidden: 0, foldable: false };
   const finished = own
     .filter((task) => task.state !== "running")

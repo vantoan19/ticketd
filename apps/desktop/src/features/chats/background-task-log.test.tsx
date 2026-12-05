@@ -148,9 +148,8 @@ test("truncated output says earlier text was not kept, with what remains", async
       ),
   });
   await tick();
-  expect(
-    screen.getByText(/Earlier output not kept · Last 3 lines/),
-  ).toBeTruthy();
+  expect(screen.getByText(/^Last 3 lines · /)).toBeTruthy();
+  expect(screen.queryByText(/Earlier output not kept/)).toBeNull();
 });
 
 test("a Claude Code task names its source and can be stopped", async () => {
@@ -175,6 +174,8 @@ test("Antigravity says it cannot stop one task and offers no Stop", async () => 
     screen.getByText("Antigravity can’t stop one background task."),
   ).toBeTruthy();
   expect(screen.getByText("Streamed by Antigravity")).toBeTruthy();
+  // The footer names the call that holds the output, as the design draws it.
+  expect(screen.getByText("execute call native-bt-ag-run")).toBeTruthy();
 });
 
 test("Codex streams over RPC and can be stopped", async () => {
@@ -182,6 +183,63 @@ test("Codex streams over RPC and can be stopped", async () => {
   await tick();
   expect(screen.getByText("Streamed by Codex")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Stop task" })).toBeTruthy();
+});
+
+test("a Codex task's footer names its command and thread", async () => {
+  const fixture = codexTasks();
+  const task = fixture.chat.chat.background_tasks.find(
+    (one) => one.id === "bt-cx-run",
+  )!;
+  task.native_id = "thread-7:item-3";
+  show(fixture, "bt-cx-run");
+  await tick();
+  expect(screen.getByText("command item-3 · thread thread-7")).toBeTruthy();
+});
+
+test("the output pane follows new text until the reader scrolls up", async () => {
+  const fixture = claudeTasks();
+  const output = vi
+    .fn<ChatClient["backgroundTaskOutput"]>()
+    .mockResolvedValueOnce(read({ text: "one\n", next_offset: 4, size: 4 }))
+    .mockResolvedValueOnce(
+      read({ text: "two\n", offset: 4, next_offset: 8, size: 8 }),
+    )
+    .mockResolvedValue(read({ text: "", offset: 8, next_offset: 8, size: 8 }));
+  const height = vi
+    .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+    .mockReturnValue(500);
+  const client = vi
+    .spyOn(HTMLElement.prototype, "clientHeight", "get")
+    .mockReturnValue(100);
+  try {
+    show(fixture, "bt-run", { backgroundTaskOutput: output });
+    await tick();
+    const out = screen.getByRole("region", { name: "Output" });
+    expect(out.scrollTop).toBe(500);
+    // Scrolled away from the end: following pauses and the text stays put.
+    out.scrollTop = 100;
+    fireEvent.scroll(out);
+    expect(screen.getByText("Paused · End to follow")).toBeTruthy();
+    await tick(1000);
+    expect(out.scrollTop).toBe(100);
+    // End resumes following.
+    fireEvent.keyDown(out, { key: "End" });
+    expect(screen.getByText("Following output")).toBeTruthy();
+    expect(out.scrollTop).toBe(500);
+  } finally {
+    height.mockRestore();
+    client.mockRestore();
+  }
+});
+
+test("an ended task with no output says so instead of a blank well", async () => {
+  show(claudeTasks(), "bt-stopped", {
+    backgroundTaskOutput: vi
+      .fn<ChatClient["backgroundTaskOutput"]>()
+      .mockResolvedValue(read({ complete: true })),
+  });
+  await tick();
+  expect(screen.getByText("No output.")).toBeTruthy();
 });
 
 test.each([
@@ -333,5 +391,38 @@ test("the footer shows the recorded output path; Exit N and the lost time come f
   await tick();
   expect(screen.getByText(/Last read /)).toBeTruthy();
   expect(screen.getByText(/when it quit at /)).toBeTruthy();
-  expect(screen.queryByText(/tasks\/bt-lost\.output/)).toBeNull();
+  // Lost keeps the path: the design's footer reads "Output stopped when ticketd quit" and where it was.
+  expect(screen.getByText("Output stopped when ticketd quit")).toBeTruthy();
+});
+
+test.each([
+  ["bt-monitor", ".lucide-activity"],
+  ["bt-run", ".lucide-terminal"],
+])("the Step of %s wears its kind's icon", (id, icon) => {
+  const task = {
+    ...taskOf(id),
+    state: "completed" as const,
+    tool_id: "tool-x",
+  };
+  const { container } = render(
+    <BackgroundTasksContext
+      value={{ tasks: [task], harness: "Claude Code", owner: () => null }}
+    >
+      <ChatFilesContext.Provider value={{ folder: "app", preview: vi.fn() }}>
+        <StepRow
+          harness="Claude Code"
+          live
+          step={{
+            kind: "run",
+            target: "tail -f x",
+            command: "tail -f x",
+            state: "done",
+            sourceKeys: ["tool-x:0"],
+            toolId: "tool-x",
+          }}
+        />
+      </ChatFilesContext.Provider>
+    </BackgroundTasksContext>,
+  );
+  expect(container.querySelector(`.chat-row-icon ${icon}`)).toBeTruthy();
 });

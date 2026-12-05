@@ -25,7 +25,7 @@
 }
 .task-badge:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 .task-badge-sep {
   color: var(--faint);
@@ -51,6 +51,11 @@
 
 /* ---------- Log & Details tab -------------------------------------------- */
 .task-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   background: var(--background);
 }
 .task-log-gone {
@@ -210,6 +215,10 @@
 .task-log-out[data-wrap] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.task-log-empty {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
 }
 .task-log-caret {
   display: inline-block;

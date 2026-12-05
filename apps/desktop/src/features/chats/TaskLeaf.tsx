@@ -65,11 +65,13 @@ export function TaskLeaf({
         )
       }
     >
-      {running && !persistent ? (
-        <LoaderCircle className="chat-spin" aria-hidden />
-      ) : (
-        <Icon aria-hidden />
-      )}
+      <span className="chat-tree-slot" aria-hidden>
+        {running && !persistent ? (
+          <LoaderCircle className="chat-spin" />
+        ) : (
+          <Icon />
+        )}
+      </span>
       <span
         className="chat-tree-leaf-title truncate"
         data-command={isCommand || undefined}
@@ -114,6 +116,8 @@ export function TaskLeaf({
         <IconButton
           size="icon-row-action"
           label={`Stop ${task.title}`}
+          // The design draws no tooltip: one would cover the row below.
+          tooltipLabel=""
           data-chat-tree-stop=""
           busy={stopping}
           onClick={() => {
