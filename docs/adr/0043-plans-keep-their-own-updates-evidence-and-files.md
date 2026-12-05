@@ -3,7 +3,7 @@
 A Plan is a named outcome that needs several tickets. Agents running a Plan had
 no place to report on it, so they used a master ticket: an extra ticket that held
 the run's updates, branch and pull request. That ticket counted as work, showed in
-lists, and mixed run progress with member work. From Workspace format 127, a Plan
+lists, and mixed run progress with member work. From Workspace format 128, a Plan
 holds its own Activity, Implementation evidence and direct files. The spec is
 [Plans that tell their own story](https://github.com/vantoan19/ticketd/issues/686).
 

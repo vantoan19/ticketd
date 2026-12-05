@@ -57,11 +57,11 @@
         },
         "capabilities": {
           "brief": true,
-          "text": false,
-          "reasoning": false,
+          "text": true,
+          "reasoning": true,
           "model": true,
           "usage": false,
-          "end": false,
+          "end": true,
           "stop": false,
           "resume": false,
           "direct_message": false

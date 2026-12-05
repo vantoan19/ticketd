@@ -555,6 +555,9 @@ pub struct ChatState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
     pub problem: Option<Problem>,
+    /// A storage failure when another problem already has the main notice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage_problem: Option<Problem>,
     pub doing: Option<Doing>,
     /// Working while the harness session opens: "resume" or "start".
     pub opening: Option<&'static str>,
@@ -563,6 +566,8 @@ pub struct ChatState {
     /// Stop was asked for and the harness has not ended the turn; Stop waits. Not set
     /// once the wait ran out unconfirmed, so Stop can be asked for again.
     pub stopping: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saving_history: bool,
     /// Stop can retry cleanup after the Chat goes idle.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_retry_stop: bool,
@@ -1122,14 +1127,24 @@ impl Tracker {
                 self.touch(Some(message.created_at.as_str()));
                 if message.complete {
                     self.open.remove(&message.id);
+                    self.last_response = Some(message.text.clone());
                 } else {
-                    self.open.insert(message.id.clone(), message.clone());
+                    let mut checkpoint = message.clone();
+                    if let Some(streamed) = self.open.get(&message.id)
+                        && streamed.turn_id == message.turn_id
+                        && !message.text.starts_with(&streamed.text)
+                    {
+                        // A committed checkpoint can arrive after a newer live delta.
+                        // Take its record metadata and keep the text already shown.
+                        checkpoint.text.clone_from(&streamed.text);
+                    }
+                    self.last_response = Some(checkpoint.text.clone());
+                    self.open.insert(message.id.clone(), checkpoint);
                 }
                 // A change from an earlier turn is not what the Chat last did.
                 if message.turn_id != self.changes_turn {
                     self.changes.clear();
                 }
-                self.last_response = Some(message.text.clone());
             }
             ChatItem::Interaction(interaction) => {
                 self.touch(interaction.asked_at.as_deref());
@@ -1327,17 +1342,30 @@ impl Tracker {
         self.updated_at.as_deref()
     }
 
-    /// Streamed text arrived for a message that has no record yet. Returns whether the
-    /// view has not been shown this message before.
-    pub fn streaming(&mut self, message_id: &str, turn_id: &str) -> bool {
-        if self.open.contains_key(message_id) {
+    /// Note the record and forward the same response text the tracker will project later.
+    pub fn note_for_feed(&mut self, item: &mut ChatItem) {
+        self.note(item);
+        if let ChatItem::Message(message) = item
+            && !message.complete
+            && let Some(kept) = self.open.get(&message.id)
+            && message.text != kept.text
+        {
+            message.text.clone_from(&kept.text);
+        }
+    }
+
+    /// Keep the text the view has seen so a live state change can project it again.
+    /// Returns whether the view has not been shown this message before.
+    pub fn stream_text(&mut self, message_id: &str, turn_id: &str, delta: &str) -> bool {
+        if let Some(message) = self.open.get_mut(message_id) {
+            message.text.push_str(delta);
             return false;
         }
         let message = ChatMessage {
             id: message_id.to_owned(),
             position: 0,
             role: ChatRole::Assistant,
-            text: String::new(),
+            text: delta.to_owned(),
             attachments: Vec::new(),
             complete: false,
             turn_id: Some(turn_id.to_owned()),
@@ -2173,20 +2201,11 @@ pub fn item(
                 .and_then(|id| tracker.tool(id))
                 .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
                 .unwrap_or_default();
-            // A sub-agent the Chat has no record of has no name to show: its request reads
-            // as the harness's, and nothing owns it in the interface.
-            let asker = match &interaction.owner {
-                ChatOwner::SubAgent { native_id } if tracker.sub_agent(native_id).is_some() => {
-                    Some(native_id.as_str())
-                }
-                _ => None,
-            };
-            let mut shown = interaction.clone();
-            if asker.is_none() {
-                shown.owner = ChatOwner::Main;
-            }
-            let mut item = request(&shown, live, harness, &rows);
-            if let (Some(native_id), Item::Request { turn_id, .. }) = (asker, &mut item) {
+            // An accepted request can reach the view before the sub-agent record.
+            let mut item = request(interaction, live, harness, &rows);
+            if let (ChatOwner::SubAgent { native_id }, Item::Request { turn_id, .. }) =
+                (&interaction.owner, &mut item)
+            {
                 let run = tracker.run_at(native_id, interaction.position);
                 *turn_id = Some(run_id(native_id, run));
             }
@@ -2668,6 +2687,16 @@ fn problem(
         .map(|problem| problem.worded(harness_name(&chat.harness)))
 }
 
+fn storage_problem(detail: &str) -> Problem {
+    Problem {
+        kind: ChatProblemKind::Failed,
+        message: Some(format!(
+            "Chat storage failed, so no new work is accepted: {detail}"
+        )),
+        ..Problem::default()
+    }
+}
+
 fn found_problem(
     chat: &Chat,
     live: &ChatLive,
@@ -2732,9 +2761,7 @@ fn found_problem(
         Some(ChatProblem::DispatchRefused { detail }) => Some(failed(format!(
             "The harness did not accept the message, so it is back in the queue: {detail}"
         ))),
-        Some(ChatProblem::StorageFailed { detail }) => Some(failed(format!(
-            "Chat storage failed, so no new work is accepted: {detail}"
-        ))),
+        Some(ChatProblem::StorageFailed { detail }) => Some(storage_problem(detail)),
         Some(ChatProblem::CleanupUnconfirmed { reason }) => Some(unconfirmed(Some(reason.clone()))),
         None if live.stop == Some(StopState::Unconfirmed) => Some(unconfirmed(None)),
         // Nothing is live: why the last turn stopped is what there is to say. It is
@@ -2929,6 +2956,17 @@ pub fn chat_state(
     let activity = activity(live, tracker);
     let opening = opening(activity, live.opening);
     let problem = problem(chat, live, tracker, around);
+    let storage_problem = match (&live.problem, &problem) {
+        (Some(ChatProblem::StorageFailed { detail }), Some(primary))
+            if matches!(
+                primary.kind,
+                ChatProblemKind::FolderMissing | ChatProblemKind::UncertainDelivery
+            ) =>
+        {
+            Some(storage_problem(detail).worded(name))
+        }
+        _ => None,
+    };
     let has_composer = !chat.trashed
         && !problem
             .as_ref()
@@ -2967,6 +3005,7 @@ pub fn chat_state(
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
+        storage_problem,
         doing: chat
             .active_turn
             .as_ref()
@@ -2993,6 +3032,8 @@ pub fn chat_state(
             live.stop,
             Some(StopState::Requested | StopState::Acknowledged)
         ),
+        saving_history: live.saving
+            && !matches!(live.problem, Some(ChatProblem::StorageFailed { .. })),
         can_retry_stop: live.can_retry_stop,
         links: around.links.clone(),
         queue: around.queue.clone(),
@@ -3057,8 +3098,10 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             let ChatOwner::SubAgent { native_id } = &request.owner else {
                 return None;
             };
-            let agent = tracker.sub_agent(native_id)?;
-            agent.latest()?;
+            // The owner can be known before the sub-agent's named record is saved.
+            let agent = tracker
+                .sub_agent(native_id)
+                .filter(|agent| agent.latest().is_some());
             let rows = request
                 .tool_id
                 .as_deref()
@@ -3069,7 +3112,8 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             else {
                 return None;
             };
-            let asker = cut_title(&agent.title());
+            let asker =
+                agent.map_or_else(|| "Sub-agent".to_owned(), |agent| cut_title(&agent.title()));
             let card = [
                 Some(asker.as_str()),
                 Some(title.as_str()),
@@ -3285,9 +3329,9 @@ pub fn sub_agent_summary<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        Chat, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool,
-        ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings, Tracker,
-        chat_state, items, opening, request, steps,
+        Chat, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem,
+        ChatProblemKind, ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step,
+        Surroundings, Tracker, chat_state, items, opening, request, steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
@@ -3310,6 +3354,29 @@ mod tests {
         );
         assert_eq!(opening("working", None), None);
         assert_eq!(opening("waiting", resume), None);
+    }
+
+    #[test]
+    fn storage_failure_remains_visible_beside_uncertain_delivery() {
+        let tracker = Tracker {
+            uncertain: Some(("input".into(), None)),
+            ..Tracker::default()
+        };
+        let live = ChatLive {
+            saving: true,
+            problem: Some(ChatProblem::StorageFailed {
+                detail: "Could not write history".into(),
+            }),
+            ..ChatLive::idle()
+        };
+        let state = chat_state(&chat(None), &live, &tracker, &Surroundings::default());
+        assert!(!state.saving_history);
+        let delivery = state.problem.unwrap();
+        assert_eq!(delivery.kind, ChatProblemKind::UncertainDelivery);
+        assert_eq!(delivery.message_id.as_deref(), Some("input"));
+        let storage = state.storage_problem.unwrap();
+        assert_eq!(storage.kind, ChatProblemKind::Failed);
+        assert!(storage.message.unwrap().contains("Could not write history"));
     }
 
     fn chat(active_turn: Option<&str>) -> Chat {
@@ -4972,6 +5039,52 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_checkpoint_keeps_the_streamed_response_in_the_feed() {
+        use ticketd_core::{ChatMessage, ChatRole};
+
+        let mut tracker = Tracker::default();
+        assert!(tracker.stream_text("m", "turn", "Read the handler"));
+        let chat = chat(Some("turn"));
+        let show = |tracker: &mut Tracker, text: &str, complete| {
+            let mut record = ChatItem::Message(ChatMessage {
+                id: "m".to_owned(),
+                position: 2,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                owner: ChatOwner::Main,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-25T09:30:00.000Z".to_owned(),
+                native_sub_agent_run_id: None,
+            });
+            tracker.note_for_feed(&mut record);
+            view_of(&record, tracker, &chat)
+        };
+
+        let checkpoint = show(&mut tracker, "Read the", false);
+        assert_eq!(checkpoint[0]["text"], "Read the handler");
+        assert_eq!(checkpoint[0]["at"], "2026-11-25T09:30:00.000Z");
+
+        assert!(!tracker.stream_text("m", "turn", " and tests"));
+        let response = view_of(&tracker.dependents()[0], &tracker, &chat);
+        assert_eq!(response[0]["text"], "Read the handler and tests");
+
+        let advanced = show(&mut tracker, "Read the handler and tests.", false);
+        assert_eq!(advanced[0]["text"], "Read the handler and tests.");
+
+        let final_response = show(&mut tracker, "Done.", true);
+        assert_eq!(final_response[0]["text"], "Done.");
+        assert_eq!(final_response[0]["state"], "complete");
+        assert!(tracker.dependents().is_empty());
+    }
+
+    #[test]
     fn a_chat_summary_keeps_creation_time_alongside_its_newest_activity() {
         use ticketd_core::{ChatMessage, ChatRole};
         let turn = ChatTurn {
@@ -6134,8 +6247,7 @@ mod tests {
             )
         };
         // Claude Code reports all three; Codex reports a child's messages and model but not
-        // its reasoning; Antigravity reports no text and no reasoning, and the model its
-        // sub-agent runs with is the Chat's, which ticketd records.
+        // its reasoning; Antigravity reports all three.
         assert_eq!(
             seen("claude-code"),
             (true, true, true, Some("model-a".into()))
@@ -6143,7 +6255,7 @@ mod tests {
         assert_eq!(seen("codex"), (true, false, true, Some("model-a".into())));
         assert_eq!(
             seen("antigravity"),
-            (false, false, true, Some("model-a".into()))
+            (true, true, true, Some("model-a".into()))
         );
     }
 
@@ -6802,11 +6914,9 @@ mod tests {
         }
     }
 
-    /// A request whose asker the Chat has no record of reads as the main agent's, with the
-    /// harness's own name: the interface has no sub-agent to name.
     #[test]
-    fn an_approval_from_a_sub_agent_nobody_announced_reads_as_the_main_agents() {
-        let (mut stored, live, _) = pending_approval("claude");
+    fn a_pending_approval_keeps_its_sub_agent_owner_before_the_agent_record_commits() {
+        let (mut stored, live, request) = pending_approval("claude");
         stored.sub_agents.clear();
         let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
         let rows: Vec<serde_json::Value> = stored
@@ -6819,8 +6929,11 @@ mod tests {
             .iter()
             .find(|row| row["kind"] == "request")
             .expect("the request is shown");
-        assert!(shown.get("owner").is_none());
-        assert_eq!(shown["title"], "Claude Code wants to run");
+        assert_eq!(shown["owner"], request_owner(&request));
+        assert_eq!(shown["state"], "pending");
+        assert_eq!(shown["title"], "wants to run");
+        let summary = super::summary(&stored.chat, &live, &tracker, &Surroundings::default());
+        assert_eq!(summary.status.line(), "Approval needed · Sub-agent");
     }
 
     #[test]
@@ -6853,8 +6966,8 @@ mod tests {
             "the view changed; if that is intended, regenerate {AGY_VIEW} with TICKETD_UPDATE_VIEW_FIXTURES=1"
         );
 
-        // Antigravity reports a sub-agent's brief but neither its words nor its end, and
-        // cannot stop it alone: the record says so, and a finished run is "completed".
+        // Antigravity reports a sub-agent's brief, words, and end state via brain/
+        // observation, and cannot stop it alone: a finished run is "completed".
         let [agent] = state.sub_agents.as_slice() else {
             panic!("one sub-agent: {:?}", state.sub_agents);
         };
@@ -6871,7 +6984,7 @@ mod tests {
                 capabilities.stop,
                 capabilities.resume
             ),
-            (true, false, false, false, false)
+            (true, true, true, false, false)
         );
         assert!(
             agent

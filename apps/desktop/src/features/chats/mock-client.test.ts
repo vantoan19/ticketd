@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type {
   ChatChange,
+  ItemOf,
   RecordChange,
   TranscriptItem,
 } from "@/features/chats/client";
@@ -37,6 +38,84 @@ const working = (over = {}) =>
       },
     ],
   });
+
+test("saving a plan in the mock requires the selected checklist to match", async () => {
+  const plan: ItemOf<"plan"> = {
+    id: "plan-1",
+    at,
+    kind: "plan",
+    turn_id: "turn-1",
+    state: "ended",
+    explanation: "Verify the release.",
+    steps: [{ text: "Read the report", status: "pending" }],
+  };
+  const client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Release" }), items: [plan] }],
+  });
+  const title = "Release plan";
+  const save = () => client.saveAsDocument("c1", plan.id, title, plan);
+
+  for (const current of [
+    { ...plan, explanation: "Verify the deploy." },
+    { ...plan, steps: [{ text: "Read the report", status: "completed" }] },
+    { ...plan, steps: [{ text: "Read the logs", status: "pending" }] },
+  ] satisfies ItemOf<"plan">[]) {
+    client.push("c1", current);
+    await expect(save()).rejects.toMatchObject({
+      code: "document_source_not_saved",
+    });
+  }
+  expect(client.savedDocuments).toEqual([]);
+
+  // The host compares the checklist it will copy. Both statuses are unchecked.
+  client.push("c1", {
+    ...plan,
+    steps: [{ text: "Read the report", status: "in_progress" }],
+  });
+  await expect(save()).resolves.toBe("document-1");
+  expect(client.savedDocuments).toEqual([title]);
+});
+
+test("saving a merged response in the mock requires all complete source messages to match", async () => {
+  const first: ItemOf<"response"> = {
+    id: "r1",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "First part.",
+    state: "complete",
+  };
+  const second: ItemOf<"response"> = {
+    id: "r2",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "Second part",
+    state: "streaming",
+  };
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c1", title: "Release" }),
+        items: [first, second],
+      },
+    ],
+  });
+  const save = () =>
+    client.saveAsDocument("c1", first.id, "Merged notes", {
+      kind: "response",
+      text: "First part.\n\nSecond part.",
+      sourceIds: [first.id, second.id],
+    });
+
+  await expect(save()).rejects.toMatchObject({
+    code: "document_source_not_saved",
+  });
+
+  client.push("c1", { ...second, text: "Second part.", state: "complete" });
+  await expect(save()).resolves.toBe("document-1");
+  expect(client.savedDocuments).toEqual(["Merged notes"]);
+});
 
 test("renaming a preview Chat follows the native title rules", async () => {
   const client = working();

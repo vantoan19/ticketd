@@ -34,6 +34,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
+pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
 pub(crate) fn origin_chat(
@@ -57,8 +58,11 @@ pub use ticket_work::{
 };
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
+pub(crate) mod journal;
+mod observation_batch;
 pub(crate) mod sub_agents;
-pub use receipt::ChatTurnReceipt;
+pub use observation_batch::{ChatObservationBatch, ChatRuntimeLoss};
+pub use receipt::{ChatReceiptReader, ChatTurnReceipt};
 pub use sub_agents::{
     ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, sub_agent_title,
 };
@@ -1094,7 +1098,14 @@ pub enum ChatObservation {
     CaptureAgentChanges {
         turn_id: String,
     },
-    /// A checkpoint of an assistant message: `text` replaces what was stored.
+    SessionIdentified {
+        native_session_id: String,
+        origin: ChatSessionOrigin,
+    },
+    EffectiveSettings {
+        settings: String,
+    },
+    /// A full assistant message or a legacy checkpoint: replaces what was stored.
     AssistantText {
         message_id: String,
         /// The turn it was said in, when one was active. Must be this Chat's.
@@ -1105,6 +1116,14 @@ pub enum ChatObservation {
         owner: ChatOwner,
         text: String,
         complete: bool,
+    },
+    /// A streamed checkpoint appends text at the accepted UTF-8 byte position.
+    AssistantTextAppend {
+        message_id: String,
+        /// The Turn it was said in. Must be this Chat's.
+        turn_id: String,
+        offset: usize,
+        text: String,
     },
     Tool {
         tool_id: String,
@@ -2527,6 +2546,18 @@ fn observe(
         }
         ChatObservation::CaptureAgentChanges { turn_id } => {
             let changes = receipt::read_changes(connection, chat_id, &turn_id, true)?;
+            if receipt::incomplete(connection, chat_id, &turn_id)? {
+                observe(
+                    connection,
+                    chat_id,
+                    ChatObservation::Notice {
+                        notice_id: format!("{turn_id}:incomplete-attribution"),
+                        text: "Ticket attribution for this Turn is incomplete because its original Workspace cutoff was unavailable.".into(),
+                        from_harness: false,
+                    },
+                    None,
+                )?;
+            }
             if changes.is_empty() {
                 return Ok(());
             }
@@ -2544,6 +2575,15 @@ fn observe(
                 },
                 None,
             )
+        }
+        ChatObservation::SessionIdentified {
+            native_session_id,
+            origin,
+        } => record_session(connection, chat_id, &native_session_id, origin),
+        ChatObservation::EffectiveSettings { settings } => {
+            set_effective_settings(connection, chat_id, &settings)?;
+            log(connection, chat_id, "chat", chat_id)?;
+            Ok(())
         }
         ChatObservation::AssistantText {
             message_id,
@@ -2571,6 +2611,41 @@ fn observe(
                 connection.execute(
                     "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7)",
                     params![message_id, chat_id, position, text, complete, turn_id, owner.column()],
+                )?;
+            }
+            Ok(())
+        }
+        ChatObservation::AssistantTextAppend {
+            message_id,
+            turn_id,
+            offset,
+            text,
+        } => {
+            require_turn(connection, chat_id, &turn_id)?;
+            if owned(connection, "chat_messages", chat_id, &message_id)? {
+                let updated = connection.execute(
+                    "UPDATE chat_messages SET text = text || ?2
+                     WHERE id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL
+                     AND turn_id = ?3 AND NOT complete AND length(CAST(text AS BLOB)) = ?4",
+                    params![message_id, text, turn_id, offset],
+                )?;
+                if updated == 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' does not follow its stored text"
+                    )));
+                }
+                log(connection, chat_id, "message", &message_id)?;
+            } else {
+                if offset != 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' has no stored prefix"
+                    )));
+                }
+                let position = log(connection, chat_id, "message", &message_id)?;
+                connection.execute(
+                    "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id)
+                     VALUES (?1, ?2, ?3, 'assistant', ?4, 0, ?5)",
+                    params![message_id, chat_id, position, text, turn_id],
                 )?;
             }
             Ok(())
@@ -2978,6 +3053,46 @@ pub(crate) fn delete_where(
     Ok(())
 }
 
+fn record_session(
+    connection: &Connection,
+    id: &str,
+    native_session_id: &str,
+    origin: ChatSessionOrigin,
+) -> Result<(), Error> {
+    let chat = read_chat(connection, id)?;
+    if chat.native_session_id.as_deref() == Some(native_session_id) {
+        return Ok(());
+    }
+    let session = Uuid::new_v4().to_string();
+    let position = log(connection, id, "session", &session)?;
+    connection.execute(
+        "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![session, id, position, native_session_id, name(origin)?],
+    )?;
+    log(connection, id, "chat", id)?;
+    Ok(())
+}
+
+fn set_effective_settings(connection: &Connection, id: &str, settings: &str) -> Result<(), Error> {
+    let settings: String = settings
+        .chars()
+        .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
+        .collect();
+    connection.execute(
+        "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
+        params![id, settings],
+    )?;
+    Ok(())
+}
+
+fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
+        params![id, paused],
+    )?;
+    Ok(())
+}
+
 fn read_sub_agent_link_pairs(
     connection: &Connection,
     chat_id: &str,
@@ -3022,12 +3137,43 @@ fn load_sub_agent_ticket_details(
 }
 
 impl Workspace {
+    /// A live Chat command can be retried without waiting through the normal
+    /// Workspace busy timeout and delaying Harness events.
+    pub fn try_chat_write<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, operation)
+    }
+
+    pub(crate) fn with_chat_busy_timeout<T>(
+        &mut self,
+        timeout: std::time::Duration,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.busy_timeout(timeout)?;
+        let result = operation(self);
+        let restored = self
+            .connection
+            .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT);
+        let result = result?;
+        restored?;
+        Ok(result)
+    }
+
     /// One immediate transaction: records and their change entries commit together or not at all.
     fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let mut retry_available = true;
+        self.chat_write_with_retry(write, true)
+    }
+
+    fn chat_write_with_retry<T>(
+        &mut self,
+        write: impl FnOnce(&Connection) -> Result<T, Error>,
+        mut retry_available: bool,
+    ) -> Result<T, Error> {
         loop {
             match self
                 .connection
@@ -3616,23 +3762,47 @@ impl Workspace {
         })
     }
 
+    /// A view's incidental mark-as-seen write makes one attempt without waiting for
+    /// another writer and returns the Chat only when the seen state changed.
+    pub fn try_mark_chat_seen(&mut self, id: &str) -> Result<Option<Chat>, Error> {
+        self.try_chat_write(|workspace| {
+            let (chat, changed) = workspace.mark_chat_seen_with_retry(id, false)?;
+            Ok(changed.then_some(chat))
+        })
+    }
+
     /// The person saw the Chat's outcome: every turn that has ended is seen. Changes
     /// nothing, and logs nothing, when nothing ended unseen.
     pub fn mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
+        let (chat, _) = self.mark_chat_seen_with_retry(id, true)?;
+        Ok(chat)
+    }
+
+    fn mark_chat_seen_with_retry(&mut self, id: &str, retry: bool) -> Result<(Chat, bool), Error> {
         let chat = self.chat(id)?;
         let through = self
             .last_ended_turn(id)?
             .filter(|through| *through > chat.seen_through);
         if through.is_none() && !chat.marked_unread {
-            return Ok(chat);
+            return Ok((chat, false));
         }
-        self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0 WHERE id = ?1",
-                params![id, through.unwrap_or(0)],
-            )?;
-            Ok(())
-        })
+        self.chat_write_with_retry(
+            |connection| {
+                // Another view may have marked the same outcome while this write
+                // waited. Keep the observed position and log only a change we made.
+                let changed = connection.execute(
+                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
+                     WHERE id = ?1 AND (seen_through < ?2 OR marked_unread = 1)",
+                    params![id, through.unwrap_or(0)],
+                )? != 0;
+                if changed {
+                    log(connection, id, "chat", id)?;
+                    trim(connection, id)?;
+                }
+                Ok((read_chat(connection, id)?, changed))
+            },
+            retry,
+        )
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
@@ -3734,13 +3904,7 @@ impl Workspace {
     }
 
     pub fn set_chat_queue_paused(&mut self, id: &str, paused: bool) -> Result<Chat, Error> {
-        self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
-                params![id, paused],
-            )?;
-            Ok(())
-        })
+        self.update_chat(id, |connection| set_queue_paused(connection, id, paused))
     }
 
     /// Record the harness-session identity now in use. A new identity is appended to the
@@ -3752,17 +3916,7 @@ impl Workspace {
         origin: ChatSessionOrigin,
     ) -> Result<Chat, Error> {
         self.chat_write(|connection| {
-            let chat = read_chat(connection, id)?;
-            if chat.native_session_id.as_deref() == Some(native_session_id) {
-                return Ok(chat);
-            }
-            let session = Uuid::new_v4().to_string();
-            let position = log(connection, id, "session", &session)?;
-            connection.execute(
-                "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![session, id, position, native_session_id, name(origin)?],
-            )?;
-            log(connection, id, "chat", id)?;
+            record_session(connection, id, native_session_id, origin)?;
             trim(connection, id)?;
             read_chat(connection, id)
         })
@@ -3893,8 +4047,11 @@ impl Workspace {
         &mut self,
         reply: PreparedChatInput<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
-        let (receipt, run, _) = self.save_prepared_input(reply, InputSource::AutomationReply)?;
-        Ok((receipt, run))
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
+            let (receipt, run, _) =
+                workspace.save_prepared_input(reply, InputSource::AutomationReply)?;
+            Ok((receipt, run))
+        })
     }
 
     /// The run's first Prompt may only be created while it still owns this Chat.
@@ -4645,16 +4802,8 @@ impl Workspace {
     /// Keep the settings the harness reported as in effect, replacing an earlier report.
     /// Cut to `CHAT_EFFECTIVE_SETTINGS_LIMIT` characters.
     pub fn set_chat_effective_settings(&mut self, id: &str, settings: &str) -> Result<Chat, Error> {
-        let settings: String = settings
-            .chars()
-            .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
-            .collect();
         self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
-                params![id, settings],
-            )?;
-            Ok(())
+            set_effective_settings(connection, id, settings)
         })
     }
 

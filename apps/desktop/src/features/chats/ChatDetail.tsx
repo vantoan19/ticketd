@@ -86,6 +86,7 @@ import {
   type ItemOf,
   type SubAgent,
   type TranscriptItem,
+  type ViewResponse,
 } from "@/features/chats/client";
 import { ChatFileTabs } from "./ChatFileTabs";
 import { createChatFileTabs, type OpenChatFile } from "./chat-file-tabs";
@@ -133,7 +134,7 @@ import {
   mainItems,
   unseenFrom,
   asStarting,
-  askerOf,
+  requestAskerTitle,
   isDenyOption,
   isLive,
   runningAgents,
@@ -522,11 +523,9 @@ function Conversation({
   useEffect(() => void arrivals.delete(id), [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
-  const [saving, setSaving] = useState<{
-    id: string;
-    text: string;
-    plan?: boolean;
-  } | null>(null);
+  const [saving, setSaving] = useState<ViewResponse | ItemOf<"plan"> | null>(
+    null,
+  );
   // A save as a Document is said in the pane's status line, with Open (CH-33).
   const statusLine = useStatusLine();
   const openDocument = useContext(DocumentNavigation);
@@ -561,14 +560,8 @@ function Conversation({
     void run(action, name).catch(() => {});
   const actions = useMemo<TranscriptActions>(
     () => ({
-      saveAsDocument: (response) =>
-        setSaving({ id: response.id, text: response.text }),
-      savePlan: (plan) =>
-        setSaving({
-          id: plan.id,
-          text: `Plan: ${plan.steps[0]?.text ?? ""}`,
-          plan: true,
-        }),
+      saveAsDocument: setSaving,
+      savePlan: setSaving,
       openFile: (path) => client.openFile(id, path),
       exportAttachment: (file) => client.exportAttachment(id, file),
       openPreview,
@@ -1153,12 +1146,24 @@ function Conversation({
         </div>
         <div className="chat-dock">
           {notice && <p className="chat-line chat-note">{notice}</p>}
+          {chat.saving_history && (
+            <p className="chat-line chat-note" role="status">
+              Waiting to save Chat history…
+            </p>
+          )}
+          {chat.storage_problem && (
+            <ProblemNotice
+              problem={chat.storage_problem}
+              harness={harness}
+              onAction={onNotice}
+            />
+          )}
           <div className="sr-only" aria-live="polite">
             {pending[0]
               ? requestLabel(
                   pending[0],
                   undefined,
-                  askerOf(pending[0], chat.sub_agents)?.title,
+                  requestAskerTitle(pending[0], chat.sub_agents),
                 )
               : chat.stopping
                 ? "Stopping…"
@@ -1481,14 +1486,14 @@ function Conversation({
         />
         {saving && (
           <SaveDocumentDialog
-            response={saving}
-            plan={saving.plan ?? false}
+            selection={saving}
             onClose={() => setSaving(null)}
-            onSave={async (responseId, title) => {
+            onSave={async (title) => {
               const document = await client.saveAsDocument(
                 id,
-                responseId,
+                saving.id,
                 title,
+                saving,
               );
               statusLine.show({
                 message: `Saved “${title}” to Documents`,

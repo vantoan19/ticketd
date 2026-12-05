@@ -205,4 +205,6 @@ pub struct BackupSaved {
 pub struct Restored {
     pub restored: std::path::PathBuf,
     pub safety_backup: std::path::PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_warning: Option<String>,
 }

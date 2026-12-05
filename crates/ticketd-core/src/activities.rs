@@ -81,7 +81,7 @@ pub(crate) fn linkable_document(tx: &Connection, id: &str) -> Result<(), Error> 
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ActivityPatch {
     pub brief: Option<String>,
     pub editing_agent: Option<String>,

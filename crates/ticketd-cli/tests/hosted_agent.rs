@@ -278,6 +278,199 @@ fn an_unlinked_chat_names_commands_for_the_latest_topic_instructions() {
     assert!(text(dir.path(), &args).contains("Include the current review status."));
 }
 
+#[allow(clippy::panic)] // A missing retry signal fails the test with the child's trace.
+fn wait_for_write_retry(child: &mut std::process::Child) -> std::thread::JoinHandle<String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let stderr = child.stderr.take().unwrap();
+    let (retried, first_retry) = mpsc::channel();
+    let logs = std::thread::spawn(move || {
+        let mut logs = String::new();
+        for line in BufReader::new(stderr).lines() {
+            let line = line.unwrap();
+            if line.contains("workspace request waiting for write access") {
+                let _ = retried.send(());
+            }
+            logs.push_str(&line);
+            logs.push('\n');
+        }
+        logs
+    });
+    if first_retry.recv_timeout(Duration::from_secs(40)).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the CLI never reported a retry: {}", logs.join().unwrap());
+    }
+    logs
+}
+
+#[test]
+fn an_activity_write_waits_for_the_workspace_and_replays_its_committed_result() {
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut workspace = Workspace::open(workspace_path(path)).unwrap();
+    let ticket = workspace.create_ticket("Verify the fix").unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: path.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let activity = |brief: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args([
+                "activity",
+                "add",
+                &ticket.reference,
+                "--brief",
+                brief,
+                "--agent",
+                "codex",
+                "--request-id",
+                "activity-during-contention",
+            ])
+            .current_dir(path)
+            .env("TICKETD_TEST_WORKSPACE", workspace_path(path))
+            .env(ticketd_core::CHAT_ID_VARIABLE, &chat.id)
+            .env("TICKETD_LOG", "off");
+        command
+    };
+    let writer = rusqlite::Connection::open(workspace_path(path)).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut child = activity("Fixed the cache")
+        .env("TICKETD_LOG", "info")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let logs = wait_for_write_retry(&mut child);
+    assert!(child.try_wait().unwrap().is_none());
+    assert_eq!(
+        workspace.activity_update_count(&ticket.reference).unwrap(),
+        0
+    );
+    writer.execute_batch("ROLLBACK").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", logs.join().unwrap());
+    let first: ticketd_core::Activity = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(first.brief, "Fixed the cache");
+    assert_eq!(first.editing_agent.as_deref(), Some("codex"));
+    assert_eq!(
+        workspace.activity(&ticket.reference, &first.id).unwrap(),
+        first
+    );
+    let credit = workspace.ticket_write_credits(&ticket.reference).unwrap();
+    assert_eq!(credit.activities[&first.id].chat_id, chat.id);
+
+    let replay = activity("Fixed the cache").output().unwrap();
+    assert!(replay.status.success(), "{replay:?}");
+    assert_eq!(replay.stdout, output.stdout);
+    let conflict = activity("Different Activity").output().unwrap();
+    assert_eq!(conflict.status.code(), Some(1));
+    assert!(conflict.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(conflict.stderr).unwrap().trim(),
+        "error: request ID was already used for different content: activity-during-contention"
+    );
+    assert_eq!(
+        workspace.activity_update_count(&ticket.reference).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_json_write_waits_when_a_competing_writer_blocks_workspace_open() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = workspace_path(directory.path());
+    let workspace = Workspace::open(&path).unwrap();
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    // In WAL mode an exclusive writer cannot block the CLI's initial schema reads.
+    writer
+        .pragma_update(None, "journal_mode", "DELETE")
+        .unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["write", "-", "--request-id", "create-after-open"])
+        .current_dir(directory.path())
+        .env("TICKETD_TEST_WORKSPACE", &path)
+        .env("TICKETD_LOG", "info")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"operation":"create_ticket","title":"Created after checkout"}"#)
+        .unwrap();
+    let logs = wait_for_write_retry(&mut child);
+    assert!(child.try_wait().unwrap().is_none());
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", logs.join().unwrap());
+    let WriteResult::Ticket(ticket) = serde_json::from_slice(&output.stdout).unwrap() else {
+        panic!("expected a Ticket: {output:?}");
+    };
+    assert_eq!(ticket.title, "Created after checkout");
+    assert_eq!(workspace.show_ticket(&ticket.reference).unwrap(), ticket);
+    assert_eq!(workspace.list_tickets().unwrap().len(), 1);
+}
+
+#[test]
+fn a_replayable_write_returns_the_original_validation_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut workspace = Workspace::open(workspace_path(path)).unwrap();
+    let ticket = workspace.create_ticket("Verify the fix").unwrap();
+    let started = std::time::Instant::now();
+    let output = invoke(
+        path,
+        &[
+            "activity",
+            "add",
+            &ticket.reference,
+            "--brief",
+            " ",
+            "--request-id",
+            "invalid-activity",
+        ],
+    );
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{output:?}"
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().lines().last(),
+        Some("error: activity brief must not be empty")
+    );
+    assert_eq!(
+        workspace.activity_update_count(&ticket.reference).unwrap(),
+        0
+    );
+}
+
 #[test]
 fn an_agent_records_progress_while_a_person_edits_the_same_ticket() {
     let dir = tempfile::tempdir().unwrap();

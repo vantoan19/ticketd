@@ -66,6 +66,7 @@ import {
   type ItemOf,
   type LinkedRecord,
   type SubAgent,
+  type ViewResponse,
 } from "@/features/chats/client";
 import { NoteCaption } from "@/features/chats/SubAgentNotices";
 import {
@@ -147,7 +148,7 @@ export type ShowSubAgent = (agent: string, opener: string) => void;
 
 /** What transcript items can ask of the Chat that owns them. Keep the object stable. */
 export type TranscriptActions = {
-  saveAsDocument: (response: ItemOf<"response">) => void;
+  saveAsDocument: (response: ViewResponse) => void;
   /** Saves a plan its turn left unfinished, as a checklist. */
   savePlan: (plan: ItemOf<"plan">) => void;
   /** Opens a file the turn changed; rejects with the reason it could not. */
@@ -447,7 +448,7 @@ function ReplyActions({
   readOnly,
   actions,
 }: {
-  item: ItemOf<"response">;
+  item: ViewResponse;
   readOnly: boolean;
   actions: TranscriptActions;
 }) {

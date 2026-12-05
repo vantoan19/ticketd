@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
-//! Format step 127 adds the Plan record tables without touching an existing row.
+//! Format step 128 adds the Plan record tables without touching an existing row.
 
 use rusqlite::Connection;
 use ticketd_core::{BackupCheck, FORMAT_VERSION, Workspace};
@@ -45,11 +45,11 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
 }
 
 #[test]
-fn upgrading_from_126_keeps_every_row_and_starts_the_plan_tables_empty() {
-    assert_eq!(FORMAT_VERSION, 127);
+fn upgrading_from_127_keeps_every_row_and_starts_the_plan_tables_empty() {
+    assert_eq!(FORMAT_VERSION, 128);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
-    ticketd_core::create_workspace_at_format_version(&path, 126).unwrap();
+    ticketd_core::create_workspace_at_format_version(&path, 127).unwrap();
     let bytes = directory
         .path()
         .join("workspace.sqlite3.attachments/f1/bytes/file.txt");
@@ -87,7 +87,7 @@ fn upgrading_from_126_keeps_every_row_and_starts_the_plan_tables_empty() {
     let version: i64 = upgraded
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 127);
+    assert_eq!(version, 128);
     for (table, rows, columns) in &before {
         assert_eq!(
             &dump(&upgraded, table, columns),
@@ -166,7 +166,7 @@ fn a_fresh_workspace_has_the_plan_schema() {
 }
 
 #[test]
-fn a_backup_taken_at_127_validates() {
+fn a_backup_taken_at_128_validates() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
     let plan = workspace.create_plan("Plan").unwrap();

@@ -13,6 +13,7 @@ import {
   type ChatState,
   type ChatStatus,
   type ChatSummary,
+  type DocumentSelection,
   type FolderFile,
   type HarnessInfo,
   type HarnessOptions,
@@ -32,7 +33,12 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { canSteer, changeLine, stepWords } from "@/features/chats/model";
+import {
+  canSteer,
+  changeLine,
+  joinResponseText,
+  stepWords,
+} from "@/features/chats/model";
 import {
   ticketAgentsSchema,
   type TicketAgent,
@@ -43,6 +49,18 @@ import {
   captureChatAttachment,
   type ChatAttachmentInput,
 } from "@/features/chats/composer-attachments";
+
+/** The checklist the native host would copy into the Document. */
+function planChecklist(plan: Extract<DocumentSelection, { kind: "plan" }>) {
+  const explanation = plan.explanation == null ? "" : `${plan.explanation}\n\n`;
+  const steps = plan.steps
+    .map(
+      ({ text, status }) =>
+        `- [${status === "completed" ? "x" : " "}] ${text}\n`,
+    )
+    .join("");
+  return explanation + steps;
+}
 
 /** Words for a condition that holds now and is not a failure; as the host says them. */
 const CONDITION_WORDS: Partial<Record<string, string>> = {
@@ -1970,10 +1988,54 @@ export function createMockChatClient(
         );
       client.openedFiles.push(path);
     },
-    async saveAsDocument(id, responseId, title) {
-      const response = get(id).items.find((item) => item.id === responseId);
-      if (response?.kind !== "response" && response?.kind !== "plan")
-        throw new ChatError("failed", "That response no longer exists.");
+    async saveAsDocument(id, itemId, title, selection) {
+      const items = get(id).items;
+      if (selection.kind === "response") {
+        const ids =
+          selection.sourceIds && selection.sourceIds.length > 0
+            ? selection.sourceIds
+            : [itemId];
+        if (ids[0] !== itemId || new Set(ids).size !== ids.length)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+        let assembled = "";
+        let previousIndex = -1;
+        let previousTurn: string | null | undefined;
+        for (const sourceId of ids) {
+          const index = items.findIndex((item) => item.id === sourceId);
+          const item = index >= 0 ? items[index] : undefined;
+          if (
+            item?.kind !== "response" ||
+            item.state !== "complete" ||
+            index <= previousIndex ||
+            (previousTurn != null && item.turn_id !== previousTurn)
+          )
+            throw new ChatError(
+              "document_source_not_saved",
+              "Wait for Chat history to save.",
+            );
+          assembled = joinResponseText(assembled, item.text);
+          previousIndex = index;
+          previousTurn = item.turn_id;
+        }
+        if (assembled !== selection.text)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      } else {
+        const item = items.find((item) => item.id === itemId);
+        if (
+          item?.kind !== "plan" ||
+          planChecklist(item) !== planChecklist(selection)
+        )
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      }
       client.savedDocuments.push(title);
       return `document-${client.savedDocuments.length}`;
     },

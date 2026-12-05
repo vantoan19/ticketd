@@ -5308,6 +5308,7 @@ dependencies = [
 name = "ticketd-automation-runner"
 version = "0.2.0"
 dependencies = [
+ "rusqlite",
  "serde_json",
  "tempfile",
  "ticketd-chat-host",
@@ -5324,6 +5325,7 @@ dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

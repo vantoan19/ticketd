@@ -206,7 +206,10 @@ Runtime failures exit with status 1 and argument errors with status 2.
 - Reminders print `{"reference":...,"due_at":...}` from `reminder show`, `set` and
   `snooze`, with `due_at` null when there is none; `reminder dismiss` prints
   `{"dismissed":true}` or `{"dismissed":false}`. `backup` prints `{"path":...}` and
-  `restore-workspace` prints `{"restored":...,"safety_backup":...}`.
+  `restore-workspace` prints `{"restored":...,"safety_backup":...}`. If the
+  replacement is installed and the final directory sync fails, the command
+  still exits successfully. The JSON includes `sync_warning` and the warning
+  is also printed on stderr.
 - Keys appear in the order of the record's definition, so `document keep`,
   `document trash` and `document restore` print exactly what `document show` does.
 - `list --latest-update` and `search --latest-update` print

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// strings. JSON serialization of this typed request defines equality: array order and exact
 /// strings matter; omitted optional fields deserialize to their defaults. IDs share one
 /// workspace-wide namespace across all operations.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum WriteRequest {
     RemoveRemoteAttachment {

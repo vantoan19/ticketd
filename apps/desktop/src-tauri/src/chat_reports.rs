@@ -119,7 +119,7 @@ fn report_of(
             record,
         });
     }
-    if let Some(plan) = records::read::<PlanRecord>(&tool.name, PLAN_RECORD_NAME, &tool.input) {
+    if let Some(plan) = plan_record(tool) {
         let state = match (active, stop) {
             (true, Some(StopState::Unconfirmed)) => "unconfirmed",
             (true, _) => "running",
@@ -167,10 +167,13 @@ pub fn is_report(tool: &ChatTool) -> bool {
     [REASONING_RECORD_NAME, PLAN_RECORD_NAME, FILES_RECORD_NAME].contains(&tool.name.as_str())
 }
 
-/// A plan as a Document: a checklist where only completed steps are checked.
-pub fn plan_document(tool: &ChatTool, chat_title: &str, date: &str) -> Option<String> {
-    let plan = records::read::<PlanRecord>(&tool.name, PLAN_RECORD_NAME, &tool.input)?;
-    let mut text = format!("From Chat “{chat_title}”, {date}.\n\n");
+pub fn plan_record(tool: &ChatTool) -> Option<PlanRecord> {
+    records::read(&tool.name, PLAN_RECORD_NAME, &tool.input)
+}
+
+/// The part of the Document copied from the plan. Only completed steps are checked.
+pub fn plan_checklist(plan: &PlanRecord) -> String {
+    let mut text = String::new();
     if let Some(explanation) = &plan.explanation {
         text.push_str(explanation);
         text.push_str("\n\n");
@@ -182,7 +185,7 @@ pub fn plan_document(tool: &ChatTool, chat_title: &str, date: &str) -> Option<St
         };
         text.push_str(&format!("- [{mark}] {}\n", step.text));
     }
-    Some(text)
+    text
 }
 
 // ---------------------------------------------------------------------------
@@ -526,8 +529,8 @@ mod tests {
             started_at: None,
         };
         assert_eq!(
-            plan_document(&tool, "Rate limits", "Nov 13, 2026").as_deref(),
-            Some("From Chat “Rate limits”, Nov 13, 2026.\n\n- [x] Read\n- [ ] Write\n")
+            plan_checklist(&plan_record(&tool).unwrap()),
+            "- [x] Read\n- [ ] Write\n"
         );
     }
 }

@@ -1,25 +1,35 @@
-use rusqlite::{Connection, OptionalExtension, named_params, params};
-use serde::Deserialize;
+use std::path::PathBuf;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, functions::FunctionFlags, named_params, params,
+};
+use serde::{Deserialize, Serialize};
 
 use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange, NOW, invalid};
 use crate::Error;
 
 const SUBMISSION_KEY: &str = "submission:";
+const START_KEY: &str = "turn-start:";
+const END_KEY: &str = "turn-end:";
 pub(super) const FEED_HEADS: &str = "json_object(
     'history', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ticket_history'), 0),
     'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0),
+    'workspace_events', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0),
     'link_obs', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_link_observations'), 0))";
 
 /// The observed Turn whose receipt is due. Keep this value across storage failures
 /// so a retry uses the first end boundary it could read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatTurnReceipt {
     turn_id: String,
     end: Option<EndBoundary>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct EndBoundary {
     at: String,
-    feed_heads: String,
+    feed_heads: Option<String>,
 }
 
 impl ChatTurnReceipt {
@@ -29,6 +39,10 @@ impl ChatTurnReceipt {
 
     pub fn turn_id(&self) -> &str {
         &self.turn_id
+    }
+
+    pub fn observed_at(&self) -> Option<&str> {
+        self.end.as_ref().map(|boundary| boundary.at.as_str())
     }
 
     pub(super) fn capture_end(&mut self, connection: &Connection) -> Result<(), Error> {
@@ -50,7 +64,7 @@ impl ChatTurnReceipt {
                 |row| {
                     Ok(EndBoundary {
                         at: row.get(0)?,
-                        feed_heads: row.get(1)?,
+                        feed_heads: Some(row.get(1)?),
                     })
                 },
             )?),
@@ -58,18 +72,58 @@ impl ChatTurnReceipt {
     }
 }
 
+/// Reads Ticket feed heads at a live Turn boundary without waiting for a write
+/// checkout. The shared file lock prevents reading across a Workspace replacement.
+#[derive(Clone)]
+pub struct ChatReceiptReader(pub(crate) PathBuf);
+
+impl ChatReceiptReader {
+    pub fn capture(&self, turn_id: String) -> ChatTurnReceipt {
+        let observed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let boundary = self.read_boundary().unwrap_or(EndBoundary {
+            at: observed_at,
+            feed_heads: None,
+        });
+        ChatTurnReceipt {
+            turn_id,
+            end: Some(boundary),
+        }
+    }
+
+    fn read_boundary(&self) -> Result<EndBoundary, Error> {
+        let lock = std::fs::File::open(crate::backup::lock_path(&self.0))?;
+        fs2::FileExt::try_lock_shared(&lock)?;
+        let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(std::time::Duration::ZERO)?;
+        // Take the time after both heads from the same read snapshot. Keep the
+        // original observation time as the fallback when this read is unavailable.
+        Ok(
+            connection.query_row(&format!("SELECT {FEED_HEADS}, {NOW}"), [], |row| {
+                Ok(EndBoundary {
+                    at: row.get(1)?,
+                    feed_heads: Some(row.get(0)?),
+                })
+            })?,
+        )
+    }
+}
+
 pub(super) enum Boundary<'a> {
     Submission(&'a str),
     Start(&'a str),
     End(&'a str),
+    UnavailableStart(&'a str),
+    UnavailableEnd(&'a str),
 }
 
 impl Boundary<'_> {
     fn key(self) -> Vec<u8> {
         let (prefix, id) = match self {
             Self::Submission(id) => (SUBMISSION_KEY, id),
-            Self::Start(id) => ("turn-start:", id),
-            Self::End(id) => ("turn-end:", id),
+            Self::Start(id) => (START_KEY, id),
+            Self::End(id) => (END_KEY, id),
+            Self::UnavailableStart(id) => ("turn-start-unavailable:", id),
+            Self::UnavailableEnd(id) => ("turn-end-unavailable:", id),
         };
         format!("{prefix}{id}").into_bytes()
     }
@@ -79,6 +133,13 @@ impl Boundary<'_> {
 struct FeedHeads {
     history: i64,
     activities: i64,
+}
+
+#[derive(Deserialize)]
+struct BoundaryHeads {
+    #[serde(flatten)]
+    feeds: FeedHeads,
+    workspace_events: Option<i64>,
 }
 
 /// Record the last allocated number in each feed in the boundary's
@@ -104,7 +165,23 @@ pub(super) fn record_turn_boundary<'a>(
     let matching = |receipt: &&mut ChatTurnReceipt| matches!(boundary, Boundary::Start(id) | Boundary::End(id) if id == receipt.turn_id);
     if let Some(receipt) = pending.filter(matching) {
         let end = ChatTurnReceipt::end_boundary(&mut receipt.end, connection)?;
-        save_boundary(connection, chat_id, boundary, Some(&end.feed_heads))?;
+        if let Some(heads) = &end.feed_heads {
+            save_boundary(connection, chat_id, boundary, Some(heads))?;
+        } else {
+            // Keep unavailable evidence separate so older readers can still read
+            // the same Workspace format using their legacy timestamp fallback.
+            let unavailable = match boundary {
+                Boundary::Start(id) => Boundary::UnavailableStart(id),
+                Boundary::End(id) => Boundary::UnavailableEnd(id),
+                other => other,
+            };
+            save_boundary(
+                connection,
+                chat_id,
+                unavailable,
+                Some(r#"{"history":0,"activities":0}"#),
+            )?;
+        }
         return Ok(Some(&end.at));
     }
     record_boundary(connection, chat_id, boundary)?;
@@ -127,26 +204,69 @@ fn save_boundary(
     Ok(())
 }
 
-fn read_boundary(
+fn boundary_payload(
     connection: &Connection,
     chat_id: &str,
     boundary: Boundary<'_>,
-) -> Result<Option<FeedHeads>, Error> {
-    let payload: Option<String> = connection
+) -> Result<Option<String>, Error> {
+    let payload = connection
         .query_row(
             "SELECT history_number FROM chat_record_writes WHERE activity_id = ?1 AND chat_id = ?2",
             params![boundary.key(), chat_id],
             |row| row.get(0),
         )
         .optional()?;
-    decode_boundary(payload.as_deref())
+    Ok(payload)
 }
 
-fn decode_boundary(payload: Option<&str>) -> Result<Option<FeedHeads>, Error> {
+pub(super) fn incomplete(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(
+        boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some()
+            || boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some(),
+    )
+}
+
+fn decode_boundary(payload: Option<&str>) -> Result<Option<BoundaryHeads>, Error> {
     payload
         .map(serde_json::from_str)
         .transpose()
         .map_err(Into::into)
+}
+
+/// Sync keeps the original RFC 3339 spelling of an Activity's time. Compare
+/// UTC seconds and the original fractional digits without rounding the window.
+fn timestamp_key(value: String) -> String {
+    let Ok(instant) = DateTime::parse_from_rfc3339(&value) else {
+        return value;
+    };
+    let mut key = instant.to_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
+    if key.starts_with('+') {
+        // An offset can carry UTC into year 10000. Sort it after four-digit years.
+        key.replace_range(..1, "~");
+    }
+    if let Some(fraction) = value.get(19..).and_then(|suffix| suffix.strip_prefix('.')) {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        let fraction = fraction[..digits].trim_end_matches('0');
+        if !fraction.is_empty() {
+            key.push('.');
+            key.push_str(fraction);
+        }
+    }
+    key
+}
+
+pub(crate) fn register_receipt_timestamp(connection: &Connection) -> Result<(), Error> {
+    connection.create_scalar_function(
+        "ticketd_receipt_timestamp",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| Ok(context.get::<Option<String>>(0)?.map(timestamp_key)),
+    )?;
+    Ok(())
 }
 
 /// Tag writes in the CLI's own transaction. A BLOB in the unused slot identifies
@@ -217,10 +337,21 @@ pub(super) fn read_changes(
     }
 
     let mut attributed_start = observed_start.clone();
-    let mut start = read_boundary(connection, chat_id, Boundary::Start(turn_id))?;
-    let end = read_boundary(connection, chat_id, Boundary::End(turn_id))?;
+    let start_payload = boundary_payload(connection, chat_id, Boundary::Start(turn_id))?;
+    let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
+    let observed = decode_boundary(start_payload.as_deref())?;
+    let observed_heads = observed.as_ref().map(|heads| heads.feeds);
+    let observed_events = observed.and_then(|heads| heads.workspace_events);
+    let mut start = observed_heads;
+    let end = decode_boundary(end_payload.as_deref())?.map(|heads| heads.feeds);
+    let missing_start = start_payload.is_none()
+        && boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some();
+    let missing_end = end_payload.is_none()
+        && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
+    let mut earliest_exact_submission: Option<(FeedHeads, String)> = None;
+    let mut first_unavailable_start = observed_start.clone();
     let mut submissions = connection.prepare(
-        "SELECT a.recorded_at, w.history_number
+        "SELECT a.recorded_at, w.history_number, a.intent
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
          LEFT JOIN chat_record_writes w ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
          WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2
@@ -230,16 +361,42 @@ pub(super) fn read_changes(
     while let Some(row) = rows.next()? {
         let at: String = row.get(0)?;
         let payload: Option<String> = row.get(1)?;
+        let intent: String = row.get(2)?;
+        // Only the submission that began the Turn can anchor its start cutoff; steers
+        // arrive mid-turn after earlier work may already have committed.
+        let starts_turn = intent != "steer";
         match decode_boundary(payload.as_deref())? {
-            // Both feeds only advance, so the smaller pair precedes the other.
-            Some(heads) => start = start.map(|other| other.min(heads)),
-            None if at <= observed_start => start = None,
+            Some(BoundaryHeads { feeds: heads, .. }) if starts_turn => {
+                // Both feeds only advance, so the smaller pair precedes the other.
+                start = start.map(|other| other.min(heads));
+                if missing_start {
+                    let submission = (heads, at.clone());
+                    earliest_exact_submission = Some(match earliest_exact_submission {
+                        Some(first) => first.min(submission),
+                        None => submission,
+                    });
+                }
+            }
+            Some(_) => {}
+            None if starts_turn && at <= observed_start => {
+                start = None;
+                first_unavailable_start = first_unavailable_start.min(at.clone());
+            }
             None => {}
         }
         attributed_start = attributed_start.min(at);
     }
+    // Choose among exact submissions by feed order, even if the clock moved
+    // backward. Across boundaries without exact evidence we still need time.
+    if let Some((heads, at)) = earliest_exact_submission
+        && at < first_unavailable_start
+    {
+        start = Some(heads);
+    }
 
     let ordered_start = start.is_some();
+    let ordered_observed_start = observed_heads.is_some();
+    let observed_heads = observed_heads.unwrap_or_default();
     let ordered_end = end.is_some();
     let start = start.unwrap_or_default();
     let end = end.unwrap_or(FeedHeads {
@@ -249,30 +406,66 @@ pub(super) fn read_changes(
     // Seek into the two feeds by primary key before looking up the tickets. A
     // boundary belongs to what preceded it, so only the upper bound is inclusive.
     // Legacy windows fall back to timestamps where a boundary was not recorded.
-    // Untagged writes still need a matching agent and an unambiguous observed Turn.
+    // Untagged writes cannot use an earlier submission. A locally authored
+    // Activity can use the observed start and end heads if its clock moved
+    // backward: its latest creation event shares the timestamp set by the INSERT. For
+    // every untagged change, compare competing Turn boundaries by feed position
+    // where possible. When this Turn's time disagrees with feed order, an
+    // uncertain competing boundary cannot establish that the change is ours.
     let mut statement = connection.prepare(
-        "WITH changes AS (
+        "WITH feed_changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
-                    h.timestamp AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
-                    w.activity_id IS X'' AS ordered_writer
+                    ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
+                    w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start,
+                    NULL AS activity_id, NULL AS reported_at, h.ticket_id AS ticket_id
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
              WHERE h.kind = 'status' AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
-             SELECT 'update', t.reference, t.title, '', a.brief, a.reported_at, 1, a.number, a.editing_agent, w.chat_id,
-                    w.history_number IS X''
+             SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
+                    w.history_number IS X'', a.number > :observed_activities_start, a.id, a.reported_at, a.ticket_id
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
              WHERE a.number > :activities_start AND a.number <= :activities_end
+         ), changes AS (
+             SELECT *,
+                    CASE source WHEN 0 THEN '$.history' ELSE '$.activities' END AS feed_path,
+                    (at > :observed_start OR (at = :observed_start AND NOT :missing_start)) AS in_start_time,
+                    (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AS in_end_time
+             FROM feed_changes
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
-         WHERE (writer = :chat_id AND (:ordered_start OR at >= :attributed_start)
-             AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer)))
-            OR (writer IS NULL AND agent = :harness AND at >= :observed_start
-             AND (:ended_at IS NULL OR at <= :ended_at) AND NOT EXISTS (
+         WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
+             OR (at = :attributed_start AND NOT :missing_start))
+             AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
+            OR (writer IS NULL AND agent = :harness
+             AND (NOT :ordered_observed_start OR after_observed_start)
+             AND ((in_start_time AND in_end_time)
+                OR (:ordered_observed_start AND (:ordered_end OR in_end_time)
+                    AND activity_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM workspace_events e
+                    WHERE e.id = (
+                        SELECT created.id FROM workspace_events created
+                        WHERE created.id > :observed_event_start AND created.type = 'activity.created'
+                          AND created.ticket_id = changes.ticket_id
+                          AND json_extract(created.current, '$.id') = changes.activity_id
+                        ORDER BY created.id DESC LIMIT 1
+                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation')
+                )))
+             AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
-                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND o.started_at <= at
-                   AND (o.ended_at IS NULL OR o.ended_at >= at)))
+                 LEFT JOIN chat_record_writes opening
+                   ON opening.chat_id = o.chat_id AND opening.activity_id = CAST(:start_key || o.id AS BLOB)
+                 LEFT JOIN chat_record_writes closing
+                   ON closing.chat_id = o.chat_id AND closing.activity_id = CAST(:end_key || o.id AS BLOB)
+                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id
+                   AND COALESCE(changes.seq > json_extract(opening.history_number, changes.feed_path),
+                                NOT (changes.in_start_time AND changes.in_end_time)
+                                    OR ticketd_receipt_timestamp(o.started_at) <= changes.at)
+                   AND COALESCE(changes.seq <= json_extract(closing.history_number, changes.feed_path),
+                                NOT (changes.in_start_time AND changes.in_end_time) OR o.ended_at IS NULL
+                                    OR ticketd_receipt_timestamp(o.ended_at) >= changes.at)
+             ))
          ORDER BY at, source, seq LIMIT :limit",
     )?;
     let changes = statement
@@ -280,11 +473,19 @@ pub(super) fn read_changes(
             named_params! {
                 ":chat_id": chat_id,
                 ":harness": harness,
-                ":attributed_start": attributed_start,
-                ":observed_start": observed_start,
-                ":ended_at": ended_at,
+                ":attributed_start": timestamp_key(attributed_start),
+                ":observed_start": timestamp_key(observed_start),
+                ":ended_at": ended_at.map(timestamp_key),
                 ":ordered_start": ordered_start,
+                ":ordered_observed_start": ordered_observed_start,
+                ":start_key": START_KEY,
+                ":end_key": END_KEY,
+                ":observed_event_start": observed_events,
+                ":observed_history_start": observed_heads.history,
+                ":observed_activities_start": observed_heads.activities,
                 ":ordered_end": ordered_end,
+                ":missing_start": missing_start,
+                ":missing_end": missing_end,
                 ":history_start": start.history,
                 ":history_end": end.history,
                 ":activities_start": start.activities,
@@ -311,4 +512,735 @@ pub(super) fn read_changes(
         )?
         .collect::<Result<_, _>>()?;
     Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ChatItem, ChatObservation, ChatObservationBatch, ChatSubmissionIntent, ChatTurnState,
+        NewChat, Workspace,
+    };
+
+    #[test]
+    fn a_receipt_with_an_unavailable_start_preserves_known_writes_and_excludes_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let untagged = workspace
+            .add_activity(&ticket.reference, "Untagged tie", Some("codex"))
+            .unwrap();
+        workspace.act_for_chat(&chat.id).unwrap();
+        let tagged = workspace
+            .add_activity(&ticket.reference, "Tagged tie", None)
+            .unwrap();
+        drop(workspace);
+
+        let receipt_reader = ChatReceiptReader(path.canonicalize().unwrap());
+        let replacement = crate::session::lock_exclusive(&path, std::time::Duration::ZERO).unwrap();
+        let start = receipt_reader.capture("turn".into());
+        assert!(start.end.as_ref().unwrap().feed_heads.is_none());
+        drop(replacement);
+
+        let mut workspace = Workspace::open(&path).unwrap();
+        workspace.act_for_chat(&chat.id).unwrap();
+        let known = workspace
+            .add_activity(&ticket.reference, "Known write", None)
+            .unwrap();
+        let start_at = start.observed_at().unwrap();
+        let start_time = chrono::DateTime::parse_from_rfc3339(start_at)
+            .unwrap()
+            .to_utc();
+        let known_at = (start_time + chrono::TimeDelta::milliseconds(1))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        // Pin the two preceding writes to the same millisecond as the observation.
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id IN (?2, ?3)",
+                params![start_at, tagged.id, untagged.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![known_at, known.id],
+            )
+            .unwrap();
+
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                },
+                ChatObservation::CaptureAgentChanges {
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        let mut end = receipt_reader.capture("turn".into());
+        let boundary = end.end.as_mut().unwrap();
+        assert!(boundary.feed_heads.is_some());
+        // Keep the end strictly after the tie without relying on the clock moving.
+        boundary.at = (start_time + chrono::TimeDelta::milliseconds(2))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let later = workspace
+            .add_activity(&ticket.reference, "Written after the cutoff", None)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![known_at, later.id],
+            )
+            .unwrap();
+        batch.turn_start = Some(start);
+        batch.turn_end = Some(end);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        let snapshot = workspace.chat_snapshot(&chat.id, 20).unwrap();
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Notice(notice) if notice.text.contains("attribution for this Turn is incomplete")
+        )));
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Known write".into()
+            },]
+        );
+    }
+
+    #[test]
+    fn an_exact_submission_anchors_an_unavailable_start_only_when_earlier() {
+        const SUBMITTED_AT: &str = "2026-01-01T00:00:00.001Z";
+        for (observed_at, steer_at, expected) in [
+            ("2026-01-01T00:00:00.002Z", None, &["After submission"][..]),
+            (
+                "2026-01-01T00:00:00.000Z",
+                None,
+                &["Before submission", "After submission"][..],
+            ),
+            ("2026-01-01T00:00:00.001Z", None, &[][..]),
+            (
+                "2026-01-01T00:00:00.002Z",
+                Some("2026-01-01T00:00:00.000Z"),
+                &["After submission"][..],
+            ),
+            (
+                "2026-01-01T00:00:00.001Z",
+                Some("2026-01-01T00:00:00.000Z"),
+                &["Before submission", "After submission"][..],
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+            let chat = workspace
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: dir.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            let ticket = workspace.create_ticket("Referenced").unwrap();
+            workspace.act_for_chat(&chat.id).unwrap();
+            let before = workspace
+                .add_activity(&ticket.reference, "Before submission", None)
+                .unwrap();
+            let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+            workspace
+                .record_chat_submission(
+                    &chat.id,
+                    &input.id,
+                    "attempt",
+                    ChatSubmissionIntent::NewTurn,
+                )
+                .unwrap();
+            let after = workspace
+                .add_activity(&ticket.reference, "After submission", None)
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id IN (?2, ?3)",
+                    params![SUBMITTED_AT, before.id, after.id],
+                )
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE chat_submission_attempts SET recorded_at = ?1 WHERE id = 'attempt'",
+                    [SUBMITTED_AT],
+                )
+                .unwrap();
+            let mut observations = vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+            ];
+            if let Some(steer_at) = steer_at {
+                let steer = workspace
+                    .save_chat_input(None, &chat.id, "Follow-up")
+                    .unwrap();
+                workspace
+                    .record_chat_submission(
+                        &chat.id,
+                        &steer.id,
+                        "steer",
+                        ChatSubmissionIntent::Steer,
+                    )
+                    .unwrap();
+                workspace
+                    .connection
+                    .execute(
+                        "UPDATE chat_submission_attempts SET recorded_at = ?1 WHERE id = 'steer'",
+                        [steer_at],
+                    )
+                    .unwrap();
+                observations.push(ChatObservation::SubmissionProcessing {
+                    attempt_id: "steer".into(),
+                    turn_id: "turn".into(),
+                });
+            }
+            let mut batch = ChatObservationBatch::new(chat.id.clone(), observations);
+            batch.turn_start = Some(ChatTurnReceipt {
+                turn_id: "turn".into(),
+                end: Some(EndBoundary {
+                    at: observed_at.to_owned(),
+                    feed_heads: None,
+                }),
+            });
+            workspace.apply_chat_observation_batch(&batch).unwrap();
+
+            let changes = workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap();
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|excerpt| ChatAgentChange::Update {
+                    reference: ticket.reference.clone(),
+                    excerpt: (*excerpt).into(),
+                })
+                .collect();
+            assert_eq!(
+                changes, expected,
+                "Turn observed at {observed_at}, steer recorded at {steer_at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_steer_with_an_earlier_clock_does_not_anchor_a_missing_turn_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+        workspace
+            .record_chat_submission(
+                &chat.id,
+                &input.id,
+                "attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE chat_submission_attempts SET recorded_at = '2026-01-01T00:00:01.000Z' WHERE id = 'attempt'",
+                [],
+            )
+            .unwrap();
+        // Simulate an unavailable submission head while keeping the submission attempt.
+        workspace
+            .connection
+            .execute(
+                "DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = CAST(?2 AS BLOB)",
+                params![chat.id, "submission:attempt"],
+            )
+            .unwrap();
+
+        workspace.act_for_chat(&chat.id).unwrap();
+        let between = workspace
+            .add_activity(&ticket.reference, "Before the steer", None)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = '2026-01-01T00:00:01.500Z' WHERE id = ?1",
+                [&between.id],
+            )
+            .unwrap();
+
+        let steer = workspace
+            .save_chat_input(None, &chat.id, "Follow-up")
+            .unwrap();
+        workspace
+            .record_chat_submission(&chat.id, &steer.id, "steer", ChatSubmissionIntent::Steer)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE chat_submission_attempts SET recorded_at = '2026-01-01T00:00:00.000Z' WHERE id = 'steer'",
+                [],
+            )
+            .unwrap();
+
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "steer".into(),
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        batch.turn_start = Some(ChatTurnReceipt {
+            turn_id: "turn".into(),
+            end: Some(EndBoundary {
+                at: "2026-01-01T00:00:02.000Z".into(),
+                feed_heads: None,
+            }),
+        });
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Before the steer".into(),
+            }]
+        );
+    }
+
+    fn capture_boundary(workspace: &Workspace, turn: &str, at: &str) -> ChatTurnReceipt {
+        let mut receipt = ChatTurnReceipt::new(turn.into());
+        receipt.capture_end(&workspace.connection).unwrap();
+        receipt.end.as_mut().unwrap().at = at.into();
+        receipt
+    }
+
+    fn set_activity_creation_time(workspace: &Workspace, id: &str, time: &str) {
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                params![time, id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE workspace_events SET at = ?1
+                 WHERE type = 'activity.created' AND json_extract(current, '$.id') = ?2",
+                params![time, id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn untagged_activities_use_the_observed_start_heads_when_the_clock_moves_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+        workspace
+            .record_chat_submission(
+                &chat.id,
+                &input.id,
+                "attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        let before = workspace
+            .add_activity(
+                &ticket.reference,
+                "Before the observed start",
+                Some("codex"),
+            )
+            .unwrap();
+        let start = capture_boundary(&workspace, "turn", "2026-01-01T00:00:01.000Z");
+        let overlap = capture_boundary(&workspace, "overlap", "2026-01-01T00:00:01.500Z");
+
+        let after = workspace
+            .add_activity(&ticket.reference, "After the observed start", Some("codex"))
+            .unwrap();
+        let replaced = workspace
+            .add_activity(
+                &ticket.reference,
+                "Locally created and then deleted",
+                Some("codex"),
+            )
+            .unwrap();
+        // Wall-clock order disagrees with feed order on both sides of the start.
+        const BACKDATED: &str = "2026-01-01T00:00:00.000Z";
+        set_activity_creation_time(&workspace, &before.id, "2026-01-01T00:00:02.000Z");
+        set_activity_creation_time(&workspace, &after.id, BACKDATED);
+        set_activity_creation_time(&workspace, &replaced.id, BACKDATED);
+
+        workspace
+            .delete_activity(&ticket.reference, &replaced.id)
+            .unwrap();
+        use crate::{SyncKind, SyncPart, SyncPartKind, SyncValue};
+        let mut incoming = workspace
+            .export_sync_record(SyncKind::Ticket, &ticket.id)
+            .unwrap();
+        let remote_id = uuid::Uuid::new_v4().to_string();
+        for id in [remote_id.clone(), replaced.id.clone()] {
+            incoming.parts.push(SyncPart {
+                id,
+                kind: SyncPartKind::Activity,
+                fields: [
+                    ("body", "Earlier Activity from another device"),
+                    ("reported_at", BACKDATED),
+                    ("updated_at", BACKDATED),
+                    ("agent", "codex"),
+                ]
+                .map(|(key, value)| (key.to_owned(), SyncValue::Text(value.into())))
+                .into(),
+            });
+        }
+        workspace
+            .applying_incoming(Some("Another device"), |workspace| {
+                workspace.apply_sync_record(&incoming)
+            })
+            .unwrap();
+        // Even a same-millisecond receipt cannot make a synced Activity local.
+        workspace
+            .connection
+            .execute(
+                "UPDATE workspace_events SET at = ?1
+                 WHERE type = 'activity.created' AND json_extract(current, '$.id') IN (?2, ?3)",
+                params![BACKDATED, remote_id, replaced.id],
+            )
+            .unwrap();
+
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        batch.turn_start = Some(start);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference.clone(),
+                excerpt: "After the observed start".into(),
+            }]
+        );
+
+        let other = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut batch = ChatObservationBatch::new(
+            other.id.clone(),
+            vec![ChatObservation::TurnStarted {
+                turn_id: "overlap".into(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        );
+        batch.turn_start = Some(overlap);
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        // This Activity came after both starts. Its time alone appears to place
+        // it in the first Turn, before the second had started.
+        let mixed_clock = workspace
+            .add_activity(&ticket.reference, "After both starts", Some("codex"))
+            .unwrap();
+        set_activity_creation_time(&workspace, &mixed_clock.id, "2026-01-01T00:00:01.250Z");
+        for (chat_id, turn_id) in [(&chat.id, "turn"), (&other.id, "overlap")] {
+            assert!(
+                workspace
+                    .chat_turn_agent_changes(chat_id, turn_id)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_end_keeps_local_activities_observed_before_the_clock_moved_back() {
+        const START: &str = "2026-01-01T00:00:01.000Z";
+        const END: &str = "2026-01-01T00:00:02.000Z";
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+
+        for (exact_end, expected) in [
+            (true, "Observed before the end"),
+            (false, "Inside the timestamp window"),
+        ] {
+            let chat = workspace
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: dir.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            let turn_id = format!("turn-{exact_end}");
+            let start = capture_boundary(&workspace, &turn_id, START);
+            let before_end = workspace
+                .add_activity(&ticket.reference, "Observed before the end", Some("codex"))
+                .unwrap();
+            set_activity_creation_time(&workspace, &before_end.id, "2026-01-01T00:00:03.000Z");
+
+            let mut end = capture_boundary(&workspace, &turn_id, END);
+            if !exact_end {
+                end.end.as_mut().unwrap().feed_heads = None;
+            }
+            let after_end = workspace
+                .add_activity(
+                    &ticket.reference,
+                    "Inside the timestamp window",
+                    Some("codex"),
+                )
+                .unwrap();
+            set_activity_creation_time(&workspace, &after_end.id, "2026-01-01T00:00:01.500Z");
+
+            let mut batch = ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: turn_id.clone(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: turn_id.clone(),
+                        state: ChatTurnState::Completed,
+                        detail: None,
+                        problem: None,
+                        problem_resets_at: None,
+                        ending: None,
+                    },
+                ],
+            );
+            batch.turn_start = Some(start);
+            batch.turn_end = Some(end);
+            workspace.apply_chat_observation_batch(&batch).unwrap();
+            assert_eq!(
+                workspace
+                    .chat_turn_agent_changes(&chat.id, &turn_id)
+                    .unwrap(),
+                [ChatAgentChange::Update {
+                    reference: ticket.reference.clone(),
+                    excerpt: expected.into(),
+                }],
+                "exact end: {exact_end}"
+            );
+        }
+    }
+
+    #[test]
+    fn receipt_windows_compare_synced_activity_instants_at_full_precision() {
+        const START: &str = "2026-01-01T03:00:00.000Z";
+        const END: &str = "2026-01-01T04:00:00.000Z";
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        // These are the original strings that can already exist in a Workspace
+        // after sync, alongside locally authored and older unzoned Activity times.
+        for (brief, at) in [
+            ("Offset inside", "2026-01-01T00:30:00-03:00"),
+            ("Offset earlier", "2026-01-01T05:15:00+02:00"),
+            ("Just after start", "2026-01-01T03:00:00.000001Z"),
+            ("Exact start", "2026-01-01T03:00:00Z"),
+            ("Exact end", "2026-01-01T04:00:00.0000000Z"),
+            ("Offset outside", "2026-01-01T03:30:00-02:00"),
+            ("Legacy time", "2026-01-01T03:20:00"),
+            ("Last", "2026-01-01T03:59:59.9999999992Z"),
+            ("Before last", "2026-01-01T03:59:59.9999999991Z"),
+        ] {
+            let activity = workspace
+                .add_activity(&ticket.reference, brief, Some("codex"))
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                    params![at, activity.id],
+                )
+                .unwrap();
+        }
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                },
+            ],
+        );
+        let unavailable = |at: &str| ChatTurnReceipt {
+            turn_id: "turn".into(),
+            end: Some(EndBoundary {
+                at: at.into(),
+                feed_heads: None,
+            }),
+        };
+        batch.turn_start = Some(unavailable(START));
+        batch.turn_end = Some(unavailable(END));
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+        let expected = [
+            "Just after start",
+            "Offset earlier",
+            "Legacy time",
+            "Offset inside",
+            "Before last",
+            "Last",
+        ]
+        .map(|excerpt| ChatAgentChange::Update {
+            reference: ticket.reference.clone(),
+            excerpt: excerpt.into(),
+        });
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            expected
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retained_session_reads_the_receipt_heads_from_its_checked_out_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.sqlite3");
+        let second = dir.path().join("second.sqlite3");
+        let alias = dir.path().join("workspace.sqlite3");
+        Workspace::open(&first).unwrap();
+        let mut workspace = Workspace::open(&second).unwrap();
+        let ticket = workspace.create_ticket("Second workspace").unwrap();
+        workspace
+            .add_activity(&ticket.reference, "Only in the second Workspace", None)
+            .unwrap();
+        drop(workspace);
+
+        symlink(&first, &alias).unwrap();
+        let session = crate::WorkspaceSession::for_file(&alias).unwrap();
+        let first = session.workspace().unwrap();
+        std::fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+        let second = session.workspace().unwrap();
+        let activities = |reader: ChatReceiptReader| {
+            let end = reader.capture("turn".into()).end.unwrap();
+            decode_boundary(end.feed_heads.as_deref())
+                .unwrap()
+                .unwrap()
+                .feeds
+                .activities
+        };
+        assert_eq!(activities(first.chat_receipt_reader()), 0);
+        assert_eq!(activities(second.chat_receipt_reader()), 1);
+    }
 }

@@ -3,7 +3,7 @@
 //! order; `automation_advance` moves a started run along, and `automation_endings`
 //! decides how it ends.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -440,28 +440,52 @@ fn queue_without_ticket(
 /// How the local time is written where a schedule counts from.
 const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
+/// Whether any finished Automation run is past retention and due to expire.
+pub(crate) fn has_expired(connection: &Connection, now: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM automation_runs
+            WHERE status NOT IN ('queued', 'running') AND created_at < ?1
+        )",
+        [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
+        |row| row.get(0),
+    )?)
+}
+
 /// Removes finished runs created more than 90 days before `now`, with the Chats they
 /// still own. A Chat the person took over is no longer owned and stays.
-pub(crate) fn expire(connection: &Connection, now: &str) -> Result<(), Error> {
-    connection.execute_batch(
+/// Deletes finished runs past retention, except runs whose Chats are in `pending_chats`.
+pub(crate) fn expire(
+    connection: &mut Connection,
+    now: &str,
+    pending_chats: &[String],
+) -> Result<(), Error> {
+    let cutoff = crate::events::cutoff(connection, now, RETENTION_DAYS)?;
+    let pending_chats = serde_json::to_string(pending_chats)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
-    connection.execute(
+    transaction.execute(
         "INSERT INTO expired_runs SELECT id FROM automation_runs
-         WHERE status NOT IN ('queued', 'running') AND created_at < ?1",
-        [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
+         WHERE status NOT IN ('queued', 'running') AND created_at < ?1
+         AND id NOT IN (SELECT automation_run_id FROM chats
+                        WHERE automation_run_id IS NOT NULL
+                        AND id IN (SELECT value FROM json_each(?2)))",
+        params![cutoff, pending_chats],
     )?;
     crate::chats::delete_where(
-        connection,
+        &transaction,
         "automation_run_id IN (SELECT id FROM expired_runs)",
         &[],
     )?;
-    connection.execute_batch(
+    transaction.execute_batch(
         "DELETE FROM inbox_entries WHERE kind = 'automation_run' AND from_value IN (SELECT id FROM expired_runs);
          DELETE FROM automation_run_steps WHERE run_id IN (SELECT id FROM expired_runs);
          DELETE FROM automation_runs WHERE id IN (SELECT id FROM expired_runs);
          DELETE FROM expired_runs;",
     )?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -908,8 +932,10 @@ impl Workspace {
         chat_id: &str,
         replied: bool,
     ) -> Result<Option<AutomationRun>, Error> {
-        crate::write_scope::run(&self.connection, |connection| {
-            take_over_chat(connection, chat_id, replied)
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
+            crate::write_scope::run(&workspace.connection, |connection| {
+                take_over_chat(connection, chat_id, replied)
+            })
         })
     }
 

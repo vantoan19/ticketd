@@ -1,15 +1,21 @@
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
-    TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
+    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
 mod instructions;
 mod output;
+mod retry;
 mod skills;
 mod source_refresh;
 
@@ -1869,6 +1875,40 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
         .ok_or_else(|| "give a check and a nonempty reason as CHECK=REASON".into())
 }
 
+impl Command {
+    fn replayable_request_id(&self) -> Option<&str> {
+        match self {
+            Self::Write { request_id, .. }
+            | Self::Activity {
+                command:
+                    ActivityCommand::Add { request_id, .. } | ActivityCommand::Edit { request_id, .. },
+            }
+            | Self::Document {
+                command:
+                    DocumentCommand::Create { request_id, .. }
+                    | DocumentCommand::Change { request_id, .. }
+                    | DocumentCommand::LinkTicket { request_id, .. }
+                    | DocumentCommand::UnlinkTicket { request_id, .. },
+            }
+            | Self::Attachment {
+                command:
+                    AttachmentCommand::RemoveFromTicketd { request_id, .. }
+                    | AttachmentCommand::Quarantine { request_id, .. }
+                    | AttachmentCommand::Restore { request_id, .. }
+                    | AttachmentCommand::Rename { request_id, .. },
+            } => request_id.as_deref(),
+            Self::Work {
+                command:
+                    WorkCommand::Start { ticket, .. }
+                    | WorkCommand::Progress { ticket, .. }
+                    | WorkCommand::Finish { ticket, .. },
+            } => ticket.request_id.as_deref(),
+            // Uploads and external publication have their own recovery protocols.
+            _ => None,
+        }
+    }
+}
+
 fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::error::Error>> {
     use clap::{CommandFactory, FromArgMatches};
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
@@ -1942,28 +1982,29 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         }
         _ => None,
     };
+    if let Command::Backup { path } = &command {
+        match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+            Some(workspace) => Workspace::backup_file(workspace, path)?,
+            None => Workspace::backup_default(path)?,
+        };
+        writeln!(
+            output,
+            "{}",
+            serde_json::to_string(&output::BackupSaved { path: path.clone() })?
+        )?;
+        return Ok(());
+    }
     if let Command::RestoreWorkspace { path, target } = &command {
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("TICKETD_TEST_WORKSPACE").map(std::path::PathBuf::from));
-        let restored = match &destination {
-            Some(workspace) => ticketd_core::workspace_file(workspace)?,
-            None => ticketd_core::default_workspace_file()?,
-        };
-        let safety = match destination {
-            Some(workspace) => Workspace::restore(workspace, path)?,
-            None => Workspace::restore_default(path)?,
-        };
-        writeln!(
+        return restore_workspace(
+            destination.as_deref(),
+            Path::new(path),
             output,
-            "{}",
-            serde_json::to_string(&output::Restored {
-                restored: restored.path,
-                safety_backup: safety,
-            })?
-        )?;
-        return Ok(());
+            &mut std::io::stderr(),
+        );
     }
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
@@ -1983,17 +2024,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
-    let mut workspace = open_workspace()?;
+    let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
+        let mut workspace = open_workspace()?;
+        workspace.act_from_command_line()?;
+        // Each attempt preserves the original Chat and Automation attribution.
+        if let Some(chat) = &origin.chat_id {
+            workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+        }
+        if origin.automation_run_id.is_some() {
+            workspace.act_for_automation()?;
+        }
+        Ok(workspace)
+    })?;
     tracing::debug!("workspace opened");
-    workspace.act_from_command_line()?;
-    // Run by a Chat's harness: what this command writes is credited to that Chat.
-    if let Some(chat) = &origin.chat_id {
-        workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
-    }
-    // Run inside an Automation run: what this command writes cannot trigger Automations.
-    if origin.automation_run_id.is_some() {
-        workspace.act_for_automation()?;
-    }
     if let Command::Source {
         command:
             SourceCommand::Github {
@@ -2037,7 +2080,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -2049,7 +2093,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -2083,7 +2128,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         summary.as_deref(),
                         &body,
                     )?)?,
-                    Some(id) => bare(workspace.write(
+                    Some(id) => bare(retry::write(
+                        &mut workspace,
                         Some(&id),
                         WriteRequest::CreateDocument {
                             title,
@@ -2198,7 +2244,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                bare(workspace.write_from_cli(
+                bare(retry::write(
+                    &mut workspace,
                     request_id.as_deref(),
                     WriteRequest::ChangeDocument { id, patch },
                 )?)?
@@ -2224,10 +2271,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             workspace.deliver_due_reminders()?;
             serde_json::to_string(&workspace.inbox(limit, offset)?)?
         }
-        Command::Backup { path } => {
-            workspace.backup(&path)?;
-            serde_json::to_string(&output::BackupSaved { path })?
-        }
+        Command::Backup { .. } => return Err("backup was not performed".into()),
         Command::InspectBackup { path } => {
             let inspection = workspace.inspect_backup(path)?;
             let text = serde_json::to_string(&inspection)?;
@@ -2285,7 +2329,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
+            serde_json::to_string(&retry::write(
+                &mut workspace,
+                request_id.as_deref(),
+                request,
+            )?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -2531,20 +2579,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
                 WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
             };
-            // The harness can launch the command before its Step reaches the host.
-            // A short grace period lets the exact per-call receipt win over a Chat-only link.
-            for _ in 0..10 {
-                if workspace.ticket_work_call_observed()? {
-                    break;
+            let request_id = ticket.request_id.as_deref();
+            let receipt = retry::on_workspace_lock(request_id, "record work", || {
+                // The harness can launch the command before its Step reaches the host.
+                // A short grace period lets the exact per-call receipt win over a Chat-only link.
+                for _ in 0..10 {
+                    if workspace.ticket_work_call_observed()? {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            serde_json::to_string(&workspace.record_ticket_work(
-                &ticket.reference,
-                action,
-                &text,
-                ticket.request_id.as_deref(),
-            )?)?
+                workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+            })?;
+            serde_json::to_string(&receipt)?
         }
         Command::Activity { command } => match command {
             ActivityCommand::Add {
@@ -2565,7 +2612,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 match (reference, plan) {
                     (_, Some(plan)) => {
                         if request_id.is_some() {
-                            bare(workspace.write(
+                            bare(retry::write(
+&mut workspace,
                                 request_id.as_deref(),
                                 WriteRequest::AddPlanUpdate {
                                     plan_id: plan,
@@ -2587,7 +2635,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     }
                     (Some(reference), None) => {
                         if request_id.is_some() {
-                            bare(workspace.write(
+                            bare(retry::write(
+&mut workspace,
                                 request_id.as_deref(),
                                 WriteRequest::AddActivityWithDetails {
                                     reference,
@@ -2630,7 +2679,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 match target {
                     RecordTarget::Plan { plan, id } => {
                         if request_id.is_some() {
-                            bare(workspace.write(
+                            bare(retry::write(
+&mut workspace,
                                 request_id.as_deref(),
                                 WriteRequest::EditPlanUpdate {
                                     plan_id: plan,
@@ -2644,7 +2694,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     }
                     RecordTarget::Ticket { reference, id } => {
                         if request_id.is_some() {
-                            bare(workspace.write(
+                            bare(retry::write(
+&mut workspace,
                                 request_id.as_deref(),
                                 WriteRequest::EditActivity {
                                     reference,
@@ -3508,6 +3559,43 @@ fn source_settings(
     Ok(values)
 }
 
+fn restore_workspace(
+    destination: Option<&Path>,
+    backup: &Path,
+    output: &mut impl Write,
+    warnings: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let restored = match destination {
+        Some(workspace) => ticketd_core::workspace_file(workspace)?,
+        None => ticketd_core::default_workspace_file()?,
+    };
+    let installation = match destination {
+        Some(workspace) => Workspace::restore(workspace, backup),
+        None => Workspace::restore_default(backup),
+    };
+    let outcome = RestoreOutcome::from_installation(installation)?;
+    let sync_warning = outcome.sync_warning();
+    let safety_backup = outcome.safety_backup;
+    if let Some(warning) = &sync_warning {
+        let _ = writeln!(
+            warnings,
+            "warning: The Workspace was restored to {}. {warning} Safety backup at {}.",
+            restored.path.display(),
+            safety_backup.display(),
+        );
+    }
+    writeln!(
+        output,
+        "{}",
+        serde_json::to_string(&output::Restored {
+            restored: restored.path,
+            safety_backup,
+            sync_warning,
+        })?
+    )?;
+    Ok(())
+}
+
 fn require_chat_id<'a>(origin: &'a Origin, subcommand: &str) -> Result<&'a str, String> {
     origin
         .chat_id
@@ -3652,7 +3740,8 @@ fn attachment_command(
         AttachmentCommand::Purge { id, confirm: _ } => {
             serde_json::to_string(&workspace.purge_attachment(&id)?)?
         }
-        AttachmentCommand::RemoveFromTicketd { id, request_id } => match workspace.write(
+        AttachmentCommand::RemoveFromTicketd { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RemoveRemoteAttachment { id },
         )? {
@@ -3663,14 +3752,16 @@ fn attachment_command(
             Some(id) => serde_json::to_string(&workspace.attachment_cleanup_review(&id)?)?,
             None => serde_json::to_string(&workspace.attachment_cleanup_reviews(limit, offset)?)?,
         },
-        AttachmentCommand::Quarantine { id, request_id } => match workspace.write(
+        AttachmentCommand::Quarantine { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::QuarantineAttachment { id },
         )? {
             WriteResult::Attachment(file) => serde_json::to_string(&file)?,
             _ => return Err("unexpected quarantine result".into()),
         },
-        AttachmentCommand::Restore { id, request_id } => match workspace.write(
+        AttachmentCommand::Restore { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RestoreAttachment { id },
         )? {
@@ -3713,7 +3804,8 @@ fn attachment_command(
             id,
             display_name,
             request_id,
-        } => match workspace.write(
+        } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RenameAttachment { id, display_name },
         )? {
@@ -4029,5 +4121,54 @@ fn parse_relationship_kind(
         "related" => Ok(ticketd_core::RelationshipKind::Related),
         "discovered" => Ok(ticketd_core::RelationshipKind::Discovered),
         _ => Err("relationship kind must be related or discovered".into()),
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    #![allow(clippy::unwrap_used)] // A failed restore fixture must fail the test.
+
+    use super::*;
+
+    #[test]
+    fn restore_reports_the_installed_workspace_and_safety_copy_when_final_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let mut current = Workspace::open(&workspace).unwrap();
+        let recovered = current.create_ticket("In the backup").unwrap();
+        current.backup(&backup).unwrap();
+        let original = current.create_ticket("In the safety copy").unwrap();
+        drop(current);
+
+        ticketd_core::fail_final_restore_sync_for_test();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
+
+        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        let restored = PathBuf::from(reported["restored"].as_str().unwrap());
+        let safety = PathBuf::from(reported["safety_backup"].as_str().unwrap());
+        let sync_warning = reported["sync_warning"].as_str().unwrap();
+        assert_eq!(restored, workspace.canonicalize().unwrap());
+        assert!(sync_warning.contains("The final Workspace directory sync failed"));
+        assert!(sync_warning.contains("injected final restore sync failure"));
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("The Workspace was restored"));
+        assert!(stderr.contains(sync_warning));
+        assert!(stderr.contains(&safety.display().to_string()));
+
+        assert!(dir.path().join("workspace.sqlite3.restore.json").is_file());
+        let installed = Workspace::open(restored).unwrap();
+        assert_eq!(installed.list_tickets().unwrap().len(), 1);
+        assert_eq!(
+            installed.show_ticket(&recovered.reference).unwrap().title,
+            recovered.title,
+        );
+        let saved = Workspace::open(safety).unwrap();
+        assert_eq!(
+            saved.show_ticket(&original.reference).unwrap().title,
+            original.title,
+        );
     }
 }

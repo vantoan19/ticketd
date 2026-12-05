@@ -95,7 +95,7 @@ pub struct PlanRecord {
     pub files: Vec<Attachment>,
 }
 
-/// Format version 127: the Plan tables, the Details Document origin column, change
+/// Format version 128: the Plan tables, the Details Document origin column, change
 /// tracking and sync capture. Nothing is backfilled, so the upgrade changes no existing row.
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch(

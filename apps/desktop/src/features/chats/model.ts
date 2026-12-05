@@ -12,6 +12,7 @@ import type {
   TicketdCall,
   TranscriptItem,
   ItemOf,
+  ViewResponse,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { scopeIsPath } from "@/features/chats/files";
@@ -601,7 +602,7 @@ export type Turn = {
    */
   blocks: TurnBlock[];
   /** The turn's last response, when no step follows it. */
-  final?: ItemOf<"response">;
+  final?: ViewResponse;
   /** Why the turn stopped: stopped, quit or failed. */
   marker?: ItemOf<"marker">;
   /** A plan the turn ended with unfinished: a card above the final response. */
@@ -674,7 +675,7 @@ const TURN_WORDS = {
 export const SUB_AGENT_WORDS = {
   lost: ["Contact lost after", "Contact lost"],
 } as const;
-/** The same, for a harness that never says when a sub-agent finishes (Antigravity). */
+/** The same, for a harness that never says when a sub-agent finishes. */
 export const SUB_AGENT_ENDS_WITH_TURN = {
   lost: SUB_AGENT_WORDS.lost,
   ended: ["Ended with the turn after", "Ended with the turn"],
@@ -731,12 +732,12 @@ export function receiptLine(request: ItemOf<"request">) {
 type DraftResponse = {
   kind: "response";
   key: string;
-  item: ItemOf<"response">;
+  item: ViewResponse;
   kept?: false;
 };
 
 /** Joins two response fragments with a paragraph break when they do not already have one. */
-function joinResponseText(first: string, next: string): string {
+export function joinResponseText(first: string, next: string): string {
   if (!first) return next;
   if (!next) return first;
   const trailing = first.endsWith("\n\n") ? 2 : first.endsWith("\n") ? 1 : 0;
@@ -747,10 +748,7 @@ function joinResponseText(first: string, next: string): string {
 }
 
 /** Merges consecutive response items with no steps between them into one response. */
-function mergeResponses(
-  first: ItemOf<"response">,
-  next: ItemOf<"response">,
-): ItemOf<"response"> {
+function mergeResponses(first: ViewResponse, next: ViewResponse): ViewResponse {
   const state =
     first.state === "streaming" || next.state === "streaming"
       ? "streaming"
@@ -761,6 +759,10 @@ function mergeResponses(
     ...first,
     text: joinResponseText(first.text, next.text),
     state,
+    sourceIds: [
+      ...(first.sourceIds ?? [first.id]),
+      ...(next.sourceIds ?? [next.id]),
+    ],
   };
 }
 
@@ -1428,6 +1430,16 @@ export function askerOf(
 ): SubAgent | undefined {
   return request.owner
     ? agents.find((agent) => agent.id === request.owner)
+    : undefined;
+}
+
+/** The owner can be known before the sub-agent's named record is saved. */
+export function requestAskerTitle(
+  request: PendingRequest,
+  agents: readonly SubAgent[],
+): string | undefined {
+  return request.owner
+    ? (askerOf(request, agents)?.title ?? "Sub-agent")
     : undefined;
 }
 

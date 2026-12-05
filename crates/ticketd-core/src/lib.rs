@@ -10,6 +10,9 @@ mod backup;
 mod backup_archive;
 mod restore;
 pub use backup::BackupRecord;
+pub use restore::RestoreOutcome;
+#[cfg(feature = "test-restore-sync")]
+pub use restore::{fail_final_restore_sync_for_test, fail_restore_sync_through_reopen_for_test};
 mod backup_review;
 mod restore_points;
 pub use backup_review::{
@@ -232,6 +235,9 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::journal::{
+    ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
+};
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
     CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
@@ -241,17 +247,17 @@ pub use chats::{
     ChatFileDiffKind, ChatFilePatch, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
     ChatInputStanding, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
     ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter,
-    ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation, ChatOwner,
-    ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent,
-    ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide,
-    ChatWorkflowGuideStatus, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, FolderChat,
-    NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile,
-    SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
-    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
-    sub_agent_title,
+    ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
+    ChatObservationBatch, ChatOwner, ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind,
+    ChatQueueEdit, ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession,
+    ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt,
+    ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
+    ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput,
+    ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket,
+    TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
+    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -330,6 +336,22 @@ pub enum Error {
     #[error("invalid Chat record: {0}")]
     Chat(String),
     #[error("{0}")]
+    ChatJournal(String),
+    #[error(
+        "Cannot use the local Chat journal. Check available disk space and the Workspace folder permissions, then retry. {source}"
+    )]
+    ChatJournalUnavailable {
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "Cannot recover the local Chat journal for the backup. Open ticketd to finish saving Chat history, then retry. {source}"
+    )]
+    ChatJournalBackupRecovery {
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("{0}")]
     InvalidChatLinkTarget(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
@@ -361,6 +383,23 @@ pub enum Error {
     #[error("backup or restore failed: restore failed: {source}; safety backup: {}", safety.display())]
     Restore {
         safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
+    RestoreInstalled {
+        safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "The replacement Workspace was installed. Accessing it failed ({source}). Safety backup at {}.{}",
+        safety.display(),
+        .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
+    )]
+    InstalledWorkspaceUnavailable {
+        safety: std::path::PathBuf,
+        sync_warning: Option<String>,
         #[source]
         source: Box<Error>,
     },

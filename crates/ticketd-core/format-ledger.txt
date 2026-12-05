@@ -1567,6 +1567,14 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chats.silent_link_change_seq
 
 ## 127
++ table chat_observation_receipts
++ table chat_workspace_generation
++ column chat_observation_receipts.batch_id
++ column chat_observation_receipts.change_position
++ column chat_workspace_generation.generation
++ column chat_workspace_generation.id
+
+## 128
 + table plan_attachments
 + table plan_events
 + table plan_evidence
