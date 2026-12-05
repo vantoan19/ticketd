@@ -791,6 +791,7 @@ export function TicketWorkspaceView({
                     activityVisible={!expanded && !(narrow && narrowDetail)}
                     onActivitySeen={reportPlanActivity}
                     header={besideList ? planHeader : null}
+                    narrow={narrow}
                     onScroll={workspace.rememberOverview}
                     selected={selected}
                     onOpen={(reference, trigger) => {
