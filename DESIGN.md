@@ -142,11 +142,12 @@ Ready and Blocked are availability indicators, not extra statuses. Canceled and 
 
 Each dot color keeps one meaning across every view:
 
-| Dot    | Value     | Meaning                                                                                                                     |
-| ------ | --------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Green  | `#45A557` | Ready, and other positive states such as an external source that is open and synced                                         |
-| Orange | `#FF990A` | Blocked, and other states that need attention: Source unavailable, an unrecognized tracker state, an unresolved publication |
-| Blue   | `#0062D1` | Unread                                                                                                                      |
+| Dot    | Value                 | Meaning                                                                                                                     |
+| ------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Green  | `#45A557`             | Ready, and other positive states such as an external source that is open and synced                                         |
+| Orange | `#FF990A`             | Blocked, and other states that need attention: Source unavailable, an unrecognized tracker state, an unresolved publication |
+| Blue   | `#0062D1`             | Unread                                                                                                                      |
+| Teal   | `#067A6E` / `#45DEC5` | Monitoring: a Chat waiting on background tasks (`--teal`, no new token)                                                     |
 
 Transient and settled states, such as Refreshing GitHub… or Closed on GitHub, use words without a dot.
 
@@ -1358,6 +1359,20 @@ What a harness did not report is not drawn: no row, pill, card, files row or con
 - **Plan:** while its turn runs, only the dock pill (`list-todo`, "3 of 7 done · {current step}") opening a popover of steps. A finished plan is a row in the turn, "Plan · 7 of 7 done"; one left unfinished is a card ("Plan · 3 of 7 done", `circle-check` or `circle` steps, open ones " · Not finished" or " · Not confirmed") with a 14px status glyph per step and a compact Save as Document action at the right of the transparent hairline footer.
 - **Changed files:** `file-diff` and "3 files changed · +53 −7", counting only confirmed edits (" · 1 not confirmed"). It opens 32px file rows: mono path shortened in the middle, "new", "deleted" or "renamed", counts or "—", and Copy path. A row opens the file in the system's default app for it, with the reason under the row when it cannot; deleted files are not buttons.
 - **Context:** a quiet 12px mono count before Stop in a 32px ghost button, "144k" in `muted-foreground`; from 80% it reads "84% context" in `foreground` after the attention dot. It opens the Chat context popover at its Context group, and closing it returns to the message box. That group reads "Context" and "144k / 200k", one 4px bar (`muted-foreground` on `control-boundary`, `foreground` from 80%) with a 1px tick where the harness compacts, then one 12px line: "72% used · Compacts near 180k", "Compacted at 10:13 PM" once it has, and "As of 2:41 PM" only when the report predates the turn. The harness's categories wait behind "Details", largest first, with one decimal below 100k.
+
+### Background tasks
+
+Background tasks are work a harness leaves running (ADR 0042). They share the sub-agent's row recipe and are never Chats. The Chat details section is titled **Activity** (count, then All, Live and Tasks), and shows when a Chat has any sub-agent or task.
+
+A **task leaf** is one 28px row in the tree, aligned to the 16px chevron and icon columns at every depth: kind icon (Shell, Monitor, MCP task, Workflow, Long-running) or a 12px spinner, the title, then a clock or outcome word. No second line; output belongs to the log tab. A monitor or long-running task reads "Monitoring" with a still icon. An owner lists its tasks before its child sub-agents, running first, then the latest five finished with Show earlier. Stop is the filled square in a 24px row-action button, shown on hover or focus where the harness can stop one task, named "Stop {title}". Antigravity rows get none and no disabled button; the shared tooltip and the log tab say once that it cannot stop one task.
+
+The **Step badge** on the launching step follows the step's words as one suffix with the secondary-button edge: `Background · Running`, `Monitoring`, `Completed`, `Failed`, `Stopped`, `Contact lost`. It never spins, so a turn keeps one live spinner, and it opens the task's log tab. Task Steps stay under a folded turn's work line.
+
+**Monitoring** is a teal dot beside the word, never a spinner. It ranks below Failed and above Done. The Chats list row reads "Monitoring · 2 tasks" at 300px. Over the Chat details toggle, a dot or spinner and the live count show only while the sidebar is hidden.
+
+The **tray pill** is the sub-agent strip's recipe, live only, and gone at zero. It shows plural kind counts ("2 shells · 1 monitor"), or one task's title and clock, and opens a 360px list with Open and Stop. Composer Stop names what it ends ("Stop Antigravity and its 2 background tasks").
+
+The **log tab** joins the Chat's file tabs, on a 40px underline bar. Its head shows state and owner, then the command in a code block with Copy, with Wrap, a live-tail indicator and **Stop task**. Its footer names the source. Claude Code's reads "Read-only from the task's output file", the path, and "Last 2,000 lines · 1.2 MB" when capped. Lost contact adds one ticketd note, and the next message carries a caption like the sub-agent one.
 
 ### Sub-agent conversations
 

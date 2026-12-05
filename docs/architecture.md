@@ -383,6 +383,39 @@ other than quitting, the sub-agents still running end as stopped by ticketd with
 The view sets a sub-agent's `capabilities.stop` only where the descriptor declares Stop one
 and the sub-agent runs now in the background in a live session.
 
+Background tasks (ADR 0042) are a lane beside sub-agents. `chat_background_tasks`
+(format 126) holds one row per task, keyed by the Chat and the harness's native ID. A row
+has its optional owning sub-agent, the Step that launched it, its kind, state, who stopped
+it and why, a title, the command, a summary, the `output_file` path Claude reported, a
+bounded output preview, and its times. Ambient and transcript-less Claude tasks never get a
+row. The adapters report `BackgroundTaskStarted`, `Updated`, `Progress`, `OutputDelta` and
+`Ended` host events, and Claude also sends a `BackgroundTasksSnapshot`, since its
+`background_tasks_changed` is level-triggered: the supervisor reconciles live rows against
+it and keeps a removed task's identity briefly for a trailing notification. A frame from a
+superseded Claude run never overwrites a newer state. Codex promotes a command still
+running when its turn completes, and reconciles with `thread/backgroundTerminals/list` on
+the main and child threads. Antigravity promotes an `execute` call the planner moved past
+while it was still in progress, and groups it by the child prefix. The descriptor's
+`BackgroundTaskSupport` declares what each harness can do.
+
+The supervisor keeps the running tasks in `ChatLive`. Status ranks Monitoring below Failed
+and above Done: finite tasks (shell, MCP task, workflow) hold it after a clean turn and
+delay the Done notification, monitors and long-running tasks only add a count, and neither
+blocks `Send` or the queue. Stopping one is `HarnessRuntime::stop_background_task`, default
+`Refusal::Unsupported`, through `ChatHost` and the `chat_stop_background_task` command:
+Claude sends `stop_task`, Codex `thread/backgroundTerminals/terminate`, Antigravity
+refuses. Stop on the Chat, stop one sub-agent, Trash, Quit and the end of an unattended
+Automation step stop the tasks they cover before the harness closes; Archive does not. At
+start the core marks every task still running as lost, and the next message carries one
+note about them in the text sent to the harness, stored apart from the person's words.
+
+`chat_background_task_output(chat_id, task_id, offset?)` serves the stored preview for
+Codex and Antigravity. For Claude it reads the task's `output_file` under strict rules:
+the path must equal the one recorded on that Chat's task row, symlinks and special files
+are refused, the read is read-only and capped to the log viewer's limits, and the reply
+says when it was cut. Nothing else under Claude's folders is read. Logs name no title,
+command or output text.
+
 The storage half of this design exists: the core's Chat workflows
 (`crates/ticketd-core/src/chats.rs`) own these records and the change log. Chat
 tables do not move the workspace change token, so streaming a turn does not make

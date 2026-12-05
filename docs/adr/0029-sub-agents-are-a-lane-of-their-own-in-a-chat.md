@@ -13,6 +13,8 @@ the sub-agents the harness starts; it does not start them.
 
 [ADR 0041](0041-allow-direct-input-when-codex-confirms-it.md) supersedes the
 read-only rule in decision 8 for supported Codex sub-agents.
+[ADR 0042](0042-track-background-tasks-in-a-lane-of-their-own.md) refines
+decisions 2 and 10 for background commands and monitors.
 
 ## Decision
 
@@ -24,6 +26,8 @@ read-only rule in decision 8 for supported Codex sub-agents.
   v1 and v2), or an Antigravity child conversation. Claude background shells
   and monitors stay Steps. Ambient and transcript-less Claude tasks are
   excluded. Claude workflows, remote agents and agent teams are out of scope.
+  _Refined by ADR 0042: background shells and monitors are background tasks,
+  tracked in their own lane._
 
 ### Words
 
@@ -73,6 +77,8 @@ read-only rule in decision 8 for supported Codex sub-agents.
   Done once, when it goes quiet (no Turn and no running sub-agent).
   Background commands and monitors do not hold Done back, and a sub-agent
   finishing does not notify by itself.
+  _Refined by ADR 0042: finite background tasks hold Monitoring and delay Done;
+  monitors and long-running processes still do not._
 
 ### Control
 
