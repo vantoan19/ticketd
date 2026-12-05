@@ -3,7 +3,8 @@
 //! Codex runs a long command as a unified-exec process: its `commandExecution` item has a
 //! `processId` and stays `inProgress` while the process lives, and the process can outlive the
 //! turn that started it, on the Chat's thread or on a sub-agent's thread. Such a process is a
-//! background task of kind `command`: the task id is the `processId`, the tool is the item id,
+//! background task of kind `command`: the task id is the thread and item id (a `processId` can be
+//! reused by a later command or app-server, an item id cannot), the tool is the item id,
 //! the owner is the sub-agent whose thread it runs on (`None` for the Chat's own thread).
 //!
 //! What makes one:
@@ -58,6 +59,8 @@ struct Command {
 struct Task {
     thread: String,
     item: String,
+    /// What `terminate` names; not the task id, since Codex may reuse it.
+    process: String,
 }
 
 #[derive(Debug)]
@@ -75,8 +78,11 @@ pub(in crate::codex) struct Tracker {
     /// of the mapping and in fixtures that play no list requests.
     pub(in crate::codex) reconcile: bool,
     commands: Vec<Command>,
-    /// By process id.
+    /// By task id (see [`task_id`]).
     tasks: HashMap<String, Task>,
+    /// The `processId` of every task this session made, kept after it ends: a stop may
+    /// still reach for one a moment after it was cleaned.
+    processes: HashMap<String, String>,
     rounds: u64,
     round: Option<Round>,
     outbox: Vec<(String, Value, Call)>,
@@ -86,15 +92,21 @@ impl Tracker {
     pub(super) fn clear(&mut self) {
         self.commands.clear();
         self.tasks.clear();
+        self.processes.clear();
         self.round = None;
         self.outbox.clear();
+    }
+
+    fn track(&mut self, id: String, task: Task) {
+        self.processes.insert(id.clone(), task.process.clone());
+        self.tasks.insert(id, task);
     }
 
     fn task_of_item(&self, item: &str) -> Option<&str> {
         self.tasks
             .iter()
             .find(|(_, task)| task.item == item)
-            .map(|(process, _)| process.as_str())
+            .map(|(id, _)| id.as_str())
     }
 }
 
@@ -107,14 +119,19 @@ fn bounded_push(buffer: &mut String, words: &str) {
     buffer.drain(..excess);
 }
 
+/// The task's id: one per command, whatever `processId` Codex gave it.
+fn task_id(thread: &str, item: &str) -> String {
+    format!("{thread}:{item}")
+}
+
 fn started(
-    process: &str,
+    thread: &str,
     item: &str,
     owner: Option<NativeSubAgentId>,
     command: Option<&str>,
 ) -> BackgroundTaskStart {
     BackgroundTaskStart {
-        task: NativeBackgroundTaskId::new(process),
+        task: NativeBackgroundTaskId::new(task_id(thread, item)),
         run: None,
         kind: BackgroundTaskKind::Command,
         owner,
@@ -133,7 +150,7 @@ impl Session {
 
     fn start_event(&self, command: &Command) -> BackgroundTaskStart {
         started(
-            &command.process,
+            &command.thread,
             &command.item,
             self.task_owner(&command.thread),
             Some(&command.command),
@@ -170,7 +187,8 @@ impl Session {
         }
         let tracker = &mut self.background;
         tracker.commands.retain(|command| command.item != id);
-        if tracker.tasks.remove(process).is_none() {
+        let task = task_id(thread, id);
+        if tracker.tasks.remove(&task).is_none() {
             return Vec::new();
         }
         let exit_code = item
@@ -181,7 +199,7 @@ impl Session {
             || exit_code.is_some_and(|code| code != 0)
             || text(item, &["status"]) == Some("declined");
         vec![EventKind::BackgroundTaskEnded(BackgroundTaskEnd {
-            task: NativeBackgroundTaskId::new(process),
+            task: NativeBackgroundTaskId::new(task),
             run: None,
             outcome: if failed {
                 BackgroundTaskOutcome::Failed
@@ -228,7 +246,10 @@ impl Session {
             .filter(|(_, command)| {
                 command.thread == thread
                     && command.turn == turn
-                    && !self.background.tasks.contains_key(&command.process)
+                    && !self
+                        .background
+                        .tasks
+                        .contains_key(&task_id(&command.thread, &command.item))
             })
             .map(|(index, _)| index)
             .collect();
@@ -238,11 +259,12 @@ impl Session {
             let start = self.start_event(command);
             let output = command.output.clone();
             let task = start.task.clone();
-            self.background.tasks.insert(
-                command.process.clone(),
+            self.background.track(
+                task.0.clone(),
                 Task {
                     thread: command.thread.clone(),
                     item: command.item.clone(),
+                    process: command.process.clone(),
                 },
             );
             events.push(EventKind::BackgroundTaskStarted(start));
@@ -274,7 +296,7 @@ impl Session {
             .to_owned();
         let turn = text(params, &["turnId"]).unwrap_or_default();
         let tracker = &self.background;
-        if tracker.tasks.contains_key(process) {
+        if tracker.tasks.contains_key(&task_id(&thread, item)) {
             return Vec::new();
         }
         let known = tracker.commands.iter().find(|command| command.item == item);
@@ -283,13 +305,14 @@ impl Session {
             // Still in the turn that started it: the turn's end decides.
             Some(command) if command.turn == turn => return Vec::new(),
             Some(command) => self.start_event(command),
-            None => started(process, item, self.task_owner(&thread), None),
+            None => started(&thread, item, self.task_owner(&thread), None),
         };
-        self.background.tasks.insert(
-            process.to_owned(),
+        self.background.track(
+            start.task.0.clone(),
             Task {
                 thread,
                 item: item.to_owned(),
+                process: process.to_owned(),
             },
         );
         if unknown {
@@ -359,7 +382,7 @@ impl Session {
                         continue;
                     };
                     listed.push(started(
-                        process,
+                        thread,
                         item,
                         self.task_owner(thread),
                         text(terminal, &["command"]),
@@ -376,10 +399,17 @@ impl Session {
         }
         let tracker = &mut self.background;
         for (process, item) in registered {
-            tracker.tasks.entry(process).or_insert_with(|| Task {
-                thread: thread.to_owned(),
-                item,
-            });
+            let id = task_id(thread, &item);
+            if !tracker.tasks.contains_key(&id) {
+                tracker.track(
+                    id,
+                    Task {
+                        thread: thread.to_owned(),
+                        item,
+                        process,
+                    },
+                );
+            }
         }
         let Some(current) = tracker.round.as_mut() else {
             return Vec::new();
@@ -434,21 +464,29 @@ impl Session {
 
     /// `terminate` answered: the process is ended, by the person since ticketd asked. Codex
     /// is not trusted to report the item's end after a terminate, so the task ends here.
-    pub(super) fn terminal_terminated(&mut self, process: &str, reply: &Reply) -> Vec<EventKind> {
+    pub(super) fn terminal_terminated(&mut self, task: &str, reply: &Reply) -> Vec<EventKind> {
         let terminated = reply
             .as_ref()
             .is_ok_and(|result| result["terminated"].as_bool() == Some(true));
         if !terminated {
             return Vec::new();
         }
+        let Some(ended) = self.background.tasks.remove(task) else {
+            return Vec::new();
+        };
         self.background
             .commands
-            .retain(|command| command.process != process);
+            .retain(|command| command.item != ended.item || command.thread != ended.thread);
+        vec![stopped(task)]
+    }
+
+    /// The `processId` `terminate` names for a task, from what ticketd tracks for it.
+    pub(in crate::codex) fn terminal_process(&self, task: &str) -> Result<String, crate::Refusal> {
         self.background
-            .tasks
-            .remove(process)
-            .map(|_| vec![stopped(process)])
-            .unwrap_or_default()
+            .processes
+            .get(task)
+            .cloned()
+            .ok_or(crate::Refusal::UnknownBackgroundTask)
     }
 
     /// `clean` answered for a sub-agent's thread: every process it ran is ended, by the
@@ -463,19 +501,19 @@ impl Session {
             .tasks
             .iter()
             .filter(|(_, task)| task.thread == thread)
-            .map(|(process, _)| process.clone())
+            .map(|(task, _)| task.clone())
             .collect();
-        for process in &ended {
-            tracker.tasks.remove(process);
+        for task in &ended {
+            tracker.tasks.remove(task);
         }
         self.request_reconcile(false);
-        ended.iter().map(|process| stopped(process)).collect()
+        ended.iter().map(|task| stopped(task)).collect()
     }
 }
 
-fn stopped(process: &str) -> EventKind {
+fn stopped(task: &str) -> EventKind {
     EventKind::BackgroundTaskEnded(BackgroundTaskEnd {
-        task: NativeBackgroundTaskId::new(process),
+        task: NativeBackgroundTaskId::new(task),
         run: None,
         outcome: BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::Person),
         summary: None,

@@ -54,11 +54,17 @@ export function useTaskOutput(
   const [failure, setFailure] = useState<FailureDescription>();
   const [attempt, setAttempt] = useState(0);
   const cursor = useRef<Log>(EMPTY);
+  const seenSource = useRef(source);
   useEffect(() => {
+    // Offsets mean different things in stored text and in the file: start over.
+    if (seenSource.current !== source) {
+      seenSource.current = source;
+      cursor.current = EMPTY;
+    }
     if (source === "none" || cursor.current.complete) return;
     let live = true;
     let timer: number | undefined;
-    const read = () => {
+    const poll = () => {
       client
         .backgroundTaskOutput(
           chatId,
@@ -72,14 +78,14 @@ export function useTaskOutput(
             setLog(cursor.current);
             setFailure(undefined);
             if (running && !output.complete)
-              timer = window.setTimeout(read, POLL_MS);
+              timer = window.setTimeout(poll, POLL_MS);
           },
           (error: unknown) => {
             if (live) setFailure(describeFailure(error, "read the output"));
           },
         );
     };
-    read();
+    poll();
     return () => {
       live = false;
       window.clearTimeout(timer);

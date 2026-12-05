@@ -307,10 +307,16 @@ impl Tasks {
         }
         known.seen_bytes = total;
         // The tail holds the last bytes; more than it holds was lost between two polls.
+        // The loss is written into the log, so what ticketd stores (and counts) stays an
+        // honest account of the stream rather than silently running short.
+        let mut gap = String::new();
         let fresh = usize::try_from(new).map_or(tail, |new| {
             let mut from = tail.len().saturating_sub(new);
             while !tail.is_char_boundary(from) {
                 from += 1;
+            }
+            if new > tail.len() {
+                gap = format!("[{} bytes of output were not captured]\n", new - tail.len());
             }
             &tail[from..]
         });
@@ -321,7 +327,7 @@ impl Tasks {
             BackgroundTaskOutputDelta {
                 task: NativeBackgroundTaskId::new(task),
                 run: known.run.clone(),
-                text: fresh.to_owned(),
+                text: format!("{gap}{fresh}"),
             },
         )]
     }

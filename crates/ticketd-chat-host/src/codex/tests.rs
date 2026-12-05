@@ -3551,8 +3551,8 @@ mod background_tasks {
         assert_eq!(
             tasks(&events),
             [
-                "started p1 tool=exec1 owner=main command=sleep 60",
-                "output p1 \"ready\\n\"",
+                "started thr_1:exec1 tool=exec1 owner=main command=sleep 60",
+                "output thr_1:exec1 \"ready\\n\"",
             ]
         );
         let started = events
@@ -3572,13 +3572,13 @@ mod background_tasks {
             json!({"threadId": "thr_1", "turnId": "t1", "itemId": "exec1", "delta": "more"}),
         );
         assert!(matches!(events[0], EventKind::ToolUpdated { .. }));
-        assert_eq!(tasks(&events), ["output p1 \"more\""]);
+        assert_eq!(tasks(&events), ["output thr_1:exec1 \"more\""]);
 
         let mut done = command("exec1", Some("p1"), "completed");
         done["exitCode"] = json!(0);
         let events = item(&mut session, "thr_1", "t1", done, true);
         assert!(matches!(events[0], EventKind::ToolUpdated { .. }));
-        assert_eq!(tasks(&events), ["ended p1 Completed exit=Some(0)"]);
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Completed exit=Some(0)"]);
     }
 
     #[test]
@@ -3589,7 +3589,31 @@ mod background_tasks {
         let mut done = command("exec1", Some("p1"), "failed");
         done["exitCode"] = json!(2);
         let events = item(&mut session, "thr_1", "t1", done, true);
-        assert_eq!(tasks(&events), ["ended p1 Failed exit=Some(2)"]);
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Failed exit=Some(2)"]);
+    }
+
+    #[test]
+    fn a_process_id_reused_by_a_later_command_is_a_different_task() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut done = command("exec1", Some("p1"), "failed");
+        done["exitCode"] = json!(2);
+        item(&mut session, "thr_1", "t1", done, true);
+        // Codex hands the same process id to the next command.
+        turn(&mut session, "turn/started", "thr_1", "t2", "inProgress");
+        item(
+            &mut session,
+            "thr_1",
+            "t2",
+            command("exec2", Some("p1"), "inProgress"),
+            false,
+        );
+        let events = turn(&mut session, "turn/completed", "thr_1", "t2", "completed");
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec2 tool=exec2 owner=main command=sleep 60"]
+        );
     }
 
     #[test]
@@ -3648,7 +3672,7 @@ mod background_tasks {
         let events = turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
         assert_eq!(
             tasks(&events),
-            ["started p1 tool=exec1 owner=main command=sleep 60"]
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
         );
 
         let events = note(
@@ -3661,8 +3685,8 @@ mod background_tasks {
         assert_eq!(
             tasks(&events),
             [
-                "started p9 tool=exec9 owner=child command=sleep 60",
-                "output p9 \"x\"",
+                "started child:exec9 tool=exec9 owner=child command=sleep 60",
+                "output child:exec9 \"x\"",
             ]
         );
         // The task is announced before its owner's run ends.
@@ -3681,11 +3705,11 @@ mod background_tasks {
             "item/commandExecution/outputDelta",
             json!({"threadId": "child", "turnId": "c1", "itemId": "exec9", "delta": "y"}),
         );
-        assert_eq!(tasks(&events), ["output p9 \"y\""]);
+        assert_eq!(tasks(&events), ["output child:exec9 \"y\""]);
         let mut done = command("exec9", Some("p9"), "completed");
         done["exitCode"] = json!(0);
         let events = item(&mut session, "child", "c1", done, true);
-        assert_eq!(tasks(&events), ["ended p9 Completed exit=Some(0)"]);
+        assert_eq!(tasks(&events), ["ended child:exec9 Completed exit=Some(0)"]);
     }
 
     #[test]
@@ -3730,7 +3754,7 @@ mod background_tasks {
         );
         assert_eq!(
             tasks(&events),
-            ["started p1 tool=exec1 owner=main command=sleep 60"]
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
         );
         assert!(session.take_follow_ups().is_empty());
         // The same process again says nothing new.
@@ -3750,7 +3774,7 @@ mod background_tasks {
         );
         assert_eq!(
             tasks(&events),
-            ["started pX tool=execX owner=child command=-"]
+            ["started child:execX tool=execX owner=child command=-"]
         );
         let asked = session.take_follow_ups();
         assert_eq!(asked.len(), 2, "the Chat's thread and the child's");
@@ -3797,7 +3821,10 @@ mod background_tasks {
         let events = session.reply(&child, &list_reply(&[("exec9", "p9")], None), true);
         assert!(events.is_empty(), "not until every page is in");
         let events = session.reply(&more[0].2, &list_reply(&[("exec3", "p3")], None), true);
-        assert_eq!(tasks(&events), ["snapshot p1@main,p3@main,p9@child"]);
+        assert_eq!(
+            tasks(&events),
+            ["snapshot child:exec9@child,thr_1:exec1@main,thr_1:exec3@main"]
+        );
 
         // What it listed streams and ends like any task.
         let events = note(
@@ -3805,7 +3832,7 @@ mod background_tasks {
             "item/commandExecution/outputDelta",
             json!({"threadId": "child", "turnId": "c1", "itemId": "exec9", "delta": "z"}),
         );
-        assert_eq!(tasks(&events), ["output p9 \"z\""]);
+        assert_eq!(tasks(&events), ["output child:exec9 \"z\""]);
     }
 
     #[test]
@@ -3835,7 +3862,7 @@ mod background_tasks {
                 .is_empty()
         );
         let events = session.reply(&third, &list_reply(&[("exec1", "p1")], None), true);
-        assert_eq!(tasks(&events), ["snapshot p1@main"]);
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
     }
 
     #[test]
@@ -3853,7 +3880,7 @@ mod background_tasks {
         main_command_running_at_turn_end(&mut session);
         turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
         let call = Call::Terminate {
-            process: "p1".to_owned(),
+            task: "thr_1:exec1".to_owned(),
         };
         assert!(
             session
@@ -3861,7 +3888,10 @@ mod background_tasks {
                 .is_empty()
         );
         let events = session.reply(&call, &Ok(json!({"terminated": true})), false);
-        assert_eq!(tasks(&events), ["ended p1 Stopped(Person) exit=None"]);
+        assert_eq!(
+            tasks(&events),
+            ["ended thr_1:exec1 Stopped(Person) exit=None"]
+        );
         // Codex's own completion afterwards is not a second end.
         let mut done = command("exec1", Some("p1"), "failed");
         done["exitCode"] = json!(137);
@@ -3886,7 +3916,10 @@ mod background_tasks {
             thread: "child".to_owned(),
         };
         let events = session.reply(&call, &Ok(json!({})), false);
-        assert_eq!(tasks(&events), ["ended p9 Stopped(Person) exit=None"]);
+        assert_eq!(
+            tasks(&events),
+            ["ended child:exec9 Stopped(Person) exit=None"]
+        );
         let _ = (
             BackgroundTaskOutcome::Completed,
             BackgroundTaskStopper::Person,
@@ -3931,27 +3964,37 @@ mod background_tasks {
     #[tokio::test(start_paused = true)]
     async fn stopping_one_task_terminates_its_process_on_the_thread_that_runs_it() {
         let (mut peer, runtime, mut events) = open().await;
+        // A task is named by its item, whatever process it runs; an unknown one is not running.
+        let outcome = runtime
+            .stop_background_task(stop("thr_1:exec1", None))
+            .await;
+        assert_eq!(outcome, StopBackgroundTaskOutcome::NotRunning);
+        for frame in [
+            json!({"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"t1"}}}),
+            json!({"method":"item/started","params":{"item":command("exec1", Some("p1"), "inProgress"),"threadId":"thr_1","turnId":"t1"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"t1","status":"completed","items":[],"error":null}}}),
+            json!({"method":"turn/started","params":{"threadId":"child","turn":{"id":"c1"}}}),
+            json!({"method":"item/started","params":{"item":command("exec9", Some("p9"), "inProgress"),"threadId":"child","turnId":"c1"}}),
+            json!({"method":"turn/completed","params":{"threadId":"child","turn":{"id":"c1","status":"completed","items":[],"error":null}}}),
+        ] {
+            peer.send(&format!("{frame}\n")).await;
+        }
+        drain(&mut events).await;
         // The Chat's own thread.
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("p1", None),
+            stop("thr_1:exec1", None),
             "thr_1",
             r#""result":{"terminated":true}"#,
         )
         .await;
         assert_eq!(outcome, StopBackgroundTaskOutcome::Asked);
         // A sub-agent's: the child must be one the Chat knows.
-        peer.send(concat!(
-            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"c1"}}}"#,
-            "\n"
-        ))
-        .await;
-        drain(&mut events).await;
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("p9", Some("child")),
+            stop("child:exec9", Some("child")),
             "child",
             r#""result":{"terminated":false}"#,
         )
@@ -3960,7 +4003,7 @@ mod background_tasks {
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("p1", None),
+            stop("thr_1:exec1", None),
             "thr_1",
             r#""error":{"code":-32603,"message":"no such terminal"}"#,
         )
@@ -3969,7 +4012,7 @@ mod background_tasks {
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("p1", None),
+            stop("thr_1:exec1", None),
             "thr_1",
             r#""result":{}"#,
         )
@@ -3982,11 +4025,11 @@ mod background_tasks {
         let (mut peer, runtime, _events) = open().await;
         assert_eq!(
             runtime
-                .stop_background_task(stop("p9", Some("nobody")))
+                .stop_background_task(stop("nobody:exec9", Some("nobody")))
                 .await,
             StopBackgroundTaskOutcome::NotSent(Refusal::UnknownSubAgent)
         );
-        let mut stale = stop("p1", None);
+        let mut stale = stop("thr_1:exec1", None);
         stale.generation = RuntimeGeneration(1);
         assert_eq!(
             runtime.stop_background_task(stale).await,
@@ -4039,8 +4082,8 @@ mod background_tasks {
         assert_eq!(
             tasks(&seen),
             [
-                "started p1 tool=exec1 owner=main command=sleep 60",
-                "snapshot p1@main",
+                "started thr_1:exec1 tool=exec1 owner=main command=sleep 60",
+                "snapshot thr_1:exec1@main",
             ]
         );
     }

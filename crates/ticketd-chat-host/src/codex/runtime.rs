@@ -1051,18 +1051,22 @@ impl HarnessRuntime for CodexRuntime {
         if request.generation != current {
             return StopBackgroundTaskOutcome::NotSent(Refusal::StaleGeneration { current });
         }
-        let process = request.task.0;
+        let task = request.task.0;
         let outcome = self
             .connection
             .call("thread/backgroundTerminals/terminate", |session| {
                 let thread = session.terminal_thread(request.owner.as_ref())?;
+                let process = session.terminal_process(&task)?;
                 Ok((
                     json!({"threadId": thread, "processId": process}),
-                    Call::Terminate { process },
+                    Call::Terminate { task },
                 ))
             })
             .await;
         match outcome {
+            CallOutcome::Refused(Refusal::UnknownBackgroundTask) => {
+                StopBackgroundTaskOutcome::NotRunning
+            }
             CallOutcome::Refused(refusal) => StopBackgroundTaskOutcome::NotSent(refusal),
             CallOutcome::Reply(result) => match result["terminated"].as_bool() {
                 Some(true) => StopBackgroundTaskOutcome::Asked,

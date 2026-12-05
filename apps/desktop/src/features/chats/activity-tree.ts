@@ -1,7 +1,5 @@
-import type {
-  BackgroundTask,
-  BackgroundTaskKind,
-} from "@/features/chats/client";
+import type { BackgroundTask } from "@/features/chats/client";
+import { isPersistent } from "@/features/chats/background-task-words";
 import { duration } from "@/features/chats/model";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 
@@ -11,19 +9,10 @@ export const FINISHED_TASK_CAP = 5;
 /** The tree's key for the tasks the Main Chat started. */
 export const MAIN_OWNER = "main";
 
-/** The words a person reads for each kind (decision 11). */
-export const KIND_WORDS: Record<BackgroundTaskKind, string> = {
-  command: "Shell",
-  monitor: "Monitor",
-  mcp_task: "MCP task",
-  workflow: "Workflow",
-  daemon: "Long-running",
-  other: "Background task",
-};
-
-/** A monitor or long-running process runs as long as the Chat does. */
-export const isPersistent = (task: BackgroundTask) =>
-  task.kind === "monitor" || task.kind === "daemon";
+export {
+  isPersistent,
+  KIND_WORDS,
+} from "@/features/chats/background-task-words";
 
 const OUTCOMES: Partial<Record<BackgroundTask["state"], string>> = {
   failed: "Failed",

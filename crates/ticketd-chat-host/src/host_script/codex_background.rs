@@ -36,7 +36,7 @@ async fn a_main_command_that_outlives_its_turn_is_a_task_that_holds_monitoring_u
     h.play_to("the turn ended while the command runs").await;
 
     let task = only_task(&h);
-    assert_eq!(task.native_id, "p1");
+    assert_eq!(task.native_id, "thr_1:exec1");
     assert_eq!(task.state, BackgroundTaskState::Running);
     assert_eq!(task.owner, None);
     assert_eq!(task.command.as_deref(), Some("sleep 60; echo ready"));
@@ -93,7 +93,7 @@ async fn stopping_one_task_records_the_person_only_when_codex_terminated_it_and_
 
     // `terminated: false`: it was not running. The record is not touched.
     let error = h
-        .stop_background_task_then("p1", "codex said the process is not running")
+        .stop_background_task_then("thr_1:exec1", "codex said the process is not running")
         .await
         .expect_err("not running");
     assert!(matches!(error, HostError::BackgroundTaskGone), "{error:?}");
@@ -101,7 +101,7 @@ async fn stopping_one_task_records_the_person_only_when_codex_terminated_it_and_
 
     // An error reply: refused, and still running.
     let error = h
-        .stop_background_task_then("p1", "codex refused")
+        .stop_background_task_then("thr_1:exec1", "codex refused")
         .await
         .expect_err("refused");
     assert!(
@@ -112,7 +112,7 @@ async fn stopping_one_task_records_the_person_only_when_codex_terminated_it_and_
 
     // A reply without the field: unconfirmed.
     let error = h
-        .stop_background_task_then("p1", "codex answered nothing usable")
+        .stop_background_task_then("thr_1:exec1", "codex answered nothing usable")
         .await
         .expect_err("unconfirmed");
     assert!(
@@ -122,7 +122,7 @@ async fn stopping_one_task_records_the_person_only_when_codex_terminated_it_and_
     assert_eq!(only_task(&h).state, BackgroundTaskState::Running);
 
     // `terminated: true`: the task ends as stopped by the person, at once.
-    h.stop_background_task_then("p1", "codex terminated the process")
+    h.stop_background_task_then("thr_1:exec1", "codex terminated the process")
         .await
         .expect("asked");
     let task = only_task(&h);
@@ -158,7 +158,7 @@ async fn a_sub_agents_command_belongs_to_that_sub_agent_and_outlives_its_turn() 
         Some(ChatSubAgentState::Completed)
     );
     let task = only_task(&h);
-    assert_eq!(task.native_id, "p9");
+    assert_eq!(task.native_id, "00000000-0000-4000-8000-000000000003:exec9");
     assert_eq!(task.owner.as_deref(), Some(CHILD));
     assert_eq!(task.state, BackgroundTaskState::Running);
     assert_eq!(task.command.as_deref(), Some("sleep 45; echo child-done"));
@@ -222,8 +222,8 @@ async fn a_list_round_adds_a_process_ticketd_never_saw_and_settles_one_it_stops_
     assert_eq!(
         names,
         [
-            ("p1", BackgroundTaskState::Running),
-            ("p2", BackgroundTaskState::Running)
+            ("thr_1:exec1", BackgroundTaskState::Running),
+            ("thr_1:exec2", BackgroundTaskState::Running)
         ]
     );
     assert_eq!(tasks[1].command.as_deref(), Some("sleep 90"));

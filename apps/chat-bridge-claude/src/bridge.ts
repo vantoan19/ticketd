@@ -1511,10 +1511,14 @@ export function createBridge(deps: BridgeDeps) {
           entry.ambient === true ||
           entry.skip_transcript === true ||
           taskType === "local_agent" ||
+          current.subAgents.has(taskId) ||
           current.excludedTasks.has(taskId)
         ) {
           return [];
         }
+        // A task first seen here is still ours to follow: later updates and its end
+        // must map, not drop as unknown.
+        current.backgroundTasks.add(taskId);
         return [
           {
             task_id: taskId,

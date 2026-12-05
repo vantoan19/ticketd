@@ -1,42 +1,20 @@
 import { useState } from "react";
-import {
-  Activity,
-  LoaderCircle,
-  Plug,
-  Server,
-  Square,
-  Terminal,
-  Workflow,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { LoaderCircle, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import {
-  useChatClient,
-  type BackgroundTask,
-  type BackgroundTaskKind,
-} from "@/features/chats/client";
+import { useChatClient, type BackgroundTask } from "@/features/chats/client";
 import {
   isPersistent,
+  KIND_ICONS,
   KIND_WORDS,
-  outcomeWord,
-  taskClock,
-} from "@/features/chats/activity-tree";
+} from "@/features/chats/background-task-words";
+import { outcomeWord, taskClock } from "@/features/chats/activity-tree";
 import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-
-const KIND_ICONS: Record<BackgroundTaskKind, LucideIcon> = {
-  command: Terminal,
-  monitor: Activity,
-  mcp_task: Plug,
-  workflow: Workflow,
-  daemon: Server,
-  other: Terminal,
-};
 
 /**
  * One background task: a single 28px line with its kind icon (a spinner while a
