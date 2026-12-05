@@ -151,11 +151,11 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   ).toMatch(/Review the retry backoff.* · Failed/);
 });
 
-test("Antigravity's sub-agent ends with the turn", async () => {
+test("Antigravity's sub-agent shows its duration when it finishes", async () => {
   await open(antigravityChat());
   expect(
-    row(/^Sub-agent Scan the session routes, ended with the turn/).textContent,
-  ).toMatch(/Scan the session routes.* · Ended with the turn/);
+    row(/^Sub-agent Scan the session routes, finished, 2m/).textContent,
+  ).toMatch(/Scan the session routes.* · 2m/);
 });
 
 test("only direct sub-agents are rows in Main Chat and their count includes every descendant", async () => {
@@ -363,8 +363,40 @@ test("a nested sub-agent opens from its parent's view with the whole path back, 
   );
 });
 
-test("Antigravity's view says what ticketd cannot show", async () => {
+test("Antigravity's view shows its reply with no limits banner", async () => {
   await open(antigravityChat());
+  fireEvent.click(row(/^Sub-agent Scan the session routes/));
+  await screen.findByRole("heading", { name: "Scan the session routes" });
+  expect(
+    screen.queryByText(/doesn't report a sub-agent's messages/),
+  ).toBeNull();
+  expect(
+    screen.getByText(/^Checked both sign-in and role-change handlers/),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Worked for 2m/ })).toBeTruthy();
+});
+
+test("a harness declaring no sub-agent text or end shows its limits banner and turn-end copy", async () => {
+  const base = antigravityChat();
+  const limited: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) => ({
+        ...agent,
+        capabilities: {
+          ...agent.capabilities,
+          text: false,
+          reasoning: false,
+          end: false,
+        },
+      })),
+    },
+  };
+  await open(limited);
+  expect(
+    row(/^Sub-agent Scan the session routes, ended with the turn/).textContent,
+  ).toMatch(/Scan the session routes.* · Ended with the turn/);
   fireEvent.click(row(/^Sub-agent Scan the session routes/));
   await screen.findByRole("heading", { name: "Scan the session routes" });
   expect(

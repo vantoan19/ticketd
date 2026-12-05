@@ -502,25 +502,47 @@ impl<P: Peer> Connection<P> {
                 };
                 (blocked_batch, response)
             };
-            if let Some(mut kinds) = blocked_batch {
+            if let Some(kinds) = blocked_batch {
                 // Backpressure holds at most one parsed frame here. Release the
                 // state lock so writes and explicit closure can still proceed.
-                match timeout(EVENT_BUFFER_GRACE, events.reserve_many(kinds.len())).await {
-                    Ok(Ok(permits)) => {
-                        for (permit, kind) in permits.zip(kinds) {
-                            permit.send(RuntimeEvent { generation, kind });
+                // Deliver in capacity-sized chunks so an oversized batch (for example a
+                // large final drain plus TurnEnded) can drain cleanly while the consumer
+                // keeps up instead of failing reserve_many against total channel capacity.
+                let deadline = Instant::now() + EVENT_BUFFER_GRACE;
+                let max_chunk = (EVENT_BUFFER / 4).max(1);
+                let mut pending = VecDeque::from(kinds);
+                let mut closed = false;
+                let mut timed_out = false;
+                while !pending.is_empty() {
+                    let want = pending.len().min(max_chunk);
+                    let remaining_time = deadline.saturating_duration_since(Instant::now());
+                    match timeout(remaining_time, events.reserve_many(want)).await {
+                        Ok(Ok(permits)) => {
+                            for permit in permits {
+                                if let Some(kind) = pending.pop_front() {
+                                    permit.send(RuntimeEvent { generation, kind });
+                                }
+                            }
+                        }
+                        Ok(Err(_)) if events.is_closed() => {
+                            closed = true;
+                            break;
+                        }
+                        _ => {
+                            timed_out = true;
+                            break;
                         }
                     }
-                    Ok(Err(_)) if events.is_closed() => {}
-                    // A stalled consumer or a batch bigger than the channel.
-                    // Keep the last observed frame intact for the loss report.
-                    _ => {
-                        break (
-                            self.state().lose_connection(&mut kinds),
-                            kinds,
-                            Some("the harness event buffer filled"),
-                        );
-                    }
+                }
+                if timed_out && !closed {
+                    // A stalled consumer filled the channel. Keep the unsent suffix intact
+                    // for the loss report.
+                    let mut remaining: Vec<EventKind> = pending.into_iter().collect();
+                    break (
+                        self.state().lose_connection(&mut remaining),
+                        remaining,
+                        Some("the harness event buffer filled"),
+                    );
                 }
             }
             if let Some(response) = response {

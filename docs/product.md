@@ -1143,6 +1143,9 @@ shows its setup and skill status with usage marked “Not reported.”
   Chats use Antigravity settings by default. Permission choices come from
   the harness, with a native Full access flag that takes effect after a
   restart and resume. Antigravity is available for Chats a person drives.
+  Antigravity sub-agents and `/swarm` runs appear in the Chat's sub-agent lane
+  with their steps, reasoning, messages, and models (without per-sub-agent
+  Stop; see [ADR 0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)).
   A Chat resumes through Antigravity's native history. If that history is
   unavailable during ordinary resume, ticketd shows a notice and starts an
   empty session. If a permission change required the restart, the queue
