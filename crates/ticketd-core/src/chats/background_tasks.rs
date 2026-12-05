@@ -421,7 +421,8 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                         earlier.extend(task.run_id.clone());
                         let skip = earlier.len().saturating_sub(EARLIER_RUNS_KEPT);
                         payload.clear();
-                        payload.insert("earlier_runs".into(), Value::from(earlier[skip..].to_vec()));
+                        payload
+                            .insert("earlier_runs".into(), Value::from(earlier[skip..].to_vec()));
                     });
                     connection.execute(
                         &format!("UPDATE chat_background_tasks SET run_id = ?2, kind = ?3, owner_sub_agent_id = ?4, tool_id = ?5, turn_id = ?6, state = 'running', stopped_by = NULL, stop_reason = NULL, title = ?7, command = ?8, summary = NULL, output_file = ?9, output_preview = '', detail = NULL, exit_code = NULL, payload = ?10, started_at = {NOW}, ended_at = NULL, updated_at = {NOW} WHERE id = ?1"),

@@ -204,7 +204,11 @@ fn run_ids_order_frames_by_when_they_arrived() {
     assert_eq!(task(&workspace, &chat, "bash-1"), renewed);
 
     // The same run again changes nothing; no run means the current one.
-    observe(&mut workspace, &chat, vec![started("bash-1", Some("aa-new"))]);
+    observe(
+        &mut workspace,
+        &chat,
+        vec![started("bash-1", Some("aa-new"))],
+    );
     let again = task(&workspace, &chat, "bash-1");
     assert_eq!(again.state, BackgroundTaskState::Running);
     assert_eq!(again.run_id.as_deref(), Some("aa-new"));
@@ -324,7 +328,7 @@ fn a_running_task_is_lost_when_contact_is_lost_and_the_notice_waits_for_a_messag
     let affected = workspace
         .mark_chat_contact_lost(None, "quit", "contact_lost")
         .unwrap();
-    assert_eq!(affected, [chat.id.clone()]);
+    assert_eq!(affected, std::slice::from_ref(&chat.id));
     assert_eq!(
         task(&workspace, &chat, "bash-1").state,
         BackgroundTaskState::Lost
@@ -336,7 +340,9 @@ fn a_running_task_is_lost_when_contact_is_lost_and_the_notice_waits_for_a_messag
     );
     let lost = workspace.chat_background_restart_notice(&chat.id).unwrap();
     assert_eq!(
-        lost.iter().map(|t| t.native_id.as_str()).collect::<Vec<_>>(),
+        lost.iter()
+            .map(|t| t.native_id.as_str())
+            .collect::<Vec<_>>(),
         ["bash-1"]
     );
     // Sub-agents have their own notice.
