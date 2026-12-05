@@ -912,6 +912,7 @@ fn written(f: &Fixture) -> Vec<String> {
             Written::Submit(submission) => format!("submit: {}", submission.text),
             Written::Respond(_) => "respond".to_owned(),
             Written::Interrupt(_) => "interrupt".to_owned(),
+            Written::StopTask(_) => "stop task".to_owned(),
             Written::Close(_) => "close".to_owned(),
             Written::Setting(_) => "setting".to_owned(),
         })
