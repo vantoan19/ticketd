@@ -11,7 +11,9 @@ import {
 import type { Attachment } from "@/lib/api/attachments";
 import { useOpenTicket } from "./open-ticket";
 import { DocumentPicker } from "./DocumentPicker";
+import { useFileActions } from "@/features/attachments/use-file-actions";
 import { AttachmentDialogs } from "./TicketAttachments";
+import { useDetachFile } from "./use-detach-file";
 import { useAttachmentItems } from "./use-attachment-items";
 import { useTicketAttachments } from "./use-ticket-attachments";
 import { DocumentRow } from "./TicketDocuments";
@@ -67,13 +69,39 @@ export function TicketFiles({
     !files.error &&
     (readOnly || hideEmpty);
   const limit = expanded ? 4 : 3;
+  const [start, setStart] = useState<"rename" | "replace" | undefined>();
+  const openFile = (file: Attachment, as?: "rename" | "replace") => {
+    files.setError(null);
+    setStart(as);
+    setSelected(file);
+  };
+  const fileFocus = () => document.getElementById(id) ?? addTrigger ?? null;
+  const { copyLink, exportFile } = useFileActions();
+  const detaching = useDetachFile({
+    ticket,
+    state: files,
+    onDetached: () => setSelected(null),
+    fallbackFocus: fileFocus,
+  });
   const fileItems = useAttachmentItems(
     files.found ?? [],
-    (file) => {
-      files.setError(null);
-      setSelected(file);
-    },
+    (file) => openFile(file),
     cardWidth,
+    (file) => ({
+      onOpen: () => openFile(file),
+      rename: () => openFile(file, "rename"),
+      ...(!readOnly && { replace: () => openFile(file, "replace") }),
+      copyLink: () => copyLink(file),
+      ...(file.kind === "local_snapshot" && {
+        exportFile: { run: () => exportFile(file) },
+      }),
+      ...(!readOnly && {
+        detach: {
+          run: () => void detaching.detach(file),
+          disabled: detaching.busy,
+        },
+      }),
+    }),
   );
   const cards = [
     ...(docs.links ?? []).map((link) => (
@@ -189,7 +217,8 @@ export function TicketFiles({
         onPickerChange={setPicker}
         selected={selected}
         onSelected={setSelected}
-        fallbackFocus={() => document.getElementById(id) ?? addTrigger ?? null}
+        start={start}
+        fallbackFocus={fileFocus}
       />
     </>
   );

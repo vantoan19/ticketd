@@ -8,25 +8,10 @@ import {
   useState,
 } from "react";
 import type { PlaceStore } from "@/app/navigation";
-import {
-  Archive,
-  CloudDownload,
-  File,
-  Paperclip,
-  Plus,
-  RotateCcw,
-  Search,
-  SearchX,
-  Trash2,
-  Unlink,
-} from "lucide-react";
+import { Archive, File, Paperclip, Plus, Search, SearchX } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
-import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -88,10 +73,12 @@ import {
   type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
+import { useFileActions } from "./use-file-actions";
+import { PreviewFileActions } from "./AttachmentActionRows";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import { FILE_TYPE_LABELS, purged } from "./file-words";
+import { FILE_TYPE_LABELS } from "./file-words";
 import {
   applyAttachmentOpens,
   useAttachmentOpenTimes,
@@ -165,6 +152,7 @@ function Library({
   onOpenPlan: ((id: string) => void) | undefined;
   places: PlaceStore | undefined;
 }) {
+  const { copyLink, exportFile } = useFileActions();
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
   const [start] = useState(
@@ -294,7 +282,7 @@ function Library({
         ? [selection.stackId, selection.anchor, selection.openingRow]
         : [selection.openingRow, selection.anchor, selection.stackId];
     setSelection(null);
-  }, [selection]);
+  }, [selection, setSelection]);
   useLayoutEffect(() => {
     if (selection || !returnTo.current) return;
     const target = returnTo.current;
@@ -331,7 +319,7 @@ function Library({
       searchInput()?.focus();
     }
     setSearching(true);
-  }, [listShown, searching, searchInput]);
+  }, [listShown, searching, searchInput, setSelection]);
   const commands = useMemo<AttachmentCommands>(
     () => ({
       search: openSearch,
@@ -340,7 +328,7 @@ function Library({
       more: previewCommands?.more ?? null,
       back: selection ? closePreview : null,
     }),
-    [previewCommands, selection, closePreview, openSearch],
+    [previewCommands, selection, closePreview, openSearch, setPicker],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -771,58 +759,6 @@ function Library({
       });
     });
   }
-  /** The library's own actions on a file, for its row menu and the preview's "…". */
-  function fileActions(file: Attachment, inPreview: boolean) {
-    const quarantined =
-      Boolean(file.quarantined) && file.purge_state !== "purged";
-    const canDownload =
-      !inPreview && availability.of(file.id)?.state === "not_downloaded";
-    const canRestore = !inPreview && quarantined && !purged(file);
-    const canRemoveRemote = file.kind === "external_reference";
-    const hasDestructive = canRemoveRemote || quarantined;
-    if (!canDownload && !canRestore && !hasDestructive) return null;
-    return (
-      <>
-        {canDownload && (
-          <DropdownMenuItem onSelect={() => download(file)}>
-            <CloudDownload aria-hidden="true" />
-            Download
-          </DropdownMenuItem>
-        )}
-        {canRestore && (
-          <DropdownMenuItem onSelect={() => restore(file)}>
-            <RotateCcw aria-hidden="true" />
-            Restore
-          </DropdownMenuItem>
-        )}
-        {hasDestructive && (
-          <>
-            {!inPreview && <DropdownMenuSeparator />}
-            {canRemoveRemote && (
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => setRemoving(file)}
-              >
-                <Unlink aria-hidden="true" />
-                Remove from ticketd…
-              </DropdownMenuItem>
-            )}
-            {quarantined && (
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => setPurging(file)}
-              >
-                <Trash2 aria-hidden="true" />
-                {file.purge_state === "pending"
-                  ? "Finish deleting…"
-                  : "Delete permanently…"}
-              </DropdownMenuItem>
-            )}
-          </>
-        )}
-      </>
-    );
-  }
   const query = answered.search.trim();
   const chooseType = (next: AttachmentBrowseType) => {
     setFileType(next);
@@ -989,7 +925,12 @@ function Library({
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
         onRename={() => selectFile(file, true, from)}
-        menu={fileActions(file, false)}
+        onDownload={() => download(file)}
+        onRestore={() => restore(file)}
+        onCopyLink={() => copyLink(file)}
+        onExport={() => exportFile(file)}
+        onRemoveRemote={() => setRemoving(file)}
+        onPurge={() => setPurging(file)}
         query={searching ? query : ""}
       />
     );
@@ -1543,7 +1484,13 @@ function Library({
               }
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
-              menuItems={fileActions(selected, true)}
+              menuItems={
+                <PreviewFileActions
+                  file={selected}
+                  onRemoveRemote={() => setRemoving(selected)}
+                  onPurge={() => setPurging(selected)}
+                />
+              }
             />
           ) : (
             (showCurrent ? hasCurrentFiles : visibleFiles.length > 0) && (

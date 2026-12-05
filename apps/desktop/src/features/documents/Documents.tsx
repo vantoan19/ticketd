@@ -9,6 +9,7 @@ import {
   usePagedGroup,
 } from "@/components/ui/use-grouped-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { openMenuFromInside } from "@/lib/context-menu-keys";
 import { DocumentRowMenu } from "./DocumentRowMenu";
 import {
   DropdownMenu,
@@ -1069,7 +1070,10 @@ export function Documents({
                 data-has-tag-preview={
                   (tags.length > 0 && !snippet) || undefined
                 }
-                onKeyDown={handleLibraryRowTagNavigation}
+                onKeyDown={(event) => {
+                  handleLibraryRowTagNavigation(event);
+                  if (!event.defaultPrevented) openMenuFromInside(event);
+                }}
               >
                 <div className="document-list-content">
                   <button

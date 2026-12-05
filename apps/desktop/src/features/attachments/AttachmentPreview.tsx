@@ -214,8 +214,11 @@ export function AttachmentPreview({
   browse: openingBrowse,
   source,
   showDetailsOnOpen,
+  start,
 }: {
   target: PreviewTarget;
+  /** Opens already renaming or choosing a replacement (a card's menu asked for it). */
+  start?: "rename" | "replace";
   showDetailsOnOpen?: boolean;
   onClose: () => void;
   /**
@@ -261,9 +264,9 @@ export function AttachmentPreview({
   const preview = usePreview(target, warm);
   const { file } = preview;
   const presence = useDialogPresence(onClose);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState(start === "replace");
   const [fullWindow, setFullWindow] = useState(false);
-  const [renaming, setRenaming] = useState(false);
+  const [renaming, setRenaming] = useState(start === "rename");
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
     null,
   );
