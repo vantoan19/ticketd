@@ -115,6 +115,37 @@ fn the_tickets_guide_asks_for_tickets_people_can_skim() {
 }
 
 #[test]
+fn the_chat_guide_documents_autonomous_and_explicit_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let guide = run(dir.path(), &["skills", "get", "chat"]);
+    for expected in [
+        "plan create",
+        "rename",
+        "purpose",
+        "spec",
+        "document",
+        "add",
+        "create",
+        "change",
+        "activity",
+        "evidence",
+        "batch",
+        "write",
+        "ticketd chat link [<TICKET_REF>] [--plan <ID>] [--document <ID>] [--project <ID>]",
+        "ticketd chat unlink",
+        "ticketd chat links",
+        "ticketd chat link <TICKET_REF>",
+        "Sub-agent",
+    ] {
+        assert!(
+            guide.contains(expected),
+            "missing {expected:?} in:\n{guide}"
+        );
+    }
+    assert!(!guide.contains("plan *"));
+}
+
+#[test]
 fn installation_is_repeatable_and_preserves_differing_files_until_explicit_replacement() {
     let dir = tempfile::tempdir().unwrap();
     // Relative destinations work for either harness and can contain spaces.

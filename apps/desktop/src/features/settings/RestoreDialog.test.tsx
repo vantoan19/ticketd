@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,9 +11,25 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
+import { ChatClientContext } from "@/features/chats/client";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatsView } from "@/features/chats/ChatsView";
+import {
+  createMockChatClient,
+  type MockChat,
+} from "@/features/chats/mock-client";
+import { subAgentFixtures } from "@/features/chats/sub-agent-fixtures";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { workspaceClient, type BackupInspection } from "@/lib/api/workspace";
 import { client } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: {
@@ -394,4 +411,224 @@ test("an unreadable file is an error with the unchanged reassurance and no way t
       name: "Replace workspace",
     }),
   ).toBeNull();
+});
+
+test("drains in-flight sub-agent link writes and cancels queued Undo before restoreWorkspace runs", async () => {
+  vi.mocked(client.restoreWorkspace).mockResolvedValue({
+    safety_path: "/w/safety.ticketd-backup",
+    warning: null,
+  });
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const chatClient = createMockChatClient({ chats: [chat] });
+  const originalSet = chatClient.setSubAgentTicketLink.bind(chatClient);
+  const pending: Array<() => Promise<void>> = [];
+  const spy = vi.spyOn(chatClient, "setSubAgentTicketLink").mockImplementation(
+    (chatId, subAgentId, ticketId, present) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push(async () => {
+          try {
+            await originalSet(chatId, subAgentId, ticketId, present);
+            resolve();
+          } catch (reason) {
+            reject(reason);
+          }
+        });
+      }),
+  );
+
+  render(
+    <ChatClientContext value={chatClient}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+          <RestorePointsProvider>
+            <SettingsView selected="backups" onRestore={async () => {}} />
+          </RestorePointsProvider>
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  // Navigate to the sub-agent, start unlinking T-UB471, and queue Undo behind it.
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  );
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  );
+  expect(spy).toHaveBeenCalledTimes(1);
+
+  // Open the Restore dialog and confirm Replace workspace while the unlink is still in flight.
+  fireEvent.click(screen.getByRole("button", { name: "Restore from a file…" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(/Integrity checked/);
+  fireEvent.click(replaceButton(dialog));
+
+  // restoreWorkspace must wait for the in-flight unlink to finish and never let the queued Undo start.
+  await waitFor(() => expect(client.restoreWorkspace).not.toHaveBeenCalled());
+  await act(async () => {
+    await pending.shift()!();
+    await Promise.resolve();
+  });
+
+  await waitFor(() =>
+    expect(client.restoreWorkspace).toHaveBeenCalledWith(BACKUP),
+  );
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("reconciles canceled Undo overlay when restoreWorkspace fails after an in-flight unlink succeeds", async () => {
+  vi.mocked(client.restoreWorkspace).mockRejectedValue(
+    new Error("workspace is in use"),
+  );
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const chatClient = createMockChatClient({ chats: [chat] });
+  const originalSet = chatClient.setSubAgentTicketLink.bind(chatClient);
+  const pending: Array<() => Promise<void>> = [];
+  const spy = vi.spyOn(chatClient, "setSubAgentTicketLink").mockImplementation(
+    (chatId, subAgentId, ticketId, present) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push(async () => {
+          try {
+            await originalSet(chatId, subAgentId, ticketId, present);
+            resolve();
+          } catch (reason) {
+            reject(reason);
+          }
+        });
+      }),
+  );
+
+  render(
+    <ChatClientContext value={chatClient}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+          <RestorePointsProvider>
+            <SettingsView selected="backups" onRestore={async () => {}} />
+          </RestorePointsProvider>
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  // Navigate to the sub-agent, unlink T-UB471, and queue Undo behind the in-flight unlink.
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  );
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  );
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  // Confirm Replace workspace while the unlink is still in flight; then let the unlink succeed.
+  fireEvent.click(screen.getByRole("button", { name: "Restore from a file…" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(/Integrity checked/);
+  fireEvent.click(replaceButton(dialog));
+
+  await act(async () => {
+    await pending.shift()!();
+    await Promise.resolve();
+  });
+
+  // Restore fails, Undo never ran, and the stale optimistic T-UB471 chip is reconciled away.
+  await revealFailureDetails(dialog);
+  expect(within(dialog).getByRole("alert").textContent).toContain(
+    "workspace is in use",
+  );
+  expect(spy).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull();
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB472 Persist named credentials, Todo",
+    }),
+  ).toBeTruthy();
 });

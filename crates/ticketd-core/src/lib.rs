@@ -242,17 +242,18 @@ pub use chats::{
     ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
     ChatFileDiffKind, ChatFilePatch, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
     ChatInputStanding, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
-    ChatLink, ChatLinkKind, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
-    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
-    ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit, ChatReceiptReader, ChatRecord, ChatRole,
-    ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent,
-    ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide,
-    ChatWorkflowGuideStatus, ChatWriteCredit, FolderChat, NewChat, PreparedChatInput,
-    ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile, TicketWorkAction, TicketWorkAttempt,
-    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
-    sub_agent_title,
+    ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter,
+    ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
+    ChatObservationBatch, ChatOwner, ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind,
+    ChatQueueEdit, ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession,
+    ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt,
+    ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
+    ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput,
+    ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket,
+    TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
+    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -346,6 +347,8 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("{0}")]
+    InvalidChatLinkTarget(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
     #[error(
@@ -1066,6 +1069,13 @@ impl Workspace {
                 rusqlite::params![document_id, activity.id],
             )?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
+            chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                chats::auto_link::AutoWriteOp::Activity,
+                false,
+                None,
+            )?;
             activities::get(tx, &ticket, &activity.id)
         })
     }
@@ -1077,7 +1087,17 @@ impl Workspace {
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
             let id_ticket = scope.editable(reference)?;
-            activities::edit(scope, &id_ticket, id, patch)
+            let (activity, brief_changed) = activities::edit(scope, &id_ticket, id, patch)?;
+            if brief_changed {
+                chats::auto_link::record_ticket_write(
+                    scope,
+                    &id_ticket,
+                    chats::auto_link::AutoWriteOp::Activity,
+                    false,
+                    None,
+                )?;
+            }
+            Ok(activity)
         })
     }
     pub fn delete_activity(&mut self, reference: &str, id: &str) -> Result<(), Error> {

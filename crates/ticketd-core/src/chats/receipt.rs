@@ -15,7 +15,8 @@ const END_KEY: &str = "turn-end:";
 pub(super) const FEED_HEADS: &str = "json_object(
     'history', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ticket_history'), 0),
     'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0),
-    'workspace_events', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0))";
+    'workspace_events', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0),
+    'link_obs', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_link_observations'), 0))";
 
 /// The observed Turn whose receipt is due. Keep this value across storage failures
 /// so a retry uses the first end boundary it could read.

@@ -872,8 +872,10 @@ fn surroundings(
         .filter(|record| record.trashed)
         .map(|record| record.id)
         .collect();
+    let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
     Ok(Surroundings {
         trashed_links,
+        sub_agent_links,
         workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
         folder_missing,
@@ -1644,17 +1646,33 @@ impl Chats {
 
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
-        let live = self.started_host().map(|host| host.live());
-        // ponytail: one bounded history read per Chat; add a core summary query when a
-        // workspace holds enough Chats for the list to feel slow.
+        let chats = workspace.list_chats(filter)?;
+        if chats.is_empty() {
+            return Ok(Vec::new());
+        }
         let folder_users = folder_users(&workspace)?;
-        let mut summaries = Vec::new();
-        for chat in workspace.list_chats(filter)? {
+        self.summaries_for(&workspace, &chats, &folder_users)
+    }
+
+    fn summaries_for(
+        &self,
+        workspace: &Workspace,
+        chats: &[Chat],
+        folder_users: &[Chat],
+    ) -> Outcome<Vec<Summary>> {
+        if chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live = self.started_host().map(|host| host.live());
+        // ponytail: one bounded history read per relevant Chat; add a core summary query when a
+        // workspace holds enough Chats for the list to feel slow.
+        let mut summaries = Vec::with_capacity(chats.len());
+        for chat in chats {
             let live = live
                 .as_ref()
                 .and_then(|live| live.get(&chat.id).cloned())
                 .unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(&workspace, &chat, &folder_users, &live)?);
+            summaries.push(self.summary(workspace, chat, folder_users, &live)?);
         }
         Ok(summaries)
     }
@@ -2632,13 +2650,8 @@ impl Chats {
                     Vec::new()
                 }
                 Update::Workspace => {
-                    if view.around.workflow_guide.is_some()
-                        && let Ok(guide) = self.workspace().and_then(|workspace| {
-                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
-                        })
-                    {
-                        view.around.workflow_guide = guide;
-                    }
+                    // Autonomous links can change what surrounds the Chat.
+                    view.around_stale = true;
                     Vec::new()
                 }
                 Update::Chat(Some(ChatUpdate::Changes(changes))) => {
@@ -2648,6 +2661,7 @@ impl Chats {
                     for change in &changes {
                         if let ChatRecord::SubAgent(record) = &change.record {
                             view.tracker.note_sub_agent(record);
+                            view.around_stale = true;
                             hidden |= std::iter::once(record.tool_id.as_deref())
                                 .chain(record.runs.iter().map(|run| run.tool_id.as_deref()))
                                 .flatten()
@@ -3073,26 +3087,118 @@ impl Chats {
         Ok(folder_files(Path::new(&folder), query))
     }
 
-    /// The Chats outside the trash linked to one record, for the record's own page.
+    /// The Chats (and, for a ticket, linked sub-agents) outside the trash linked to
+    /// one record, for the record's own page.
     pub fn linked_to(&self, link: &LinkRef) -> Outcome<Vec<Summary>> {
         self.host()?;
         let link = ChatLink::from(link.clone());
         let workspace = self.workspace()?;
-        let mut ids = HashSet::new();
-        for filter in [ChatListFilter::Active, ChatListFilter::Archived] {
-            for chat in workspace.list_chats(filter)? {
-                if chat
-                    .links
+        let mut all_chats = workspace.list_chats(ChatListFilter::Active)?;
+        all_chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        let direct_ids: HashSet<String> = all_chats
+            .iter()
+            .filter(|chat| {
+                chat.links
                     .iter()
                     .any(|old| old.kind == link.kind && old.id == link.id)
-                {
-                    ids.insert(chat.id);
+            })
+            .map(|chat| chat.id.clone())
+            .collect();
+        let linked_subs = if link.kind == ChatLinkKind::Ticket {
+            workspace.ticket_linked_sub_agents(&link.id)?
+        } else {
+            Vec::new()
+        };
+        if direct_ids.is_empty() && linked_subs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sub_chat_ids: HashSet<&str> = linked_subs
+            .iter()
+            .map(|linked_sub| linked_sub.chat_id.as_str())
+            .collect();
+        let relevant_chats: Vec<Chat> = all_chats
+            .iter()
+            .filter(|chat| direct_ids.contains(&chat.id) || sub_chat_ids.contains(chat.id.as_str()))
+            .cloned()
+            .collect();
+        if relevant_chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        let summaries = self.summaries_for(&workspace, &relevant_chats, &all_chats)?;
+        let by_id: HashMap<String, Summary> = summaries
+            .iter()
+            .map(|row| (row.id.clone(), row.clone()))
+            .collect();
+        let mut rows: Vec<Summary> = summaries
+            .into_iter()
+            .filter(|row| direct_ids.contains(&row.id))
+            .collect();
+
+        if !linked_subs.is_empty() {
+            let live_map = self
+                .started_host()
+                .map(|host| host.live())
+                .unwrap_or_default();
+            let mut snapshots = HashMap::new();
+            for linked_sub in linked_subs {
+                let Some(parent) = by_id.get(&linked_sub.chat_id) else {
+                    continue;
+                };
+                let live = live_map
+                    .get(&linked_sub.chat_id)
+                    .cloned()
+                    .unwrap_or_else(ChatLive::idle);
+                if !snapshots.contains_key(&linked_sub.chat_id) {
+                    let snapshot = workspace.chat_snapshot(&linked_sub.chat_id, SUMMARY_ITEMS)?;
+                    let outside = live_requests_outside(
+                        &workspace,
+                        &linked_sub.chat_id,
+                        &live,
+                        &snapshot.items,
+                    )?;
+                    snapshots.insert(linked_sub.chat_id.clone(), (snapshot, outside));
+                }
+                let Some((snapshot, outside)) = snapshots.get(&linked_sub.chat_id) else {
+                    continue;
+                };
+                let Some(sub_agent) = snapshot
+                    .sub_agents
+                    .iter()
+                    .find(|record| record.native_id == linked_sub.sub_agent_id)
+                else {
+                    continue;
+                };
+                if let Some(sub_row) = chat_view::sub_agent_summary(
+                    parent,
+                    &live,
+                    sub_agent,
+                    snapshot.items.iter().chain(outside),
+                ) {
+                    rows.push(sub_row);
                 }
             }
         }
-        let mut rows = self.summaries(ChatListFilter::Active)?;
-        rows.extend(self.summaries(ChatListFilter::Archived)?);
-        rows.retain(|row| ids.contains(&row.id));
+
+        let mut seen = HashSet::new();
+        rows.retain(|row| {
+            seen.insert((
+                row.id.clone(),
+                row.sub_agent.as_ref().map(|sub| sub.id.clone()),
+            ))
+        });
+        rows.sort_by(|a, b| {
+            a.status
+                .rank
+                .cmp(&b.status.rank)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| {
+                    a.sub_agent
+                        .as_ref()
+                        .map(|sub| sub.id.as_str())
+                        .cmp(&b.sub_agent.as_ref().map(|sub| sub.id.as_str()))
+                })
+        });
         Ok(rows)
     }
 
@@ -3505,6 +3611,43 @@ impl Chats {
             .set_chat_link(chat_id, link.into(), present)?;
         // A running session is told with its next message.
         Ok(host.links_changed(chat_id).await?)
+    }
+
+    pub fn sub_agent_link_digest(&self) -> Outcome<Vec<(String, String, String)>> {
+        Ok(self.workspace()?.all_sub_agent_link_pairs()?)
+    }
+
+    pub async fn set_sub_agent_ticket_link(
+        &self,
+        chat_id: &str,
+        sub_agent_id: &str,
+        ticket_id: &str,
+        present: bool,
+    ) -> Outcome<bool> {
+        let changed = {
+            let restore = lock(&self.restore_state);
+            if restore.replacing {
+                return Err(failed(RESTORING_WORKSPACE));
+            }
+            self.workspace()?.set_sub_agent_ticket_link(
+                chat_id,
+                sub_agent_id,
+                ticket_id,
+                present,
+            )?
+        };
+        if changed {
+            self.resync(chat_id);
+            if let Some(host) = self.started_host() {
+                log_failure(
+                    Some(chat_id),
+                    "publish sub-agent link change",
+                    host.notify_changed(chat_id).await.map_err(Into::into),
+                );
+            }
+            crate::wake::CHANGED.notify();
+        }
+        Ok(changed)
     }
 
     /// Continues the same Chat in a fresh harness session, optionally with selected

@@ -228,9 +228,10 @@ pub fn watch_overview(app: &AppHandle) {
             let _ = tokio::time::timeout(crate::wake::IDLE, workspace_changed.changed()).await;
         };
         let (mut seen, mut shown) = (None, None);
-        // The ticket labels as last announced: a label appears, changes and goes with
-        // the overview event, which lists and labels fetch again on.
+        // The ticket labels and sub-agent links as last announced: a change appears and goes
+        // with the overview event, which lists, labels, and linked Chats fetch again on.
         let mut labels = LabelWatch::new(None);
+        let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
         let mut project_retry = chats
             .refresh_projects()
@@ -238,6 +239,7 @@ pub fn watch_overview(app: &AppHandle) {
             .map(|_| Instant::now() + OVERVIEW_INTERVAL);
         // The first reading sets what is already there; nothing in it is announced.
         let current = read_labels(&chats);
+        let current_sub_links = chats.sub_agent_link_digest().ok();
         let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
@@ -248,6 +250,10 @@ pub fn watch_overview(app: &AppHandle) {
         };
         labels.after_overview(current, sent);
         let mut label_retry = labels
+            .retry_due()
+            .then(|| Instant::now() + OVERVIEW_INTERVAL);
+        sub_agent_links.after_overview(current_sub_links, sent);
+        let mut sub_link_retry = sub_agent_links
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
@@ -263,6 +269,7 @@ pub fn watch_overview(app: &AppHandle) {
                 Ok(()) = workspace_changed.changed() => true,
                 () = sleep_until(project_retry) => true,
                 () = sleep_until(label_retry) => true,
+                () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
             };
             let projects_changed = refresh_projects
@@ -278,13 +285,22 @@ pub fn watch_overview(app: &AppHandle) {
                 };
             if refresh_projects && !projects_changed {
                 // A credited write on a ticket can bring an agent onto its label with no
-                // Chat record changing.
-                labels.announce(
-                    read_labels(&chats),
+                // Chat record changing, and a sub-agent link change can happen without
+                // changing parent Chat summaries.
+                let current = read_labels(&chats);
+                let current_sub_links = chats.sub_agent_link_digest().ok();
+                announce_refresh(
+                    &mut labels,
+                    &mut sub_agent_links,
+                    current,
+                    current_sub_links,
                     || chats.overview().ok(),
-                    |counts, current| emit_overview(&app, counts, Some(current)),
+                    |counts, current_labels| emit_overview(&app, counts, current_labels),
                 );
                 label_retry = labels
+                    .retry_due()
+                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                sub_link_retry = sub_agent_links
                     .retry_due()
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
@@ -302,16 +318,21 @@ pub fn watch_overview(app: &AppHandle) {
             }
             seen = written;
             let Ok((overview, rows, trashed)) = chats.overview_digest() else {
-                // A label change waits for the overview too: try again soon.
+                // A label or sub-agent link change waits for the overview too: try again soon.
                 labels.failed();
                 label_retry = labels
+                    .retry_due()
+                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                sub_agent_links.failed();
+                sub_link_retry = sub_agent_links
                     .retry_due()
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
             };
             notify(&app, &chats, &mut notifier, &rows);
             let current = read_labels(&chats);
-            let announced = labels.changed(&current);
+            let current_sub_links = chats.sub_agent_link_digest().ok();
+            let announced = labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
             let digest = (rows, trashed);
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
@@ -326,11 +347,18 @@ pub fn watch_overview(app: &AppHandle) {
             label_retry = labels
                 .retry_due()
                 .then(|| Instant::now() + OVERVIEW_INTERVAL);
+            sub_agent_links.after_overview(current_sub_links, sent);
+            sub_link_retry = sub_agent_links
+                .retry_due()
+                .then(|| Instant::now() + OVERVIEW_INTERVAL);
         }
     });
 }
 
 type LabelDigest = Vec<(String, Vec<TicketAgentView>)>;
+type SubAgentLinkDigest = Vec<(String, String, String)>;
+type LabelWatch = DigestWatch<LabelDigest>;
+type SubAgentLinkWatch = DigestWatch<SubAgentLinkDigest>;
 
 /// Counts and the local ticket agents, with one digest shared by the renderer.
 #[derive(Clone, Serialize)]
@@ -351,6 +379,48 @@ fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&Label
     .is_ok()
 }
 
+/// Announce label and sub-agent link changes on a workspace refresh without double-emitting
+/// or advancing `sub_agent_links` unless emission actually succeeded.
+fn announce_refresh<O>(
+    labels: &mut LabelWatch,
+    sub_agent_links: &mut SubAgentLinkWatch,
+    current_labels: Option<LabelDigest>,
+    current_sub_links: Option<SubAgentLinkDigest>,
+    mut overview: impl FnMut() -> Option<O>,
+    mut emit: impl FnMut(O, Option<&LabelDigest>) -> bool,
+) {
+    let mut emitted = false;
+    let mut emit_attempted = false;
+    let mut overview_failed = false;
+    {
+        let mut read_overview = || {
+            let result = overview();
+            if result.is_none() {
+                overview_failed = true;
+            }
+            result
+        };
+        labels.announce(
+            current_labels.clone(),
+            &mut read_overview,
+            |counts, current| {
+                emit_attempted = true;
+                emitted = emit(counts, Some(current));
+                emitted
+            },
+        );
+    }
+    if emitted {
+        sub_agent_links.after_overview(current_sub_links, Some(true));
+    } else if emit_attempted || overview_failed {
+        sub_agent_links.after_overview(current_sub_links, Some(false));
+    } else {
+        sub_agent_links.announce(current_sub_links, overview, |counts, _| {
+            emit(counts, current_labels.as_ref())
+        });
+    }
+}
+
 /// What one look at the ticket labels came to.
 #[derive(Debug, PartialEq, Eq)]
 enum Announced {
@@ -363,19 +433,19 @@ enum Announced {
     Retry,
 }
 
-/// The ticket labels as last announced. A change counts as announced only once its
+/// A digest as last announced. A change counts as announced only once its
 /// overview event is out; until then it stays pending, found again on the next wake and
 /// retried a bounded number of times after a failure.
-struct LabelWatch {
-    announced: Option<LabelDigest>,
+struct DigestWatch<T> {
+    announced: Option<T>,
     failures: u32,
 }
 
-impl LabelWatch {
+impl<T: PartialEq> DigestWatch<T> {
     /// Tries at one change, the first included.
     const ATTEMPTS: u32 = 5;
 
-    fn new(announced: Option<LabelDigest>) -> Self {
+    fn new(announced: Option<T>) -> Self {
         Self {
             announced,
             failures: 0,
@@ -383,7 +453,7 @@ impl LabelWatch {
     }
 
     /// Whether `current` differs from the last announced; nothing is recorded.
-    fn changed(&self, current: &Option<LabelDigest>) -> bool {
+    fn changed(&self, current: &Option<T>) -> bool {
         current.is_some() && *current != self.announced
     }
 
@@ -393,7 +463,7 @@ impl LabelWatch {
     }
 
     /// The change in `current` went out with an overview event.
-    fn sent(&mut self, current: Option<LabelDigest>) {
+    fn sent(&mut self, current: Option<T>) {
         if current.is_some() {
             self.announced = current;
         }
@@ -405,10 +475,10 @@ impl LabelWatch {
         self.failures = 0;
     }
 
-    /// What the labels `current` came to after an overview pass: `sent` is whether that
-    /// pass's event went out (`None`: it sent none). A label read that failed is a failure
+    /// What `current` came to after an overview pass: `sent` is whether that
+    /// pass's event went out (`None`: it sent none). A read that failed is a failure
     /// whether or not rows changed too.
-    fn after_overview(&mut self, current: Option<LabelDigest>, sent: Option<bool>) {
+    fn after_overview(&mut self, current: Option<T>, sent: Option<bool>) {
         match (self.changed(&current), sent) {
             _ if current.is_none() => self.failed(),
             (true, Some(true)) => self.sent(current),
@@ -421,16 +491,16 @@ impl LabelWatch {
         self.failures = self.failures.saturating_add(1);
     }
 
-    /// Announces the change in `current` (the labels as just read; `None` when they could
+    /// Announces the change in `current` (the digest as just read; `None` when it could
     /// not be read) by sending `overview` through `emit`, and records it as announced only
     /// when that went out.
-    fn announce<T>(
+    fn announce<O>(
         &mut self,
-        current: Option<LabelDigest>,
-        overview: impl FnOnce() -> Option<T>,
-        emit: impl FnOnce(T, &LabelDigest) -> bool,
+        current: Option<T>,
+        overview: impl FnOnce() -> Option<O>,
+        emit: impl FnOnce(O, &T) -> bool,
     ) -> Announced {
-        let Some(current_labels) = current.as_ref() else {
+        let Some(current_value) = current.as_ref() else {
             self.failed();
             return Announced::Retry;
         };
@@ -438,7 +508,7 @@ impl LabelWatch {
             self.settled();
             return Announced::Quiet;
         }
-        if overview().is_some_and(|overview| emit(overview, current_labels)) {
+        if overview().is_some_and(|overview| emit(overview, current_value)) {
             self.sent(current);
             Announced::Sent
         } else {
@@ -1026,6 +1096,20 @@ pub async fn chat_set_link(
 }
 
 #[tauri::command]
+pub async fn chat_set_sub_agent_ticket_link(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent_id: String,
+    ticket_id: String,
+    present: bool,
+) -> Outcome<bool> {
+    bridge
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, &sub_agent_id, &ticket_id, present)
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_resume(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1374,6 +1458,65 @@ mod tests {
         watch.after_overview(Some(labels("T-3")), Some(false));
         assert!(watch.changed(&Some(labels("T-3"))));
         assert!(watch.retry_due());
+    }
+
+    fn sub_links(ticket: &str) -> SubAgentLinkDigest {
+        vec![("chat-1".to_owned(), "sa-1".to_owned(), ticket.to_owned())]
+    }
+
+    #[test]
+    fn link_only_refresh_failures_schedule_retry_and_failed_emits_keep_previous_digest() {
+        // 1. Quiet labels + link change + failing overview schedules sub-agent link retry,
+        //    then clears once announcement succeeds.
+        let mut label_watch = LabelWatch::new(Some(labels("T-1")));
+        let mut links = SubAgentLinkWatch::new(Some(sub_links("t-1")));
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-1")),
+            Some(sub_links("t-2")),
+            || None::<u8>,
+            |_, _| true,
+        );
+        assert!(!label_watch.retry_due());
+        assert!(links.retry_due());
+        assert!(links.changed(&Some(sub_links("t-2"))));
+
+        // Succeed on retry -> settles retry and advances digest.
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-1")),
+            Some(sub_links("t-2")),
+            || Some(1u8),
+            |_, _| true,
+        );
+        assert!(!links.retry_due());
+        assert!(!links.changed(&Some(sub_links("t-2"))));
+
+        // 2. Concurrent label + link change when emit fails returns false once, keeps both
+        //    digests unadvanced, and schedules retries for both watches.
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-2")),
+            Some(sub_links("t-3")),
+            || Some(1u8),
+            |_, _| false,
+        );
+        assert!(label_watch.retry_due());
+        assert!(links.retry_due());
+        assert!(label_watch.changed(&Some(labels("T-2"))));
+        assert!(links.changed(&Some(sub_links("t-3"))));
+
+        // 3. Full-overview path keeps previous sub-agent link digest when emit fails.
+        let mut overview_links = SubAgentLinkWatch::new(Some(sub_links("t-1")));
+        overview_links.after_overview(Some(sub_links("t-2")), Some(false));
+        assert!(overview_links.retry_due());
+        assert!(overview_links.changed(&Some(sub_links("t-2"))));
+        overview_links.after_overview(Some(sub_links("t-2")), Some(true));
+        assert!(!overview_links.retry_due());
+        assert!(!overview_links.changed(&Some(sub_links("t-2"))));
     }
 
     #[test]

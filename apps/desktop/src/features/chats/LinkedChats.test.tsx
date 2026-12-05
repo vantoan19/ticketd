@@ -55,8 +55,15 @@ const requested = () =>
     screen.getByRole("status", { name: "Requested" }).textContent || "null",
   ) as unknown;
 
-function show(chats: MockChat[]) {
-  const client = createMockChatClient({ chats });
+function show(
+  chats: MockChat[],
+  subAgentLinks?: { chatId: string; subAgentId: string; ticketId: string }[],
+  hideEmpty?: boolean,
+) {
+  const client = createMockChatClient({
+    chats,
+    ...(subAgentLinks && { subAgentLinks }),
+  });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -70,6 +77,7 @@ function show(chats: MockChat[]) {
             trashed: false,
           }}
           folder="/work/api"
+          {...(hideEmpty !== undefined && { hideEmpty })}
         />
       </ChatProvider>
     </ChatClientContext>,
@@ -151,4 +159,229 @@ test("Chat about this ticket asks for New Chat with the ticket and its Project's
     }),
   );
   expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
+});
+
+test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-agents directly", async () => {
+  show(
+    [
+      {
+        chat: chatState({
+          id: "c-direct",
+          title: "Investigate PKCE redirect URI",
+          links: [ticket],
+        }),
+        updated_at: "2026-11-10T09:00:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-plan",
+          title: "Plan & implement Named Codex accounts",
+          sub_agents: [
+            {
+              id: "sa-run",
+              title: "Review PKCE schema diff",
+              status: "running",
+              started_at: "2026-11-10T09:30:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+            {
+              id: "sa-done",
+              title: "Verify callback error codes",
+              status: "completed",
+              started_at: "2026-11-10T08:00:00Z",
+              ended_at: "2026-11-10T08:15:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+        updated_at: "2026-11-10T09:30:00Z",
+      },
+    ],
+    [
+      { chatId: "c-plan", subAgentId: "sa-run", ticketId: "t1" },
+      { chatId: "c-plan", subAgentId: "sa-done", ticketId: "t1" },
+    ],
+  );
+  const line = await screen.findByRole("button", {
+    name: "Chats: 3, Working",
+  });
+  fireEvent.keyDown(line, { key: "Enter" });
+
+  expect(
+    await screen.findByRole("menuitem", {
+      name: "Investigate PKCE redirect URI, Codex, Idle",
+    }),
+  ).toBeTruthy();
+  const runningItem = screen.getByRole("menuitem", {
+    name: "Review PKCE schema diff, Sub-agent in Plan & implement Named Codex accounts, Working",
+  });
+  expect(runningItem.textContent).toContain(
+    "in Plan & implement Named Codex accounts",
+  );
+  expect(runningItem.querySelector(".chat-spin")).not.toBeNull();
+  const completedItem = screen.getByRole("menuitem", {
+    name: "Verify callback error codes, Sub-agent in Plan & implement Named Codex accounts, Completed",
+  });
+  expect(completedItem.textContent).toContain("Completed");
+
+  fireEvent.click(runningItem);
+  expect(requested()).toEqual({
+    kind: "open",
+    chatId: "c-plan",
+    retention: "active",
+    from: "T-KQ12",
+    subAgent: "sa-run",
+  });
+});
+
+test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed", async () => {
+  show(
+    [
+      {
+        chat: chatState({
+          id: "c-sub",
+          title: "Parent Chat",
+          sub_agents: [
+            {
+              id: "sa-ask",
+              title: "Ask before migrating",
+              status: "running",
+              started_at: "2026-11-10T09:30:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+            {
+              id: "sa-fail",
+              title: "Run smoke suite",
+              status: "failed",
+              started_at: "2026-11-10T08:00:00Z",
+              ended_at: "2026-11-10T08:15:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+        items: [{ ...approval, owner: "sa-ask" }],
+        updated_at: "2026-11-10T09:30:00Z",
+      },
+    ],
+    [
+      { chatId: "c-sub", subAgentId: "sa-ask", ticketId: "t1" },
+      { chatId: "c-sub", subAgentId: "sa-fail", ticketId: "t1" },
+    ],
+  );
+  const line = await screen.findByRole("button", {
+    name: "Chats: 2, Approval needed",
+  });
+  fireEvent.keyDown(line, { key: "Enter" });
+
+  const askItem = await screen.findByRole("menuitem", {
+    name: "Ask before migrating, Sub-agent in Parent Chat, Approval needed",
+  });
+  expect(askItem.querySelector('[data-slot="status-label"]')).not.toBeNull();
+  expect(askItem.textContent).toContain("Approval needed");
+
+  const failItem = screen.getByRole("menuitem", {
+    name: "Run smoke suite, Sub-agent in Parent Chat, Failed",
+  });
+  expect(failItem.querySelector("[data-failed]")).not.toBeNull();
+  expect(failItem.textContent).toContain("Failed");
+});
+
+test("hideEmpty hides LinkedChats when no Chats or sub-agents are linked", async () => {
+  const client = show([], undefined, true);
+  await client.linkedTo({ kind: "ticket", id: "t1" });
+  await waitFor(() => expect(screen.queryByText("Loading Chats…")).toBeNull());
+  expect(
+    screen.queryByRole("button", { name: "Chat about this ticket" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
+});
+
+test("hideEmpty keeps read failures visible and Retryable", async () => {
+  const client = createMockChatClient({ chats: [] });
+  let shouldFail = true;
+  const linkedSpy = vi
+    .spyOn(client, "linkedTo")
+    .mockImplementation(async () => {
+      if (shouldFail) {
+        throw new Error("Chats storage temporarily unavailable");
+      }
+      return [];
+    });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Requests />
+        <LinkedChats
+          ticket={{
+            id: "t1",
+            reference: "T-KQ12",
+            title: "Login rate limits",
+            status: "In progress",
+            trashed: false,
+          }}
+          folder="/work/api"
+          hideEmpty
+        />
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByText("Couldn't load Chats")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Chat about this ticket" }),
+  ).toBeNull();
+  shouldFail = false;
+  const callsBeforeRetry = linkedSpy.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(linkedSpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
 });

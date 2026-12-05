@@ -176,6 +176,7 @@ impl Error {
             | Self::ChatTrashed(_)
             | Self::ChatSubmissionUnresolved(_)
             | Self::Chat(_)
+            | Self::InvalidChatLinkTarget(_)
             | Self::Worktree(_)
             | Self::Backup(_)
             | Self::LegacyEffortWorkspace

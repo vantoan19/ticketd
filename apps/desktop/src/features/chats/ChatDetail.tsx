@@ -1827,6 +1827,7 @@ export function ChatDetail({
         <div className="detail-title-group">
           {view ? (
             <ChatBreadcrumbs
+              crumb={crumb}
               ancestors={view.ancestors}
               agent={view.agent}
               onSelect={goToAncestor}

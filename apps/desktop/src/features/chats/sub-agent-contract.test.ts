@@ -154,4 +154,82 @@ describe("the sub-agent view-model contract", () => {
     const client = createMockChatClient({ chats: [replied] });
     expect((await client.overview()).working).toBe(1);
   });
+
+  it("parses linked_tickets on sub-agents and unlinks/re-links via setSubAgentTicketLink", async () => {
+    const base = subAgentFixtures().running;
+    const chat = chatStateSchema.parse({
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB470",
+                  title: "Old trashed ticket",
+                  status: "Todo",
+                  trashed: true,
+                },
+              ],
+            }
+          : agent,
+      ),
+    });
+    expect(chat.sub_agents[0]?.linked_tickets).toEqual([
+      {
+        id: "t-1",
+        reference: "T-UB471",
+        title: "Add OAuth PKCE callback",
+        status: "In progress",
+        trashed: false,
+      },
+      {
+        id: "t-2",
+        reference: "T-UB470",
+        title: "Old trashed ticket",
+        status: "Todo",
+        trashed: true,
+      },
+    ]);
+
+    const client = createMockChatClient({
+      chats: [{ chat, items: base.items ?? [] }],
+    });
+    const first = chat.sub_agents[0]!;
+    await client.setSubAgentTicketLink(
+      chat.id,
+      first.native_id ?? first.id,
+      "t-1",
+      false,
+    );
+    const afterUnlink = await client.openChat(chat.id);
+    expect(afterUnlink.chat.sub_agents[0]?.linked_tickets).toEqual([
+      {
+        id: "t-2",
+        reference: "T-UB470",
+        title: "Old trashed ticket",
+        status: "Todo",
+        trashed: true,
+      },
+    ]);
+
+    await client.setSubAgentTicketLink(
+      chat.id,
+      first.native_id ?? first.id,
+      "t-1",
+      true,
+    );
+    const afterUndo = await client.openChat(chat.id);
+    expect(
+      afterUndo.chat.sub_agents[0]?.linked_tickets?.map((t) => t.id),
+    ).toEqual(["t-2", "t-1"]);
+  });
 });

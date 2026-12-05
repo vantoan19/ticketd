@@ -465,6 +465,7 @@ pub(crate) fn expire(
     crate::chats::delete_where(
         connection,
         "automation_run_id IN (SELECT id FROM expired_runs)",
+        &[],
     )?;
     connection.execute_batch(
         "DELETE FROM inbox_entries WHERE kind = 'automation_run' AND from_value IN (SELECT id FROM expired_runs);

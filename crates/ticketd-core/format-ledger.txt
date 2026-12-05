@@ -1538,6 +1538,35 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chat_sub_agent_runs.terminal_only
 
 ## 126
++ table chat_link_observations
++ table chat_link_suppressions
++ table chat_sub_agent_link_suppressions
++ table chat_sub_agent_links
++ column chat_link_observations.action
++ column chat_link_observations.call_id
++ column chat_link_observations.chat_id
++ column chat_link_observations.in_plan_batch
++ column chat_link_observations.kind
++ column chat_link_observations.plan_id
++ column chat_link_observations.resolved
++ column chat_link_observations.seq
++ column chat_link_observations.source
++ column chat_link_observations.target_id
++ column chat_link_observations.target_reference
++ column chat_link_suppressions.chat_id
++ column chat_link_suppressions.kind
++ column chat_link_suppressions.target_id
++ column chat_step_windows.link_obs_end
++ column chat_step_windows.link_obs_start
++ column chat_sub_agent_link_suppressions.chat_id
++ column chat_sub_agent_link_suppressions.sub_agent_id
++ column chat_sub_agent_link_suppressions.ticket_id
++ column chat_sub_agent_links.chat_id
++ column chat_sub_agent_links.sub_agent_id
++ column chat_sub_agent_links.ticket_id
++ column chats.silent_link_change_seq
+
+## 127
 + table chat_observation_receipts
 + table chat_workspace_generation
 + column chat_observation_receipts.batch_id
