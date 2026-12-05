@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
 use crate::readiness::{self, Readiness};
 use crate::{
-    ChatLinkKind, PlanEventChange, Error, LatestUpdate, Status, Ticket, TicketFilter, TicketPatch, Workspace,
+    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketFilter, TicketPatch,
+    Workspace,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
