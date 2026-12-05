@@ -57,7 +57,7 @@ pub struct EvidenceViewPage {
     pub pull_requests: Vec<LinkedPullRequest>,
 }
 
-fn validate(input: &EvidenceInput) -> Result<(), Error> {
+pub(crate) fn validate(input: &EvidenceInput) -> Result<(), Error> {
     if input.name.trim().is_empty() || input.value.trim().is_empty() {
         return Err(Error::InvalidEvidence(
             "name and value must not be empty".into(),
@@ -82,7 +82,7 @@ fn validate(input: &EvidenceInput) -> Result<(), Error> {
     }
     Ok(())
 }
-fn kind_string(kind: EvidenceKind) -> &'static str {
+pub(crate) fn kind_string(kind: EvidenceKind) -> &'static str {
     match kind {
         EvidenceKind::PullRequest => "pull_request",
         EvidenceKind::Commit => "commit",
@@ -91,7 +91,7 @@ fn kind_string(kind: EvidenceKind) -> &'static str {
         EvidenceKind::Verification => "verification",
     }
 }
-fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
+pub(crate) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
     let kind: String = row.get(1)?;
     let kind = match kind.as_str() {
         "pull_request" => EvidenceKind::PullRequest,
@@ -112,7 +112,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
         origin: provenance::projected(row, 7)?,
     })
 }
-fn source(input: &EvidenceInput) -> Option<String> {
+pub(crate) fn source(input: &EvidenceInput) -> Option<String> {
     match input.kind {
         EvidenceKind::PullRequest => {
             let url = url::Url::parse(&input.value).ok()?;

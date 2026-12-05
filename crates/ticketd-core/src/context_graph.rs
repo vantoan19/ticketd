@@ -323,7 +323,7 @@ impl Workspace {
                 let candidate_ids: Vec<_> = candidate_ids.into_iter().collect();
                 for chunk in candidate_ids.chunks(100) {
                     let placeholders = vec!["?"; chunk.len()].join(",");
-                    let mut statement = tx.prepare(&format!("SELECT id FROM documents WHERE id IN ({placeholders}) AND originating_activity_id IS NOT NULL AND NOT kept"))?;
+                    let mut statement = tx.prepare(&format!("SELECT id FROM documents WHERE id IN ({placeholders}) AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept"))?;
                     hidden.extend(
                         statement
                             .query_map(rusqlite::params_from_iter(chunk), |r| {
@@ -480,7 +480,7 @@ fn graph_nodes(
     for chunk in ids.chunks(100) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, d.originating_activity_id IS NOT NULL AND NOT d.kept, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL FROM plans WHERE id IN ({placeholders})",
+            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL FROM plans WHERE id IN ({placeholders})",
             crate::documents::HEADING
         );
         let mut statement = tx.prepare(&sql)?;
@@ -621,7 +621,7 @@ impl Workspace {
                 args.push(kind.to_owned().into());
             }
             if !request.include_details {
-                filter.push_str(" AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND d.originating_activity_id IS NOT NULL AND NOT d.kept)");
+                filter.push_str(" AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)");
             }
             if let Some(search) = request.search.as_deref().filter(|s| !s.trim().is_empty()) {
                 // Same rule as Document search: every word is a prefix term, so partial words
@@ -872,7 +872,7 @@ impl Workspace {
                     let visible = if request.include_details {
                         ""
                     } else {
-                        " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id IN (g.a, g.b) AND d.originating_activity_id IS NOT NULL AND NOT d.kept)"
+                        " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id IN (g.a, g.b) AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)"
                     };
                     let term = format!(
                         "SELECT ? AS anchor, COUNT(*) FROM (WITH g(a, b, c) AS ({}) SELECT * FROM g WHERE b <> ''{visible})",
