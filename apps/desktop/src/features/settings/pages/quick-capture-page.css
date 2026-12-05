@@ -1,0 +1,25 @@
+/* Layout rules for Settings › Preferences › Quick capture. */
+
+.quick-capture-shortcut-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.quick-capture-shortcut-hint {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+}
+
+.quick-capture-row-alert {
+  margin-top: 8px;
+}
+
+.quick-capture-permission-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}

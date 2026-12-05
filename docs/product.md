@@ -305,8 +305,28 @@ opens the graph to understand dependency chains.
   external refresh. If saved content changes beneath a draft, the person chooses to
   reload or save over it; nothing merges automatically.
 
+- **Tray icon and Quick Capture.** While ticketd is running, it places a monochrome
+  `ticketd` icon in the menu bar / system tray (always on by default; toggleable in
+  **Settings › Preferences › Quick capture**). Closing the main window hides it to the
+  tray by default so Quick Capture stays available without keeping a window open;
+  active Chats and switched-on Automations still stay alive in the tray even when that
+  preference is off. Left-clicking the tray icon (or pressing the configured global
+  shortcut, `Alt+Shift+T` / `⌥⇧T` by default) toggles the floating **Quick Capture**
+  bar over the active application; right-clicking opens the native tray menu (`Quick
+Capture`, `New Ticket…`, `New Document…`, `Capture Screenshot…` on macOS, live Chat
+  status when active, `Open ticketd`, `Settings…`, and `Quit ticketd`). Quick Capture
+  creates a **Ticket** (Title, Markdown note, Project defaulting to the main window's
+  active project context, Plan, and Tags) or **Document** (optional Title, Markdown
+  note, Plan, and Tags). Users can stage multiple images via macOS interactive region
+  or window screenshot capture, clipboard paste, or file drop/pick; discarding leaves
+  no orphan attachments. Captures never block on Google Drive connectivity: images save
+  immediately as local Workspace Attachments so Ticket/Document creation succeeds
+  offline, and when **Settings › Files** targets Google Drive, a durable background
+  queue uploads them and promotes the saved references when Drive is reachable again.
+
 - **Settings.** One window of pages in five groups, each page opening with its title
-  and one line saying what it is for: **Preferences** (Appearance, Attention),
+  and one line saying what it is for: **Preferences** (Appearance, Attention, Quick
+  capture),
   **Workspace** (Workspace sync, Files, Backups & export), **AI** (Command line, Agent
   skills, Agents, and Automations), **Connections** (Ticket sources)
   and **Help** (Keyboard shortcuts, Diagnostics, About). A search field above the groups

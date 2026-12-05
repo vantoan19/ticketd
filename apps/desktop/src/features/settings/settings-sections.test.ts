@@ -11,6 +11,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "setup",
     "appearance",
     "attention",
+    "quick-capture",
     "workspace-sync",
     "files",
     "backups-export",

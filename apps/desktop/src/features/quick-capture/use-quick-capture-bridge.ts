@@ -1,0 +1,81 @@
+import { useEffect, useRef } from "react";
+import { z } from "zod";
+import { defaultQuickCaptureClient } from "./client";
+
+const OpenDestinationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("ticket"), reference: z.string() }),
+  z.object({ kind: z.literal("document"), id: z.string() }),
+  z.object({ kind: z.literal("chats") }),
+  z.object({ kind: z.literal("settings"), section: z.string() }),
+]);
+
+/**
+ * Keeps the desktop backend informed of the main window's active Project context
+ * for Quick Capture defaults, and routes tray / Quick Capture navigation events
+ * ("Create & open", tray Settings, live Chat status) into the main workspace shell.
+ */
+export function useQuickCaptureBridge({
+  activeProjectId,
+  onOpenTicket,
+  onOpenDocument,
+  onOpenChats,
+  onOpenSettings,
+}: {
+  activeProjectId: string | null;
+  onOpenTicket: (reference: string) => void;
+  onOpenDocument: (id: string) => void;
+  onOpenChats: () => void;
+  onOpenSettings: (section: string) => void;
+}) {
+  const handlersRef = useRef({
+    onOpenTicket,
+    onOpenDocument,
+    onOpenChats,
+    onOpenSettings,
+  });
+  useEffect(() => {
+    handlersRef.current = {
+      onOpenTicket,
+      onOpenDocument,
+      onOpenChats,
+      onOpenSettings,
+    };
+  });
+
+  useEffect(() => {
+    void defaultQuickCaptureClient.setActiveProject(activeProjectId);
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<unknown>("ticketd://open-destination", (event) => {
+          if (!active) return;
+          const parsed = OpenDestinationSchema.safeParse(event.payload);
+          if (!parsed.success) return;
+          const target = parsed.data;
+          if (target.kind === "ticket") {
+            handlersRef.current.onOpenTicket(target.reference);
+          } else if (target.kind === "document") {
+            handlersRef.current.onOpenDocument(target.id);
+          } else if (target.kind === "chats") {
+            handlersRef.current.onOpenChats();
+          } else if (target.kind === "settings") {
+            handlersRef.current.onOpenSettings(target.section);
+          }
+        }),
+      )
+      .then((unlisten) => {
+        if (!active) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+}
