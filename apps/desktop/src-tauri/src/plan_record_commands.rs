@@ -257,7 +257,10 @@ mod tests {
         assert_eq!(update.plan_id, plan);
         // The author's own update is already seen.
         assert!(!w.plan_record(&plan).unwrap().unread);
-        assert_eq!(get_update(&w, &plan, &update.id).unwrap().unwrap().brief, "Shipped");
+        assert_eq!(
+            get_update(&w, &plan, &update.id).unwrap().unwrap().brief,
+            "Shipped"
+        );
         assert!(get_update(&w, &plan, "missing").unwrap().is_none());
 
         let edited = update_of(
