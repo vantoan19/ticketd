@@ -403,3 +403,50 @@ fn the_sub_agent_step_may_run_again_on_a_workspace_that_has_it() {
         assert_eq!(columns, 1, "{table}.{column}");
     }
 }
+
+#[test]
+fn the_background_task_step_may_run_again_and_retention_deletes_the_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    background_tasks::migrate(&workspace.connection).unwrap();
+    background_tasks::migrate(&workspace.connection).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::BackgroundTaskStarted {
+                native_id: "p1".into(),
+                run_id: None,
+                kind: BackgroundTaskKind::Command,
+                owner: None,
+                tool_id: None,
+                turn_id: None,
+                title: None,
+                command: None,
+                output_file: None,
+            }],
+        )
+        .unwrap();
+    let count = |workspace: &Workspace| -> i64 {
+        workspace
+            .connection
+            .query_row("SELECT COUNT(*) FROM chat_background_tasks", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(&workspace), 1);
+    delete_where(&workspace.connection, "1 = 1").unwrap();
+    assert_eq!(count(&workspace), 0);
+}

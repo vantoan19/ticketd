@@ -125,7 +125,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chats",
-        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, workflow_guide, title_is_custom",
+        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
     ),
     ("chat_links", "chat_id, kind, target_id"),
     (
@@ -163,6 +163,10 @@ const EXPORTED: &[(&str, &str)] = &[
     (
         "chat_sub_agent_runs",
         "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
+    ),
+    (
+        "chat_background_tasks",
+        "id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, stopped_by, stop_reason, title, command, summary, output_file, output_preview, detail, payload, position, started_at, ended_at, updated_at, exit_code",
     ),
     ("automations", "id, name, definition, trashed, created_at"),
     (

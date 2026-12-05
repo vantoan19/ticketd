@@ -3739,6 +3739,7 @@ impl Supervisor {
         let note = ChatMessageNote {
             kind: ChatMessageNoteKind::LostSubAgents,
             sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
+            background_tasks: Vec::new(),
             text: lost_sub_agents_text(&titles, resume),
         };
         // Told with this message, whether or not it gets through: a resend carries the

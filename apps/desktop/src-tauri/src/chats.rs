@@ -2464,6 +2464,8 @@ impl Chats {
                         match change.record {
                             // Read above; what shows of it is told with the Chat's state.
                             ChatRecord::SubAgent(_) => {}
+                            // Told with the Chat's state once the bridge fills it (T-UB627).
+                            ChatRecord::BackgroundTask(_) => {}
                             ChatRecord::Chat(chat) => {
                                 view.chat = chat;
                                 view.around = None;
