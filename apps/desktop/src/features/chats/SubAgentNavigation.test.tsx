@@ -342,10 +342,8 @@ test("Agents filters keep deep parents and the finished cap applies only to comp
     sidebar.getAllByRole("button", { name: /^Finished review/ }),
   ).toHaveLength(7);
 
-  for (const filter of ["Live", "Attention"]) {
-    fireEvent.click(
-      sidebar.getByRole("radio", { name: new RegExp(`^${filter}`) }),
-    );
+  for (const filter of [/^Live/, /^1\s*, needs you/]) {
+    fireEvent.click(sidebar.getByRole("radio", { name: filter }));
     expect(
       sidebar.queryByRole("button", { name: /^Finished review/ }),
     ).toBeNull();
@@ -528,7 +526,7 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
-  expect(sidebar.queryByRole("region", { name: "Agents" })).toBeNull();
+  expect(sidebar.queryByRole("region", { name: "Activity" })).toBeNull();
   expect(sidebar.getByRole("button", { name: "Context" })).toBeTruthy();
   expect(
     sidebar.queryByRole("button", { name: /Files & attachments|Plan/ }),

@@ -687,6 +687,7 @@ export function ActivityDock({
   requests,
   plan,
   strip,
+  tasks,
   lead,
   asker,
   dockRef,
@@ -716,6 +717,8 @@ export function ActivityDock({
   plan?: ReactNode;
   /** The sub-agent strip, beside the plan pill on one line. */
   strip?: ReactNode;
+  /** The background-task pill, beside the others on one line. */
+  tasks?: ReactNode;
   /** Above everything else in the dock: a line saying another agent needs the person. */
   lead?: ReactNode;
   /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
@@ -783,13 +786,16 @@ export function ActivityDock({
           />
         )}
       </Presence>
-      {(plan || strip) && (
+      {(plan || strip || tasks) && (
         <section
           className="chat-activity-slot"
-          data-line={plan && strip ? "" : undefined}
+          data-line={
+            [plan, strip, tasks].filter(Boolean).length > 1 ? "" : undefined
+          }
         >
           {plan}
           {strip}
+          {tasks}
         </section>
       )}
       <Presence initial={false}>

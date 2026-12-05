@@ -1024,7 +1024,11 @@ button.chat-steps:hover .chat-step-command {
 
 .chat-tree-header,
 .chat-tree-meta,
-.chat-tree-row-detail {
+.chat-tree-row-detail,
+.chat-tree-leaf-failure,
+.chat-tree-empty,
+.chat-tree-owner,
+.chat-tree-pill {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
@@ -1033,6 +1037,112 @@ button.chat-steps:hover .chat-step-command {
   border-inline-start: 1px solid var(--group-hairline);
 }
 
+/* Plain text tabs; the current one gets the quiet accent pill. */
+.chat-tree-header [data-slot="segmented-control"] {
+  background: none;
+}
+
+.chat-tree-header [data-slot="segmented-control"] .ui-glide {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.chat-tree-header [data-slot="segmented-control"] > button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.chat-tree-header
+  [data-slot="segmented-control"]
+  > button[data-state="checked"] {
+  font-weight: 500;
+}
+
+.chat-tree-header > span:first-child {
+  font-weight: 500;
+}
+
+.chat-tree-children[data-live]:not([data-flat]) {
+  border-inline-start-color: var(--border);
+}
+
+.chat-tree-leaf-title,
+.chat-tree-suffix,
+.chat-tree-leaf-failure,
+[data-chat-tree-more],
+.chat-tree-empty,
+.chat-tree-owner,
+.chat-tree-pill {
+  color: var(--muted-foreground);
+}
+
+.chat-tree-leaf-title:not([data-command]),
+.chat-tree-suffix[data-outcome],
+.chat-tree-owner > span:not(.chat-tree-pill) {
+  color: var(--foreground);
+}
+
+.chat-tree-leaf[data-settled] .chat-tree-leaf-title:not([data-command]) {
+  color: var(--muted-foreground);
+}
+
+.chat-tree-leaf[data-settled]:hover .chat-tree-leaf-title:not([data-command]),
+.chat-tree-leaf[data-settled]:focus-within
+  .chat-tree-leaf-title:not([data-command]) {
+  color: var(--foreground);
+}
+
+.chat-tree-owner > span:not(.chat-tree-pill) {
+  font-weight: 500;
+}
+
+[data-chat-tree-more]:hover {
+  color: var(--foreground);
+}
+
+.chat-tree-pill {
+  background: var(--recessed);
+}
+
+[data-chat-tree-stop] {
+  color: var(--muted-foreground);
+}
+
+[data-chat-tree-stop]:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
 [data-chat-tree-select][aria-current] {
   background: var(--accent);
+}
+
+/* Background tasks: the tray pill's list. */
+.chat-task-head,
+.chat-task-group,
+.chat-task-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-task-total,
+.chat-task-depth {
+  font-family: var(--font-mono);
+}
+.chat-task-depth {
+  background: var(--recessed);
+}
+.chat-task-group-item + .chat-task-group-item > .chat-task-group {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chat-task-note {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chat-task-name[data-command] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+.chat-task-clock[data-clock] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
 }
