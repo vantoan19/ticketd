@@ -682,6 +682,14 @@ impl HarnessRuntime for FakeRuntime {
             .unwrap_or(InterruptOutcome::Acknowledged)
     }
 
+    async fn stop_sub_agent(&self, request: crate::StopSubAgentRequest) -> crate::StopSubAgentOutcome {
+        let mut state = self.fake.state();
+        match state.live_for(self.generation, request.generation) {
+            Ok(_) => crate::StopSubAgentOutcome::Asked,
+            Err(_) => crate::StopSubAgentOutcome::NotRunning,
+        }
+    }
+
     async fn stop_background_task(
         &self,
         request: crate::StopBackgroundTaskRequest,

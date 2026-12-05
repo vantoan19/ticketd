@@ -912,6 +912,13 @@ impl HostScript {
             .sub_agents
     }
 
+    /// The Chat's background tasks, oldest first.
+    pub fn background_tasks(&self) -> Vec<ticketd_core::ChatBackgroundTask> {
+        self.core()
+            .chat_background_tasks(&self.chat.id)
+            .expect("the Chat's background tasks")
+    }
+
     /// What one sub-agent's own view shows, in history order: `tool <name> <state>` for
     /// each Step it ran and `sub-agent "<title>" <state>` for each sub-agent it started.
     pub fn sub_agent_transcript(&self, native_id: &str) -> Vec<String> {

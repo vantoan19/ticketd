@@ -717,11 +717,16 @@ mod background {
         assert!(!h.core().chat(h.chat_id()).expect("the Chat").queue_paused);
     }
 
-    /// A command or a monitor the main agent started in the background is a Step, not a
-    /// sub-agent: when the turn ends the Chat is Done, and what the command and the monitor
-    /// do after that neither holds the Chat working nor opens a turn nor says anything.
+    /// A command or a monitor the main agent started in the background is a background
+    /// task. A finite one (the command) holds the Chat in Monitoring after the turn ended
+    /// and delays Done until it settles, without holding the Chat working; a monitor never
+    /// holds Done, it is only counted quietly.
+    ///
+    /// Needs the Claude adapter's mapping of `background_task_*` frames (T-UB626); the
+    /// same rules are covered with a fake harness in `supervisor/tests/background.rs`.
     #[tokio::test(start_paused = true)]
-    async fn a_background_command_or_monitor_does_not_hold_done() {
+    #[ignore = "waits for the Claude adapter mapping of background_task frames (T-UB626)"]
+    async fn a_finite_background_command_holds_monitoring_and_a_monitor_does_not() {
         let mut h = HostScript::claude()
             .process([
                 fixture!("claude", "handshake"),
@@ -734,31 +739,29 @@ mod background {
         h.play_to("the turn ended with a command and a monitor in the background")
             .await;
 
-        let done = h.attention().await;
-        assert_eq!((done.rank, done.word.as_str()), (Rank::Done, "Done"));
-        let live = h.live().await;
-        assert_eq!(live.sub_agents, 0);
-        assert_eq!(live.activity, crate::Activity::Idle);
-        assert!(h.sub_agents().is_empty());
-        let transcript = h.transcript();
-        assert!(
-            transcript.contains(&"tool Bash completed".to_owned())
-                && transcript.contains(&"tool Monitor completed".to_owned()),
-            "{transcript:?}"
+        let monitoring = h.attention().await;
+        assert_eq!(
+            (monitoring.rank, monitoring.word.as_str()),
+            (Rank::Monitoring, "Monitoring")
         );
+        assert_eq!(monitoring.detail.as_deref(), Some("1 background task"));
+        assert_eq!(monitoring.quiet_tasks, 1);
+        // Not working: Send is never held back.
+        let live = h.live().await;
+        assert_eq!(live.activity, crate::Activity::Idle);
+        assert_eq!((live.sub_agents, live.background_tasks), (0, 2));
+        assert!(h.sub_agents().is_empty());
         assert_eq!(h.turns().len(), 1);
 
-        // They go on after the turn: nothing changes, Done is still Done.
         h.play_to("the command and the monitor work after the turn ended")
             .await;
         h.play_to("the command and the monitor ended").await;
         h.finish().await;
-        assert_eq!(h.attention().await, done);
-        assert_eq!(h.live().await.sub_agents, 0);
-        assert!(h.sub_agents().is_empty());
+        let done = h.attention().await;
+        assert_eq!((done.rank, done.word.as_str()), (Rank::Done, "Done"));
+        assert_eq!(h.live().await.background_tasks, 0);
         assert_eq!(h.turns().len(), 1);
         assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
-        assert_eq!(h.transcript(), transcript);
         assert!(h.notices().is_empty(), "{:?}", h.notices());
     }
 
