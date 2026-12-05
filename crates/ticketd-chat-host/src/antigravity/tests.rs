@@ -5185,9 +5185,34 @@ async fn oversized_final_brain_drain_delivers_all_events_before_turn_ended() {
             _ => None,
         })
         .collect();
-    assert_eq!(child_messages.len(), total_messages);
-    assert_eq!(child_messages.first().copied(), Some("m-1"));
-    assert_eq!(child_messages.last().copied(), Some("m-1200"));
+    let expected: Vec<String> = (1..=total_messages)
+        .map(|step| format!("m-{step}"))
+        .collect();
+    let expected_refs: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(child_messages, expected_refs);
+
+    // Submit a follow-up prompt on the same runtime to prove it stayed open and healthy.
+    assert_eq!(
+        opened.runtime.submit(start_turn("after-many-msgs")).await,
+        DispatchOutcome::Written
+    );
+    let p2 = peer.written().await;
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "Still healthy."),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p2["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+    let (outcome2, events2) = prompt_end(&mut opened.events, "after-many-msgs").await;
+    assert_eq!(outcome2, TurnOutcome::Completed);
+    assert!(events2.iter().any(|kind| matches!(
+        kind,
+        EventKind::MessageCompleted { text, .. } if text == "Still healthy."
+    )));
 
     opened.runtime.close().await;
 }
@@ -5291,11 +5316,19 @@ async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
         }),
     );
 
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "checkpoint-after-failed-kill"),
+    )
+    .await;
+
+    let mut saw_child_msg = false;
+    let mut saw_checkpoint_1 = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    while !(saw_child_msg && saw_checkpoint_1) {
         let next = tokio::time::timeout_at(deadline, opened.events.recv())
             .await
-            .expect("child message should arrive while still active")
+            .expect("child message and checkpoint 1 should arrive")
             .expect("stream open");
         assert!(
             !matches!(
@@ -5313,11 +5346,18 @@ async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
             EventKind::SubAgentMessage { sub_agent, text, .. }
                 if sub_agent.0 == child_id && text == "Still alive after failed kill."
         ) {
-            break;
+            saw_child_msg = true;
+        }
+        if matches!(
+            &next.kind,
+            EventKind::TextDelta { text, .. } if text.contains("checkpoint-after-failed-kill")
+        ) {
+            saw_checkpoint_1 = true;
         }
     }
 
-    // Now send a COMPLETED manage_subagents kill call -> child stops with MainAgent.
+    // Send a second manage_subagents call in_progress WITHOUT completing it yet; verify another
+    // child message and ACP checkpoint arrive with NO premature stop before confirmation.
     send(
         &mut peer,
         &session_update(json!({
@@ -5331,6 +5371,58 @@ async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
         })),
     )
     .await;
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Still alive before confirmation.",
+            "tool_calls": []
+        }),
+    );
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "checkpoint-before-kill-confirmed"),
+    )
+    .await;
+
+    let mut saw_child_msg_2 = false;
+    let mut saw_checkpoint_2 = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !(saw_child_msg_2 && saw_checkpoint_2) {
+        let next = tokio::time::timeout_at(deadline, opened.events.recv())
+            .await
+            .expect("second child message and checkpoint 2 should arrive")
+            .expect("stream open");
+        assert!(
+            !matches!(
+                &next.kind,
+                EventKind::SubAgentEnded {
+                    sub_agent,
+                    outcome: SubAgentOutcome::Stopped(_),
+                    ..
+                } if sub_agent.0 == child_id
+            ),
+            "unconfirmed in_progress manage_subagents call must not stop the child"
+        );
+        if matches!(
+            &next.kind,
+            EventKind::SubAgentMessage { sub_agent, text, .. }
+                if sub_agent.0 == child_id && text == "Still alive before confirmation."
+        ) {
+            saw_child_msg_2 = true;
+        }
+        if matches!(
+            &next.kind,
+            EventKind::TextDelta { text, .. } if text.contains("checkpoint-before-kill-confirmed")
+        ) {
+            saw_checkpoint_2 = true;
+        }
+    }
+
+    // Now confirm completion of manage_subagents -> child stops with MainAgent before TurnEnded.
     send(
         &mut peer,
         &session_update(json!({
@@ -5354,6 +5446,107 @@ async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
         EventKind::SubAgentEnded {
             sub_agent,
             outcome: SubAgentOutcome::Stopped(SubAgentStopper::MainAgent),
+            ..
+        } if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn turn_end_drains_multi_chunk_foreground_backlog_before_turn_ended() {
+    use crate::SubAgentOutcome;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-backlog";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("backlog-turn")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    // Write 40 x 80 KiB messages (~3.2 MiB > single 2 MiB poll cap) before PromptResponse arrives.
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "BulkReader",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let pad = "b".repeat(80 * 1024);
+    for step in 1usize..=40 {
+        append_brain_jsonl(
+            &brain_root,
+            child_id,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("chunk-{step}-{pad}"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_backlog",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "BulkReader",
+                "TypeName": "self",
+                "Prompt": "Read large output"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "backlog-turn").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    let msg_count = events
+        .iter()
+        .filter(|kind| {
+            matches!(
+                kind,
+                EventKind::SubAgentMessage {
+                    sub_agent, text, ..
+                } if sub_agent.0 == child_id && text.starts_with("chunk-")
+            )
+        })
+        .count();
+    assert_eq!(
+        msg_count, 40,
+        "all 40 foreground messages (~3.2 MiB) must drain strictly before TurnEnded"
+    );
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded {
+            sub_agent,
+            outcome: SubAgentOutcome::Completed,
             ..
         } if sub_agent.0 == child_id
     )));

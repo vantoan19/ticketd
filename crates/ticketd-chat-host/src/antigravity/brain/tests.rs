@@ -2599,3 +2599,474 @@ fn rejects_symlink_redirect_between_conversations_inside_brain_root() {
     assert!(read.file_missing);
     assert!(read.lines.is_empty());
 }
+
+#[test]
+fn unindexed_or_nonterminal_generic_does_not_confirm_pending_kill() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-kill-strict");
+    setup_session(&root, "child-strict");
+
+    let root_tx = transcript_path(&root, "root-kill-strict").unwrap();
+    write_subagent_meta(
+        &root,
+        "root-kill-strict",
+        "child-strict",
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+
+    let mut observer = BrainObserver::new("root-kill-strict".to_owned(), root, false);
+    observer.activate();
+    assert_eq!(observer.poll(PollMode::Live).len(), 1);
+    assert_eq!(observer.active_len(), 1);
+
+    // Queue a kill expecting step 6.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "manage_subagents",
+                "args": { "Action": "\"kill_all\"" }
+            }]
+        }),
+    );
+    // Unindexed GENERIC DONE must NOT confirm the pending kill.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "status": "DONE",
+            "content": "Unrelated tool finished"
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 1);
+
+    // Nonterminal RUNNING and missing-status rows at step 6 must NOT confirm the kill either.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "RUNNING",
+            "content": "Stopping..."
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "content": "Still running..."
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 1);
+
+    // Terminal ERROR at step 6 drops the pending kill without stopping the child.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "ERROR",
+            "content": "Refused"
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 1);
+
+    // A subsequent indexed terminal DONE at step 11 DOES confirm the kill.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 10,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "manage_subagents",
+                "args": { "Action": "\"kill_all\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 11,
+            "status": "DONE",
+            "content": "Stopped"
+        }),
+    );
+    let stopped = observer.poll(PollMode::Live);
+    assert!(stopped.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            outcome: BrainChildOutcome::StoppedByMainAgent,
+            ..
+        } if child_id == "child-strict"
+    )));
+    assert_eq!(observer.active_len(), 0);
+}
+
+#[test]
+fn capped_idle_drain_preserves_pending_wake_and_retires_at_buffered_boundary() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-cap-wake");
+    setup_session(&root, "child-cap-wake");
+
+    let root_tx = transcript_path(&root, "root-cap-wake").unwrap();
+    let child_tx = transcript_path(&root, "child-cap-wake").unwrap();
+
+    // Launch Run 1.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Big\"", "TypeName": "\"self\"", "Prompt": "\"Run 1\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"child-cap-wake\"}"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 0,
+            "sender": "root-cap-wake",
+            "content": "Run 1"
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-cap-wake".to_owned(), root, false);
+    observer.activate();
+    let init = observer.poll(PollMode::Live);
+    assert!(init.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 1, .. } if child_id == "child-cap-wake"
+    )));
+
+    // Write > 2 MiB of Run 1 messages (30 x 80 KiB = ~2.4 MiB), then Run 2 wake SYSTEM_MESSAGE,
+    // then > 2 MiB of Run 2 messages (30 x 80 KiB = ~2.4 MiB) so the read containing the wake
+    // marker ALSO hits the 2 MiB tick cap!
+    let pad = "a".repeat(80 * 1024);
+    for step in 1u64..=30 {
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("r1-{step}-{pad}"),
+                "tool_calls": []
+            }),
+        );
+    }
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 31,
+            "sender": "root-cap-wake",
+            "content": "Run 2 wake"
+        }),
+    );
+    for step in 32u64..=61 {
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("r2-{step}-{pad}"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    // Parent logs Run 1 idle notice AND Run 2 send_message in the same poll.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "Subagent child-cap-wake has gone idle."
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 4,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "send_message",
+                "args": { "Recipient": "\"child-cap-wake\"", "Message": "\"Run 2 wake\"" }
+            }]
+        }),
+    );
+
+    let mut all_deltas = Vec::new();
+    for _ in 0..6 {
+        all_deltas.extend(observer.poll(PollMode::Live));
+    }
+    let r1_msgs = all_deltas
+        .iter()
+        .filter(
+            |d| matches!(d, BrainDelta::Message { run: 1, text, .. } if text.starts_with("r1-")),
+        )
+        .count();
+    let r2_msgs = all_deltas
+        .iter()
+        .filter(
+            |d| matches!(d, BrainDelta::Message { run: 2, text, .. } if text.starts_with("r2-")),
+        )
+        .count();
+    assert_eq!(r1_msgs, 30, "all 30 run 1 messages must belong to run 1");
+    assert_eq!(r2_msgs, 30, "all 30 run 2 messages must belong to run 2");
+    assert!(all_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+            if child_id == "child-cap-wake"
+    )));
+    assert!(all_deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-cap-wake"
+    )));
+}
+
+#[test]
+fn eviction_on_root_does_not_suppress_completed_grandchild_on_other_parent() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-scope");
+    let root_tx = transcript_path(&root, "root-scope").unwrap();
+
+    let mut observer = BrainObserver::new("root-scope".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Evict cursors on root-scope.
+    for batch in 0..5 {
+        let start = batch * 52;
+        let end = start + 52;
+        let step_base = (batch as u64) * 100 + 1;
+        let calls: Vec<_> = (start..end)
+            .map(|i| {
+                json!({
+                    "name": "invoke_subagent",
+                    "args": { "Role": format!("\"W{i}\""), "TypeName": "\"self\"", "Prompt": "\"x\"" }
+                })
+            })
+            .collect();
+        append_jsonl(
+            &root_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step_base,
+                "status": "DONE",
+                "tool_calls": calls
+            }),
+        );
+        for (offset, i) in (start..end).enumerate() {
+            let cid = format!("sc-{i:03}");
+            let spawn_step = step_base + 1 + offset as u64;
+            setup_session(&root, &cid);
+            write_subagent_meta(
+                &root,
+                "root-scope",
+                &cid,
+                &format!("W{i}"),
+                "self",
+                "SUBAGENT_STATE_COMPLETED",
+                spawn_step,
+            );
+            append_jsonl(
+                &root_tx,
+                &json!({
+                    "type": "GENERIC",
+                    "step_index": spawn_step,
+                    "status": "DONE",
+                    "content": format!("Created the following subagent:\n{{\"conversationId\":\"{cid}\"}}")
+                }),
+            );
+        }
+        let _ = observer.poll(PollMode::TurnCompleted);
+    }
+
+    // Active child on root spawns a grandchild that already completed before discovery (no launch transcript).
+    setup_session(&root, "parent-other");
+    write_subagent_meta(
+        &root,
+        "root-scope",
+        "parent-other",
+        "ParentOther",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        5000,
+    );
+    setup_session(&root, "gc-completed");
+    write_subagent_meta(
+        &root,
+        "parent-other",
+        "gc-completed",
+        "QuickLeaf",
+        "research",
+        "SUBAGENT_STATE_COMPLETED",
+        1,
+    );
+    // Also a brand-new root child with COMPLETED state and spawn_step_index > watermark.
+    setup_session(&root, "root-quick-done");
+    write_subagent_meta(
+        &root,
+        "root-scope",
+        "root-quick-done",
+        "QuickRoot",
+        "self",
+        "SUBAGENT_STATE_COMPLETED",
+        6000,
+    );
+
+    let mut deltas = Vec::new();
+    for _ in 0..4 {
+        deltas.extend(observer.poll(PollMode::Live));
+    }
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, parent_id: Some(parent), .. }
+            if child_id == "gc-completed" && parent == "parent-other"
+    )));
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, parent_id: None, .. } if child_id == "root-quick-done"
+    )));
+}
+
+#[test]
+fn reopened_run_that_fails_before_alive_is_archived_as_failed() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-reopen-fail");
+    setup_session(&root, "child-reopen-fail");
+
+    write_subagent_meta(
+        &root,
+        "root-reopen-fail",
+        "child-reopen-fail",
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_COMPLETED",
+        2,
+    );
+    let mut observer = BrainObserver::new("root-reopen-fail".to_owned(), root.clone(), false);
+    observer.activate();
+
+    let run1 = observer.poll(PollMode::Live);
+    assert!(run1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+            if child_id == "child-reopen-fail"
+    )));
+
+    // Wake Run 2, and Run 2 fails immediately before any poll sees ALIVE.
+    observer.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "child-reopen-fail", "Message": "Retry" })),
+    );
+    write_subagent_meta(
+        &root,
+        "root-reopen-fail",
+        "child-reopen-fail",
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_FAILED",
+        2,
+    );
+    let run2 = observer.poll(PollMode::TurnCompleted);
+    assert!(run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            run: 2,
+            outcome: BrainChildOutcome::Failed,
+        } if child_id == "child-reopen-fail"
+    )));
+    assert!(!run2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            run: 2,
+            outcome: BrainChildOutcome::Completed,
+        } if child_id == "child-reopen-fail"
+    )));
+}
+
+#[test]
+fn poll_with_delta_limit_caps_emitted_deltas_without_losing_unread_lines() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-dlim");
+    setup_session(&root, "child-dlim");
+
+    write_subagent_meta(
+        &root,
+        "root-dlim",
+        "child-dlim",
+        "Stream",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let child_tx = transcript_path(&root, "child-dlim").unwrap();
+    for step in 1u64..=20 {
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("item-{step}"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    let mut observer = BrainObserver::new("root-dlim".to_owned(), root, false);
+    observer.activate();
+
+    let mut messages = Vec::new();
+    for _ in 0..10 {
+        let batch = observer.poll_with_delta_limit(PollMode::Live, 5);
+        assert!(
+            batch.len() <= 5,
+            "batch exceeded delta limit: {}",
+            batch.len()
+        );
+        for delta in batch {
+            if let BrainDelta::Message { text, .. } = delta {
+                messages.push(text);
+            }
+        }
+    }
+    let expected: Vec<String> = (1..=20).map(|step| format!("item-{step}")).collect();
+    assert_eq!(messages, expected);
+}

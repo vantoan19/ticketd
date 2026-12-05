@@ -46,7 +46,12 @@ const BRAIN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 const BRAIN_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 const BRAIN_FLUSH_CHUNK: usize = 256;
 const MAX_PENDING_BRAIN_EVENTS: usize = 8192;
-const MAX_BRAIN_COMMANDS: usize = 1024;
+/// Conservative upper bound on `EventKind` values emitted per `BrainDelta` so live polling
+/// enforces [`MAX_PENDING_BRAIN_EVENTS`] before appending deltas.
+const MAX_EVENTS_PER_BRAIN_DELTA: usize = 3;
+/// Upper bound on synchronous 2 MiB foreground drain passes before `TurnEnded`.
+const MAX_TURN_END_DRAIN_PASSES: usize = 32;
+const MAX_BRAIN_SEND_MESSAGES: usize = 256;
 const MAX_SESSION_CHILDREN: usize = 256;
 
 enum Call {
@@ -561,24 +566,33 @@ enum PermissionPolicy {
     Full,
 }
 
-enum BrainCommand {
-    Trigger {
-        tool_name: String,
-        raw_input: Option<Value>,
-    },
-    KillConfirmed(Value),
-    ChildSeen(String),
-}
-
 struct BrainInbox {
     active: bool,
-    commands: VecDeque<BrainCommand>,
-    staged: Vec<BrainDelta>,
+    /// Activation trigger tool names, coalesced so repeated tool updates never crowd out kills.
+    trigger_tools: HashSet<String>,
+    /// `send_message` raw inputs queued for reactivation.
+    send_message_inputs: VecDeque<Value>,
+    /// Confirmed `manage_subagents` stop payloads; kept isolated from high-volume child traffic.
+    confirmed_kills: VecDeque<Value>,
+    /// Coalesced `<childId>` identifiers observed over ACP.
+    child_seen: HashSet<String>,
+    staged: VecDeque<BrainDelta>,
+}
+
+impl BrainInbox {
+    fn has_pending_commands(&self) -> bool {
+        !self.trigger_tools.is_empty()
+            || !self.send_message_inputs.is_empty()
+            || !self.confirmed_kills.is_empty()
+            || !self.child_seen.is_empty()
+    }
 }
 
 struct BrainSync {
-    /// Memory-only lock shared with the ACP read path; never held across filesystem I/O
-    /// or while acquiring `observer`.
+    /// Memory-only lock shared with the ACP read path; never held across filesystem I/O.
+    ///
+    /// Lock ordering: always acquire `observer` before `inbox` when both locks are needed.
+    /// ACP-side methods only lock `inbox` and never acquire `observer`.
     inbox: Mutex<BrainInbox>,
     /// Held only by the blocking poller or the synchronous turn-end drain.
     observer: Mutex<BrainObserver>,
@@ -590,59 +604,95 @@ impl BrainSync {
         Self {
             inbox: Mutex::new(BrainInbox {
                 active,
-                commands: VecDeque::new(),
-                staged: Vec::new(),
+                trigger_tools: HashSet::new(),
+                send_message_inputs: VecDeque::new(),
+                confirmed_kills: VecDeque::new(),
+                child_seen: HashSet::new(),
+                staged: VecDeque::new(),
             }),
             observer: Mutex::new(observer),
         }
     }
 
-    fn enqueue(&self, command: BrainCommand) {
+    fn enqueue_trigger(&self, tool_name: &str, raw_input: Option<&Value>) {
         if let Ok(mut inbox) = self.inbox.lock() {
             inbox.active = true;
-            if inbox.commands.len() < MAX_BRAIN_COMMANDS {
-                inbox.commands.push_back(command);
+            inbox.trigger_tools.insert(tool_name.to_owned());
+            if tool_name == "send_message"
+                && let Some(input) = raw_input
+                && inbox.send_message_inputs.len() < MAX_BRAIN_SEND_MESSAGES
+            {
+                inbox.send_message_inputs.push_back(input.clone());
+            }
+        }
+    }
+
+    fn enqueue_kill_confirmed(&self, raw_input: Value) {
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.active = true;
+            inbox.confirmed_kills.push_back(raw_input);
+        }
+    }
+
+    fn enqueue_child_seen(&self, child_id: &str) {
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.active = true;
+            if inbox.child_seen.len() < MAX_SESSION_CHILDREN {
+                inbox.child_seen.insert(child_id.to_owned());
             }
         }
     }
 
     fn has_work(&self) -> bool {
         self.inbox.lock().is_ok_and(|inbox| {
-            inbox.active || !inbox.commands.is_empty() || !inbox.staged.is_empty()
+            inbox.active || inbox.has_pending_commands() || !inbox.staged.is_empty()
         })
     }
 
-    fn poll_blocking(&self, mode: PollMode) -> bool {
-        let commands: Vec<BrainCommand> = self
-            .inbox
-            .lock()
-            .map(|mut inbox| inbox.commands.drain(..).collect())
-            .unwrap_or_default();
-        let (polled, active) = {
-            let Ok(mut observer) = self.observer.lock() else {
-                return false;
+    fn apply_inbox_to_observer(&self, observer: &mut BrainObserver) -> usize {
+        let (trigger_tools, send_messages, confirmed_kills, child_seen, staged_len) = {
+            let Ok(mut inbox) = self.inbox.lock() else {
+                return 0;
             };
-            for command in commands {
-                match command {
-                    BrainCommand::Trigger {
-                        tool_name,
-                        raw_input,
-                    } => observer.note_acp_trigger(&tool_name, raw_input.as_ref()),
-                    BrainCommand::KillConfirmed(raw_input) => {
-                        observer.note_acp_kill_confirmed(&raw_input);
-                    }
-                    BrainCommand::ChildSeen(child_id) => observer.note_acp_child_seen(&child_id),
-                }
-            }
-            let polled = if observer.is_active() {
-                observer.poll(mode)
-            } else {
-                Vec::new()
-            };
-            (polled, observer.is_active())
+            (
+                std::mem::take(&mut inbox.trigger_tools),
+                std::mem::take(&mut inbox.send_message_inputs),
+                std::mem::take(&mut inbox.confirmed_kills),
+                std::mem::take(&mut inbox.child_seen),
+                inbox.staged.len(),
+            )
         };
+        for tool_name in trigger_tools {
+            observer.note_acp_trigger(&tool_name, None);
+        }
+        for raw_input in send_messages {
+            observer.note_acp_trigger("send_message", Some(&raw_input));
+        }
+        for raw_input in confirmed_kills {
+            observer.note_acp_kill_confirmed(&raw_input);
+        }
+        for child_id in child_seen {
+            observer.note_acp_child_seen(&child_id);
+        }
+        staged_len
+    }
+
+    /// Runs one bounded live poll while holding `observer` across both cursor advancement and
+    /// staging into `inbox.staged` so a concurrent turn-end drain can never overtake polled deltas.
+    fn poll_blocking(&self, mode: PollMode, max_total_deltas: usize) -> bool {
+        let Ok(mut observer) = self.observer.lock() else {
+            return false;
+        };
+        let staged_len = self.apply_inbox_to_observer(&mut observer);
+        let delta_budget = max_total_deltas.saturating_sub(staged_len);
+        let polled = if observer.is_active() && delta_budget > 0 {
+            observer.poll_with_delta_limit(mode, delta_budget)
+        } else {
+            Vec::new()
+        };
+        let active = observer.is_active();
         if let Ok(mut inbox) = self.inbox.lock() {
-            inbox.active = active || !inbox.commands.is_empty();
+            inbox.active = active || inbox.has_pending_commands();
             inbox.staged.extend(polled);
             !inbox.staged.is_empty()
         } else {
@@ -650,16 +700,42 @@ impl BrainSync {
         }
     }
 
-    fn take_staged(&self) -> Vec<BrainDelta> {
+    fn take_staged_bounded(&self, max_deltas: usize) -> Vec<BrainDelta> {
         self.inbox
             .lock()
-            .map(|mut inbox| std::mem::take(&mut inbox.staged))
+            .map(|mut inbox| {
+                let count = inbox.staged.len().min(max_deltas);
+                inbox.staged.drain(..count).collect()
+            })
             .unwrap_or_default()
     }
 
+    /// Synchronously drains all staged deltas plus any pending foreground backlog while holding
+    /// `observer` so every foreground child event strictly precedes `TurnEnded`.
     fn drain_turn_end(&self, mode: PollMode) -> Vec<BrainDelta> {
-        let _ = self.poll_blocking(mode);
-        self.take_staged()
+        let Ok(mut observer) = self.observer.lock() else {
+            return Vec::new();
+        };
+        let mut drained = Vec::new();
+        for _ in 0..MAX_TURN_END_DRAIN_PASSES {
+            let _ = self.apply_inbox_to_observer(&mut observer);
+            if !observer.is_active() {
+                break;
+            }
+            drained.extend(observer.poll_with_delta_limit(mode, usize::MAX));
+            if !observer.has_pending_foreground_work() {
+                break;
+            }
+        }
+        let active = observer.is_active();
+        if let Ok(mut inbox) = self.inbox.lock() {
+            let mut all: Vec<BrainDelta> = inbox.staged.drain(..).collect();
+            all.extend(drained);
+            inbox.active = active || inbox.has_pending_commands();
+            all
+        } else {
+            drained
+        }
     }
 }
 
@@ -721,10 +797,7 @@ impl Session {
         let Some(brain) = &self.brain else {
             return;
         };
-        brain.enqueue(BrainCommand::Trigger {
-            tool_name: name.to_owned(),
-            raw_input: raw_input.cloned(),
-        });
+        brain.enqueue_trigger(name, raw_input);
         self.brain_wake.notify_one();
     }
 
@@ -735,7 +808,7 @@ impl Session {
         let Some(brain) = &self.brain else {
             return;
         };
-        brain.enqueue(BrainCommand::KillConfirmed(raw_input.clone()));
+        brain.enqueue_kill_confirmed(raw_input.clone());
         self.brain_wake.notify_one();
     }
 
@@ -746,7 +819,7 @@ impl Session {
         let Some(brain) = &self.brain else {
             return;
         };
-        brain.enqueue(BrainCommand::ChildSeen(child_id.to_owned()));
+        brain.enqueue_child_seen(child_id);
         self.brain_wake.notify_one();
     }
 
@@ -2341,9 +2414,11 @@ async fn brain_poller(
             break;
         }
 
-        // If the ordered pending queue has reached its cap, pause disk polling so the observer
-        // cursor never advances past what can be buffered losslessly, and retry flushing.
-        if pending_len >= MAX_PENDING_BRAIN_EVENTS {
+        // Enforce `MAX_PENDING_BRAIN_EVENTS` before polling so a full event channel never causes
+        // a single poll batch to exceed the queue cap or advance cursors past buffered capacity.
+        let available_events = MAX_PENDING_BRAIN_EVENTS.saturating_sub(pending_len);
+        let delta_budget = available_events / MAX_EVENTS_PER_BRAIN_DELTA;
+        if delta_budget == 0 {
             if !backpressure_logged {
                 backpressure_logged = true;
                 tracing::debug!(
@@ -2411,7 +2486,7 @@ async fn brain_poller(
             let span = tracing::Span::current();
             match tokio::task::spawn_blocking(move || {
                 let _entered = span.enter();
-                brain_for_poll.poll_blocking(PollMode::Live)
+                brain_for_poll.poll_blocking(PollMode::Live, delta_budget)
             })
             .await
             {
@@ -2430,7 +2505,14 @@ async fn brain_poller(
         if state.is_closed() {
             break;
         }
-        let deltas = brain.take_staged();
+        let current_budget = MAX_PENDING_BRAIN_EVENTS
+            .saturating_sub(state.peer.pending_brain_events.len())
+            / MAX_EVENTS_PER_BRAIN_DELTA;
+        let deltas = if current_budget > 0 {
+            brain.take_staged_bounded(current_budget)
+        } else {
+            Vec::new()
+        };
         let emitted = if !deltas.is_empty() {
             state.peer.apply_brain_deltas(deltas)
         } else if state.peer.has_deferred_brain_tools() {
@@ -2675,5 +2757,140 @@ impl HarnessRuntime for AcpRuntime {
                 "tools it started may still be running",
             )
             .await
+    }
+}
+
+#[cfg(test)]
+mod brain_sync_tests {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::sync::Barrier;
+
+    fn write_meta(root: &std::path::Path, parent: &str, child: &str) {
+        let dir = root
+            .join(parent)
+            .join(".system_generated")
+            .join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(format!("{child}.json")),
+            json!({
+                "conversation_id": child,
+                "role": "Worker",
+                "type_name": "self",
+                "status": "SUBAGENT_STATE_ALIVE",
+                "spawn_step_index": 2
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    fn append_tx(root: &std::path::Path, conv_id: &str, line: &Value) {
+        let path = root
+            .join(conv_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+
+    #[test]
+    fn child_seen_flood_never_drops_confirmed_kill() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("brain");
+        write_meta(&root, "sess-1", "target-child");
+
+        let sync = BrainSync::new(BrainObserver::new("sess-1".to_owned(), root.clone(), false));
+        sync.enqueue_trigger("invoke_subagent", None);
+        assert!(sync.poll_blocking(PollMode::Live, 100));
+        let started = sync.take_staged_bounded(100);
+        assert!(started.iter().any(|d| matches!(
+            d,
+            BrainDelta::Started { child_id, .. } if child_id == "target-child"
+        )));
+
+        // Flood child_seen well past any per-command limit, then enqueue a confirmed kill.
+        for i in 0..500 {
+            sync.enqueue_child_seen(&format!("noise-child-{i}"));
+        }
+        for _ in 0..2000 {
+            sync.enqueue_child_seen("target-child");
+        }
+        sync.enqueue_kill_confirmed(json!({
+            "Action": "kill",
+            "ConversationIds": ["target-child"]
+        }));
+
+        assert!(sync.poll_blocking(PollMode::Live, 100));
+        let deltas = sync.take_staged_bounded(100);
+        assert!(deltas.iter().any(|d| matches!(
+            d,
+            BrainDelta::Ended {
+                child_id,
+                outcome: BrainChildOutcome::StoppedByMainAgent,
+                ..
+            } if child_id == "target-child"
+        )));
+    }
+
+    #[test]
+    fn live_poll_stages_atomically_under_observer_lock_before_turn_end_drain() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("brain");
+        write_meta(&root, "sess-race", "child-race");
+        append_tx(
+            &root,
+            "child-race",
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 1,
+                "status": "DONE",
+                "content": "Before turn end.",
+                "tool_calls": []
+            }),
+        );
+
+        let sync = Arc::new(BrainSync::new(BrainObserver::new(
+            "sess-race".to_owned(),
+            root.clone(),
+            false,
+        )));
+        sync.enqueue_trigger("invoke_subagent", None);
+
+        // Race a live poll against drain_turn_end across threads; whichever acquires `observer`
+        // first, `drain_turn_end` must ALWAYS receive "Before turn end." and leave nothing
+        // orphaned in `staged` afterward.
+        let barrier = Arc::new(Barrier::new(2));
+        let live_sync = Arc::clone(&sync);
+        let live_barrier = Arc::clone(&barrier);
+        let live = std::thread::spawn(move || {
+            live_barrier.wait();
+            live_sync.poll_blocking(PollMode::Live, 100)
+        });
+
+        barrier.wait();
+        let turn_end_deltas = sync.drain_turn_end(PollMode::TurnCompleted);
+        let _ = live.join();
+
+        assert!(
+            turn_end_deltas.iter().any(|d| matches!(
+                d,
+                BrainDelta::Message { child_id, text, .. }
+                    if child_id == "child-race" && text == "Before turn end."
+            )),
+            "turn-end drain must always observe child messages from concurrent live polls: {turn_end_deltas:?}"
+        );
+        assert!(
+            sync.take_staged_bounded(100).is_empty(),
+            "no child delta may remain staged after drain_turn_end"
+        );
     }
 }
