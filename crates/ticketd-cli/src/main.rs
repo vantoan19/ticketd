@@ -3360,55 +3360,6 @@ fn restore_workspace(
     Ok(())
 }
 
-#[cfg(test)]
-mod restore_tests {
-    #![allow(clippy::unwrap_used)] // A failed restore fixture must fail the test.
-
-    use super::*;
-
-    #[test]
-    fn restore_reports_the_installed_workspace_and_safety_copy_when_final_sync_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let workspace = dir.path().join("workspace.sqlite3");
-        let backup = dir.path().join("backup.sqlite3");
-        let mut current = Workspace::open(&workspace).unwrap();
-        let recovered = current.create_ticket("In the backup").unwrap();
-        current.backup(&backup).unwrap();
-        let original = current.create_ticket("In the safety copy").unwrap();
-        drop(current);
-
-        ticketd_core::fail_final_restore_sync_for_test();
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
-
-        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
-        let restored = PathBuf::from(reported["restored"].as_str().unwrap());
-        let safety = PathBuf::from(reported["safety_backup"].as_str().unwrap());
-        let sync_warning = reported["sync_warning"].as_str().unwrap();
-        assert_eq!(restored, workspace.canonicalize().unwrap());
-        assert!(sync_warning.contains("The final Workspace directory sync failed"));
-        assert!(sync_warning.contains("injected final restore sync failure"));
-        let stderr = String::from_utf8(stderr).unwrap();
-        assert!(stderr.contains("The Workspace was restored"));
-        assert!(stderr.contains(sync_warning));
-        assert!(stderr.contains(&safety.display().to_string()));
-
-        assert!(dir.path().join("workspace.sqlite3.restore.json").is_file());
-        let installed = Workspace::open(restored).unwrap();
-        assert_eq!(installed.list_tickets().unwrap().len(), 1);
-        assert_eq!(
-            installed.show_ticket(&recovered.reference).unwrap().title,
-            recovered.title,
-        );
-        let saved = Workspace::open(safety).unwrap();
-        assert_eq!(
-            saved.show_ticket(&original.reference).unwrap().title,
-            original.title,
-        );
-    }
-}
-
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
     // Integration tests run the real executable against a private database on every OS.
     // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
@@ -3819,5 +3770,54 @@ fn parse_relationship_kind(
         "related" => Ok(ticketd_core::RelationshipKind::Related),
         "discovered" => Ok(ticketd_core::RelationshipKind::Discovered),
         _ => Err("relationship kind must be related or discovered".into()),
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    #![allow(clippy::unwrap_used)] // A failed restore fixture must fail the test.
+
+    use super::*;
+
+    #[test]
+    fn restore_reports_the_installed_workspace_and_safety_copy_when_final_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let mut current = Workspace::open(&workspace).unwrap();
+        let recovered = current.create_ticket("In the backup").unwrap();
+        current.backup(&backup).unwrap();
+        let original = current.create_ticket("In the safety copy").unwrap();
+        drop(current);
+
+        ticketd_core::fail_final_restore_sync_for_test();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
+
+        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        let restored = PathBuf::from(reported["restored"].as_str().unwrap());
+        let safety = PathBuf::from(reported["safety_backup"].as_str().unwrap());
+        let sync_warning = reported["sync_warning"].as_str().unwrap();
+        assert_eq!(restored, workspace.canonicalize().unwrap());
+        assert!(sync_warning.contains("The final Workspace directory sync failed"));
+        assert!(sync_warning.contains("injected final restore sync failure"));
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("The Workspace was restored"));
+        assert!(stderr.contains(sync_warning));
+        assert!(stderr.contains(&safety.display().to_string()));
+
+        assert!(dir.path().join("workspace.sqlite3.restore.json").is_file());
+        let installed = Workspace::open(restored).unwrap();
+        assert_eq!(installed.list_tickets().unwrap().len(), 1);
+        assert_eq!(
+            installed.show_ticket(&recovered.reference).unwrap().title,
+            recovered.title,
+        );
+        let saved = Workspace::open(safety).unwrap();
+        assert_eq!(
+            saved.show_ticket(&original.reference).unwrap().title,
+            original.title,
+        );
     }
 }
