@@ -377,7 +377,7 @@ export function PlanActivity({
           {divider}
           <EventRow
             icon={History}
-            time={<Time value={event.occurred_at} format="compact" />}
+            time={<Time value={event.occurred_at} format="ago" />}
           >
             <strong>{eventActor(event)}</strong> {text}
             {detail && (
@@ -408,7 +408,7 @@ export function PlanActivity({
             <span className="activity-author">
               <strong>{author}</strong>
               <span aria-hidden="true">·</span>
-              <Time value={update.reported_at} />
+              <Time value={update.reported_at} format="ago" />
               {fresh && <NewUpdateDot />}
               {edited && (
                 <>
@@ -480,6 +480,7 @@ export function PlanActivity({
           {update.supporting_document_id && (
             <DetailsChip
               info={update.details ?? undefined}
+              headingOnly
               open={() => openDocument?.(update.supporting_document_id!)}
             />
           )}

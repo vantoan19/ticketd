@@ -19,11 +19,11 @@
   gap: 32px;
   box-sizing: border-box;
   /* The 640px measure includes the 32px gutters, as in the design. */
-  max-width: calc(640px + var(--plan-overview-scrollbar));
+  max-width: 640px;
   margin-inline: auto;
   padding-block: 28px 64px;
-  /* Balance a reserved scrollbar so the column centers on the full pane. */
-  padding-inline: calc(32px + var(--plan-overview-scrollbar)) 32px;
+  /* Centered in what the scrollbar leaves, as in the design. */
+  padding-inline: 32px;
 }
 .plan-overview-column > [data-slot="empty-state"] {
   padding-top: 0;
@@ -201,10 +201,10 @@
 :where([data-width~="max-999"]) .plan-overview-column {
   gap: 28px;
   padding-block: 24px 56px;
-  padding-inline: calc(24px + var(--plan-overview-scrollbar)) 24px;
+  padding-inline: 24px;
 }
 :where([data-width~="max-599"]) .plan-overview-column {
   gap: 24px;
   padding-block: 20px 48px;
-  padding-inline: calc(16px + var(--plan-overview-scrollbar)) 16px;
+  padding-inline: 16px;
 }

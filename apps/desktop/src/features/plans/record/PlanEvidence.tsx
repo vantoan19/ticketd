@@ -67,7 +67,7 @@ const blank: EvidenceInput = {
   value: "",
   editing_agent: null,
 };
-const shown = 3;
+const shown = 4;
 
 /**
  * The Plan's own Implementation evidence, never a member ticket's: pull
@@ -277,7 +277,7 @@ export function PlanEvidence({
         <div className="pull-request-meta text-xs text-muted-foreground">
           <span>Pull request</span>
           <span aria-hidden="true">·</span>
-          <Time value={first.created_at} />
+          <Time value={first.created_at} format="ago" />
           <RecordOriginLine parts={evidenceOriginParts(first)} />
         </div>
       </li>
@@ -304,7 +304,7 @@ export function PlanEvidence({
           onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta">
-          <Time value={item.created_at} />
+          <Time value={item.created_at} format="ago" />
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">

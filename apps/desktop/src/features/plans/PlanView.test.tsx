@@ -454,6 +454,14 @@ test.each([
     } else {
       fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
     }
+    if (archived) {
+      // An archived Plan keeps Reactivate as its one action: no chat starts from it.
+      await screen.findByRole("button", { name: "Reactivate" });
+      expect(
+        screen.queryByRole("button", { name: "Start a chat with this plan" }),
+      ).toBeNull();
+      return;
+    }
     const start = await screen.findByRole("button", {
       name: "Start a chat with this plan",
     });

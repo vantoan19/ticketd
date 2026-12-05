@@ -42,6 +42,8 @@ import {
 } from "@/lib/api/describe-failure";
 import { plansClient, type View } from "@/lib/api/plans";
 import { PlanDocumentPicker } from "../PlanDocuments";
+import { PlanRing } from "../PlanProgress";
+import { Badge } from "@/components/ui/badge";
 import { usePlanAction, type PlanViewState } from "../usePlanView";
 import "@/features/tickets/ticket-files.css";
 
@@ -308,6 +310,18 @@ export function PlanFiles({
           }}
           onClose={() => setSelected(null)}
           fallbackFocus={() => document.getElementById(headingId)}
+          source={{
+            content: (
+              <>
+                <PlanRing name={planName} counts={view.counts} decorative />
+                <Badge variant="filled" size="sm">
+                  Plan files
+                </Badge>
+                <span className="truncate">{planName}</span>
+              </>
+            ),
+            note: "Plan-only walk",
+          }}
           notice={error && <FailureAlert size="compact" failure={error} />}
           menuItems={
             <DropdownMenuItem

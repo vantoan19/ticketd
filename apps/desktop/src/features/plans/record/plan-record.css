@@ -122,4 +122,6 @@
   line-height: var(--text-doc-line);
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
+  /* The design's paragraph balances its last line. */
+  text-wrap: pretty;
 }
