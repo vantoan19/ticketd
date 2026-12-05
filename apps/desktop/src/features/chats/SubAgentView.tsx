@@ -21,6 +21,7 @@ import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { InSubAgent } from "@/features/chats/sub-agent-context";
 import {
   getLinkWriteRegistry,
+  subscribeSubAgentLinkReconcile,
   syncSubAgentLinkWorkspaceGeneration,
 } from "@/features/chats/sub-agent-link-writes";
 import { endingWords } from "@/features/chats/sub-agent-words";
@@ -206,6 +207,19 @@ function SubAgentLinkedTickets({
       mounted.current = false;
     };
   }, []);
+
+  useEffect(
+    () =>
+      subscribeSubAgentLinkReconcile(client, () => {
+        setHiddenIds([]);
+        setRestoredTickets([]);
+        setUndone(null);
+        chipFocusId.current = null;
+        focusUndo.current = false;
+        fallbackFocus.current = false;
+      }),
+    [client],
+  );
 
   useEffect(() => {
     latestTickets.current = tickets;

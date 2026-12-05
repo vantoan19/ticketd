@@ -7,6 +7,7 @@ export type LinkWriteRegistry = {
   seqs: Map<string, number>;
   lastLocalCommitted: Map<string, boolean>;
   pendingPresent: Map<string, boolean>;
+  onReconcile: Set<() => void>;
 };
 
 const linkWriteRegistries = new WeakMap<ChatClient, LinkWriteRegistry>();
@@ -22,6 +23,7 @@ export function getLinkWriteRegistry(client: ChatClient): LinkWriteRegistry {
       seqs: new Map(),
       lastLocalCommitted: new Map(),
       pendingPresent: new Map(),
+      onReconcile: new Set(),
     };
     linkWriteRegistries.set(client, registry);
   }
@@ -50,6 +52,18 @@ export function syncSubAgentLinkWorkspaceGeneration(
   discardSubAgentLinkWrites(client);
 }
 
+/** Subscribe a mounted link strip to reconcile optimistic overlays after a drain. */
+export function subscribeSubAgentLinkReconcile(
+  client: ChatClient,
+  listener: () => void,
+): () => void {
+  const registry = getLinkWriteRegistry(client);
+  registry.onReconcile.add(listener);
+  return () => {
+    registry.onReconcile.delete(listener);
+  };
+}
+
 /**
  * Cancel queued sub-agent link writes and wait for any already-dispatched
  * link write to settle before the Workspace file is replaced.
@@ -57,12 +71,19 @@ export function syncSubAgentLinkWorkspaceGeneration(
 export async function drainSubAgentLinkWrites(
   client: ChatClient,
 ): Promise<void> {
+  let drained = false;
   for (;;) {
     const registry = linkWriteRegistries.get(client);
     if (!registry || registry.chains.size === 0) {
       if (registry) discardSubAgentLinkWrites(client);
+      if (drained && registry) {
+        for (const listener of Array.from(registry.onReconcile)) {
+          listener();
+        }
+      }
       return;
     }
+    drained = true;
     const inFlight = Array.from(registry.chains.values());
     discardSubAgentLinkWrites(client);
     await Promise.allSettled(inFlight);
