@@ -99,37 +99,37 @@ pub struct PlanRecord {
 /// tracking and sync capture. Nothing is backfilled, so the upgrade changes no existing row.
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch(
-        "CREATE TABLE plan_updates (
+        "CREATE TABLE IF NOT EXISTS plan_updates (
            number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
            plan_id TEXT NOT NULL REFERENCES plans(id), brief TEXT NOT NULL,
            reported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
            updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
            editing_agent TEXT, supporting_document_id TEXT REFERENCES documents(id));
-         CREATE INDEX plan_updates_feed ON plan_updates(plan_id, reported_at DESC, number DESC);
-         CREATE INDEX plan_updates_support_document ON plan_updates(supporting_document_id)
+         CREATE INDEX IF NOT EXISTS plan_updates_feed ON plan_updates(plan_id, reported_at DESC, number DESC);
+         CREATE INDEX IF NOT EXISTS plan_updates_support_document ON plan_updates(supporting_document_id)
            WHERE supporting_document_id IS NOT NULL;
-         CREATE TABLE plan_evidence (
+         CREATE TABLE IF NOT EXISTS plan_evidence (
            number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
            plan_id TEXT NOT NULL REFERENCES plans(id),
            kind TEXT NOT NULL CHECK(kind IN ('pull_request','commit','branch','worktree','verification')),
            name TEXT NOT NULL, value TEXT NOT NULL,
            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), editing_agent TEXT);
-         CREATE INDEX plan_evidence_by_plan ON plan_evidence(plan_id, created_at DESC, number DESC);
-         CREATE TABLE plan_events (
+         CREATE INDEX IF NOT EXISTS plan_evidence_by_plan ON plan_evidence(plan_id, created_at DESC, number DESC);
+         CREATE TABLE IF NOT EXISTS plan_events (
            number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
            plan_id TEXT NOT NULL REFERENCES plans(id),
            kind TEXT NOT NULL CHECK(kind IN ('plan_renamed','plan_purpose_changed','plan_spec_changed','plan_archived_or_reactivated','plan_evidence_changed')),
            from_value TEXT, to_value TEXT,
            evidence_kind TEXT CHECK(evidence_kind IS NULL OR evidence_kind IN ('pull_request','commit','branch','worktree','verification')),
            occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), editing_agent TEXT);
-         CREATE INDEX plan_events_feed ON plan_events(plan_id, occurred_at DESC, number DESC);
-         CREATE TABLE plan_attachments (
+         CREATE INDEX IF NOT EXISTS plan_events_feed ON plan_events(plan_id, occurred_at DESC, number DESC);
+         CREATE TABLE IF NOT EXISTS plan_attachments (
            plan_id TEXT NOT NULL REFERENCES plans(id), attachment_id TEXT NOT NULL REFERENCES attachments(id),
            PRIMARY KEY(plan_id, attachment_id));
-         CREATE INDEX plan_attachments_by_attachment ON plan_attachments(attachment_id, plan_id);
-         CREATE TABLE plan_update_reads (plan_id TEXT PRIMARY KEY REFERENCES plans(id), seen_through TEXT NOT NULL);
-         CREATE TRIGGER embedded_plan_update_delete AFTER DELETE ON plan_updates
+         CREATE INDEX IF NOT EXISTS plan_attachments_by_attachment ON plan_attachments(attachment_id, plan_id);
+         CREATE TABLE IF NOT EXISTS plan_update_reads (plan_id TEXT PRIMARY KEY REFERENCES plans(id), seen_through TEXT NOT NULL);
+         CREATE TRIGGER IF NOT EXISTS embedded_plan_update_delete AFTER DELETE ON plan_updates
            BEGIN DELETE FROM embedded_attachments WHERE source_id = OLD.id; END;",
     )?;
     crate::format::add_column_if_missing(
