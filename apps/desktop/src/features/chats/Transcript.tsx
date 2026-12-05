@@ -43,6 +43,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
+import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
+import { useStepTask } from "./background-task-context";
 import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -739,13 +741,19 @@ export const StepRow = memo(function StepRow({
   const clock =
     running && now - started >= 1000 ? duration(now - started) : undefined;
   const [failure, setFailure] = useState("");
+  // The first step of the item that started a background task carries its badge.
+  const task = useStepTask(
+    step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
+  );
+  const { preview: openFile } = useContext(ChatFilesContext);
   const detail =
-    Boolean(step.explored) ||
-    (step.kind === "run" && Boolean(step.command)) ||
-    Boolean(step.output) ||
-    (step.targets?.length ?? 0) > 2 ||
-    Boolean(step.omitted_files && step.targets?.length) ||
-    Boolean(words.detail || step.result || step.truncated);
+    !task &&
+    (Boolean(step.explored) ||
+      (step.kind === "run" && Boolean(step.command)) ||
+      Boolean(step.output) ||
+      (step.targets?.length ?? 0) > 2 ||
+      Boolean(step.omitted_files && step.targets?.length) ||
+      Boolean(words.detail || step.result || step.truncated));
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
@@ -827,6 +835,21 @@ export const StepRow = memo(function StepRow({
         </span>
       ) : (
         clock && <span aria-hidden="true"> · {clock}</span>
+      )}
+      {task && openFile && (
+        <BackgroundTaskBadge
+          task={task}
+          onOpen={(opener) =>
+            openFile(
+              {
+                kind: "background-task",
+                taskId: task.id,
+                title: task.title || task.command || "Background task",
+              },
+              opener,
+            )
+          }
+        />
       )}
       {decision && (
         <span id={described} className="sr-only">
