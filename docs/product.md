@@ -264,8 +264,11 @@ opens the graph to understand dependency chains.
   accessible name is "Back to Trash". Clicking it does what Back does and returns
   to that place as you left it. The next step clears it. A link to a ticket that was
   deleted meanwhile shows its error beside the same way back.
-- **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
-  progress and linked Documents. Progress updates in one continuous track with
+- **Plan view.** Opening a Plan starts on its Overview: the Plan's record on the
+  left (title, purpose, latest update, evidence, files and Documents, activity) and
+  its tickets on the right (progress, grouped tickets, Since you last looked,
+  ticket files), side by side; a narrow window switches between Plan and Tickets.
+  Opening a ticket leaves the split for the ticket beside its Plan. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
   and shows status counts above 60 counted tickets. Start chat opens an editable
   draft with the Plan preselected as a linked record. Work appears under Needs you,
@@ -488,8 +491,28 @@ command group includes `spec`, `document`, and `context`.
 
 The Plan Overview shows when a ticket entered its current status and puts
 reviews that unblock the most work first, with longer waits breaking ties.
-The head links to the newest pull request attached as evidence to one of
-the Plan's tickets, when one exists.
+The head no longer links to a member ticket's pull request; the Plan's own
+Evidence shows its pull requests.
+
+A Plan keeps its own record, separate from its tickets and with no master ticket.
+Plan updates are authored like a ticket's: run-level progress such as a start, a
+merged wave, a change of direction, a request for the person, or a handoff, with
+optional details Document. Archived Plans accept them too. Plan Evidence takes the
+same kinds as a ticket's (pull request, commit, branch, worktree, verification). Its
+pull request rows are static: name, number and a link, with no live state. Files and
+Documents holds the spec, linked Documents and files attached directly to the Plan.
+A Plan's updates, evidence and files never mix with its tickets': a member's pull
+request is not the Plan's evidence, and a member's files are not the Plan's files.
+
+Five changes appear in the Plan's Activity on their own: renamed, purpose changed,
+spec set or cleared, archived or reactivated, and evidence added or removed. Tickets
+joining or leaving and supporting Documents do not. Activity shows Updates or All.
+
+A Plan update newer than the last one this person saw on this computer is new. The
+Latest update card shows a blue dot beside New, and so does the Plan switch on a
+narrow window. It opens no Inbox entry, never repeats in Since you last looked, and
+does not change the Plans page or the sidebar dot. Plan records sync between desktops
+and are never published to GitHub.
 
 An active Plan without tickets shows how to start on Overview, Board, and
 Flow. Add tickets opens the existing ticket picker. With Chat enabled,
@@ -502,7 +525,7 @@ tickets are closed or the only open tickets are waiting solely on tickets
 outside the Plan. Move opens the Plan picker for the remaining tickets.
 Archive Plan acts immediately, with Undo and Retry on the status line.
 
-The Overview's Files section groups direct Attachments by member ticket. Go
+The Tickets rail's Ticket files section groups direct Attachments by member ticket. Go
 through all opens a single viewer in Overview order. Each file names the
 ticket it came from and offers Open ticket. Archived Plans show the total and
 keep Go through all available.
