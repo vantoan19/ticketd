@@ -841,13 +841,13 @@ async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queu
         .save_chat_input_with_attachments(None, &f.chat.id, "Existing queued input", &[file])
         .unwrap();
     let snapshot = f.core().chat_snapshot(&f.chat.id, 100).unwrap();
-    // The two Chat journal tables are the only additions in format 123. This
+    // The two Chat journal tables are the only additions in format 126. This
     // leaves the prior format's database with its ordinary saved Chat records.
     let old = rusqlite::Connection::open(&f.path).unwrap();
     old.execute_batch(
         "DROP TABLE chat_observation_receipts;
          DROP TABLE chat_workspace_generation;
-         PRAGMA user_version = 122;",
+         PRAGMA user_version = 125;",
     )
     .unwrap();
     drop(old);
