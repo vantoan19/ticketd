@@ -3,7 +3,21 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { ticketStatuses } from "@/lib/statuses";
 import { attachmentSchema } from "./attachments";
-import { graphSchema, ticketSchema } from "./client";
+import {
+  evidenceSchema,
+  graphSchema,
+  ticketSchema,
+  type Evidence,
+  type EvidenceInput,
+} from "./client";
+import {
+  planFeedEntrySchema,
+  planRecordSchema,
+  planUpdateSchema,
+  type PlanFeedEntry,
+  type PlanRecord,
+  type PlanUpdate,
+} from "./plan-records";
 import { latestUpdateSchema } from "./progress";
 const planSchema = lazySchema(() =>
   z.object({
@@ -235,5 +249,110 @@ export const plansClient = {
   },
   async setMember(reference: string, plan: string | null) {
     await invoke("set_plan", { reference, plan });
+  },
+  async record(planId: string): Promise<PlanRecord> {
+    return planRecordSchema.parse(await invoke("plan_record", { planId }));
+  },
+  async recordFeed(
+    planId: string,
+    limit: number,
+    offset = 0,
+    updatesOnly?: boolean,
+  ): Promise<PlanFeedEntry[]> {
+    return z.array(planFeedEntrySchema).parse(
+      await invoke("plan_record_feed", {
+        planId,
+        limit,
+        offset,
+        ...(updatesOnly !== undefined && { updatesOnly }),
+      }),
+    );
+  },
+  async update(planId: string, id: string): Promise<PlanUpdate | null> {
+    return planUpdateSchema
+      .nullable()
+      .parse(await invoke("get_plan_update", { planId, id }));
+  },
+  async addUpdate(
+    planId: string,
+    brief: string,
+    details?: string | null,
+    existingDocumentId?: string | null,
+  ): Promise<PlanUpdate> {
+    return planUpdateSchema.parse(
+      await invoke("add_plan_update", {
+        planId,
+        brief,
+        details: details ?? null,
+        existingDocumentId: existingDocumentId ?? null,
+        requestId: crypto.randomUUID(),
+      }),
+    );
+  },
+  async editUpdate(
+    planId: string,
+    id: string,
+    brief: string,
+  ): Promise<PlanUpdate> {
+    return planUpdateSchema.parse(
+      await invoke("edit_plan_update", {
+        planId,
+        id,
+        patch: { brief },
+        requestId: crypto.randomUUID(),
+      }),
+    );
+  },
+  async deleteUpdate(planId: string, id: string): Promise<void> {
+    await invoke("delete_plan_update", {
+      planId,
+      id,
+      requestId: crypto.randomUUID(),
+    });
+  },
+  async addEvidence(planId: string, input: EvidenceInput): Promise<Evidence> {
+    return evidenceSchema.parse(
+      await invoke("add_plan_evidence", {
+        planId,
+        input,
+        requestId: crypto.randomUUID(),
+      }),
+    );
+  },
+  async editEvidence(
+    planId: string,
+    id: string,
+    input: EvidenceInput,
+  ): Promise<Evidence> {
+    return evidenceSchema.parse(
+      await invoke("edit_plan_evidence", {
+        planId,
+        id,
+        input,
+        requestId: crypto.randomUUID(),
+      }),
+    );
+  },
+  async deleteEvidence(planId: string, id: string): Promise<void> {
+    await invoke("delete_plan_evidence", {
+      planId,
+      id,
+      requestId: crypto.randomUUID(),
+    });
+  },
+  async setFile(
+    planId: string,
+    attachmentId: string,
+    present: boolean,
+  ): Promise<void> {
+    await invoke("set_plan_attachment", {
+      planId,
+      attachmentId,
+      present,
+      requestId: crypto.randomUUID(),
+    });
+  },
+  async markUpdatesRead(planId: string, through: string): Promise<void> {
+    await invoke("mark_plan_updates_read", { planId, through });
   },
 };
