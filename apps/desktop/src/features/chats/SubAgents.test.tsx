@@ -1510,3 +1510,115 @@ test("SubAgentView serializes link writes across view unmount and remount for th
   const agent = opened.chat.sub_agents.find((a) => a.id === "sa-bypass");
   expect(agent?.linked_tickets?.map((ticket) => ticket.id)).toEqual(["t-1"]);
 });
+
+test("SubAgentView retains pending Undo overlay when another Ticket changes before the unlink snapshot arrives", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  const pending: Array<() => Promise<void>> = [];
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    (chatId, subAgentId, ticketId, present) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push(async () => {
+          try {
+            await originalSet(chatId, subAgentId, ticketId, present);
+            resolve();
+          } catch (reason) {
+            reject(reason);
+          }
+        });
+      }),
+  );
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  // 1. Unlink T-UB471 and press Undo before the unlink commits.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  );
+  expect(pending).toHaveLength(1);
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  // 2. Another Ticket (T-UB472) changes in props BEFORE T-UB471's unlink snapshot arrives.
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-2", false);
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Open T-UB472/ })).toBeNull(),
+  );
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  // 3. Releasing T-UB471's unlink removes t-1 from props; the retained overlay keeps
+  //    the chip visible with no gap until Undo also commits.
+  await act(async () => {
+    await pending.shift()!();
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  // 4. Releasing T-UB471's Undo restores t-1 in props, and subsequent external removal
+  //    clears it cleanly without resurrecting a stale overlay.
+  await act(async () => {
+    await pending.shift()!();
+  });
+  expect(
+    await screen.findByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-1", false);
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull(),
+  );
+});

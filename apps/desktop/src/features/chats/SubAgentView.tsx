@@ -199,7 +199,10 @@ function SubAgentLinkedTickets({
       current.filter((id) => currentIds.includes(id) && !addedIds.includes(id)),
     );
     setRestoredTickets((current) =>
-      current.filter((item) => !currentIds.includes(item.id)),
+      current.filter(
+        (item) =>
+          !currentIds.includes(item.id) || registry.chains.has(keyFor(item.id)),
+      ),
     );
     if (undone && addedIds.includes(undone.ticket.id)) {
       setUndone(null);
@@ -291,6 +294,14 @@ function SubAgentLinkedTickets({
       if (registry.chains.get(key) === next) {
         registry.chains.delete(key);
         registry.lastLocalCommitted.delete(key);
+        if (
+          mounted.current &&
+          latestTickets.current.some((item) => item.id === ticketId)
+        ) {
+          setRestoredTickets((current) =>
+            current.filter((item) => item.id !== ticketId),
+          );
+        }
       }
     });
     registry.chains.set(key, next);
