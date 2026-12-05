@@ -49,7 +49,10 @@ commands, see the [contributor guide](../CONTRIBUTING.md#where-to-start).
 | [Diagnostics](../crates/ticketd-diagnostics/)                                              | Configures logging for the CLI and desktop. See [Logging](#logging).                                                                                                 |
 | [macOS notifications](../crates/ticketd-macos-notifications/)                              | Reads and asks for ticketd's macOS notification permission; the one crate that may use `unsafe`, for Apple's callback pointer. Nothing on other platforms.           |
 
-Runtime failures exit with status 1. Argument validation errors exit with status 2. The core classifies a failure as a `FailureKind` (`failure.rs`) so an interface can choose its words and next step, and only the desktop uses it.
+Runtime failures exit with status 1. Argument validation errors exit with status 2.
+The core classifies failures as `FailureKind` (`failure.rs`). The desktop uses
+this classification to choose its next step, and the CLI uses it to recognize
+temporary Workspace lock contention.
 
 The core has one public workflow interface. Its implementation is organized internally into domain rules, write operations, read queries, and SQLite persistence. Callers do not coordinate transactions or access storage directly. Keep domain calculations independent of SQL and Tauri without exposing a general-purpose storage framework.
 
@@ -95,6 +98,20 @@ and runtime lifetime. Adapters translate protocols and report capabilities and
 observations. They coordinate with the supervisor around submission and approval
 responses; they do not write workspace storage. The supervisor calls core
 workflows, which own validation, transactions and durable Chat records.
+
+The supervisor submits ordered observations to Chat persistence. Locally accepted
+observations can appear in the view while a background drain waits for the
+Workspace. Committed history replaces that preview by record identity. A queued
+Turn waits for the preceding history to commit and has its own submission
+attempt recorded before it reaches the harness. Stop uses the live runtime's
+generation and holds dispatch while the queue pause waits to save.
+
+A device-local SQLite journal retains accepted batches independently of the
+Workspace. The Workspace commits each batch with its replay receipt. After a
+process exit, the host checks that it has the same Workspace instance and
+replays accepted observations before reconciling the previous Harness or
+releasing new work. See
+[ADR 0041](adr/0041-retain-accepted-chat-observations.md).
 
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
@@ -196,24 +213,33 @@ Prompt at a time and ends its Turn on the Prompt reply. It applies partial
 tool updates by native tool ID and preserves native approval choice IDs until
 a person responds.
 
-Antigravity's sub-agents are child conversations that make tool calls on the
-main agent's session, with IDs of the form `<childId>:call_...` ([ADR
-0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)). The adapter
-groups those calls by the prefix: a child becomes a sub-agent at its first
-call, its Steps belong to it (an approval it asks names that Step), and it never
-joins the main agent's Steps, text or reasoning. `invoke_subagent`, the main agent's own launch call,
-completes at launch and names no child, so the child's title and brief come from
-it only when exactly one launch call is open when the child appears (several
-parallel launches cannot be told apart, and a wrong brief is worse than none).
-The Chat's model is the sub-agent's. Antigravity holds the Prompt open until the
-children finish and reports neither their messages nor their end, so a
-sub-agent ends with the Prompt (Stopped by the person when the Prompt was
-cancelled) and the descriptor declares no sub-agent text, end or Stop for one.
-Updates that arrive with no Prompt in flight open nothing. The CLI credits a
-write exactly from `ANTIGRAVITY_SOURCE_METADATA`: the descriptor names the
-variable and where the tool call ID is in its JSON, and the Step whose ID ends
-with it is the writer's. Nothing reads Antigravity's files and no child is
-attached with `session/load`.
+Antigravity's sub-agents and `/swarm` sessions are observed by combining ACP
+`<childId>:call_...` frames with bounded, dormant-until-triggered read-only
+observation of local `brain/` artifacts ([ADR
+0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)):
+
+- **ACP channel (authoritative for permissions and credit).** Permissioned sub-agent
+  tool calls arrive with `<childId>:` prefixes, keep interactive approvals, live
+  diffs, and exact CLI write credit via `ANTIGRAVITY_SOURCE_METADATA` (`tool`,
+  `toolCall`, `id`), and never join the main agent's Steps, text, or reasoning.
+- **Bounded `brain/` observer (full-fidelity sub-agent and `/swarm` visibility).**
+  Triggered only after an ACP launch or swarm call (or pre-existing
+  `swarm/members.json` on resume, with resume seeding prior transcripts at EOF
+  to avoid replay), the observer reads strictly validated paths
+  (`transcript.jsonl`, `subagents/<id>.json`, `swarm/members.json`) using
+  512 KiB chunked tailing with 2 MiB per-tick caps and caps on tracked
+  active/retired/pending entries. It emits sub-agent brief attribution, messages,
+  reasoning, non-permissioned Steps, per-sub-agent models, recursive nested
+  launches, and completion/stop outcomes, suppresses duplicates already seen on
+  ACP, runs a synchronous drain before `TurnEnded`, and keeps background
+  `/swarm` sub-agents active across Turns until `idle` or `killed`.
+- **Fallback and forward compatibility.** When `brain/` is missing or
+  unreadable, runtime falls back cleanly to pure ACP without inventing synthetic
+  sub-agent IDs and keeps unclaimed `invoke_subagent` Steps readable (`Role`,
+  `TypeName`, `Prompt`). When `initialize` advertises native ACP sub-agent
+  capabilities (`subagents`), local `brain/` observation yields automatically.
+  No child is attached with `session/load`, and per-child Stop remains
+  unsupported.
 
 During ordinary Chat resume, if Antigravity reports missing history for the
 requested Session or an unsupported resume method, the supervisor posts a
@@ -383,8 +409,8 @@ other than quitting, the sub-agents still running end as stopped by ticketd with
 The view sets a sub-agent's `capabilities.stop` only where the descriptor declares Stop one
 and the sub-agent runs now in the background in a live session.
 
-Background tasks (ADR 0042) are a lane beside sub-agents. `chat_background_tasks`
-(format 126) holds one row per task, keyed by the Chat and the harness's native ID. A row
+Background tasks (ADR 0043) are a lane beside sub-agents. `chat_background_tasks`
+(format 128) holds one row per task, keyed by the Chat and the harness's native ID. A row
 has its optional owning sub-agent, the Step that launched it, its kind, state, who stopped
 it and why, a title, the command, a summary, the `output_file` path Claude reported, a
 bounded output preview, and its times. Ambient and transcript-less Claude tasks never get a
@@ -498,10 +524,15 @@ each linked record, the command that returns it, the bundled `chat` guide, and
 the topics with instructions and their CLI commands. The first recorded
 submission freezes the active workflow guide, or its absence, for that Chat.
 The host carries the Markdown as ordinary message context, with the guide's title
-in the context Step and only the person's input in the transcript. When links
-change, the next new turn of a live session carries the context again, using the
-same guide. A resumed native session gets the context when it differs from what
-it was last given. Automation agent Chats take the same path. See
+in the context Step and only the person's input in the transcript. When a person
+edits Chat links from the desktop UI (`set_chat_link`), the desktop notifies the
+host via `ChatHost::links_changed`, so the next new turn of a live session
+carries refreshed context using the same guide. Agent-driven link changes
+(automatic linking from qualifying CLI writes and explicit `ticketd chat link` or
+`unlink`) do not invoke `links_changed`, avoiding redundant mid-session context
+re-injection on live sessions; freshly started or resumed native sessions always
+build context from the Chat's current `chat_links`. Automation agent Chats take
+the same path. See
 [ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
@@ -537,11 +568,62 @@ device-local, because Chats do not sync: the interface's `credited_to` is filled
 only where the Chat is on the computer, and only for a sub-agent.
 `ticket_write_credits` and `ticket_writing_agents` read it.
 
-**The ticket label.** The desktop command `chat_ticket_agents` answers who is at
+**Autonomous Chat and sub-agent linking (format 126).** Alongside write credit,
+format 126 adds four device-local tables in `crates/ticketd-core/src/chats.rs`
+and `crates/ticketd-core/src/chats/auto_link.rs`: `chat_sub_agent_links`
+(`chat_id`, `sub_agent_id`, `ticket_id`) for durable sub-agent Ticket links
+retained across resumes and isolated from parent `chat_links`;
+`chat_link_suppressions` (`chat_id`, `kind`, `target_id`) and
+`chat_sub_agent_link_suppressions` (`chat_id`, `sub_agent_id`, `ticket_id`) so
+explicit unlinks prevent future automatic re-linking until explicitly re-linked;
+and `chat_link_observations` (`seq`, `chat_id`, `call_id`, `action`, `kind`,
+`target_id`, `target_reference`, `in_plan_batch`, `plan_id`, `source`,
+`resolved`), a monotonic observation log written inside the CLI's write
+transaction when acting for `TICKETD_CHAT_ID`. `chat_step_windows` gains
+`link_obs_start` and `link_obs_end` columns to bracket `chat_link_observations.seq`
+alongside history and Activity bounds, while `crates/ticketd-chat-host/src/write_credit.rs`
+classifies shell Step commands (`Status`, `Activity`, `Work`, `TicketChange`,
+`Evidence`, `Plan`, `ChatLink`, `ChatUnlink`, `ChatLinks`, and `Other` for
+`create`/`batch`/`write`) and extracts Ticket or Plan references while ignoring
+reads, `trash`/`restore`, `plan remove`, tags, dependencies, relationships, and
+reminders.
+
+`AutoLinkEngine` (`crates/ticketd-core/src/chats/auto_link.rs`) defines the pure
+transition rules over `(Caller, AutoLinkEvent)` for `MainAgent`,
+`SubAgent(native_id)`, and `Ambiguous` callers:
+
+- **Attribution & ambiguity skipping:** Codex (`CODEX_TOOL_CALL_ID`) and
+  Antigravity (tool call ID in `ANTIGRAVITY_SOURCE_METADATA`) match `chat_tools.id`
+  directly (exact or `:<call_id>` suffix). Harnesses without a per-call env
+  variable (Claude Code) match `obs.seq` against `chat_step_windows`
+  (`link_obs_start`/`link_obs_end`) and disambiguate overlapping windows using
+  the Step's parsed `ChatPlannedWrite` kind and target reference. Unresolvable
+  overlaps (or explicit CLI calls with no open window while a sub-agent run is
+  active) resolve to `Caller::Ambiguous`, which skips auto-linking rather than
+  guessing or leaking a sub-agent write into `chat_links`.
+- **Write-time materialization and read-time overlay:** `auto_link::materialize_chat`
+  and `materialize_window` commit resolved observations into `chat_links` or
+  `chat_sub_agent_links` and emit `chat_changes` entries (`chat` or `sub_agent`)
+  during CLI writes and when shell Step windows close (`close_window`). Pending
+  observations whose `call_id` has not yet been recorded wait with `resolved = 0`
+  until the Step settles, and `&self` Workspace readers use read-time in-memory
+  overlays (`resolve_chat_links_in_memory`, `resolve_sub_agent_links_in_memory`,
+  `resolve_summaries_links_in_memory`) so reads stay consistent without writing
+  SQLite even if the desktop host was closed during a CLI write.
+
+**The ticket label and desktop bridge.** `SubAgentView.linked_tickets` carries
+each sub-agent's ordered `SubAgentLinkedTicket` list from
+`Surroundings.sub_agent_links` via `sub_agent_views_with_links`, and the Tauri
+command `chat_set_sub_agent_ticket_link` (`Chats::set_sub_agent_ticket_link`)
+mutates sub-agent Ticket links and suppressions from the UI. The desktop command
+`chat_ticket_agents` (backed by `apps/desktop/src-tauri/src/ticket_agents.rs`) answers who is at
 work on a ticket: the main agent of a Chat linked to the ticket while its turn
-runs (waiting for sub-agents or for the person counts as running), and any main
-agent or sub-agent with a credited write on the ticket while it runs, even from
-a Chat not linked to it. Finished, stopped and lost sub-agents and Chats at rest
+runs (waiting for sub-agents or for the person counts as running), any main
+agent or sub-agent with a credited write on the ticket while it runs (even from
+a Chat not linked to it), and any running sub-agent linked to the ticket in
+`chat_sub_agent_links` (`Workspace::ticket_linked_sub_agents` and
+`tickets_with_running_linked_sub_agents`), even before its first status move or
+Activity. Finished, stopped and lost sub-agents and Chats at rest
 never count. The list comes in the order the label reads it: an agent waiting for
 approval first, then Chat by Chat (the most recently active first), each Chat's
 main agent before its sub-agents, the oldest start first. A sub-agent's model is
@@ -552,8 +634,13 @@ agent's `doing` is its running Step in words, else "Waiting for N sub-agents". A
 `approval` is a pending request the host still holds, read by the agent that asked.
 The desktop's watcher compares every ticket's list with the last one it announced
 and fires the overview event when the set or a field changes, on a Chat's change
-and on a change of the Workspace (a credited write from the CLI), so a label
-appears, changes and goes without a refresh.
+and on a change of the Workspace (a credited write or sub-agent link from the CLI), so a label
+appears, changes and goes without a refresh. For Ticket detail's unified
+**Chats** list, `chat_linked_to` (`Chats::linked_to` in
+`apps/desktop/src-tauri/src/chats.rs`) combines directly linked Chats with
+linked sub-agent rows (`chat_view::sub_agent_summary`, carrying
+`sub_agent: Some(LinkedSubAgentView { id, title, status })`), deduplicated by
+`(chat_id, sub_agent_id)` and ranked by status and recency.
 
 A harness process started for an Automation run also gets the run's ID in
 `TICKETD_AUTOMATION_RUN_ID`. A CLI that inherits a non-blank value logs every ticket
@@ -675,8 +762,9 @@ core ends the runs in one transaction and returns the Chats of the steps that ha
 agent working, so a step that started meanwhile is stopped too, and the runner then
 asks the Chat host to close those agents (`ChatHost::end_run_agents`), which
 records the turn as stopped by ticketd (`StopReason::RunEnded`). The desktop
-commands make one call into the runner each. The desktop creates the runner when it
-starts. Creating it ends the runs a previous process left Running. If a run has
+commands make one call into the runner each. The desktop starts the Chat host and
+waits for accepted Chat observations to replay before creating the runner. Creating
+the runner ends the runs a previous process left Running. If a run has
 already ended when a person presses Stop, the command returns the finished run. An Automation deleted on another desktop and brought here by Workspace
 sync is treated the same at the runner's next pass: its Queued runs never start
 and its Running runs end as after a local Delete. Run again on a finished run queues a new run for the same Workspace
@@ -693,10 +781,11 @@ the run over clear that and mark the entry read; opening the run or reading the
 entry does not. Dismiss leaves the run as it ended.
 
 The person takes a run over in the Chat of one of its agent steps.
-`ChatHost::send` and `ChatHost::stop` are the person's actions, so both ask the
-core first: a message makes the Chat an ordinary one in the Chat list, and a run
-that was Running or needed attention ends as Taken over, with the step it was on
-ended there and nothing after it run. Stop takes over only a Running run, since
+`ChatHost::send` and `ChatHost::stop` fence the live run while the takeover is
+saved. A message makes the Chat an ordinary one in the Chat list, and a run that
+was Running or needed attention ends as Taken over, with the step it was on ended
+there and nothing after it run. Stop can interrupt a Chat's live Automation
+Harness while the Workspace is still busy. Stop takes over only a Running run, since
 nothing is going in the Chat of one that ended. `ChatHost::stop` always means the
 person's Stop and infers nothing from the database; when ticketd itself closes an
 agent because its run ended, the runner uses `ChatHost::end_run_agents`, so such a
@@ -769,10 +858,11 @@ file change it declined or failed to write, with a reason naming the file. A Cha
 run resumes its Codex thread with the person's own approval policy and sandbox
 from their Codex configuration (`on-request` and `read-only` when it sets none). Codex
 has no turn limit to set, so the agent editor hides the Turns field for Codex. `ChatHost::run_unattended` sends the first
-message, stops a turn still going at the agent's time limit, reports how the turn
-ended (finished, turn limit, time limit, tool denied, crashed, or another failure)
-and closes the harness process. It waits on a signal kept for that Chat, so another
-Chat's steps do not wake it. An unattended harness that asks for approval
+message, measures the execution limit through the observed Turn ending, and stops
+a still-running Harness at the deadline. The run waits for the exact ending and
+its preceding observations to commit before any next step can use the result.
+The host closes the Harness and reports how the Turn ended. It waits on a signal
+kept for that Chat, so another Chat's steps do not wake it. An unattended harness that asks for approval
 anyway is stopped and counted as denied.
 
 A Change ticket step is the core's own work, done inside `advance_automation_run`: it
@@ -1018,6 +1108,14 @@ database snapshotting and file packaging. Files with no reference, files in
 Trash, recovery manifests, and retained quarantine are included; incomplete
 upload staging and coordination locks are excluded. Remote records remain
 references and metadata; credentials and implicit remote downloads are excluded.
+
+Complete backups capture the local Chat journal's accepted position before
+waiting for it to commit. The wait holds no Workspace checkout or attachment
+lock. New observations can continue arriving while the fixed position settles.
+The snapshot verifies that it opened the captured Workspace instance and may
+include later commits. Restore waits for the safety copy's position before
+taking exclusive ownership. Its staged database has a fresh Chat generation,
+so later observations from the original Workspace stay with that instance.
 
 The format of a Workspace is defined by the migration ladder in
 `crates/ticketd-core/src/format.rs` and nothing else (ADR 0014): a Workspace at

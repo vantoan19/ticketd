@@ -230,6 +230,12 @@ export type TicketRun = z.infer<typeof ticketRunSchema>;
 
 /** A run as its own view shows it: what it executes, and each step it reached. */
 const automationRunDetailSchema = automationRunSchema.extend({
+  chat_save: z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("waiting") }),
+      z.object({ kind: z.literal("failed"), detail: z.string() }),
+    ])
+    .nullish(),
   /** The Automation as it was when the run was created. */
   definition: automationDefinitionSchema,
   started_at: z.string().nullable(),

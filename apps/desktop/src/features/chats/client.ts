@@ -170,6 +170,24 @@ export const worktreeBranchChoicesSchema = z.object({
 export type WorktreeBranchChoices = z.infer<typeof worktreeBranchChoicesSchema>;
 export type NewWorktree = { base_ref: string; branch: string };
 
+/** How a sub-agent, or one run of it, stands. */
+export const subAgentStatusSchema = z.enum([
+  "running",
+  "completed",
+  "failed",
+  "stopped",
+  /** ticketd quit while it ran: nothing says whether it still does. */
+  "lost",
+]);
+export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
+
+export const linkedSubAgentSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: subAgentStatusSchema,
+});
+export type LinkedSubAgent = z.infer<typeof linkedSubAgentSchema>;
+
 export const chatSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -211,6 +229,7 @@ export const chatSummarySchema = z.object({
   quiet_tasks: z.number().int().nonnegative().optional(),
   current_step: z.string().optional(),
   muted: z.boolean(),
+  sub_agent: linkedSubAgentSchema.optional(),
   pinned: z.boolean().optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
@@ -412,17 +431,6 @@ const item = {
   owner: z.string().nullish(),
 };
 
-/** How a sub-agent, or one run of it, stands. */
-export const subAgentStatusSchema = z.enum([
-  "running",
-  "completed",
-  "failed",
-  "stopped",
-  /** ticketd quit while it ran: nothing says whether it still does. */
-  "lost",
-]);
-export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
-
 /** Who ended a stopped sub-agent. */
 export const subAgentStopperSchema = z.enum([
   "person",
@@ -450,6 +458,15 @@ export const subAgentCapabilitiesSchema = z.object({
   direct_message: z.boolean().default(false),
 });
 export type SubAgentCapabilities = z.infer<typeof subAgentCapabilitiesSchema>;
+
+export const subAgentLinkedTicketSchema = z.object({
+  id: z.string(),
+  reference: z.string(),
+  title: z.string(),
+  status: z.string(),
+  trashed: z.boolean(),
+});
+export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;
 
 /**
  * One sub-agent of a Chat: started by the Chat's harness, not by the person. It
@@ -504,6 +521,7 @@ export const subAgentSchema = z.object({
     resume: false,
     direct_message: false,
   }),
+  linked_tickets: z.array(subAgentLinkedTicketSchema).optional(),
 });
 export type SubAgent = z.infer<typeof subAgentSchema>;
 
@@ -882,6 +900,10 @@ export type ItemOf<K extends TranscriptItem["kind"]> = Extract<
   TranscriptItem,
   { kind: K }
 >;
+/** Response item rendered in the transcript; consecutive responses carry all merged source IDs. */
+export type ViewResponse = ItemOf<"response"> & {
+  sourceIds?: readonly string[];
+};
 
 const contextSchema = z.object({
   /** Tokens in use. */
@@ -999,12 +1021,14 @@ export const chatStateSchema = z.object({
   retention: retentionSchema,
   activity: activitySchema,
   problem: problemSchema.nullish(),
+  storage_problem: problemSchema.nullish(),
   /** What the harness is doing now, for the working line. */
   doing: z.object({ label: z.string(), since: z.string() }).nullish(),
   /** Working, but the harness session is still opening: resuming the Chat's native session, or starting one. */
   opening: z.enum(["resume", "start"]).nullish(),
   /** The view reattached to live work and is still receiving what it missed. */
   catching_up: z.boolean().default(false),
+  saving_history: z.boolean().optional(),
   /** Whether Send can reach the turn in progress; otherwise input is queued. */
   steering: z.object({
     available: z.boolean(),
@@ -1203,8 +1227,10 @@ export class ChatError extends Error {
       | "stale"
       | "gone"
       | "failed"
+      | "workspace_locked"
       | "project_archived"
       | "worktree_selection_required"
+      | "document_source_not_saved"
       | "contact_lost",
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
@@ -1212,6 +1238,12 @@ export class ChatError extends Error {
     super(message);
   }
 }
+
+export type DocumentSelection =
+  | (Pick<ItemOf<"response">, "kind" | "text"> & {
+      sourceIds?: readonly string[];
+    })
+  | Pick<ItemOf<"plan">, "kind" | "steps" | "explanation">;
 
 export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
@@ -1379,6 +1411,12 @@ export interface ChatClient {
   searchRecords(query: string): Promise<LinkedRecord[]>;
   addLink(id: string, link: LinkRef): Promise<void>;
   removeLink(id: string, link: LinkRef): Promise<void>;
+  setSubAgentTicketLink(
+    chatId: string,
+    subAgentId: string,
+    ticketId: string,
+    present: boolean,
+  ): Promise<void>;
   /** Continues the same Chat in a fresh harness session started with the chosen history. */
   resume(id: string, history: HistorySelection): Promise<void>;
   /**
@@ -1404,11 +1442,12 @@ export interface ChatClient {
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
-  /** Ordinary core Document creation from a response or a plan; resolves to the Document's id. */
+  /** Save a response or checklist when its contents are committed. */
   saveAsDocument(
     id: string,
-    responseId: string,
+    itemId: string,
     title: string,
+    selection: DocumentSelection,
   ): Promise<string>;
   /**
    * New Chat's suggestions for a folder (null: one ticketd keeps), skipping the

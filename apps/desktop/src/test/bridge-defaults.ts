@@ -38,6 +38,10 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "retry_workspace_open":
+      return null;
+    case "workspace_upgrade_state":
+      return { revision: 0, state: "idle" };
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":

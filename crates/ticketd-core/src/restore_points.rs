@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Error, Workspace,
-    backup::{PRE_MIGRATION_VERSION_MARKER, Packing, save_snapshot_packed},
+    Error, Workspace, WorkspaceGuard,
+    backup::{PRE_MIGRATION_VERSION_MARKER, Packing, complete_snapshot, save_snapshot_packed},
     backup_archive::{SHARED_FILES_FOLDER, sync_directory},
     backup_review::{BackupCheck, Ladder, WorkspaceSummary, check_backup, open_backup, summarize},
 };
@@ -119,6 +119,31 @@ fn io(error: std::io::Error) -> Error {
     Error::Directory(error)
 }
 
+fn points_folder(workspace: &Path) -> PathBuf {
+    let mut name = workspace.as_os_str().to_os_string();
+    name.push(FOLDER_SUFFIX);
+    PathBuf::from(name)
+}
+
+fn checked_daily_point(
+    folder: &Path,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<DailyRestorePointOutcome>, Error> {
+    let today = now.date_naive().to_string();
+    let mut points = records(folder)?
+        .into_iter()
+        .map(|(_, record)| record)
+        .filter(|record| record.kind == RestorePointKind::Daily && record.local_date == today)
+        .peekable();
+    Ok(points.peek().is_some().then(|| {
+        if points.any(|point| point.problem.is_none() && !missing_shared_files(folder, &point)) {
+            DailyRestorePointOutcome::AlreadyVerified
+        } else {
+            DailyRestorePointOutcome::AlreadyDamaged
+        }
+    }))
+}
+
 impl Workspace {
     /// The folder this Workspace's restore points are kept in. It may not exist yet.
     pub fn restore_points_folder(&self) -> Result<PathBuf, Error> {
@@ -127,9 +152,39 @@ impl Workspace {
             .path()
             .filter(|path| !path.is_empty())
             .ok_or_else(|| Error::Backup("this workspace has no file to keep copies of".into()))?;
-        let mut name = std::ffi::OsString::from(path);
-        name.push(FOLDER_SUFFIX);
-        Ok(PathBuf::from(name))
+        Ok(points_folder(Path::new(path)))
+    }
+
+    /// Checks today's restore point before waiting for accepted Chat history, then rechecks
+    /// under the restore-point lock once the Workspace is ready to copy.
+    pub fn save_daily_restore_point_for(
+        path: impl AsRef<Path>,
+        open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
+        started: impl FnOnce(),
+    ) -> Result<DailyRestorePointOutcome, Error> {
+        let path = crate::backup::resolve(path.as_ref())?;
+        let folder = points_folder(&path);
+        let now = Local::now().fixed_offset();
+        if folder.is_dir() {
+            let Some(_lock) = lock(&folder, false)? else {
+                return Ok(DailyRestorePointOutcome::Skipped);
+            };
+            if let Some(point) = checked_daily_point(&folder, now)? {
+                return Ok(point);
+            }
+        }
+        let started = std::cell::Cell::new(Some(started));
+        let started = || {
+            if let Some(started) = started.take() {
+                started();
+            }
+        };
+        complete_snapshot(
+            &path,
+            started,
+            |_| open(),
+            |workspace| workspace.save_daily_restore_point_at_with(now, started),
+        )
     }
 
     /// [`Workspace::save_daily_restore_point_at`] for the person's clock.
@@ -145,6 +200,15 @@ impl Workspace {
         started: impl FnOnce(),
     ) -> Result<DailyRestorePointOutcome, Error> {
         self.save_daily_restore_point_at_with(Local::now().fixed_offset(), started)
+    }
+
+    /// Saves a restore point including the Chat history accepted when it was requested.
+    pub fn save_manual_restore_point_for(
+        path: &Path,
+        open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
+        waiting: impl FnOnce(),
+    ) -> Result<RestorePoint, Error> {
+        complete_snapshot(path, waiting, |_| open(), Self::save_manual_restore_point)
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each
@@ -168,22 +232,8 @@ impl Workspace {
         let Some(_lock) = lock(&folder, false)? else {
             return Ok(DailyRestorePointOutcome::Skipped);
         };
-        let today = now.date_naive().to_string();
-        let mut todays_points = records(&folder)?
-            .into_iter()
-            .map(|(_, record)| record)
-            .filter(|record| record.kind == RestorePointKind::Daily && record.local_date == today)
-            .peekable();
-        if todays_points.peek().is_some() {
-            return Ok(
-                if todays_points.any(|record| {
-                    record.problem.is_none() && !missing_shared_files(&folder, &record)
-                }) {
-                    DailyRestorePointOutcome::AlreadyVerified
-                } else {
-                    DailyRestorePointOutcome::AlreadyDamaged
-                },
-            );
+        if let Some(point) = checked_daily_point(&folder, now)? {
+            return Ok(point);
         }
         started();
         self.save_point(&folder, RestorePointKind::Daily, now)
@@ -292,6 +342,7 @@ impl Workspace {
             &path,
             true,
             &Packing::Shared(&store),
+            None,
         )?;
         drop(uploads);
         // The check a restore would make, on the file as saved. A point that fails it is kept

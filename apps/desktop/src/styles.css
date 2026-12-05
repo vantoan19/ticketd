@@ -1585,7 +1585,7 @@ body:has([data-slot="dialog-overlay"])
 .recovery-screen {
   display: grid;
   min-height: 100vh;
-  padding: 48px 16px;
+  padding: calc(48px + var(--window-bar)) 16px 48px;
   background: var(--background);
   color: var(--foreground);
   place-items: start center;
@@ -2315,6 +2315,9 @@ html[data-window-bar] {
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.3px;
+}
+.sidebar-wordmark-cursor {
+  color: var(--muted-foreground);
 }
 .sidebar-jump {
   margin-bottom: 6px;
@@ -5176,4 +5179,32 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+/* Workspace upgrade wait: the recovery screen's column with a steps card. */
+.recovery-screen[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-in);
+}
+.upgrade-steps {
+  margin-top: 24px;
+  align-self: stretch;
+}
+.upgrade-step-trail {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+}
+.upgrade-step-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+.upgrade-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
 }

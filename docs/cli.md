@@ -206,7 +206,10 @@ Runtime failures exit with status 1 and argument errors with status 2.
 - Reminders print `{"reference":...,"due_at":...}` from `reminder show`, `set` and
   `snooze`, with `due_at` null when there is none; `reminder dismiss` prints
   `{"dismissed":true}` or `{"dismissed":false}`. `backup` prints `{"path":...}` and
-  `restore-workspace` prints `{"restored":...,"safety_backup":...}`.
+  `restore-workspace` prints `{"restored":...,"safety_backup":...}`. If the
+  replacement is installed and the final directory sync fails, the command
+  still exits successfully. The JSON includes `sync_warning` and the warning
+  is also printed on stderr.
 - Keys appear in the order of the record's definition, so `document keep`,
   `document trash` and `document restore` print exactly what `document show` does.
 - `list --latest-update` and `search --latest-update` print
@@ -224,6 +227,114 @@ ticketd chat rename "Fix the cache after sign-in"
 ticketd uses the Chat identity supplied to the harness. The command trims the
 title and accepts one non-empty line of at most 1000 characters. It returns a
 JSON object with the Chat's `id` and saved `title`.
+
+## Link records from a hosted Chat
+
+Qualifying `ticketd` writes inside a hosted Chat (`TICKETD_CHAT_ID`) link
+touched records automatically across Claude Code, Codex, Antigravity, and
+Automation Chats:
+
+- **Main-agent writes:** `plan create`, `plan rename`, `plan purpose`, `plan
+spec`, `plan document`, and `plan add` auto-link the Plan to the Chat.
+  Standalone `create` (with no Plan), `change`, `activity add`/`edit`,
+  `evidence add`/`edit`, and `batch`/`write` updates on existing tickets
+  auto-link the ticket to the Chat. Creating member tickets inside a Plan
+  (`create --plan`, or `batch`/`write` creating tickets with `plan_id`) uses
+  **Plan-batch restraint** and links only the Plan so the Chat header stays
+  uncluttered.
+- **Sub-agent writes:** `create`, `change`, `activity add`/`edit`,
+  `evidence add`/`edit`, and `batch`/`write` auto-link the touched ticket to
+  that **sub-agent** (isolated from the parent Chat's links; Plan-batch
+  restraint does not prevent a sub-agent from linking its own ticket).
+- **Never auto-links:** reads (`show`, `context`, `list`, `search`,
+  `plan show`, `plan context`, `document *`, `chat links`), `trash`, `restore`,
+  `plan remove`, tag-only, dependency/relationship-only, or reminder-only edits,
+  and Document or Project writes.
+
+When an agent needs to link read-only work (such as a review or research
+sub-agent), attach a Document or Project, inspect active links, or remove a
+link, use the explicit `ticketd chat` commands (also allowed in Codex's
+unattended `ticketd` tool):
+
+```sh
+ticketd chat link [<TICKET_REF>] [--plan <ID>] [--document <ID>] [--project <ID>]
+ticketd chat unlink [<TICKET_REF>] [--plan <ID>] [--document <ID>] [--project <ID>]
+ticketd chat links
+```
+
+Exactly one non-blank target is required for `link` and `unlink`: pass a
+positional ticket reference or ID, or one of `--plan <ID>`, `--document <ID>`,
+or `--project <ID>`. Main-agent calls target the Chat (`scope: "chat"`) across
+all four kinds. Sub-agent calls (attributed via `CODEX_TOOL_CALL_ID`,
+`ANTIGRAVITY_SOURCE_METADATA`, or open shell Step windows) route automatically to
+that sub-agent (`scope: "sub_agent"`) and accept tickets only.
+
+`ticketd chat unlink` removes the link if present and records an unlink
+suppression for that Chat or sub-agent so later auto-writes will not re-attach
+the same record. Running `ticketd chat link` (or re-linking from the desktop UI)
+clears that suppression. Repeating `link` or `unlink` is idempotent and sets
+`changed` to `false`.
+
+### Worked examples
+
+Link a Plan and a supporting Document from the main agent, then inspect links:
+
+```sh
+ticketd chat link --plan 0e8f07b7-7bc6-401c-942e-da76cff7b378
+ticketd chat link --document 22dda201-03fb-47f4-9bc2-0954237a590c
+ticketd chat links
+```
+
+`ticketd chat link` and `ticketd chat unlink` return JSON with `scope`,
+`chat_id`, optional `sub_agent_id` (present only when `scope` is `"sub_agent"`),
+`kind`, `id`, `reference` (`null` for non-tickets), and `changed`:
+
+```json
+{
+  "scope": "chat",
+  "chat_id": "chat-1",
+  "kind": "plan",
+  "id": "0e8f07b7-7bc6-401c-942e-da76cff7b378",
+  "reference": null,
+  "changed": true
+}
+```
+
+From a read-only review sub-agent, attach a ticket to that sub-agent and unlink
+or inspect its links:
+
+```sh
+ticketd chat link T-KQ12
+ticketd chat links
+ticketd chat unlink T-KQ12
+```
+
+Sub-agent `link`/`unlink` output includes `sub_agent_id`:
+
+```json
+{
+  "scope": "sub_agent",
+  "chat_id": "chat-1",
+  "sub_agent_id": "sa-review",
+  "kind": "ticket",
+  "id": "ticket-uuid",
+  "reference": "T-KQ12",
+  "changed": true
+}
+```
+
+`ticketd chat links` prints `scope`, `chat_id`, optional `sub_agent_id`, and
+`links`, an array of `{ "kind", "id", "reference", "title", "trashed" }`
+entries.
+
+### Exit codes for `ticketd chat` link commands
+
+- **`0`:** Command succeeded.
+- **`1`:** Outside a Chat (missing or blank `TICKETD_CHAT_ID`), unknown Chat or
+  target record, archived Project, calling command already ended, or ambiguous
+  caller attribution across overlapping shell Steps.
+- **`2`:** Invalid target arguments (missing, multiple, or blank target flags)
+  or passing `--plan`, `--document`, or `--project` from a sub-agent.
 
 ## Ticket sources
 

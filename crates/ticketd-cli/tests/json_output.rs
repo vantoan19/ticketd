@@ -203,6 +203,7 @@ fn reminders_backups_and_restores_print_json() {
     let backup = backup.to_str().unwrap();
     assert_eq!(json(path, &["backup", backup])["path"], backup);
     let restored = json(path, &["restore-workspace", backup]);
+    assert_eq!(restored.as_object().unwrap().len(), 2);
     assert!(restored["restored"].is_string());
     assert!(restored["safety_backup"].is_string());
 }

@@ -8,7 +8,7 @@ use ticketd_core::Workspace;
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::{RemoteOp, RemoteStorage};
-use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncConnection};
+use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncConnection, SyncDirection};
 
 #[path = "support/drive_sim.rs"]
 mod drive_sim;
@@ -119,6 +119,117 @@ fn writes(requests: &[(String, String)]) -> Vec<&(String, String)> {
         .iter()
         .filter(|(method, url)| method != "GET" && !url.contains("oauth2.googleapis.com"))
         .collect()
+}
+
+#[test]
+fn setup_continues_the_download_when_the_replacement_was_installed_with_a_sync_warning() {
+    let desks = desks();
+    let (_a, reference, _) = desks.uploaded("Desk A");
+    let mut b = desks.desk("Desk B");
+    let original = b.create_ticket("Made here first").unwrap();
+    let folder = desks.folder();
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(desks.directory.path().join("Desk B"))
+        .unwrap()
+        .wait_for_settlement(|| {})
+        .unwrap();
+
+    ticketd_core::fail_final_restore_sync_for_test();
+    let (mut joined, outcome) = b
+        .sync_download_workspace_at_cutoff(&desks.remote, &folder, &cutoff)
+        .unwrap();
+
+    assert!(
+        outcome
+            .sync_warning()
+            .unwrap()
+            .contains("injected final restore sync failure")
+    );
+    let saved = Workspace::open(outcome.safety_backup).unwrap();
+    assert_eq!(
+        saved.show_ticket(&original.reference).unwrap().title,
+        original.title
+    );
+    let status = joined.sync_status().unwrap();
+    assert_eq!(status.folder.unwrap().id, folder);
+    assert_eq!(
+        status.first_sync.unwrap().direction,
+        SyncDirection::Download
+    );
+    assert!(joined.list_tickets().unwrap().is_empty());
+
+    assert!(joined.sync_now(&desks.remote).unwrap().first_sync.is_none());
+    assert_eq!(joined.show_ticket(&reference).unwrap().title, "Login");
+}
+
+#[test]
+fn setup_keeps_the_installed_state_and_complete_safety_copy_when_reopen_fails() {
+    let desks = desks();
+    let (_a, _, _) = desks.uploaded("Desk A");
+    let mut b = desks.desk("Desk B");
+    let path = desks.directory.path().join("Desk B");
+    let original = b.create_ticket("Made here first").unwrap();
+    let attachment = b
+        .import_attachment_bytes(
+            "local-attachment",
+            "local.txt",
+            b"keep these bytes",
+            |_, _| true,
+        )
+        .unwrap();
+    b.set_ticket_attachment(&original.reference, &attachment.id, true)
+        .unwrap();
+    let folder = desks.folder();
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&path)
+        .unwrap()
+        .wait_for_settlement(|| {})
+        .unwrap();
+    let calls_before = desks.remote.calls().len();
+
+    ticketd_core::fail_restore_sync_through_reopen_for_test();
+    let Err(error) = b.sync_download_workspace_at_cutoff(&desks.remote, &folder, &cutoff) else {
+        panic!("setup cannot return a Workspace when recovering its installed files failed");
+    };
+    let ticketd_core::Error::InstalledWorkspaceUnavailable {
+        safety,
+        sync_warning,
+        source,
+    } = &error
+    else {
+        panic!("expected an installed Workspace with a reopen failure, got {error}");
+    };
+    assert!(
+        source
+            .to_string()
+            .contains("injected restore recovery sync failure")
+    );
+    assert!(
+        sync_warning
+            .as_deref()
+            .unwrap()
+            .contains("injected final restore sync failure")
+    );
+    assert!(error.to_string().contains(&safety.display().to_string()));
+    assert_eq!(&desks.remote.calls()[calls_before..], &[RemoteOp::Folders]);
+
+    // The recovery marker still describes the installed Workspace. The next
+    // open can finish recovery once the directory sync succeeds again.
+    assert!(desks.directory.path().join("Desk B.restore.json").is_file());
+    let joined = Workspace::open_existing(&path).unwrap();
+    assert!(joined.list_tickets().unwrap().is_empty());
+    assert_eq!(joined.sync_status().unwrap().folder.unwrap().id, folder);
+
+    let separate = desks.directory.path().join("recovered.sqlite3");
+    Workspace::restore(&separate, safety).unwrap();
+    let recovered = Workspace::open_existing(separate).unwrap();
+    assert_eq!(
+        recovered.ticket_attachments(&original.reference).unwrap(),
+        std::slice::from_ref(&attachment),
+    );
+    let exported = desks.directory.path().join("exported.txt");
+    recovered
+        .export_attachment(&attachment.id, &exported)
+        .unwrap();
+    assert_eq!(std::fs::read(exported).unwrap(), b"keep these bytes");
 }
 
 #[test]

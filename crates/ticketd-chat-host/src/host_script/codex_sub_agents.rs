@@ -668,6 +668,128 @@ async fn the_stored_history_of_nested_codex_sub_agents_is_the_file_the_desktop_b
     h.finish().await;
 }
 
+fn run_codex_ticketd(
+    h: &HostScript,
+    call_key: Option<&str>,
+    arguments: &[&str],
+) -> std::process::Output {
+    let test = std::env::current_exe().expect("the test executable");
+    let binary = test
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("target/debug")
+        .join(if cfg!(windows) {
+            "ticketd.exe"
+        } else {
+            "ticketd"
+        });
+    assert!(
+        binary.exists(),
+        "{} is missing: run `cargo build -p ticketd-cli` first",
+        binary.display()
+    );
+    let path = h.workspace_path();
+    let mut command = std::process::Command::new(binary);
+    command
+        .args(arguments)
+        .env("TICKETD_TEST_WORKSPACE", path)
+        .env("XDG_DATA_HOME", path.parent().expect("a folder"))
+        .env(ticketd_core::CHAT_ID_VARIABLE, h.chat_id())
+        .env_remove("CODEX_TOOL_CALL_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA");
+    if let Some(key) = call_key {
+        command.env("CODEX_TOOL_CALL_ID", key);
+    }
+    command.output().expect("ticketd runs")
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_sub_agent_attributes_explicit_links_writes_and_resumed_runs() {
+    const CHILD_ID: &str = "00000000-0000-4000-8000-000000000003";
+    const RUN_1_CALL: &str = "exec-00000000-0000-4000-8000-000000000005";
+    const RUN_2_CALL: &str = "exec-00000000-0000-4000-8000-000000000007";
+
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "sub_agent_rerun"),
+        ])
+        .start();
+    let mut core = h.core();
+    let t_link = core.create_ticket("Explicit review ticket").unwrap();
+    let t_write = core.create_ticket("Write ticket").unwrap();
+    let t_resumed = core.create_ticket("Resumed write ticket").unwrap();
+    let t_show = core.create_ticket("Read-only show ticket").unwrap();
+    let plan = core.create_plan("Codex Plan").unwrap();
+
+    h.send("Start one sub-agent on the sleep check and wait for it")
+        .await;
+    h.play_to("the sub-agent's turn was interrupted").await;
+
+    // Run 1: explicit link, non-Ticket refusal (exit 2), write, and read-only show.
+    assert_eq!(
+        run_codex_ticketd(&h, Some(RUN_1_CALL), &["chat", "link", "--plan", &plan.id])
+            .status
+            .code(),
+        Some(2)
+    );
+    let link_out = run_codex_ticketd(&h, Some(RUN_1_CALL), &["chat", "link", &t_link.reference]);
+    assert!(link_out.status.success());
+    let link_json: serde_json::Value = serde_json::from_slice(&link_out.stdout).unwrap();
+    assert_eq!(link_json["scope"], "sub_agent");
+    assert_eq!(link_json["sub_agent_id"], CHILD_ID);
+
+    assert!(
+        run_codex_ticketd(
+            &h,
+            Some(RUN_1_CALL),
+            &["change", &t_write.reference, "--title", "Updated in run 1"],
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run_codex_ticketd(&h, Some(RUN_1_CALL), &["show", &t_show.reference])
+            .status
+            .success()
+    );
+
+    // Run 2 (resumed): finishes, retains run 1 links, and accumulates run 2 write.
+    h.play_to("the main agent asked the sub-agent to go on")
+        .await;
+    h.play_all().await;
+    h.finish().await;
+
+    assert!(
+        run_codex_ticketd(
+            &h,
+            Some(RUN_2_CALL),
+            &[
+                "evidence",
+                "add",
+                &t_resumed.reference,
+                "--kind",
+                "verification",
+                "--name",
+                "ci",
+                "--value",
+                "green",
+            ],
+        )
+        .status
+        .success()
+    );
+
+    assert!(core.chat(h.chat_id()).unwrap().links.is_empty());
+    let linked_ids: Vec<String> = core.sub_agent_linked_tickets(h.chat_id()).unwrap()[CHILD_ID]
+        .iter()
+        .map(|ticket| ticket.id.clone())
+        .collect();
+    assert_eq!(linked_ids, vec![t_link.id, t_write.id, t_resumed.id]);
+    assert!(!linked_ids.contains(&t_show.id));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() {
     let mut h = HostScript::codex()

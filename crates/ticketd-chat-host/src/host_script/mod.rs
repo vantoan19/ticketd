@@ -839,6 +839,7 @@ impl HostScript {
     /// Lets every task run until all of them wait, and reports a failed call.
     pub async fn settle(&mut self) {
         tokio::time::sleep(Duration::from_millis(1)).await;
+        self.drain_saved().await;
         let mut waiting = Vec::new();
         for (name, call) in std::mem::take(&mut self.calls) {
             if call.is_finished() {
@@ -853,6 +854,38 @@ impl HostScript {
         }
         self.calls = waiting;
         self.check();
+    }
+
+    /// Waits for journaled observations to finish committing to SQLite when no
+    /// in-flight stop call is holding the supervisor inside `close_runtime`.
+    async fn drain_saved(&self) {
+        if self.calls.iter().any(|(name, call)| {
+            matches!(*name, "stop" | "stop all" | "stop a sub-agent") && !call.is_finished()
+        }) {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut spins = 0u32;
+        while self.host.live().get(&self.chat.id).is_some_and(|live| {
+            live.saving && !matches!(live.problem, Some(crate::ChatProblem::StorageFailed { .. }))
+        }) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            // Let in-flight spawn_blocking SQLite commits finish without moving
+            // virtual time first; if admission/workspace retry is waiting on a
+            // paused 125ms Tokio timer (Admission::Busy / WorkspaceLocked), nudge
+            // virtual time so the retry fires.
+            if spins > 0 && spins.is_multiple_of(5) {
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+            }
+            spins += 1;
+        }
     }
 
     /// Lets `duration` pass on the paused clock, running every timer that falls in it.

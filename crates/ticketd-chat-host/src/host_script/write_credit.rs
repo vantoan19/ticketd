@@ -502,3 +502,104 @@ fn ticketd_text(h: &HostScript, key: Option<&str>, arguments: &[&str]) -> String
     );
     String::from_utf8(output.stdout).expect("UTF-8 output")
 }
+
+#[tokio::test(start_paused = true)]
+async fn claude_sub_agent_links_stay_isolated_and_skip_ambiguous_overlaps() {
+    let mut h = HostScript::claude()
+        .process([
+            fixture!("claude", "handshake"),
+            fixture!("claude", "sub_agent_auto_link"),
+        ])
+        .start();
+    let mut core = h.core();
+    let t_overlap = core.create_ticket("Ambiguous overlap ticket").unwrap();
+    let t_edit = core.create_ticket("Sub-agent edit ticket").unwrap();
+    let t_readonly = core.create_ticket("Read-only show ticket").unwrap();
+    let plan = core.create_plan("Parent Plan").unwrap();
+    assert_eq!(t_overlap.reference, "T-KQ1");
+
+    h.send("Review the rate limiter").await;
+    h.play_to("the SDK took the input").await;
+
+    // Single sub-agent shell window (task_a): qualifying writes, explicit chat link/links,
+    // non-Ticket exit 2, and read-only `show` ignored.
+    h.play_to("the first sub-agent's command started").await;
+    assert_eq!(
+        run_ticketd(&h, None, &["chat", "link", "--plan", &plan.id])
+            .status
+            .code(),
+        Some(2)
+    );
+    let created = work(
+        &h,
+        None,
+        &["create", "Sub-agent created", "--plan", &plan.id],
+    );
+    let created_id = created["id"].as_str().unwrap().to_owned();
+    ticketd_text(
+        &h,
+        None,
+        &["change", &t_edit.reference, "--title", "Edited by task_a"],
+    );
+    ticketd_text(
+        &h,
+        None,
+        &[
+            "evidence",
+            "add",
+            &t_edit.reference,
+            "--kind",
+            "verification",
+            "--name",
+            "unit",
+            "--value",
+            "pass",
+        ],
+    );
+    ticketd_text(&h, None, &["show", &t_readonly.reference]);
+    let t_explicit = core.create_ticket("Explicit link ticket").unwrap();
+    let link_out = work(&h, None, &["chat", "link", &t_explicit.reference]);
+    assert_eq!(link_out["scope"], "sub_agent");
+    assert_eq!(link_out["sub_agent_id"], "task_a");
+    let listed = work(&h, None, &["chat", "links"]);
+    assert_eq!(listed["scope"], "sub_agent");
+    assert_eq!(listed["sub_agent_id"], "task_a");
+    let listed_ids: Vec<&str> = listed["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert_eq!(
+        listed_ids,
+        vec![
+            created_id.as_str(),
+            t_edit.id.as_str(),
+            t_explicit.id.as_str()
+        ]
+    );
+    assert!(!listed_ids.contains(&t_readonly.id.as_str()));
+    let unlink_out = work(&h, None, &["chat", "unlink", &t_explicit.reference]);
+    assert_eq!(unlink_out["scope"], "sub_agent");
+    assert_eq!(unlink_out["changed"], true);
+
+    h.play_to("the first command ended").await;
+    h.play_to("one sub-agent runs ticketd while the other runs tests")
+        .await;
+    // Overlapping windows where both task_a and task_b run `ticketd activity add T-KQ1`:
+    // ambiguous auto-write is skipped without guessing or leaking to parent Chat links.
+    h.play_to("both sub-agents run ticketd").await;
+    add_activity(&h, None, "Ambiguous overlap update");
+    h.play_all().await;
+    h.finish().await;
+
+    assert!(core.chat(h.chat_id()).unwrap().links.is_empty());
+    let by_agent = core.sub_agent_linked_tickets(h.chat_id()).unwrap();
+    let task_a_ids: Vec<&str> = by_agent["task_a"]
+        .iter()
+        .map(|ticket| ticket.id.as_str())
+        .collect();
+    assert_eq!(task_a_ids, vec![created_id.as_str(), t_edit.id.as_str()]);
+    assert!(!task_a_ids.contains(&t_overlap.id.as_str()));
+    assert!(!by_agent.contains_key("task_b"));
+}

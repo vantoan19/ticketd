@@ -1,4 +1,4 @@
-# ADR 0042 · Track background tasks in a lane of their own
+# ADR 0043 · Track background tasks in a lane of their own
 
 [ADR 0029](0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md) left Claude
 background shells and monitors as Steps and let them be dropped. Backgrounded
@@ -13,7 +13,7 @@ refines ADR 0029 decisions 2 and 10.
   native ID. It names an owner (the main agent, or one sub-agent), the Step that
   launched it and its kind: shell, monitor, MCP task, workflow, long-running or
   other. It is not a sub-agent, opens and ends no Turn, and is stored in
-  `chat_background_tasks` (format 126). Claude's ambient and transcript-less
+  `chat_background_tasks` (format 128). Claude's ambient and transcript-less
   housekeeping tasks are excluded entirely.
 - (2) **Monitoring is hybrid.** After a clean Turn and sub-agent end, finite
   tasks (shell, MCP task, workflow) still running hold the Chat in Monitoring

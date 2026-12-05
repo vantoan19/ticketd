@@ -178,8 +178,13 @@ node scripts/scrub-harness-recording.mjs \
 Codex or Antigravity adapter, the real Chat host and the real core into a temporary
 Workspace. A test sends messages, plays to the fixture's marks, answers or refuses
 approvals, stops the Chat, and asserts the stored history, the attention status and the
-notices. The module documentation says how to write a fixture and a test:
-`cargo test -p ticketd-chat-host --lib host_script`.
+notices. The module documentation says how to write a fixture and a test. Build the CLI
+from current sources first so subprocess host-script tests run against an up-to-date
+`ticketd` binary:
+
+```sh
+cargo build -p ticketd-cli && cargo test -p ticketd-chat-host --lib host_script
+```
 
 ## Optional integrations
 

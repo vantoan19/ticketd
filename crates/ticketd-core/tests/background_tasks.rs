@@ -1,4 +1,4 @@
-//! Background tasks of a Chat, through the Workspace interface (format step 126).
+//! Background tasks of a Chat, through the Workspace interface (format step 128).
 
 use ticketd_core::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,

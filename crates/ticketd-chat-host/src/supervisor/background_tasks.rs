@@ -99,25 +99,34 @@ impl Supervisor {
     }
 
     /// Re-reads one task from the store: the store decides whether it runs, who owns it
-    /// and what it is, after it has applied (or dropped) a frame.
-    fn sync_task(&mut self, native: &str) {
+    /// and what it is, once it has applied (or dropped) a frame. A frame is saved
+    /// asynchronously, so a task the store has not seen yet is taken from the frame that
+    /// announced it (`announced`), and an end is final the moment it is recorded.
+    fn sync_task(&mut self, native: &str, announced: Option<(BackgroundTaskKind, Option<String>)>) {
         let chat = self.chat_id.clone();
         let Ok(stored) = self.core(|core| core.chat_background_task(&chat, native)) else {
             return;
         };
-        match stored.filter(|task| task.state == BackgroundTaskState::Running) {
-            Some(task) => {
+        let live = match stored {
+            Some(task) if task.state == BackgroundTaskState::Running => {
+                Some((task.kind, task.owner))
+            }
+            Some(_) => None,
+            None => announced,
+        };
+        match live {
+            Some((kind, owner)) => {
                 let entry = self
                     .background_tasks
                     .entry(native.to_owned())
                     .or_insert_with(|| LiveTask {
-                        kind: task.kind,
-                        owner: task.owner.clone(),
+                        kind,
+                        owner: owner.clone(),
                         stop: None,
                         missing_since: None,
                     });
-                entry.kind = task.kind;
-                entry.owner = task.owner;
+                entry.kind = kind;
+                entry.owner = owner;
             }
             None => {
                 self.background_tasks.remove(native);
@@ -128,18 +137,20 @@ impl Supervisor {
     pub(super) fn task_started(&mut self, start: BackgroundTaskStart, run: &str) {
         let native = start.task.0.clone();
         let turn_id = self.active.as_ref().map(|active| active.turn_id.clone());
+        let owner = start.owner.map(|owner| owner.0);
+        let announced = (start.kind, owner.clone());
         self.record(vec![ChatObservation::BackgroundTaskStarted {
             native_id: native.clone(),
             run_id: start.run,
             kind: start.kind,
-            owner: start.owner.map(|owner| owner.0),
+            owner,
             tool_id: start.tool.map(|item| Self::task_tool_id(run, &item)),
             turn_id,
             title: start.title.or_else(|| start.command.clone()),
             command: start.command,
             output_file: start.output_file,
         }]);
-        self.sync_task(&native);
+        self.sync_task(&native, Some(announced));
         if let Some(task) = self.background_tasks.get_mut(&native) {
             task.missing_since = None;
         }
@@ -259,7 +270,7 @@ impl Supervisor {
             exit_code: end.exit_code,
             output_file: end.output_file,
         }]);
-        self.sync_task(&native);
+        self.background_tasks.remove(&native);
     }
 
     /// The harness's full list of what runs now. It adds what was never told, and starts
@@ -324,7 +335,6 @@ impl Supervisor {
                 exit_code: None,
                 output_file: None,
             }]);
-            self.sync_task(&native);
             // Settled whether or not the store took it: it must not be settled again.
             self.background_tasks.remove(&native);
         }

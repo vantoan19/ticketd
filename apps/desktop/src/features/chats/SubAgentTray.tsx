@@ -25,7 +25,12 @@ import { ActivityDock } from "@/features/chats/ActivityDock";
 import { DockSlot } from "@/features/chats/DockSlot";
 import { focusFirstChoice } from "@/features/chats/dock-focus";
 import { draftOf } from "@/features/chats/drafts";
-import { prioritizeRequest, type PendingRequest } from "@/features/chats/model";
+import {
+  askerOf,
+  prioritizeRequest,
+  requestAskerTitle,
+  type PendingRequest,
+} from "@/features/chats/model";
 import { subAgentDraftOf } from "@/features/chats/sub-agent-drafts";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
 import {
@@ -175,8 +180,7 @@ export function SubAgentTray({
     void message.send((draft) => client.sendSubAgent(chat.id, child, draft));
   };
   const who = other
-    ? (chat.sub_agents.find((one) => one.id === other.owner)?.title ??
-      chat.harness.name)
+    ? (requestAskerTitle(other, chat.sub_agents) ?? chat.harness.name)
     : "";
   const stopButton = stoppable && (
     <Button
@@ -313,7 +317,12 @@ export function SubAgentTray({
                   variant="ghost"
                   size="compact"
                   data-sub-agent="needs-you"
-                  onClick={() => onReview(other.owner ?? null, other.id)}
+                  onClick={() =>
+                    onReview(
+                      askerOf(other, chat.sub_agents)?.id ?? null,
+                      other.id,
+                    )
+                  }
                 >
                   Review
                 </Button>

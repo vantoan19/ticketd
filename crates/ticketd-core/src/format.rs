@@ -29,7 +29,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 126;
+pub const FORMAT_VERSION: i64 = 128;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -237,7 +237,9 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
             "INTEGER NOT NULL DEFAULT 0",
         )
     }),
-    (126, |tx, _| chats::background_tasks::migrate(tx)),
+    (126, |tx, _| chats::migrate_autonomous_linking(tx)),
+    (127, |tx, _| chats::journal::migrate(tx)),
+    (128, |tx, _| chats::background_tasks::migrate(tx)),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

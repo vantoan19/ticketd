@@ -419,6 +419,15 @@ impl FakeAdapter {
         events.send(RuntimeEvent { generation, kind }).await.is_ok()
     }
 
+    /// Delivers a delayed frame without changing the current runtime's state.
+    pub async fn emit_delayed(&self, event: RuntimeEvent) -> bool {
+        let events = self.state().live.as_ref().map(|live| live.events.clone());
+        match events {
+            Some(events) => events.send(event).await.is_ok(),
+            None => false,
+        }
+    }
+
     /// Kills the live process: emits `RuntimeLost`, ends the stream and makes later
     /// commands `RuntimeClosed`.
     pub async fn lose_process(&self) {
@@ -754,4 +763,57 @@ impl HarnessRuntime for FakeRuntime {
         }
         outcome
     }
+}
+
+/// Starts the ordinary Chat host with a small in-memory budget for pending observations.
+pub fn chat_host_with_pending_bytes(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    max_bytes: usize,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_observation_store(
+        open,
+        adapters,
+        None,
+        Box::new(crate::persistence::MemoryStore::with_bytes(max_bytes)),
+    )
+}
+
+/// Starts ChatHost with an in-memory observation store for tests that model a restart
+/// with overlapping hosts in the same process.
+pub fn chat_host_with_memory(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_observation_store(
+        open,
+        adapters,
+        None,
+        Box::new(crate::persistence::MemoryStore::default()),
+    )
+}
+
+/// Exercises the production journal with a small budget for pending observations.
+pub fn chat_host_with_durable_pending_bytes(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    max_bytes: usize,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_durable_store(open, adapters, None, max_bytes, None)
+}
+
+/// Runs the normal durable path and visits the process-exit seam between the
+/// Workspace commit and removal of the accepted journal entry.
+pub fn chat_host_before_journal_cleanup(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    before_cleanup: impl Fn(&ticketd_core::ChatObservationBatch) + Send + 'static,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_durable_store(
+        open,
+        adapters,
+        None,
+        crate::persistence::MAX_PENDING_BYTES,
+        Some(Box::new(before_cleanup)),
+    )
 }

@@ -37,7 +37,12 @@ fn send(supervisor: &mut Supervisor, generation: RuntimeGeneration, kind: EventK
     supervisor.on_event(Some(RuntimeEvent { generation, kind }));
 }
 
-fn task(path: &Path, chat: &Chat, native: &str) -> ticketd_core::ChatBackgroundTask {
+/// The stored task, once the Chat's journal has been applied to the Workspace.
+async fn task(path: &Path, chat: &Chat, native: &str) -> ticketd_core::ChatBackgroundTask {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     Workspace::open(path)
         .unwrap()
         .chat_background_task(&chat.id, native)
@@ -77,13 +82,16 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
         [("t1".to_owned(), Some("sa".to_owned()))]
     );
     // Asked is not stopped: the record changes with the harness's report.
-    assert_eq!(task(&path, &chat, "t1").state, BackgroundTaskState::Running);
+    assert_eq!(
+        task(&path, &chat, "t1").await.state,
+        BackgroundTaskState::Running
+    );
     send(
         &mut supervisor,
         generation,
         EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Stopped(Who::Harness))),
     );
-    let stored = task(&path, &chat, "t1");
+    let stored = task(&path, &chat, "t1").await;
     assert_eq!(stored.state, BackgroundTaskState::Stopped);
     assert_eq!(stored.stopped_by, Some(BackgroundTaskStopper::Person));
     assert!(supervisor.background_tasks.is_empty());

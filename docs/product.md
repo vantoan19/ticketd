@@ -350,7 +350,8 @@ For a worked example using the returned project ID and ticket reference, see
 
 Beyond the examples above, command groups cover tags (`add-tag`), parents
 (`set-parent`), dependencies (`add-dependency`), trash (`trash`, `restore`), `history`,
-projects, Plans, Documents, Activities, and evidence. `list` and `search` combine
+projects, Plans, Documents, Activities, evidence, and hosted Chats (`chat rename`,
+`chat link`, `chat unlink`, `chat links`). `list` and `search` combine
 filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked`,
 `--family`, `--source`) and page with `--limit` and `--offset`.
 
@@ -361,6 +362,9 @@ filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked
   names the failing operation's index. Names such as `$parent` refer to tickets
   created earlier in the batch. Requests are bounded (1 MiB, 100 operations).
 - **Safe retries.** `ticketd write` runs a JSON write request with `--request-id`.
+  When the Workspace is temporarily locked, the CLI retries the same request
+  and reports success after its outcome commits. If contention persists beyond
+  the retry window, the command reports the Workspace error.
   Repeating an ID with the same content returns the original result without repeating
   changes; reusing it with different content fails. Outcomes persist atomically with
   the changes and are kept in backups. `activity add`, `activity edit`,
@@ -999,10 +1003,15 @@ holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.
+Complete backups and restore points wait for the Chat history already accepted when
+the copy was requested. The Chat can keep running while the backup waits for that
+fixed point. If the history cannot be saved, ticketd reports how to retry.
 `ticketd inspect-backup` verifies integrity and checksums without restoring, and
 `ticketd restore-workspace` restores after saving a safety copy (with `--target`, into
 a separate database). The desktop offers the same review and restore, and missing or
-damaged bytes block restoration before the current Workspace changes. `ticketd export`
+damaged bytes block restoration before the current Workspace changes. Pending Chat
+history stays with the Workspace that accepted it, including after replacement.
+`ticketd export`
 writes a portable JSON snapshot, and `ticketd export-markdown` writes Markdown with
 files. Backups preserve tag assignments and group scope. The Markdown bundle
 manifest includes the saved Document's tags and the tags of known files in the
@@ -1034,9 +1043,13 @@ shows its setup and skill status with usage marked “Not reported.”
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to projects, tickets, Documents, and Plans without being
   owned by any. A Chat keeps the harness it was created with and needs an execution
-  folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
-  A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
-  existing Chat.
+  folder (an existing one or a persistent managed one). Ticket detail's unified
+  **Chats** list shows both directly linked Chats and linked sub-agents (naming each
+  sub-agent, its status, and its parent Chat) and opens directly to that Chat or
+  sub-agent view; running linked sub-agents also appear immediately in the Ticket's
+  live working bar.
+  A Plan link opens the Plan from the Chat. Use the Link picker or `ticketd chat link`
+  to attach records to an existing Chat.
   Opening a ticket link from a Chat (a linked-record chip, a mention or a receipt)
   shows the ticket beside the conversation and temporarily hides the Chats list
   and Chat details. The ticket's chip stays highlighted. Escape or the ticket's close button
@@ -1046,6 +1059,33 @@ shows its setup and skill status with usage marked “Not reported.”
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
+- **Autonomous and explicit links.** Qualifying `ticketd` CLI writes inside a hosted
+  Chat (`TICKETD_CHAT_ID`) link touched records automatically when attribution is
+  unambiguous across Claude Code, Codex, Antigravity, and Automation Chats; when
+  concurrent Steps make attribution ambiguous, no automatic link is created.
+  Main-agent writes link Plans (`plan create`,
+  `plan rename`, `plan purpose`, `plan spec`, `plan document`, `plan add`) and
+  standalone tickets (`create` without a Plan, `change`, `activity add`/`edit`,
+  `evidence add`/`edit`, `batch`, `write`) to the Chat, with **Plan-batch restraint**:
+  creating member tickets inside a Plan (`create --plan`, or `batch`/`write` creating
+  tickets with a Plan) links only the Plan so the Chat header is not flooded. Sub-agent
+  writes (`create`, `change`, `activity add`/`edit`, `evidence add`/`edit`, `batch`,
+  `write`) link the touched ticket directly to that sub-agent and stay isolated from
+  the parent Chat's links; sub-agent Ticket links persist across sub-agent resumes and
+  remain visible in a muted `(in Trash)` state when trashed. Read-only commands
+  (`show`, `context`, `list`, `search`, `plan show`, `plan context`, `document *`,
+  `chat links`), `trash`, `restore`, `plan remove`, tag-only, dependency/relationship-only,
+  reminder-only edits, and Document or Project writes never auto-link. Main agents and
+  sub-agents can also run `ticketd chat link`, `ticketd chat unlink`, and `ticketd chat links`
+  intentionally (for example, a read-only review sub-agent attaching a ticket);
+  sub-agent calls route to that sub-agent for tickets only and refuse non-ticket flags.
+  Unlinking a record in the desktop UI or with `ticketd chat unlink` suppresses future
+  automatic re-linking for that record on that scope until it is explicitly
+  linked again: via the Link picker or `ticketd chat link` for a Chat, or via the
+  sub-agent's Undo control or `ticketd chat link` run for that sub-agent for a
+  sub-agent Ticket link. Agent-driven link changes
+  do not trigger redundant mid-session context re-injection on live sessions; manual UI
+  link edits and fresh or resumed sessions continue to build or refresh Chat context.
 - **Chats list.** Search locally by title, linked ticket reference or project, and
   filter by **All**, **Working** or **Unread**. Pin a Chat from its row menu to keep it
   in **Pinned Chats** at the top of the active list on this device. The remaining
@@ -1103,6 +1143,9 @@ shows its setup and skill status with usage marked “Not reported.”
   Chats use Antigravity settings by default. Permission choices come from
   the harness, with a native Full access flag that takes effect after a
   restart and resume. Antigravity is available for Chats a person drives.
+  Antigravity sub-agents and `/swarm` runs appear in the Chat's sub-agent lane
+  with their steps, reasoning, messages, and models (without per-sub-agent
+  Stop; see [ADR 0029](adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md)).
   A Chat resumes through Antigravity's native history. If that history is
   unavailable during ordinary resume, ticketd shows a notice and starts an
   empty session. If a permission change required the restart, the queue
@@ -1217,6 +1260,10 @@ shows its setup and skill status with usage marked “Not reported.”
   Documents, evidence, and status changes under native permission rules. Messages never
   become Activities or Documents automatically; Save as Document is offered.
 - **Retention and recovery.** History and queued input are saved automatically.
+  While the Workspace is temporarily busy, an active Chat still shows its progress
+  and responds to Stop. Queued turns wait for the preceding history to save.
+  If ticketd exits while a save is pending, the desktop recovers accepted history
+  on startup. Live text can be ahead of its most recent saved checkpoint.
   Long Chats open on recent history. Load earlier messages at the top of the
   transcript reveals older saved messages and work. Archive
   hides a Chat while work continues; trash stops work and is recoverable. Complete
@@ -1238,7 +1285,10 @@ flow of steps that can branch.
 - **Steps.** Change ticket (set status, add or remove a tag, post an update), Notify
   me, If, and steps that run an **Automation agent**: a named definition of harness,
   model, instructions, allowed tools, and turn and time limits, run in its own Chat.
-- **Runs.** A run records its event, steps, outcome, and each agent step's Chat. Runs
+- **Runs.** A run records its event, steps, outcome, and each agent step's Chat. Agent
+  steps run with `TICKETD_CHAT_ID` and follow the same autonomous linking rules as
+  interactive Chats, automatically linking qualifying follow-up tickets and Plans
+  created or updated during the run. Runs
   are local to the device that ran them, and an Automation is switched on or off per
   device. Runs go two at once; there is no setting for it. Scheduled Automations run
   only while ticketd is running, so Settings › Automations offers "Start ticketd when

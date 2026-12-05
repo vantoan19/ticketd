@@ -1488,6 +1488,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-chip-trashed {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-chip[data-trashed] > button:first-child {
+  padding-right: 26px;
+}
+@media (hover: none), (pointer: coarse) {
+  .chat-chip > button:first-child {
+    padding-right: 26px;
+  }
+}
+.chat-subagent-linked > .chat-subagent-linked-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.chat-subagent-linked-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chat-subagent-undo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+}
 /* The Chat context popover body groups folder, harness, guide, and context.
    Destinations use the shared footer. */
 .chat-pop {
@@ -1802,8 +1834,74 @@
   }
 }
 
-/* Sub-agents (#609). A sub-agent's row is a step row: [bot] Title · suffix ›.
+/* Sub-agents (#609). A sub-agent's row is a stripe-free container holding the
+   primary step button (`[bot] Title · suffix ›`) and right-aligned sibling Ticket anchors.
    The title gives way with an ellipsis; the clock or outcome never does. */
+.chat-subagent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  border-left: none;
+}
+.chat-subagent-row > .chat-subagent {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.chat-subagent-refs {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+:where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
+  .chat-subagent-row
+  > .chat-subagent {
+  flex-basis: 100%;
+}
+:where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
+  .chat-subagent-refs {
+  margin-left: 24px;
+}
+.chat-quiet-ref {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.chat-subagent-overflow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-subagent-overflow-head {
+  padding: 4px 8px;
+}
+.chat-subagent-overflow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+}
+.chat-subagent-overflow-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-subagent-trashed-tag {
+  flex: none;
+  white-space: nowrap;
+}
 .chat-subagent-lines {
   min-width: 0;
   display: flex;
@@ -2002,6 +2100,18 @@
   flex: none;
   margin-left: auto;
   padding-left: 12px;
+}
+.chat-subagent-list .chat-subagent-refs {
+  margin-left: 0;
+}
+.chat-subagent-pill-ref {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+:where(.chat-pane[data-width~="max-460"]) .chat-subagent-pill-ref {
+  display: none;
 }
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,

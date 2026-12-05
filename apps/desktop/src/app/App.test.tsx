@@ -4276,6 +4276,111 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
   },
 );
 
+test("command palette finds a linked sub-agent entry when filtering by 'sub-agent'", async () => {
+  const ticket = bulkTicket(1, {
+    reference: "T-FV11",
+    title: "Callback routing",
+  });
+  bridge.invoke.mockImplementation(
+    (command: string, args?: { reference?: string }) => {
+      if (command === "search_tickets" || command === "find_tickets") {
+        return [ticket];
+      }
+      if (command === "show_ticket" && args?.reference === "T-FV11") {
+        return ticket;
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { chatState, createMockChatClient } =
+    await import("@/features/chats/mock-client");
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-auth",
+          title: "Auth flow",
+          sub_agents: [
+            {
+              id: "sa-check",
+              title: "Review callback",
+              status: "running",
+              started_at: "2026-11-10T09:00:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+      },
+      {
+        chat: chatState({
+          id: "c-oauth",
+          title: "OAuth cleanup",
+          sub_agents: [
+            {
+              id: "sa-check-2",
+              title: "Review callback",
+              status: "running",
+              started_at: "2026-11-10T09:05:00Z",
+              runs: 1,
+              steps_count: 0,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+      },
+    ],
+    subAgentLinks: [
+      { chatId: "c-auth", subAgentId: "sa-check", ticketId: ticket.id },
+      { chatId: "c-oauth", subAgentId: "sa-check-2", ticketId: ticket.id },
+    ],
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByText("T-FV11"));
+  await screen.findByRole("textbox", { name: "Title" }, { timeout: 3000 });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "sub-agent" } });
+  expect(
+    await screen.findByRole("option", {
+      name: /Open sub-agent, “Review callback” in “Auth flow”/,
+    }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByRole("option", {
+      name: /Open sub-agent, “Review callback” in “OAuth cleanup”/,
+    }),
+  ).toBeTruthy();
+});
+
 test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
   "palette opens over %s and Enter goes to Ready",
   async (view) => {
@@ -5096,11 +5201,14 @@ test("startup permission recovery opens the App without a stale workspace band",
   readable = true;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: /^All tickets/ });
-  expect(
-    screen.queryByText(
-      "ticketd can't read this workspace file. Changes can't be saved.",
-    ),
-  ).toBeNull();
+  // The band clears once the write-access check after the reopen settles.
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByText(
+        "ticketd can't read this workspace file. Changes can't be saved.",
+      ),
+    ).toBeNull(),
+  );
 });
 
 test.each(["palette", "chip"])(

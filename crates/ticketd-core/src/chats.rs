@@ -22,6 +22,7 @@ pub(crate) mod attachments;
 pub use attachments::{
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
 };
+pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
 mod credit;
 pub use credit::{
@@ -33,6 +34,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
+pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
 pub(crate) fn origin_chat(
@@ -61,8 +63,11 @@ pub use background_tasks::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind,
     BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask,
 };
+pub(crate) mod journal;
+mod observation_batch;
 pub(crate) mod sub_agents;
-pub use receipt::ChatTurnReceipt;
+pub use observation_batch::{ChatObservationBatch, ChatRuntimeLoss};
+pub use receipt::{ChatReceiptReader, ChatTurnReceipt};
 pub use sub_agents::{
     ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, sub_agent_title,
 };
@@ -286,6 +291,69 @@ pub(crate) fn migrate_owner_and_optional_turn(connection: &Connection) -> Result
     Ok(())
 }
 
+/// Format 126: device-local storage for sub-agent Ticket links, Chat and sub-agent unlink
+/// suppressions, monotonic write-link observations, observation bounds on Step windows, and
+/// Chat silent link change sequence tracking.
+/// Like every migration step it may run again over a schema that already has it.
+pub(crate) fn migrate_autonomous_linking(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chat_sub_agent_links (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             sub_agent_id TEXT NOT NULL,
+             ticket_id TEXT NOT NULL REFERENCES tickets(id),
+             PRIMARY KEY (chat_id, sub_agent_id, ticket_id)
+         );
+         CREATE INDEX IF NOT EXISTS chat_sub_agent_links_ticket
+             ON chat_sub_agent_links(ticket_id, chat_id, sub_agent_id);
+         CREATE TABLE IF NOT EXISTS chat_link_suppressions (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             kind TEXT NOT NULL,
+             target_id TEXT NOT NULL,
+             PRIMARY KEY (chat_id, kind, target_id)
+         );
+         CREATE TABLE IF NOT EXISTS chat_sub_agent_link_suppressions (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             sub_agent_id TEXT NOT NULL,
+             ticket_id TEXT NOT NULL,
+             PRIMARY KEY (chat_id, sub_agent_id, ticket_id)
+         );
+         CREATE TABLE IF NOT EXISTS chat_link_observations (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             call_id TEXT,
+             action TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             target_id TEXT NOT NULL,
+             target_reference TEXT,
+             in_plan_batch INTEGER NOT NULL DEFAULT 0,
+             plan_id TEXT,
+             source TEXT NOT NULL,
+             resolved INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS chat_link_observations_pending
+             ON chat_link_observations(chat_id, resolved, seq);",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chats",
+        "silent_link_change_seq",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chat_step_windows",
+        "link_obs_start",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chat_step_windows",
+        "link_obs_end",
+        "INTEGER",
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatLinkKind {
@@ -313,6 +381,84 @@ pub struct ChatLinkedRecord {
     /// A ticket title, Document heading, project name, or Plan name, cut to 200 characters.
     pub title: String,
     pub trashed: bool,
+}
+
+/// Which agent scope an explicit `ticketd chat link`, `unlink`, or `links` call targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatLinkScope {
+    Chat,
+    SubAgent,
+}
+
+/// A target supplied to `Workspace::cli_chat_link` or `Workspace::cli_chat_unlink`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatLinkTarget {
+    Ticket(String),
+    Plan(String),
+    Document(String),
+    Project(String),
+}
+
+impl ChatLinkTarget {
+    /// The link kind this target selects.
+    pub fn kind(&self) -> ChatLinkKind {
+        match self {
+            Self::Ticket(_) => ChatLinkKind::Ticket,
+            Self::Plan(_) => ChatLinkKind::Plan,
+            Self::Document(_) => ChatLinkKind::Document,
+            Self::Project(_) => ChatLinkKind::Project,
+        }
+    }
+
+    fn raw(&self) -> &str {
+        match self {
+            Self::Ticket(value)
+            | Self::Plan(value)
+            | Self::Document(value)
+            | Self::Project(value) => value,
+        }
+    }
+}
+
+/// Structured result of `Workspace::cli_chat_link` and `Workspace::cli_chat_unlink`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliChatLinkResult {
+    pub scope: ChatLinkScope,
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_agent_id: Option<String>,
+    pub kind: ChatLinkKind,
+    pub id: String,
+    pub reference: Option<String>,
+    pub changed: bool,
+}
+
+/// Structured result of `Workspace::cli_chat_links`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliChatLinksResult {
+    pub scope: ChatLinkScope,
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_agent_id: Option<String>,
+    pub links: Vec<ChatLinkedRecord>,
+}
+
+/// A Ticket linked to one sub-agent of a Chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubAgentLinkedTicket {
+    pub id: String,
+    pub reference: String,
+    pub title: String,
+    pub status: String,
+    pub trashed: bool,
+}
+
+/// A non-trashed Chat sub-agent linked to a Ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketLinkedSubAgent {
+    pub chat_id: String,
+    pub sub_agent_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -963,7 +1109,14 @@ pub enum ChatObservation {
     CaptureAgentChanges {
         turn_id: String,
     },
-    /// A checkpoint of an assistant message: `text` replaces what was stored.
+    SessionIdentified {
+        native_session_id: String,
+        origin: ChatSessionOrigin,
+    },
+    EffectiveSettings {
+        settings: String,
+    },
+    /// A full assistant message or a legacy checkpoint: replaces what was stored.
     AssistantText {
         message_id: String,
         /// The turn it was said in, when one was active. Must be this Chat's.
@@ -974,6 +1127,14 @@ pub enum ChatObservation {
         owner: ChatOwner,
         text: String,
         complete: bool,
+    },
+    /// A streamed checkpoint appends text at the accepted UTF-8 byte position.
+    AssistantTextAppend {
+        message_id: String,
+        /// The Turn it was said in. Must be this Chat's.
+        turn_id: String,
+        offset: usize,
+        text: String,
     },
     Tool {
         tool_id: String,
@@ -1270,6 +1431,18 @@ fn advance_change_floor(connection: &Connection, chat_id: &str, cut: i64) -> Res
     Ok(())
 }
 
+pub(crate) fn record_silent_link_change_seq(
+    connection: &Connection,
+    chat_id: &str,
+    seq: i64,
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET silent_link_change_seq = MAX(silent_link_change_seq, ?2) WHERE id = ?1",
+        params![chat_id, seq],
+    )?;
+    Ok(())
+}
+
 fn head(connection: &Connection) -> Result<i64, Error> {
     Ok(connection.query_row(CHANGE_HEAD, [], |row| row.get(0))?)
 }
@@ -1395,6 +1568,7 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    auto_link::resolve_chat_links_in_memory(connection, id, &mut chat.links)?;
     chat.active_turn = connection
         .query_row(
             &format!("{TURN} WHERE chat_id = ?1 AND state = 'active'"),
@@ -1615,6 +1789,84 @@ fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Er
     }
 }
 
+fn target_match_refs(
+    connection: &Connection,
+    target: &ChatLinkTarget,
+) -> Result<Vec<String>, Error> {
+    let raw = target.raw().trim().to_owned();
+    let mut refs = vec![raw.clone()];
+    if matches!(target, ChatLinkTarget::Ticket(_)) && !raw.is_empty() {
+        let found: Option<(String, String)> = connection
+            .query_row(
+                "SELECT id, reference FROM tickets WHERE reference = ?1 OR id = ?1",
+                [&raw],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, reference)) = found {
+            if !refs.contains(&id) {
+                refs.push(id);
+            }
+            if !refs.contains(&reference) {
+                refs.push(reference);
+            }
+        }
+    }
+    Ok(refs)
+}
+
+fn resolve_cli_target(
+    connection: &Connection,
+    target: &ChatLinkTarget,
+    require_active_project: bool,
+) -> Result<(ChatLink, Option<String>), Error> {
+    let raw = target.raw().trim();
+    if raw.is_empty() {
+        return Err(Error::InvalidChatLinkTarget(
+            "target identifier must not be empty".into(),
+        ));
+    }
+    match target {
+        ChatLinkTarget::Ticket(_) => {
+            let found: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT id, reference FROM tickets WHERE reference = ?1 OR id = ?1",
+                    [raw],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let (id, reference) = found.ok_or_else(|| Error::NotFound(raw.to_owned()))?;
+            Ok((
+                ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id,
+                },
+                Some(reference),
+            ))
+        }
+        ChatLinkTarget::Project(_) => {
+            let link = ChatLink {
+                kind: ChatLinkKind::Project,
+                id: raw.to_owned(),
+            };
+            if require_active_project {
+                ensure_link_target(connection, &link)?;
+            } else {
+                crate::projects::find(connection, &link.id)?;
+            }
+            Ok((link, None))
+        }
+        ChatLinkTarget::Plan(_) | ChatLinkTarget::Document(_) => {
+            let link = ChatLink {
+                kind: target.kind(),
+                id: raw.to_owned(),
+            };
+            ensure_link_target(connection, &link)?;
+            Ok((link, None))
+        }
+    }
+}
+
 fn add_link(connection: &Connection, chat_id: &str, link: &ChatLink) -> Result<bool, Error> {
     let kind = name(link.kind)?;
     let linked: bool = connection.query_row(
@@ -1623,9 +1875,11 @@ fn add_link(connection: &Connection, chat_id: &str, link: &ChatLink) -> Result<b
         |row| row.get(0),
     )?;
     if linked {
+        auto_link::set_chat_suppression(connection, chat_id, link, false)?;
         return Ok(false);
     }
     ensure_link_target(connection, link)?;
+    auto_link::set_chat_suppression(connection, chat_id, link, false)?;
     connection.execute(
         "INSERT INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
         params![chat_id, kind, link.id],
@@ -1639,11 +1893,79 @@ fn add_links(connection: &Connection, id: &str, links: &[ChatLink]) -> Result<bo
     for link in links {
         added |= add_link(connection, id, link)?;
     }
+    auto_link::materialize_chat(connection, id, false)?;
     if added {
         log(connection, id, "chat", id)?;
         trim(connection, id)?;
     }
     Ok(added)
+}
+
+fn mutate_chat_link(
+    connection: &Connection,
+    chat_id: &str,
+    link: &ChatLink,
+    present: bool,
+    validate_target: bool,
+) -> Result<bool, Error> {
+    auto_link::materialize_chat(connection, chat_id, false)?;
+    if present {
+        if validate_target {
+            add_link(connection, chat_id, link)
+        } else {
+            auto_link::set_chat_suppression(connection, chat_id, link, false)?;
+            Ok(connection.execute(
+                "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                params![chat_id, name(link.kind)?, link.id],
+            )? > 0)
+        }
+    } else {
+        let deleted = connection.execute(
+            "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+            params![chat_id, name(link.kind)?, link.id],
+        )? > 0;
+        auto_link::set_chat_suppression(connection, chat_id, link, true)?;
+        Ok(deleted)
+    }
+}
+
+fn mutate_sub_agent_ticket_link(
+    connection: &Connection,
+    chat_id: &str,
+    native_id: &str,
+    ticket_id: &str,
+    present: bool,
+    validate_target: bool,
+) -> Result<bool, Error> {
+    auto_link::materialize_chat(connection, chat_id, false)?;
+    let changed = if present {
+        if validate_target {
+            ensure_link_target(
+                connection,
+                &ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket_id.to_owned(),
+                },
+            )?;
+        }
+        auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, false)?;
+        connection.execute(
+            "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+            params![chat_id, native_id, ticket_id],
+        )? > 0
+    } else {
+        let deleted = connection.execute(
+            "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+            params![chat_id, native_id, ticket_id],
+        )? > 0;
+        auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, true)?;
+        deleted
+    };
+    if changed {
+        auto_link::log_sub_agent_change(connection, chat_id, native_id)?;
+        trim(connection, chat_id)?;
+    }
+    Ok(changed)
 }
 
 /// Runs `create` once per command ID and returns the ID of the record it created.
@@ -2311,6 +2633,18 @@ fn observe(
         }
         ChatObservation::CaptureAgentChanges { turn_id } => {
             let changes = receipt::read_changes(connection, chat_id, &turn_id, true)?;
+            if receipt::incomplete(connection, chat_id, &turn_id)? {
+                observe(
+                    connection,
+                    chat_id,
+                    ChatObservation::Notice {
+                        notice_id: format!("{turn_id}:incomplete-attribution"),
+                        text: "Ticket attribution for this Turn is incomplete because its original Workspace cutoff was unavailable.".into(),
+                        from_harness: false,
+                    },
+                    None,
+                )?;
+            }
             if changes.is_empty() {
                 return Ok(());
             }
@@ -2328,6 +2662,15 @@ fn observe(
                 },
                 None,
             )
+        }
+        ChatObservation::SessionIdentified {
+            native_session_id,
+            origin,
+        } => record_session(connection, chat_id, &native_session_id, origin),
+        ChatObservation::EffectiveSettings { settings } => {
+            set_effective_settings(connection, chat_id, &settings)?;
+            log(connection, chat_id, "chat", chat_id)?;
+            Ok(())
         }
         ChatObservation::AssistantText {
             message_id,
@@ -2355,6 +2698,41 @@ fn observe(
                 connection.execute(
                     "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7)",
                     params![message_id, chat_id, position, text, complete, turn_id, owner.column()],
+                )?;
+            }
+            Ok(())
+        }
+        ChatObservation::AssistantTextAppend {
+            message_id,
+            turn_id,
+            offset,
+            text,
+        } => {
+            require_turn(connection, chat_id, &turn_id)?;
+            if owned(connection, "chat_messages", chat_id, &message_id)? {
+                let updated = connection.execute(
+                    "UPDATE chat_messages SET text = text || ?2
+                     WHERE id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL
+                     AND turn_id = ?3 AND NOT complete AND length(CAST(text AS BLOB)) = ?4",
+                    params![message_id, text, turn_id, offset],
+                )?;
+                if updated == 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' does not follow its stored text"
+                    )));
+                }
+                log(connection, chat_id, "message", &message_id)?;
+            } else {
+                if offset != 0 {
+                    return Err(invalid(format!(
+                        "streamed checkpoint for '{message_id}' has no stored prefix"
+                    )));
+                }
+                let position = log(connection, chat_id, "message", &message_id)?;
+                connection.execute(
+                    "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id)
+                     VALUES (?1, ?2, ?3, 'assistant', ?4, 0, ?5)",
+                    params![message_id, chat_id, position, text, turn_id],
                 )?;
             }
             Ok(())
@@ -2811,9 +3189,17 @@ fn lose_contact(
 
 /// Removes the Chats matching `filter` (a condition on `chats`) with every record
 /// they hold. Only run retention deletes a Chat; a person's Chats are trashed.
-pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), Error> {
+pub(crate) fn delete_where(
+    connection: &Connection,
+    filter: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<(), Error> {
     // Children before the rows they reference.
     for table in [
+        "chat_link_observations",
+        "chat_sub_agent_link_suppressions",
+        "chat_link_suppressions",
+        "chat_sub_agent_links",
         "chat_record_writes",
         "chat_changes",
         "chat_background_tasks",
@@ -2831,20 +3217,134 @@ pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), 
     ] {
         connection.execute(
             &format!("DELETE FROM {table} WHERE chat_id IN (SELECT id FROM chats WHERE {filter})"),
-            [],
+            params,
         )?;
     }
-    connection.execute(&format!("DELETE FROM chats WHERE {filter}"), [])?;
+    connection.execute(&format!("DELETE FROM chats WHERE {filter}"), params)?;
     Ok(())
 }
 
+fn record_session(
+    connection: &Connection,
+    id: &str,
+    native_session_id: &str,
+    origin: ChatSessionOrigin,
+) -> Result<(), Error> {
+    let chat = read_chat(connection, id)?;
+    if chat.native_session_id.as_deref() == Some(native_session_id) {
+        return Ok(());
+    }
+    let session = Uuid::new_v4().to_string();
+    let position = log(connection, id, "session", &session)?;
+    connection.execute(
+        "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![session, id, position, native_session_id, name(origin)?],
+    )?;
+    log(connection, id, "chat", id)?;
+    Ok(())
+}
+
+fn set_effective_settings(connection: &Connection, id: &str, settings: &str) -> Result<(), Error> {
+    let settings: String = settings
+        .chars()
+        .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
+        .collect();
+    connection.execute(
+        "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
+        params![id, settings],
+    )?;
+    Ok(())
+}
+
+fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
+        params![id, paused],
+    )?;
+    Ok(())
+}
+
+fn read_sub_agent_link_pairs(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_links WHERE chat_id = ?1 ORDER BY rowid",
+    )?;
+    let mut pairs = statement
+        .query_map([chat_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    auto_link::resolve_sub_agent_links_in_memory(connection, chat_id, &mut pairs)?;
+    Ok(pairs)
+}
+
+fn load_sub_agent_ticket_details(
+    connection: &Connection,
+    ticket_ids: &[&str],
+) -> Result<HashMap<String, SubAgentLinkedTicket>, Error> {
+    if ticket_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids = serde_json::to_string(ticket_ids)?;
+    let mut statement = connection.prepare(
+        "SELECT id, reference, substr(title, 1, 200), status, trashed
+         FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = statement
+        .query_map([&ids], |row| {
+            let ticket = SubAgentLinkedTicket {
+                id: row.get(0)?,
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                status: row.get(3)?,
+                trashed: row.get(4)?,
+            };
+            Ok((ticket.id.clone(), ticket))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(rows)
+}
+
 impl Workspace {
+    /// A live Chat command can be retried without waiting through the normal
+    /// Workspace busy timeout and delaying Harness events.
+    pub fn try_chat_write<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, operation)
+    }
+
+    pub(crate) fn with_chat_busy_timeout<T>(
+        &mut self,
+        timeout: std::time::Duration,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.busy_timeout(timeout)?;
+        let result = operation(self);
+        let restored = self
+            .connection
+            .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT);
+        let result = result?;
+        restored?;
+        Ok(result)
+    }
+
     /// One immediate transaction: records and their change entries commit together or not at all.
     fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let mut retry_available = true;
+        self.chat_write_with_retry(write, true)
+    }
+
+    fn chat_write_with_retry<T>(
+        &mut self,
+        write: impl FnOnce(&Connection) -> Result<T, Error>,
+        mut retry_available: bool,
+    ) -> Result<T, Error> {
         loop {
             match self
                 .connection
@@ -2997,7 +3497,7 @@ impl Workspace {
     }
 
     pub fn chat(&self, id: &str) -> Result<Chat, Error> {
-        read_chat(&self.connection, id)
+        crate::read_scope::run(&self.connection, |connection| read_chat(connection, id))
     }
 
     /// The Chat's most recent turn, whatever its state.
@@ -3152,11 +3652,14 @@ impl Workspace {
                 let (folder, chat) = found?;
                 by_folder.entry(folder).or_default().push(chat);
             }
+            for chat in &mut chats {
+                chat.links = links.remove(&chat.id).unwrap_or_default();
+                chat.active_turn = turns.remove(&chat.id);
+            }
+            auto_link::resolve_summaries_links_in_memory(connection, &mut chats)?;
             Ok(chats
                 .drain(..)
-                .map(|mut chat| {
-                    chat.links = links.remove(&chat.id).unwrap_or_default();
-                    chat.active_turn = turns.remove(&chat.id);
+                .map(|chat| {
                     let folder_chats = by_folder
                         .get(&chat.execution_folder)
                         .map(|chats| {
@@ -3249,15 +3752,8 @@ impl Workspace {
         present: bool,
     ) -> Result<Chat, Error> {
         self.update_chat(id, |connection| {
-            if present {
-                add_link(connection, id, &link).map(|_| ())
-            } else {
-                connection.execute(
-                    "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
-                    params![id, name(link.kind)?, link.id],
-                )?;
-                Ok(())
-            }
+            mutate_chat_link(connection, id, &link, present, true)?;
+            Ok(())
         })
     }
 
@@ -3265,6 +3761,152 @@ impl Workspace {
     /// those to Projects archived since they were linked.
     pub fn add_chat_links(&mut self, id: &str, links: &[ChatLink]) -> Result<bool, Error> {
         self.chat_write(|connection| add_links(connection, id, links))
+    }
+
+    /// Explicitly link a target record to the current Chat or sub-agent from the CLI.
+    /// Clears any unlink suppression, inserts idempotently, and emits `chat_changes`
+    /// only when newly added without triggering live session context re-injection.
+    pub fn cli_chat_link(
+        &mut self,
+        chat_id: &str,
+        call_id: Option<&str>,
+        target: ChatLinkTarget,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.cli_chat_link_mutation(chat_id, call_id, target, true)
+    }
+
+    /// Explicitly unlink a target record from the current Chat or sub-agent via the CLI.
+    /// Deletes from the target's links if present (emitting `chat_changes` if removed)
+    /// and records an unlink suppression.
+    pub fn cli_chat_unlink(
+        &mut self,
+        chat_id: &str,
+        call_id: Option<&str>,
+        target: ChatLinkTarget,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.cli_chat_link_mutation(chat_id, call_id, target, false)
+    }
+
+    fn cli_chat_link_mutation(
+        &mut self,
+        chat_id: &str,
+        call_id: Option<&str>,
+        target: ChatLinkTarget,
+        present: bool,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.chat_write(|connection| {
+            read_chat(connection, chat_id)?;
+            let match_refs = target_match_refs(connection, &target)?;
+            let ref_slices: Vec<&str> = match_refs.iter().map(String::as_str).collect();
+            let command = if present {
+                auto_link::CliLinkCommand::Link { refs: &ref_slices }
+            } else {
+                auto_link::CliLinkCommand::Unlink { refs: &ref_slices }
+            };
+            let caller = auto_link::resolve_cli_caller(connection, chat_id, call_id, command)?;
+            match caller {
+                auto_link::Caller::Ambiguous => Err(invalid(
+                    "cannot determine which agent in this Chat ran this command; retry when overlapping commands are not running",
+                )),
+                auto_link::Caller::SubAgent(native_id) => {
+                    if !matches!(target, ChatLinkTarget::Ticket(_)) {
+                        return Err(Error::InvalidChatLinkTarget(
+                            "sub-agents can only link Tickets".into(),
+                        ));
+                    }
+                    let (link, reference) = resolve_cli_target(connection, &target, present)?;
+                    let changed = mutate_sub_agent_ticket_link(
+                        connection, chat_id, &native_id, &link.id, present, false,
+                    )?;
+                    Ok(CliChatLinkResult {
+                        scope: ChatLinkScope::SubAgent,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: Some(native_id),
+                        kind: ChatLinkKind::Ticket,
+                        id: link.id,
+                        reference,
+                        changed,
+                    })
+                }
+                auto_link::Caller::MainAgent => {
+                    let (link, reference) = resolve_cli_target(connection, &target, present)?;
+                    let changed =
+                        mutate_chat_link(connection, chat_id, &link, present, false)?;
+                    if changed {
+                        let seq = log(connection, chat_id, "chat", chat_id)?;
+                        record_silent_link_change_seq(connection, chat_id, seq)?;
+                        trim(connection, chat_id)?;
+                    }
+                    Ok(CliChatLinkResult {
+                        scope: ChatLinkScope::Chat,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: None,
+                        kind: link.kind,
+                        id: link.id,
+                        reference,
+                        changed,
+                    })
+                }
+            }
+        })
+    }
+
+    /// Return the active linked records for the current Chat or sub-agent caller.
+    pub fn cli_chat_links(
+        &self,
+        chat_id: &str,
+        call_id: Option<&str>,
+    ) -> Result<CliChatLinksResult, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            let caller = auto_link::resolve_cli_caller(
+                connection,
+                chat_id,
+                call_id,
+                auto_link::CliLinkCommand::Links,
+            )?;
+            match caller {
+                auto_link::Caller::Ambiguous => Err(invalid(
+                    "cannot determine which agent in this Chat ran this command; retry when overlapping commands are not running",
+                )),
+                auto_link::Caller::MainAgent => {
+                    let links = self.chat_linked_records(chat_id)?;
+                    Ok(CliChatLinksResult {
+                        scope: ChatLinkScope::Chat,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: None,
+                        links,
+                    })
+                }
+                auto_link::Caller::SubAgent(native_id) => {
+                    let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
+                    let ticket_ids: Vec<&str> = pairs
+                        .iter()
+                        .filter(|(sa, _)| sa == &native_id)
+                        .map(|(_, tid)| tid.as_str())
+                        .collect();
+                    let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+                    let links = ticket_ids
+                        .into_iter()
+                        .filter_map(|tid| {
+                            details.get(tid).map(|ticket| ChatLinkedRecord {
+                                kind: ChatLinkKind::Ticket,
+                                id: ticket.id.clone(),
+                                reference: Some(ticket.reference.clone()),
+                                title: ticket.title.clone(),
+                                trashed: ticket.trashed,
+                            })
+                        })
+                        .collect();
+                    Ok(CliChatLinksResult {
+                        scope: ChatLinkScope::SubAgent,
+                        chat_id: chat_id.to_owned(),
+                        sub_agent_id: Some(native_id),
+                        links,
+                    })
+                }
+            }
+        })
     }
 
     /// Archive hides a Chat; it does not stop its work or change its queue.
@@ -3291,23 +3933,47 @@ impl Workspace {
         })
     }
 
+    /// A view's incidental mark-as-seen write makes one attempt without waiting for
+    /// another writer and returns the Chat only when the seen state changed.
+    pub fn try_mark_chat_seen(&mut self, id: &str) -> Result<Option<Chat>, Error> {
+        self.try_chat_write(|workspace| {
+            let (chat, changed) = workspace.mark_chat_seen_with_retry(id, false)?;
+            Ok(changed.then_some(chat))
+        })
+    }
+
     /// The person saw the Chat's outcome: every turn that has ended is seen. Changes
     /// nothing, and logs nothing, when nothing ended unseen.
     pub fn mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
+        let (chat, _) = self.mark_chat_seen_with_retry(id, true)?;
+        Ok(chat)
+    }
+
+    fn mark_chat_seen_with_retry(&mut self, id: &str, retry: bool) -> Result<(Chat, bool), Error> {
         let chat = self.chat(id)?;
         let through = self
             .last_ended_turn(id)?
             .filter(|through| *through > chat.seen_through);
         if through.is_none() && !chat.marked_unread {
-            return Ok(chat);
+            return Ok((chat, false));
         }
-        self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0 WHERE id = ?1",
-                params![id, through.unwrap_or(0)],
-            )?;
-            Ok(())
-        })
+        self.chat_write_with_retry(
+            |connection| {
+                // Another view may have marked the same outcome while this write
+                // waited. Keep the observed position and log only a change we made.
+                let changed = connection.execute(
+                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
+                     WHERE id = ?1 AND (seen_through < ?2 OR marked_unread = 1)",
+                    params![id, through.unwrap_or(0)],
+                )? != 0;
+                if changed {
+                    log(connection, id, "chat", id)?;
+                    trim(connection, id)?;
+                }
+                Ok((read_chat(connection, id)?, changed))
+            },
+            retry,
+        )
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
@@ -3409,13 +4075,7 @@ impl Workspace {
     }
 
     pub fn set_chat_queue_paused(&mut self, id: &str, paused: bool) -> Result<Chat, Error> {
-        self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
-                params![id, paused],
-            )?;
-            Ok(())
-        })
+        self.update_chat(id, |connection| set_queue_paused(connection, id, paused))
     }
 
     /// Record the harness-session identity now in use. A new identity is appended to the
@@ -3427,17 +4087,7 @@ impl Workspace {
         origin: ChatSessionOrigin,
     ) -> Result<Chat, Error> {
         self.chat_write(|connection| {
-            let chat = read_chat(connection, id)?;
-            if chat.native_session_id.as_deref() == Some(native_session_id) {
-                return Ok(chat);
-            }
-            let session = Uuid::new_v4().to_string();
-            let position = log(connection, id, "session", &session)?;
-            connection.execute(
-                "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![session, id, position, native_session_id, name(origin)?],
-            )?;
-            log(connection, id, "chat", id)?;
+            record_session(connection, id, native_session_id, origin)?;
             trim(connection, id)?;
             read_chat(connection, id)
         })
@@ -3568,8 +4218,11 @@ impl Workspace {
         &mut self,
         reply: PreparedChatInput<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
-        let (receipt, run, _) = self.save_prepared_input(reply, InputSource::AutomationReply)?;
-        Ok((receipt, run))
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
+            let (receipt, run, _) =
+                workspace.save_prepared_input(reply, InputSource::AutomationReply)?;
+            Ok((receipt, run))
+        })
     }
 
     /// The run's first Prompt may only be created while it still owns this Chat.
@@ -4320,16 +4973,8 @@ impl Workspace {
     /// Keep the settings the harness reported as in effect, replacing an earlier report.
     /// Cut to `CHAT_EFFECTIVE_SETTINGS_LIMIT` characters.
     pub fn set_chat_effective_settings(&mut self, id: &str, settings: &str) -> Result<Chat, Error> {
-        let settings: String = settings
-            .chars()
-            .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
-            .collect();
         self.update_chat(id, |connection| {
-            connection.execute(
-                "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
-                params![id, settings],
-            )?;
-            Ok(())
+            set_effective_settings(connection, id, settings)
         })
     }
 
@@ -4369,6 +5014,7 @@ impl Workspace {
             for observation in observations {
                 observe(connection, chat_id, observation, receipt.as_deref_mut())?;
             }
+            auto_link::materialize_chat(connection, chat_id, false)?;
             trim(connection, chat_id)?;
             head(connection)
         })
@@ -4510,6 +5156,144 @@ impl Workspace {
         })
     }
 
+    /// Tickets linked to each sub-agent of `chat_id`, keyed by sub-agent `native_id` and
+    /// ordered by insertion, resolving any unresolved observations in memory without writes.
+    pub fn sub_agent_linked_tickets(
+        &self,
+        chat_id: &str,
+    ) -> Result<HashMap<String, Vec<SubAgentLinkedTicket>>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
+            let ticket_ids: Vec<&str> = pairs.iter().map(|(_, tid)| tid.as_str()).collect();
+            let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+            let mut by_agent: HashMap<String, Vec<SubAgentLinkedTicket>> = HashMap::new();
+            for (native_id, ticket_id) in pairs {
+                if let Some(ticket) = details.get(&ticket_id) {
+                    by_agent.entry(native_id).or_default().push(ticket.clone());
+                }
+            }
+            Ok(by_agent)
+        })
+    }
+
+    /// Attach or detach a Ticket link on a Chat's sub-agent, updating unlink suppressions
+    /// and emitting `chat_changes` when the link set changes.
+    pub fn set_sub_agent_ticket_link(
+        &mut self,
+        chat_id: &str,
+        sub_agent_native_id: &str,
+        ticket_id: &str,
+        present: bool,
+    ) -> Result<bool, Error> {
+        let native_id = sub_agent_native_id.trim();
+        if native_id.is_empty() {
+            return Err(invalid("sub-agent ID must not be empty"));
+        }
+        self.chat_write(|connection| {
+            read_chat(connection, chat_id)?;
+            let record_id = sub_agents::record_id(chat_id, native_id);
+            if !owned(connection, "chat_sub_agents", chat_id, &record_id)? {
+                return Err(invalid(format!(
+                    "sub-agent '{native_id}' does not belong to Chat '{chat_id}'"
+                )));
+            }
+            mutate_sub_agent_ticket_link(connection, chat_id, native_id, ticket_id, present, true)
+        })
+    }
+
+    /// All non-trashed Chat sub-agents linked to `ticket_id`, including unresolved
+    /// observations resolved in memory.
+    pub fn ticket_linked_sub_agents(
+        &self,
+        ticket_id: &str,
+    ) -> Result<Vec<TicketLinkedSubAgent>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT l.chat_id FROM chat_sub_agent_links l
+                 JOIN chats c ON c.id = l.chat_id
+                 WHERE c.trashed = 0 AND l.ticket_id = ?1
+                 UNION
+                 SELECT DISTINCT o.chat_id FROM chat_link_observations o
+                 JOIN chats c ON c.id = o.chat_id
+                 WHERE c.trashed = 0 AND o.resolved = 0
+                   AND o.kind = 'ticket' AND o.target_id = ?1
+                 ORDER BY 1",
+            )?;
+            let chat_ids = statement
+                .query_map([ticket_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut linked = Vec::new();
+            for chat_id in chat_ids {
+                for (sub_agent_id, tid) in read_sub_agent_link_pairs(connection, &chat_id)? {
+                    if tid == ticket_id {
+                        linked.push(TicketLinkedSubAgent {
+                            chat_id: chat_id.clone(),
+                            sub_agent_id,
+                        });
+                    }
+                }
+            }
+            Ok(linked)
+        })
+    }
+
+    /// The tickets (ID and reference) that currently have a running sub-agent linked in
+    /// `chat_sub_agent_links` (excluding trashed Chats), including unresolved observations.
+    pub fn tickets_with_running_linked_sub_agents(&self) -> Result<Vec<(String, String)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT s.chat_id, s.native_id
+                 FROM chat_sub_agents s
+                 JOIN chats c ON c.id = s.chat_id
+                 JOIN chat_sub_agent_runs r ON r.sub_agent_id = s.id
+                 WHERE c.trashed = 0
+                   AND r.terminal_only = 0
+                   AND r.run = (
+                       SELECT MAX(r2.run)
+                       FROM chat_sub_agent_runs r2
+                       WHERE r2.sub_agent_id = s.id AND r2.terminal_only = 0
+                   )
+                   AND r.state = 'running'",
+            )?;
+            let mut running_by_chat: HashMap<String, std::collections::HashSet<String>> =
+                HashMap::new();
+            for row in statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })? {
+                let (chat_id, native_id) = row?;
+                running_by_chat
+                    .entry(chat_id)
+                    .or_default()
+                    .insert(native_id);
+            }
+            if running_by_chat.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut ticket_ids: Vec<String> = Vec::new();
+            for (chat_id, running_agents) in running_by_chat {
+                for (sub_agent_id, ticket_id) in read_sub_agent_link_pairs(connection, &chat_id)? {
+                    if running_agents.contains(&sub_agent_id) {
+                        ticket_ids.push(ticket_id);
+                    }
+                }
+            }
+            if ticket_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids = serde_json::to_string(&ticket_ids)?;
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT id, reference FROM tickets
+                 WHERE id IN (SELECT value FROM json_each(?1))
+                 ORDER BY reference",
+            )?;
+            let tickets = statement
+                .query_map([&ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(tickets)
+        })
+    }
+
     /// The agents of Chats on this computer with a credited write on the ticket, and
     /// whether each is running now (a sub-agent's latest run is; the main agent has an
     /// active turn): the label "{model} is working on this ticket" reads this.
@@ -4575,6 +5359,37 @@ impl Workspace {
         })
     }
 
+    /// All materialized `(chat_id, sub_agent_id, ticket_id)` links, sorted deterministically
+    /// for desktop overview change detection.
+    pub fn all_sub_agent_link_pairs(&self) -> Result<Vec<(String, String, String)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(
+                "SELECT chat_id, sub_agent_id, ticket_id
+                 FROM chat_sub_agent_links
+                 ORDER BY chat_id, sub_agent_id, ticket_id",
+            )?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Latest change sequence recorded when an agent-driven or CLI Chat link mutation
+    /// changed `chat_links` without an explicit UI `links_changed` refresh.
+    pub fn chat_silent_link_change_seq(&self, chat_id: &str) -> Result<i64, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT silent_link_change_seq FROM chats WHERE id = ?1",
+                    [chat_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(0))
+        })
+    }
+
     /// The input of the Chat's latest tool record named `name`, such as the context a
     /// session was last given.
     pub fn chat_latest_tool_input(
@@ -4583,13 +5398,25 @@ impl Workspace {
         name: &str,
     ) -> Result<Option<String>, Error> {
         Ok(self
-            .connection
-            .query_row(
-                "SELECT input FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
-                params![chat_id, name],
-                |row| row.get(0),
-            )
-            .optional()?)
+            .chat_latest_tool_input_with_position(chat_id, name)?
+            .map(|(input, _)| input))
+    }
+
+    /// The input and `chat_changes` position of the Chat's latest tool record named `name`.
+    pub fn chat_latest_tool_input_with_position(
+        &self,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<Option<(String, i64)>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
+                    params![chat_id, name],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?)
+        })
     }
 
     /// The Chat and its latest `limit` history items, with the change sequence to follow from.
