@@ -564,6 +564,10 @@ export const backgroundTaskSchema = z.object({
   /** The log tab has output to show. */
   output_available: z.boolean().default(false),
   output_source: backgroundTaskOutputSourceSchema.default("none"),
+  /** Claude Code's recorded output file: shown in the log footer, never read from here. */
+  output_file: z.string().nullish(),
+  /** The exit code, when the harness reported one. */
+  exit_code: z.number().int().nullish(),
 });
 export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
 

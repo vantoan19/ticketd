@@ -235,6 +235,14 @@
   flex: none;
   white-space: nowrap;
 }
+.task-log-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-log-cap {
   margin-left: auto;
   white-space: nowrap;

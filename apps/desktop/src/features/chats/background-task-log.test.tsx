@@ -322,3 +322,16 @@ test("the originating Step carries the badge, which opens the tab", () => {
     taskId: "bt-run",
   });
 });
+
+test("the footer shows the recorded output path; Exit N and the lost time come from the host", async () => {
+  show(claudeTasks(), "bt-failed");
+  await tick();
+  expect(screen.getByText(/tasks\/bt-failed\.output$/)).toBeTruthy();
+  expect(screen.getByText("Exit 1")).toBeTruthy();
+  cleanup();
+  show(claudeTasks(), "bt-lost");
+  await tick();
+  expect(screen.getByText(/Last read /)).toBeTruthy();
+  expect(screen.getByText(/when it quit at /)).toBeTruthy();
+  expect(screen.queryByText(/tasks\/bt-lost\.output/)).toBeNull();
+});

@@ -53,8 +53,13 @@ function Meta({ task, owner }: { task: BackgroundTask; owner: string }) {
       >
         {taskState(task)}
       </span>
-      {elapsed !== null && (
-        <span className="task-log-clock">{duration(elapsed)}</span>
+      {task.exit_code != null &&
+      (task.state === "completed" || task.state === "failed") ? (
+        <span>Exit {task.exit_code}</span>
+      ) : (
+        elapsed !== null && (
+          <span className="task-log-clock">{duration(elapsed)}</span>
+        )
       )}
       <span>{KIND_WORDS[task.kind]}</span>
       <span>
@@ -214,7 +219,13 @@ function TaskLog({
           <p className="task-log-note">
             <Unplug size={12} aria-hidden />
             <span>
-              <strong>ticketd lost contact with this task when it quit.</strong>{" "}
+              <strong>
+                ticketd lost contact with this task when it quit
+                {ended && !Number.isNaN(ended.getTime())
+                  ? ` at ${formatTime(ended)}`
+                  : ""}
+                .
+              </strong>{" "}
               It may still be running. Below is the output ticketd had read.
             </span>
           </p>
@@ -229,9 +240,9 @@ function TaskLog({
           </span>
         ) : (
           <span className="task-log-follow" data-ended="">
-            {task.state === "lost" || !ended || Number.isNaN(ended.getTime())
+            {!ended || Number.isNaN(ended.getTime())
               ? "Not following"
-              : `Ended ${formatTime(ended)}`}
+              : `${task.state === "lost" ? "Last read" : "Ended"} ${formatTime(ended)}`}
           </span>
         )}
         <div className="task-log-actions">
@@ -278,6 +289,9 @@ function TaskLog({
       {(source || copyError) && (
         <div className="task-log-foot">
           {source && <span>{source}</span>}
+          {task.output_file && task.state !== "lost" && (
+            <span className="task-log-path">{task.output_file}</span>
+          )}
           {log.truncated && (
             <span className="task-log-cap">
               Earlier output not kept · Last {lines.toLocaleString()} lines ·{" "}
