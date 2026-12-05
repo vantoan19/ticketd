@@ -102,7 +102,7 @@ export function quoteLinks(quotes: Quote[]): LinkRef[] {
  * Marks rendered text that Add to chat may quote: a Document in Read mode, a
  * ticket description not being edited, an update. Spread on its container.
  */
-export const chatSource = (source: string, record: LinkRef) => ({
+export const chatSource = (source: string, record: LinkRef | null) => ({
   "data-chat-source": source,
-  "data-chat-record": `${record.kind}:${record.id}`,
+  ...(record && { "data-chat-record": `${record.kind}:${record.id}` }),
 });

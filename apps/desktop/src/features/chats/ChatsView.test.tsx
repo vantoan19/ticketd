@@ -28,7 +28,7 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
 import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
-import { addQuote, clearQuotes } from "@/features/chats/quotes";
+import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import {
   createHostChatClient,
@@ -3485,6 +3485,72 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   // The actions sit at the end of the turn, below everything it shows.
   const unit = button("Copy response").closest(".chat-turn-unit")!;
   expect(unit.lastElementChild?.contains(button("Copy response"))).toBe(true);
+});
+
+test("right-clicking a response offers Copy response, Save as Document and Add to chat; Add to chat has no key without a selection", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  clearQuotes("c1");
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  expect(response.dataset.chatSource).toBe("Chat response");
+  fireEvent.contextMenu(response);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy response", "Save as Document", "Add to chat"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Add to chat" }));
+  expect(quoteDraft("c1").map((quote) => quote.text)).toEqual([
+    "The limiter is in.",
+  ]);
+  clearQuotes("c1");
+});
+
+test("right-clicking a selection in a response shows the ⌘L key and quotes only the selection", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  clearQuotes("c1");
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  const range = document.createRange();
+  range.selectNodeContents(response.querySelector("p")!);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  fireEvent.contextMenu(response.querySelector("p")!);
+  const item = screen.getByRole("menuitem", { name: /Add to chat/ });
+  expect(item.textContent?.trim()).toMatch(/L/);
+  fireEvent.click(item);
+  expect(quoteDraft("c1").map((quote) => quote.text)).toEqual([
+    "The limiter is in.",
+  ]);
+  clearQuotes("c1");
+});
+
+test("right-clicking a code block leads with Copy code", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "Run:\n\n```sh\nnpm test\n```")),
+    ]),
+  );
+  fireEvent.contextMenu(document.querySelector(".markdown-code-block pre")!);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy code", "Copy response", "Save as Document", "Add to chat"]);
 });
 
 test("a turn still running offers no reply actions", async () => {

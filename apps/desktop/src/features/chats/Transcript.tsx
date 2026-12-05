@@ -12,15 +12,27 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "@/components/ui/context-menu";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { writeClipboard } from "@/lib/clipboard";
+import { shortcutLabel } from "@/lib/shortcuts";
+import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
 import {
   ArrowDown,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   Eye,
   FilePlus2,
@@ -28,6 +40,7 @@ import {
   Globe,
   Info,
   LoaderCircle,
+  MessageSquarePlus,
   MessageSquareText,
   Pencil,
   CornerDownRight,
@@ -413,19 +426,22 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
+  save,
 }: {
   item: ItemOf<"response">;
   harness: string;
+  /** Set on a turn's final response: its menu offers Save as Document. */
+  save?: () => void;
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
   const chunkStarts = useChunkStarts(item.text, item.state === "streaming");
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <div className="chat-ai" data-chat-search={item.id}>
+        <ResponseMenu item={item} save={save}>
           <span className="sr-only">{harness}: </span>
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
-        </div>
+        </ResponseMenu>
         {item.state === "partial" && (
           <p className="chat-fine">
             Incomplete. ticketd closed before the rest of this response was
@@ -436,6 +452,112 @@ const Response = memo(function Response({
     </div>
   );
 });
+
+/**
+ * The right-click menu of a response (design: Copy response, Save as Document,
+ * Add to chat). On a code block it leads with Copy code. Add to chat quotes the
+ * whole response, or the selection inside it, where ⌘L shows because it would
+ * do the same.
+ */
+function ResponseMenu({
+  item,
+  save,
+  children,
+}: {
+  item: ItemOf<"response">;
+  save: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const { chatId } = useContext(ChatFilesContext);
+  const statusLine = useStatusLine();
+  // What the right-click landed on, read before the menu opens.
+  const [landed, setLanded] = useState<{
+    code: string | null;
+    selection: string;
+  }>({ code: null, selection: "" });
+  const source = (
+    <div
+      className="chat-ai"
+      data-chat-search={item.id}
+      {...chatSource("Chat response", null)}
+      onContextMenuCapture={(event: MouseEvent<HTMLElement>) => {
+        const block =
+          event.target instanceof Element
+            ? event.target.closest(".markdown-code-block pre")
+            : null;
+        const selection = document.getSelection();
+        const inside =
+          selection &&
+          !selection.isCollapsed &&
+          event.currentTarget.contains(selection.anchorNode)
+            ? selection.toString().trim()
+            : "";
+        setLanded({
+          code: block ? block.textContent : null,
+          selection: inside,
+        });
+      }}
+    >
+      {children}
+    </div>
+  );
+  if (item.state !== "complete") return source;
+  const copy = (label: string, text: string) =>
+    void writeClipboard(text).then((failure) =>
+      statusLine.show(
+        failure === null
+          ? { message: `Copied ${label}` }
+          : { message: `Couldn't copy ${label}: ${failure}.`, tone: "error" },
+      ),
+    );
+  return (
+    <ContextMenuTarget
+      label="Response actions"
+      ring="card"
+      menu={() => {
+        const { code, selection } = landed;
+        return (
+          <>
+            {code !== null && (
+              <>
+                <ContextMenuItem onSelect={() => copy("code", code)}>
+                  <Copy aria-hidden /> Copy code
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
+            )}
+            <ContextMenuItem onSelect={() => copy("response", item.text)}>
+              <Copy aria-hidden /> Copy response
+            </ContextMenuItem>
+            {save && (
+              <ContextMenuItem onSelect={save}>
+                <FilePlus2 aria-hidden /> Save as Document
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem
+              onSelect={() =>
+                addQuote(chatId ?? NEW_CHAT, {
+                  source: "Chat response",
+                  text: selection || item.text,
+                  record: null,
+                })
+              }
+            >
+              <MessageSquarePlus aria-hidden /> Add to chat
+              {selection && (
+                <ContextMenuShortcut>
+                  {shortcutLabel("add-to-chat")}
+                </ContextMenuShortcut>
+              )}
+            </ContextMenuItem>
+          </>
+        );
+      }}
+    >
+      {source}
+    </ContextMenuTarget>
+  );
+}
 
 /**
  * Copy and Save as Document for a turn's final response. They sit in the 40px gap
@@ -1451,7 +1573,13 @@ const TurnView = memo(function TurnView({
       )}
       {turn.final && (
         <div data-anchor={turn.final.id}>
-          <Response item={turn.final} harness={harness} />
+          <Response
+            item={turn.final}
+            harness={harness}
+            {...(!readOnly && {
+              save: () => actions.saveAsDocument(turn.final!),
+            })}
+          />
         </div>
       )}
       {/* Below the response, in order: the stop marker, then #367's changed
@@ -1597,7 +1725,11 @@ const Item = memo(function Item({
       // Outside any turn the response is its own final one.
       return (
         <div className="chat-turn-unit">
-          <Response item={item} harness={harness} />
+          <Response
+            item={item}
+            harness={harness}
+            {...(!readOnly && { save: () => actions.saveAsDocument(item) })}
+          />
           <ReplyActions item={item} readOnly={readOnly} actions={actions} />
         </div>
       );
