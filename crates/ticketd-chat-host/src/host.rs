@@ -1193,8 +1193,11 @@ impl ChatHost {
         native_id: &str,
     ) -> Result<(), HostError> {
         let native_id = native_id.to_owned();
-        self.ask(chat_id, |reply| Command::StopBackgroundTask { native_id, reply })
-            .await
+        self.ask(chat_id, |reply| Command::StopBackgroundTask {
+            native_id,
+            reply,
+        })
+        .await
     }
 
     /// Sends text to one sub-agent in the current live session.

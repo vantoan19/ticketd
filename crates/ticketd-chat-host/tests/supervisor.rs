@@ -6418,10 +6418,15 @@ mod background {
 
     async fn status(f: &Fixture) -> Status {
         let (view, _) = f.host.attach(&f.chat.id).await.unwrap();
-        let last_turn = view.snapshot.items.iter().rev().find_map(|item| match item {
-            ChatItem::Turn(turn) => Some(turn),
-            _ => None,
-        });
+        let last_turn = view
+            .snapshot
+            .items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                ChatItem::Turn(turn) => Some(turn),
+                _ => None,
+            });
         let activity = match view.live.activity {
             Activity::Idle => "idle",
             Activity::Working => "working",
@@ -6533,13 +6538,16 @@ mod background {
             None,
         )))
         .await;
-        f.emit(turn_ended(turn_1(), TurnOutcome::Failed(Problem {
+        f.emit(turn_ended(
+            turn_1(),
+            TurnOutcome::Failed(Problem {
                 kind: ProblemKind::QuotaExhausted,
                 message: "limit".to_owned(),
                 detail: None,
                 resets_at: None,
-            })))
-            .await;
+            }),
+        ))
+        .await;
         assert_eq!(status(&f).await.rank, Rank::Failed);
 
         let g = running(&[("sh", BackgroundTaskKind::Command)]).await;
@@ -6562,7 +6570,10 @@ mod background {
         assert!(!closed(&f));
         f.emit(end("a", BackgroundTaskOutcome::Stopped(Who::Harness)))
             .await;
-        assert_eq!(task(&f, "a").stopped_by, Some(BackgroundTaskStopper::Person));
+        assert_eq!(
+            task(&f, "a").stopped_by,
+            Some(BackgroundTaskStopper::Person)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -6577,13 +6588,12 @@ mod background {
         .await;
         f.host.stop(&f.chat.id).await.unwrap();
         settle().await;
-        assert!(matches!(
+        assert!(
             f.fake
                 .written()
                 .iter()
-                .find(|written| matches!(written, Written::Interrupt(_))),
-            Some(_)
-        ));
+                .any(|written| matches!(written, Written::Interrupt(_)))
+        );
         assert_eq!(stops(&f), ["a"]);
     }
 
@@ -6647,11 +6657,16 @@ mod background {
 
     #[tokio::test(start_paused = true)]
     async fn a_snapshot_settles_what_it_stops_listing_only_after_the_grace_window() {
-        let f = running(&[("a", BackgroundTaskKind::Command), ("b", BackgroundTaskKind::Command)])
-            .await;
-        f.emit(EventKind::BackgroundTasksSnapshot(BackgroundTasksSnapshot {
-            running: vec![start("b", BackgroundTaskKind::Command, None)],
-        }))
+        let f = running(&[
+            ("a", BackgroundTaskKind::Command),
+            ("b", BackgroundTaskKind::Command),
+        ])
+        .await;
+        f.emit(EventKind::BackgroundTasksSnapshot(
+            BackgroundTasksSnapshot {
+                running: vec![start("b", BackgroundTaskKind::Command, None)],
+            },
+        ))
         .await;
         assert_eq!(task(&f, "a").state, BackgroundTaskState::Running);
         // Its own end arrives inside the window and keeps its real outcome.
@@ -6659,16 +6674,20 @@ mod background {
         tokio::time::sleep(Duration::from_secs(10)).await;
         assert_eq!(task(&f, "a").state, BackgroundTaskState::Failed);
         // Absent from the snapshot for the whole window and never ended: settled.
-        f.emit(EventKind::BackgroundTasksSnapshot(BackgroundTasksSnapshot {
-            running: Vec::new(),
-        }))
+        f.emit(EventKind::BackgroundTasksSnapshot(
+            BackgroundTasksSnapshot {
+                running: Vec::new(),
+            },
+        ))
         .await;
         tokio::time::sleep(Duration::from_secs(10)).await;
         assert_eq!(task(&f, "b").state, BackgroundTaskState::Completed);
         // A snapshot may add one never seen.
-        f.emit(EventKind::BackgroundTasksSnapshot(BackgroundTasksSnapshot {
-            running: vec![start("c", BackgroundTaskKind::Workflow, None)],
-        }))
+        f.emit(EventKind::BackgroundTasksSnapshot(
+            BackgroundTasksSnapshot {
+                running: vec![start("c", BackgroundTaskKind::Workflow, None)],
+            },
+        ))
         .await;
         assert_eq!(task(&f, "c").state, BackgroundTaskState::Running);
     }
@@ -6679,7 +6698,8 @@ mod background {
         f.send("first").await;
         let mut first = start("a", BackgroundTaskKind::Command, None);
         first.run = Some("r1".to_owned());
-        f.emit(EventKind::BackgroundTaskStarted(first.clone())).await;
+        f.emit(EventKind::BackgroundTaskStarted(first.clone()))
+            .await;
         f.emit(end("a", BackgroundTaskOutcome::Completed)).await;
         let mut second = first;
         second.run = Some("r2".to_owned());
@@ -6719,7 +6739,7 @@ mod background {
 
     #[tokio::test(start_paused = true)]
     async fn tasks_left_running_by_a_lost_process_are_told_with_the_next_message_and_repeat_on_resend()
-    {
+     {
         let f = running(&[("a", BackgroundTaskKind::Command)]).await;
         f.fake.lose_process().await;
         settle().await;
@@ -6732,23 +6752,34 @@ mod background {
         assert_eq!(note.background_tasks, ["a"]);
         assert!(note.text.contains("title of a"), "{}", note.text);
         let sent = f.submits();
-        assert!(sent.last().unwrap().text.contains(&note.text), "{:?}", sent.last());
-        assert!(f.core().chat_background_restart_notice(&f.chat.id).unwrap().is_empty());
+        assert!(
+            sent.last().unwrap().text.contains(&note.text),
+            "{:?}",
+            sent.last()
+        );
+        assert!(
+            f.core()
+                .chat_background_restart_notice(&f.chat.id)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn stopping_one_sub_agent_stops_the_stoppable_tasks_it_owns_and_no_others() {
         let f = Fixture::new(FakeAdapter::codex());
         f.send("first").await;
-        f.emit(EventKind::SubAgentStarted(ticketd_chat_host::SubAgentStart {
-            sub_agent: NativeSubAgentId::new("child"),
-            run: None,
-            parent: None,
-            tool: None,
-            started_by_person: false,
-            background: true,
-            native: serde_json::json!({"description": "Slow check"}),
-        }))
+        f.emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: NativeSubAgentId::new("child"),
+                run: None,
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Slow check"}),
+            },
+        ))
         .await;
         for (task, owner) in [("mine", Some("child")), ("main", None)] {
             f.emit(EventKind::BackgroundTaskStarted(start(

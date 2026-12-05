@@ -379,7 +379,10 @@ pub fn status(facts: &Facts<'_>) -> Status {
             .iter()
             .filter(|task| {
                 task.state == BackgroundTaskState::Failed
-                    && task.ended_at.as_deref().is_some_and(|at| at >= turn.started_at.as_str())
+                    && task
+                        .ended_at
+                        .as_deref()
+                        .is_some_and(|at| at >= turn.started_at.as_str())
             })
             .count()
     });

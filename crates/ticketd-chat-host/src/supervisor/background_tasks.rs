@@ -23,8 +23,8 @@ use crate::host::{CLOSE_TIMEOUT, HostError};
 use crate::{
     BackgroundTaskEnd, BackgroundTaskOutcome, BackgroundTaskOutputDelta, BackgroundTaskProgress,
     BackgroundTaskStart, BackgroundTaskStopper as HostStopper, BackgroundTaskUpdate,
-    BackgroundTasksSnapshot, NativeBackgroundTaskId, NativeSubAgentId, Refusal, StopReason,
-    StopBackgroundTaskOutcome, StopBackgroundTaskRequest,
+    BackgroundTasksSnapshot, NativeBackgroundTaskId, NativeSubAgentId, Refusal,
+    StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopReason,
 };
 
 /// How long a task that a snapshot stopped listing waits for its own end to arrive. The
@@ -206,11 +206,13 @@ impl Supervisor {
     pub(super) fn drain_task_output(&mut self) -> Vec<ChatObservation> {
         self.task_output
             .drain(..)
-            .map(|(native_id, run_id, text)| ChatObservation::BackgroundTaskOutput {
-                native_id,
-                run_id,
-                text,
-            })
+            .map(
+                |(native_id, run_id, text)| ChatObservation::BackgroundTaskOutput {
+                    native_id,
+                    run_id,
+                    text,
+                },
+            )
             .collect()
     }
 

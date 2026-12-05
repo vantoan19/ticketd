@@ -3794,7 +3794,10 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
         let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
-        let task_labels: Vec<String> = lost_tasks.iter().map(background_tasks::task_label).collect();
+        let task_labels: Vec<String> = lost_tasks
+            .iter()
+            .map(background_tasks::task_label)
+            .collect();
         // Sub-agents first; a note about both says both, one line each.
         let mut lines = Vec::new();
         if !lost.is_empty() {
@@ -3810,10 +3813,7 @@ impl Supervisor {
                 ChatMessageNoteKind::LostSubAgents
             },
             sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
-            background_tasks: lost_tasks
-                .into_iter()
-                .map(|task| task.native_id)
-                .collect(),
+            background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
             text: lines.join("\n"),
         };
         // Told with this message, whether or not it gets through: a resend carries the

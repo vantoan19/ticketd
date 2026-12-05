@@ -49,7 +49,9 @@ fn stop_requests(fake: &FakeAdapter) -> Vec<(String, Option<String>)> {
     fake.written()
         .into_iter()
         .filter_map(|written| match written {
-            Written::StopTask(request) => Some((request.task.0, request.owner.map(|owner| owner.0))),
+            Written::StopTask(request) => {
+                Some((request.task.0, request.owner.map(|owner| owner.0)))
+            }
             _ => None,
         })
         .collect()
@@ -70,7 +72,10 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
 
     supervisor.stop_background_task("t1").await.unwrap();
 
-    assert_eq!(stop_requests(&fake), [("t1".to_owned(), Some("sa".to_owned()))]);
+    assert_eq!(
+        stop_requests(&fake),
+        [("t1".to_owned(), Some("sa".to_owned()))]
+    );
     // Asked is not stopped: the record changes with the harness's report.
     assert_eq!(task(&path, &chat, "t1").state, BackgroundTaskState::Running);
     send(
@@ -102,11 +107,19 @@ async fn a_task_that_is_not_running_or_cannot_be_stopped_alone_is_refused() {
     );
     for (outcome, expected_gone) in [
         (StopBackgroundTaskOutcome::NotRunning, true),
-        (StopBackgroundTaskOutcome::Refused { reason: "no".to_owned() }, false),
+        (
+            StopBackgroundTaskOutcome::Refused {
+                reason: "no".to_owned(),
+            },
+            false,
+        ),
     ] {
         fake.script_stop_task(outcome);
         let result = supervisor.stop_background_task("t1").await;
-        assert_eq!(matches!(result, Err(HostError::BackgroundTaskGone)), expected_gone);
+        assert_eq!(
+            matches!(result, Err(HostError::BackgroundTaskGone)),
+            expected_gone
+        );
         assert!(result.is_err());
     }
     fake.script_stop_task(StopBackgroundTaskOutcome::Unconfirmed);
