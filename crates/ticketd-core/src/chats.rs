@@ -4869,8 +4869,7 @@ impl Workspace {
                 } else if kind == "sub_agent" {
                     sub_agents::read_record(transaction, &id)?.map(ChatRecord::SubAgent)
                 } else if kind == "background_task" {
-                    background_tasks::read_record(transaction, &id)?
-                        .map(ChatRecord::BackgroundTask)
+                    background_tasks::read_record(transaction, &id)?.map(ChatRecord::BackgroundTask)
                 } else {
                     read_item(transaction, &kind, &id)?.map(ChatRecord::Item)
                 };

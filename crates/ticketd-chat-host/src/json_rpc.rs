@@ -206,6 +206,11 @@ pub(crate) trait Peer: Send + 'static {
 
     fn replied(&mut self, call: Self::Call, reply: &Reply, late: bool) -> Vec<EventKind>;
     fn received(&mut self, incoming: Incoming) -> (Vec<EventKind>, Option<Response>);
+    /// Requests the peer wants written after the frame it just applied: `(method, params,
+    /// call)`. Their replies come back through `replied`, as late replies (nobody waits).
+    fn follow_ups(&mut self) -> Vec<(String, Value, Self::Call)> {
+        Vec::new()
+    }
     /// Retains buffered observations before the reader announces a loss.
     fn retain_on_loss(&mut self, _events: &mut Vec<EventKind>) {}
     fn disconnected(&mut self);
@@ -433,6 +438,19 @@ impl<P: Peer> Connection<P> {
         }
     }
 
+    /// Writes requests nobody waits for; the reader applies their replies like late ones.
+    pub(crate) async fn write_follow_ups(&self, follow_ups: Vec<(String, Value, P::Call)>) {
+        for (method, params, call) in follow_ups {
+            let _ = self.send_request(&method, |_| Ok((params, call))).await;
+        }
+    }
+
+    /// Writes the follow-up requests the peer has queued outside a received frame.
+    pub(crate) async fn flush_follow_ups(&self) {
+        let follow_ups = self.state().peer.follow_ups();
+        self.write_follow_ups(follow_ups).await;
+    }
+
     /// Writes a request whose eventual reply is handled by the reader.
     pub(crate) async fn send_request(
         &self,
@@ -482,6 +500,7 @@ impl<P: Peer> Connection<P> {
         let response_slots = Arc::new(Semaphore::new(MAX_PENDING_RESPONSES));
         let (was_open, tail, saturation) = loop {
             let frame = read_frame(&mut stdout, MAX_FRAME_BYTES).await;
+            let follow_ups;
             let (blocked_batch, response) = {
                 let mut state = self.state();
                 let Ok(Some(frame)) = frame else {
@@ -489,6 +508,7 @@ impl<P: Peer> Connection<P> {
                     break (state.lose_connection(&mut tail), tail, None);
                 };
                 let (kinds, response) = state.apply(frame);
+                follow_ups = state.peer.follow_ups();
                 let blocked_batch = match events.try_reserve_many(kinds.len()) {
                     Ok(permits) => {
                         for (permit, kind) in permits.zip(kinds) {
@@ -522,6 +542,10 @@ impl<P: Peer> Connection<P> {
                         );
                     }
                 }
+            }
+            if !follow_ups.is_empty() {
+                let connection = Arc::clone(&self);
+                tokio::spawn(async move { connection.write_follow_ups(follow_ups).await });
             }
             if let Some(response) = response {
                 // A full input pipe or a slow answer must leave the reader free.

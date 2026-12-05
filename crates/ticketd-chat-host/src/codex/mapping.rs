@@ -16,7 +16,9 @@ use crate::{
     SubmissionId, SubmissionKind, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
 };
 
+mod background;
 mod children;
+pub(super) use background::Tracker;
 pub(super) use children::child_input_acknowledged;
 
 use super::report::{REOPEN_WITH, Reports};
@@ -33,7 +35,6 @@ const IGNORED_NOTIFICATIONS: &[&str] = &[
     "app/list/updated",
     "hook/completed",
     "hook/started",
-    "item/commandExecution/terminalInteraction",
     "item/fileChange/outputDelta",
     "item/fileChange/patchUpdated",
     "item/mcpToolCall/progress",
@@ -79,6 +80,20 @@ pub(super) enum Call {
     },
     ListModels,
     ListPermissionProfiles,
+    /// One page of `thread/backgroundTerminals/list` in a reconciliation round.
+    ListTerminals {
+        round: u64,
+        thread: String,
+        page: u32,
+    },
+    /// `thread/backgroundTerminals/terminate` for one process.
+    Terminate {
+        process: String,
+    },
+    /// `thread/backgroundTerminals/clean` for a sub-agent's thread.
+    Clean {
+        thread: String,
+    },
 }
 
 pub(super) fn acknowledged_turn(result: &Value) -> Option<NativeTurnId> {
@@ -130,6 +145,8 @@ pub(super) struct Session {
     /// The provider may report a loaded thread before the parent announces the child.
     direct_input_threads: HashSet<String>,
     reports_direct_input_metadata: bool,
+    /// Background terminals: commands with a process, the tasks they became.
+    pub(super) background: Tracker,
 }
 
 impl Session {
@@ -149,6 +166,7 @@ impl Session {
         self.tools.clear();
         self.children.clear();
         self.direct_input_threads.clear();
+        self.background.clear();
     }
 
     // -- replies ------------------------------------------------------------------
@@ -166,6 +184,16 @@ impl Session {
                 let reply = reply.as_ref().map_err(rejection_reason);
                 vec![self.reports.profiles_listed(reply)]
             }
+            (
+                Call::ListTerminals {
+                    round,
+                    thread,
+                    page,
+                },
+                reply,
+            ) => self.terminals_listed(*round, thread, *page, reply),
+            (Call::Terminate { process }, reply) => self.terminal_terminated(process, reply),
+            (Call::Clean { thread }, reply) => self.terminals_cleaned(thread, reply),
             (Call::OpenThread, Ok(result)) => self.thread_opened(result),
             (
                 Call::SubAgentInput {
@@ -326,9 +354,13 @@ impl Session {
                     text: text.to_owned(),
                 }]
             }),
-            "item/commandExecution/outputDelta" => {
-                delta(params).map(|(turn, item, text)| vec![self.tool_output(turn, item, text)])
-            }
+            "item/commandExecution/outputDelta" => delta(params).map(|(turn, item, text)| {
+                let task = self.command_output(&item.0, text);
+                let mut events = vec![self.tool_output(turn, item, text)];
+                events.extend(task);
+                events
+            }),
+            "item/commandExecution/terminalInteraction" => Some(self.terminal_interaction(params)),
             "item/reasoning/summaryTextDelta" => Some(self.reports.reasoning_delta(params)),
             "turn/plan/updated" => Reports::plan(params).map(|plan| vec![plan]),
             "turn/diff/updated" => Some(self.reports.turn_diff(params).into_iter().collect()),
@@ -438,16 +470,25 @@ impl Session {
         self.turn_errors.remove(id);
         self.tools.clear();
         self.reports.turn_ended(id);
+        // What still runs from this turn is a background task, said before the turn ends.
+        let thread = self.thread().unwrap_or_default().to_owned();
+        let mut events = if matches!(outcome, TurnOutcome::Interrupted) {
+            Vec::new()
+        } else {
+            self.promote(&thread, id)
+        };
+        self.request_reconcile(false);
         // Codex reports interruption as an outcome. Unattended denials and
         // commands it could not start are additional observations.
-        Some(
+        events.extend(
             self.runtime
                 .end_turn(NativeTurnId::new(id), outcome, |marks| TurnEvidence {
                     interrupt_written: false,
                     denied: Self::denied_reason(marks.denied),
                     not_started: marks.not_started,
                 }),
-        )
+        );
+        Some(events)
     }
 
     fn problem(&self, error: &Value) -> Problem {
@@ -543,6 +584,9 @@ impl Session {
             },
         };
         announced.extend(events);
+        if kind == "commandExecution" {
+            announced.extend(self.track_command(&thread, Some(turn), item, completed));
+        }
         Some(announced)
     }
 
