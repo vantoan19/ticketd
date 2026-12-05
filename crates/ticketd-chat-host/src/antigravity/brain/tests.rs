@@ -969,11 +969,16 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
     assert_eq!(start_deltas.len(), 3);
     assert_eq!(observer.active_len(), 3);
 
-    // Explicit kill stops k-parent AND its descendant k-child; sibling stays alive.
+    // Unconfirmed ACP manage_subagents trigger activates observation but does NOT retire children.
     observer.note_acp_trigger(
         "manage_subagents",
         Some(&json!({ "Action": "kill", "ConversationIds": ["k-parent"] })),
     );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 3);
+
+    // Confirmed ACP kill stops k-parent AND its descendant k-child; sibling stays alive.
+    observer.note_acp_kill_confirmed(&json!({ "Action": "kill", "ConversationIds": ["k-parent"] }));
     let kill_deltas = observer.poll(PollMode::Live);
     assert!(kill_deltas.iter().any(|d| matches!(
         d,
@@ -991,7 +996,7 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
     assert!(observer.poll(PollMode::Live).is_empty());
     assert_eq!(observer.active_len(), 1);
 
-    // kill_all stops remaining direct non-swarm sibling via transcript entry as well.
+    // A rejected/failed manage_subagents call in the transcript must NOT stop remaining children.
     append_jsonl(
         &root_tx,
         &json!({
@@ -1002,6 +1007,42 @@ fn manage_subagents_kill_and_kill_all_stop_subtrees() {
                 "name": "manage_subagents",
                 "args": { "Action": "\"kill_all\"" }
             }]
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 1);
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "ERROR",
+            "content": "permission denied"
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    assert_eq!(observer.active_len(), 1);
+
+    // Confirmed kill_all stops remaining direct non-swarm sibling via transcript result.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 7,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "manage_subagents",
+                "args": { "Action": "\"kill_all\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 8,
+            "status": "DONE",
+            "content": "Killed all subagents"
         }),
     );
     let kill_all_deltas = observer.poll(PollMode::Live);
@@ -1969,4 +2010,592 @@ fn same_turn_send_message_after_child_reply_rotates_to_run_two_without_leak() {
             text,
         } if child_id == "child-same" && text == "Replied to the caller."
     )));
+}
+
+#[test]
+fn resume_seeds_working_swarm_member_at_eof_without_replaying_history() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-sw-res");
+    setup_session(&root, "sw-live");
+
+    let sw_tx = transcript_path(&root, "sw-live").unwrap();
+    append_jsonl(
+        &sw_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Historical message before resume",
+            "tool_calls": []
+        }),
+    );
+    let members_file = swarm_members_path(&root, "root-sw-res").unwrap();
+    fs::write(
+        &members_file,
+        json!({
+            "members": {
+                "worker-a": {
+                    "conversation_id": "sw-live",
+                    "role": "worker-a",
+                    "phase": "RUNNING"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // No subagents/sw-live.json exists; resume must still seed sw-live at EOF.
+    let mut observer = BrainObserver::new("root-sw-res".to_owned(), root, true);
+    assert!(observer.is_active());
+
+    let first = observer.poll(PollMode::Live);
+    assert!(first.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, is_swarm: true, .. } if child_id == "sw-live"
+    )));
+    assert!(
+        !first.iter().any(|d| matches!(
+            d,
+            BrainDelta::Message { text, .. } if text == "Historical message before resume"
+        )),
+        "pre-resume swarm transcript lines must not replay: {first:?}"
+    );
+
+    append_jsonl(
+        &sw_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Fresh post-resume output",
+            "tool_calls": []
+        }),
+    );
+    let second = observer.poll(PollMode::Live);
+    assert!(second.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message { child_id, text, .. }
+            if child_id == "sw-live" && text == "Fresh post-resume output"
+    )));
+}
+
+#[test]
+fn shared_poll_byte_budget_caps_single_child_reads_across_drains() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-budget");
+    setup_session(&root, "child-budget");
+
+    write_subagent_meta(
+        &root,
+        "root-budget",
+        "child-budget",
+        "Verbose",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let child_tx = transcript_path(&root, "child-budget").unwrap();
+    let payload = "x".repeat(80 * 1024);
+    // Write ~4.8 MiB (~60 lines x ~80 KiB) so one poll must read <= 2 MiB (~25 lines), not 4 MiB.
+    for step in 1u64..=60 {
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("msg-{step}-{payload}"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    let mut observer = BrainObserver::new("root-budget".to_owned(), root, false);
+    observer.activate();
+
+    let poll1 = observer.poll(PollMode::Live);
+    let poll1_messages = poll1
+        .iter()
+        .filter(|d| matches!(d, BrainDelta::Message { .. }))
+        .count();
+    assert!(
+        (1..=26).contains(&poll1_messages),
+        "single poll must respect shared 2 MiB budget (~25 messages), got {poll1_messages}"
+    );
+
+    // Drain remaining lines over subsequent polls until all 60 messages arrive.
+    let mut total_messages = poll1_messages;
+    for _ in 0..4 {
+        let next = observer.poll(PollMode::Live);
+        total_messages += next
+            .iter()
+            .filter(|d| matches!(d, BrainDelta::Message { .. }))
+            .count();
+    }
+    assert_eq!(total_messages, 60);
+}
+
+#[test]
+fn combined_idle_and_wakeup_in_one_poll_splits_child_transcript_at_wake_boundary() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-split");
+    setup_session(&root, "child-split");
+
+    let root_tx = transcript_path(&root, "root-split").unwrap();
+    let child_tx = transcript_path(&root, "child-split").unwrap();
+
+    // Launch child in poll 1.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Analyst\"", "TypeName": "\"self\"", "Prompt": "\"Run 1 task\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"child-split\"}"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 0,
+            "sender": "root-split",
+            "content": "Run 1 task"
+        }),
+    );
+    let mut observer = BrainObserver::new("root-split".to_owned(), root, false);
+    observer.activate();
+    let p1 = observer.poll(PollMode::Live);
+    assert!(p1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 1, .. } if child_id == "child-split"
+    )));
+
+    // Observer falls behind: child writes Run 1 reply, Run 2 wake SYSTEM_MESSAGE, AND Run 2 reply;
+    // parent writes Run 1 idle notice AND Run 2 send_message all before the next poll.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Run 1 final answer",
+            "tool_calls": []
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 2,
+            "sender": "root-split",
+            "content": "Run 2 follow-up task"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "content": "Run 2 final answer",
+            "tool_calls": []
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "Subagent child-split has gone idle."
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 4,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "send_message",
+                "args": { "Recipient": "\"child-split\"", "Message": "\"Run 2 follow-up task\"" }
+            }]
+        }),
+    );
+
+    let p2 = observer.poll(PollMode::Live);
+    let msg1_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Message { child_id, run: 1, text, .. }
+                if child_id == "child-split" && text == "Run 1 final answer"
+        )
+    });
+    let end1_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+                if child_id == "child-split"
+        )
+    });
+    let start2_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-split"
+        )
+    });
+    let msg2_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Message { child_id, run: 2, text, .. }
+                if child_id == "child-split" && text == "Run 2 final answer"
+        )
+    });
+    assert!(
+        matches!(
+            (msg1_pos, end1_pos, start2_pos, msg2_pos),
+            (Some(m1), Some(e1), Some(s2), Some(m2)) if m1 < e1 && e1 < s2 && s2 < m2
+        ),
+        "run 1 and run 2 must split strictly at the wake boundary: {p2:?}"
+    );
+}
+
+#[test]
+fn resumed_run_ignores_stale_completed_metadata_until_alive() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-stale-meta");
+    setup_session(&root, "child-stale-meta");
+
+    write_subagent_meta(
+        &root,
+        "root-stale-meta",
+        "child-stale-meta",
+        "Checker",
+        "self",
+        "SUBAGENT_STATE_COMPLETED",
+        2,
+    );
+    let mut observer = BrainObserver::new("root-stale-meta".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Run 1 starts and completes from metadata.
+    let run1 = observer.poll(PollMode::Live);
+    assert!(run1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+            if child_id == "child-stale-meta"
+    )));
+    assert_eq!(observer.active_len(), 0);
+
+    // Wake Run 2 while subagents/<id>.json still holds stale COMPLETED from Run 1.
+    observer.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "child-stale-meta", "Message": "Check again" })),
+    );
+    let run2_start = observer.poll(PollMode::Live);
+    assert!(run2_start.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-stale-meta"
+    )));
+    assert!(
+        !run2_start
+            .iter()
+            .any(|d| matches!(d, BrainDelta::Ended { run: 2, .. })),
+        "stale run 1 COMPLETED metadata must not immediately retire run 2: {run2_start:?}"
+    );
+    assert_eq!(observer.active_len(), 1);
+
+    // Once metadata transitions ALIVE -> COMPLETED for Run 2, Run 2 completes cleanly.
+    write_subagent_meta(
+        &root,
+        "root-stale-meta",
+        "child-stale-meta",
+        "Checker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+    write_subagent_meta(
+        &root,
+        "root-stale-meta",
+        "child-stale-meta",
+        "Checker",
+        "self",
+        "SUBAGENT_STATE_COMPLETED",
+        2,
+    );
+    let run2_end = observer.poll(PollMode::Live);
+    assert!(run2_end.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed }
+            if child_id == "child-stale-meta"
+    )));
+    assert_eq!(observer.active_len(), 0);
+}
+
+#[test]
+fn reasoning_dedup_state_is_bounded_per_child() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-think");
+    setup_session(&root, "child-think");
+    write_subagent_meta(
+        &root,
+        "root-think",
+        "child-think",
+        "Thinker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let child_tx = transcript_path(&root, "child-think").unwrap();
+    for step in 1u64..=30 {
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "thinking": format!("Step {step} reasoning text"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    let mut observer = BrainObserver::new("root-think".to_owned(), root, false);
+    observer.activate();
+    let deltas = observer.poll(PollMode::Live);
+    let reasoning_count = deltas
+        .iter()
+        .filter(|d| matches!(d, BrainDelta::Reasoning { .. }))
+        .count();
+    assert_eq!(reasoning_count, 30);
+    assert_eq!(observer.thinking_entries_for("child-think"), Some(16));
+
+    // Re-writing the latest step with identical text + status stays deduplicated.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 30,
+            "status": "DONE",
+            "thinking": "Step 30 reasoning text",
+            "tool_calls": []
+        }),
+    );
+    assert!(observer.poll(PollMode::Live).is_empty());
+}
+
+#[test]
+fn evicted_retired_cursor_does_not_re_admit_stale_metadata() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-evict");
+    let root_tx = transcript_path(&root, "root-evict").unwrap();
+
+    let mut observer = BrainObserver::new("root-evict".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Retire 260 children whose metadata files stay on disk, evicting ev-000..ev-003.
+    for batch in 0..5 {
+        let start = batch * 52;
+        let end = start + 52;
+        let step_base = (batch as u64) * 100 + 1;
+        let calls: Vec<_> = (start..end)
+            .map(|i| {
+                json!({
+                    "name": "invoke_subagent",
+                    "args": { "Role": format!("\"W{i}\""), "TypeName": "\"self\"", "Prompt": "\"x\"" }
+                })
+            })
+            .collect();
+        append_jsonl(
+            &root_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step_base,
+                "status": "DONE",
+                "tool_calls": calls
+            }),
+        );
+        for (offset, i) in (start..end).enumerate() {
+            let cid = format!("ev-{i:03}");
+            let spawn_step = step_base + 1 + offset as u64;
+            setup_session(&root, &cid);
+            write_subagent_meta(
+                &root,
+                "root-evict",
+                &cid,
+                &format!("W{i}"),
+                "self",
+                if i == 0 {
+                    "SUBAGENT_STATE_ALIVE"
+                } else {
+                    "SUBAGENT_STATE_COMPLETED"
+                },
+                spawn_step,
+            );
+            append_jsonl(
+                &root_tx,
+                &json!({
+                    "type": "GENERIC",
+                    "step_index": spawn_step,
+                    "status": "DONE",
+                    "content": format!("Created the following subagent:\n{{\"conversationId\":\"{cid}\"}}")
+                }),
+            );
+        }
+        let _ = observer.poll(PollMode::TurnCompleted);
+    }
+    assert!(!observer.contains_retired("ev-000"));
+    assert_eq!(observer.active_len(), 0);
+
+    // Subsequent polls must NOT re-admit evicted metadata (neither COMPLETED nor stale ALIVE).
+    for _ in 0..3 {
+        let replay = observer.poll(PollMode::Live);
+        assert!(
+            replay.is_empty(),
+            "evicted historical children must not re-start from disk metadata: {replay:?}"
+        );
+    }
+    assert_eq!(observer.active_len(), 0);
+
+    // A genuinely new child with a newer spawn_step_index IS still discovered.
+    setup_session(&root, "ev-fresh");
+    write_subagent_meta(
+        &root,
+        "root-evict",
+        "ev-fresh",
+        "Fresh",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        9999,
+    );
+    let mut found_fresh = false;
+    for _ in 0..3 {
+        let deltas = observer.poll(PollMode::Live);
+        if deltas.iter().any(|d| {
+            matches!(
+                d,
+                BrainDelta::Started { child_id, run: 1, .. } if child_id == "ev-fresh"
+            )
+        }) {
+            found_fresh = true;
+            break;
+        }
+    }
+    assert!(
+        found_fresh,
+        "genuinely new child after eviction must still be discovered"
+    );
+}
+
+#[test]
+fn bounded_subagents_discovery_progresses_past_large_retired_prefix() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-paged");
+
+    // Seed 300 pre-existing children via resume (exceeds single-poll 256 entry budget).
+    for i in 0..300 {
+        let cid = format!("hist-{i:03}");
+        write_subagent_meta(
+            &root,
+            "root-paged",
+            &cid,
+            "Old",
+            "self",
+            "SUBAGENT_STATE_COMPLETED",
+            i as u64 + 1,
+        );
+    }
+    let mut observer = BrainObserver::new("root-paged".to_owned(), root.clone(), true);
+    observer.activate();
+
+    // Add a brand-new active child after the large historical prefix.
+    setup_session(&root, "zz-new-child");
+    write_subagent_meta(
+        &root,
+        "root-paged",
+        "zz-new-child",
+        "Fresh",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        10_000,
+    );
+
+    let mut discovered = false;
+    for _ in 0..4 {
+        let deltas = observer.poll(PollMode::Live);
+        if deltas.iter().any(|d| {
+            matches!(
+                d,
+                BrainDelta::Started { child_id, .. } if child_id == "zz-new-child"
+            )
+        }) {
+            discovered = true;
+            break;
+        }
+    }
+    assert!(
+        discovered,
+        "bounded discovery must preserve scan progress and find new children after large history"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlink_redirect_between_conversations_inside_brain_root() {
+    use std::os::unix::fs::symlink;
+
+    use super::paths::{is_safe_regular_file, list_subagent_ids, read_bounded_file};
+
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "conv-secret");
+    let secret_tx = transcript_path(&root, "conv-secret").unwrap();
+    append_jsonl(
+        &secret_tx,
+        &json!({ "type": "PLANNER_RESPONSE", "step_index": 1, "content": "secret" }),
+    );
+    write_subagent_meta(
+        &root,
+        "conv-secret",
+        "sub-secret",
+        "Secret",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+
+    // Symlink one conversation directory to another conversation inside the SAME brain root.
+    symlink(root.join("conv-secret"), root.join("conv-alias")).unwrap();
+
+    let alias_tx = transcript_path(&root, "conv-alias").unwrap();
+    assert!(!is_safe_regular_file(&root, &alias_tx));
+    assert!(read_bounded_file(&root, &alias_tx, 1024).is_none());
+    assert!(list_subagent_ids(&root, "conv-alias").is_empty());
+
+    let mut tailer = ByteTailer::new();
+    let read = tailer.read_lines(&root, &alias_tx);
+    assert!(read.file_missing);
+    assert!(read.lines.is_empty());
 }

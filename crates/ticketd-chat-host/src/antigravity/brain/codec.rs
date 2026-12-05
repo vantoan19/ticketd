@@ -1,12 +1,11 @@
 //! Codec and bounded byte tailer for Antigravity local `brain/` files.
 
-use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use super::paths::{is_safe_regular_file, is_valid_conversation_id};
+use super::paths::{is_valid_conversation_id, open_safe_regular_file};
 
 /// Read buffer size per `read(2)` call while tailing a transcript.
 pub(crate) const CHUNK_BYTES: usize = 512 * 1024;
@@ -54,8 +53,8 @@ impl ByteTailer {
     pub(crate) fn seed_eof(&mut self, root: &Path, path: &Path) {
         self.remainder.clear();
         self.dropping_oversized_line = false;
-        if is_safe_regular_file(root, path)
-            && let Ok(meta) = fs::metadata(path)
+        if let Some(file) = open_safe_regular_file(root, path)
+            && let Ok(meta) = file.metadata()
         {
             self.offset = meta.len();
         } else {
@@ -64,15 +63,29 @@ impl ByteTailer {
     }
 
     /// Reads newly appended newline-delimited lines from `path`, up to [`MAX_TICK_READ_BYTES`].
+    #[cfg(test)]
     pub(crate) fn read_lines(&mut self, root: &Path, path: &Path) -> TailRead {
+        self.read_lines_budgeted(root, path, MAX_TICK_READ_BYTES).0
+    }
+
+    /// Reads newly appended newline-delimited lines from `path`, up to `max_bytes`, using a
+    /// single verified file handle for both size checks and reads.
+    ///
+    /// Returns `(tail_read, bytes_read)`.
+    pub(crate) fn read_lines_budgeted(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        max_bytes: usize,
+    ) -> (TailRead, usize) {
         let mut result = TailRead::default();
-        if !is_safe_regular_file(root, path) {
+        let Some(mut file) = open_safe_regular_file(root, path) else {
             result.file_missing = true;
-            return result;
-        }
-        let Ok(meta) = fs::metadata(path) else {
+            return (result, 0);
+        };
+        let Ok(meta) = file.metadata() else {
             result.file_missing = true;
-            return result;
+            return (result, 0);
         };
         let file_len = meta.len();
         if file_len < self.offset {
@@ -82,20 +95,20 @@ impl ByteTailer {
             result.reset = true;
         }
         if file_len == self.offset {
-            return result;
+            return (result, 0);
         }
-        let Ok(mut file) = File::open(path) else {
-            result.file_missing = true;
-            return result;
-        };
+        if max_bytes == 0 {
+            result.hit_tick_cap = true;
+            return (result, 0);
+        }
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return result;
+            return (result, 0);
         }
 
         let mut total_read = 0usize;
-        let mut chunk = vec![0u8; CHUNK_BYTES];
-        while total_read < MAX_TICK_READ_BYTES {
-            let budget = MAX_TICK_READ_BYTES.saturating_sub(total_read);
+        let mut chunk = vec![0u8; CHUNK_BYTES.min(max_bytes)];
+        while total_read < max_bytes {
+            let budget = max_bytes.saturating_sub(total_read);
             let want = chunk.len().min(budget);
             let Ok(bytes_read) = file.read(&mut chunk[..want]) else {
                 break;
@@ -108,13 +121,12 @@ impl ByteTailer {
             self.consume_bytes(&chunk[..bytes_read], &mut result.lines);
         }
 
-        if let Ok(latest_meta) = fs::metadata(path) {
-            result.hit_tick_cap =
-                total_read >= MAX_TICK_READ_BYTES && self.offset < latest_meta.len();
-        } else {
-            result.hit_tick_cap = total_read >= MAX_TICK_READ_BYTES && self.offset < file_len;
-        }
-        result
+        let latest_len = file
+            .metadata()
+            .map(|latest| latest.len())
+            .unwrap_or(file_len);
+        result.hit_tick_cap = total_read >= max_bytes && self.offset < latest_len;
+        (result, total_read)
     }
 
     fn consume_bytes(&mut self, mut bytes: &[u8], lines: &mut Vec<String>) {

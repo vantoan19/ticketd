@@ -1,6 +1,6 @@
 //! ACP v1 session and Prompt lifecycle. A Prompt's reply ends its Turn.
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -43,7 +43,10 @@ const MIN_THOUGHT_CHECKPOINT_BYTES: usize = 256;
 // Include answered IDs so reusing an ID in the same Prompt can't reopen an approval.
 const MAX_PERMISSION_REQUESTS_PER_PROMPT: usize = 32;
 const BRAIN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
-const BRAIN_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const BRAIN_RETRY_INTERVAL: Duration = Duration::from_millis(50);
+const BRAIN_FLUSH_CHUNK: usize = 256;
+const MAX_PENDING_BRAIN_EVENTS: usize = 8192;
+const MAX_BRAIN_COMMANDS: usize = 1024;
 const MAX_SESSION_CHILDREN: usize = 256;
 
 enum Call {
@@ -95,6 +98,7 @@ struct DeferredBrainTool {
 #[derive(Default)]
 struct TrackedChild {
     active_run: Option<String>,
+    acp_run_seq: u32,
     opened_by_acp: bool,
     acp_had_brief: bool,
     is_swarm: bool,
@@ -190,6 +194,8 @@ struct Prompt {
     files: BTreeMap<String, FileChange>,
     denied: HashSet<acp::ToolCallId>,
     cancelled_approvals: HashSet<acp::ToolCallId>,
+    /// Root `manage_subagents` calls awaiting ACP completion before confirming stop directives.
+    pending_manage_subagents: HashMap<acp::ToolCallId, Option<Value>>,
 }
 
 impl Prompt {
@@ -209,6 +215,7 @@ impl Prompt {
             files: BTreeMap::new(),
             denied: HashSet::new(),
             cancelled_approvals: HashSet::new(),
+            pending_manage_subagents: HashMap::new(),
         }
     }
     fn message_item(&self) -> NativeItemId {
@@ -420,7 +427,12 @@ impl Prompt {
         entry.files.clear();
         entry.is_swarm = false;
         entry.opened_by_acp = true;
-        let run_id = self.turn.0.clone();
+        entry.acp_run_seq = entry.acp_run_seq.saturating_add(1);
+        let run_id = if entry.acp_run_seq == 1 {
+            self.turn.0.clone()
+        } else {
+            format!("{}:acp:{}", self.turn.0, entry.acp_run_seq)
+        };
         entry.active_run = Some(run_id.clone());
 
         let mut native = json!({"model": self.model});
@@ -549,9 +561,106 @@ enum PermissionPolicy {
     Full,
 }
 
-struct BrainSync {
-    observer: BrainObserver,
+enum BrainCommand {
+    Trigger {
+        tool_name: String,
+        raw_input: Option<Value>,
+    },
+    KillConfirmed(Value),
+    ChildSeen(String),
+}
+
+struct BrainInbox {
+    active: bool,
+    commands: VecDeque<BrainCommand>,
     staged: Vec<BrainDelta>,
+}
+
+struct BrainSync {
+    /// Memory-only lock shared with the ACP read path; never held across filesystem I/O
+    /// or while acquiring `observer`.
+    inbox: Mutex<BrainInbox>,
+    /// Held only by the blocking poller or the synchronous turn-end drain.
+    observer: Mutex<BrainObserver>,
+}
+
+impl BrainSync {
+    fn new(observer: BrainObserver) -> Self {
+        let active = observer.is_active();
+        Self {
+            inbox: Mutex::new(BrainInbox {
+                active,
+                commands: VecDeque::new(),
+                staged: Vec::new(),
+            }),
+            observer: Mutex::new(observer),
+        }
+    }
+
+    fn enqueue(&self, command: BrainCommand) {
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.active = true;
+            if inbox.commands.len() < MAX_BRAIN_COMMANDS {
+                inbox.commands.push_back(command);
+            }
+        }
+    }
+
+    fn has_work(&self) -> bool {
+        self.inbox.lock().is_ok_and(|inbox| {
+            inbox.active || !inbox.commands.is_empty() || !inbox.staged.is_empty()
+        })
+    }
+
+    fn poll_blocking(&self, mode: PollMode) -> bool {
+        let commands: Vec<BrainCommand> = self
+            .inbox
+            .lock()
+            .map(|mut inbox| inbox.commands.drain(..).collect())
+            .unwrap_or_default();
+        let (polled, active) = {
+            let Ok(mut observer) = self.observer.lock() else {
+                return false;
+            };
+            for command in commands {
+                match command {
+                    BrainCommand::Trigger {
+                        tool_name,
+                        raw_input,
+                    } => observer.note_acp_trigger(&tool_name, raw_input.as_ref()),
+                    BrainCommand::KillConfirmed(raw_input) => {
+                        observer.note_acp_kill_confirmed(&raw_input);
+                    }
+                    BrainCommand::ChildSeen(child_id) => observer.note_acp_child_seen(&child_id),
+                }
+            }
+            let polled = if observer.is_active() {
+                observer.poll(mode)
+            } else {
+                Vec::new()
+            };
+            (polled, observer.is_active())
+        };
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.active = active || !inbox.commands.is_empty();
+            inbox.staged.extend(polled);
+            !inbox.staged.is_empty()
+        } else {
+            false
+        }
+    }
+
+    fn take_staged(&self) -> Vec<BrainDelta> {
+        self.inbox
+            .lock()
+            .map(|mut inbox| std::mem::take(&mut inbox.staged))
+            .unwrap_or_default()
+    }
+
+    fn drain_turn_end(&self, mode: PollMode) -> Vec<BrainDelta> {
+        let _ = self.poll_blocking(mode);
+        self.take_staged()
+    }
 }
 
 #[derive(Default)]
@@ -560,9 +669,12 @@ struct Session {
     id: Option<acp::SessionId>,
     native_subagents: bool,
     brain_root: Option<PathBuf>,
-    brain: Option<Arc<Mutex<BrainSync>>>,
+    brain: Option<Arc<BrainSync>>,
     brain_wake: Arc<Notify>,
     brain_poll_seq: u64,
+    /// Ordered, lossless buffer for brain events awaiting channel capacity; always drained
+    /// before ACP updates and `TurnEnded` so no child event can be dropped or reordered.
+    pending_brain_events: VecDeque<EventKind>,
     children: BTreeMap<String, TrackedChild>,
     image_input: bool,
     prompt: Option<Prompt>,
@@ -609,12 +721,22 @@ impl Session {
         let Some(brain) = &self.brain else {
             return;
         };
-        if let Ok(mut sync) = brain.lock() {
-            sync.observer.note_acp_trigger(name, raw_input);
-            if sync.observer.is_active() {
-                self.brain_wake.notify_one();
-            }
+        brain.enqueue(BrainCommand::Trigger {
+            tool_name: name.to_owned(),
+            raw_input: raw_input.cloned(),
+        });
+        self.brain_wake.notify_one();
+    }
+
+    fn note_brain_kill_confirmed(&self, raw_input: &Value) {
+        if self.native_subagents {
+            return;
         }
+        let Some(brain) = &self.brain else {
+            return;
+        };
+        brain.enqueue(BrainCommand::KillConfirmed(raw_input.clone()));
+        self.brain_wake.notify_one();
     }
 
     fn note_brain_child(&self, child_id: &str) {
@@ -624,12 +746,55 @@ impl Session {
         let Some(brain) = &self.brain else {
             return;
         };
-        if let Ok(mut sync) = brain.lock() {
-            sync.observer.note_acp_child_seen(child_id);
-            if sync.observer.is_active() {
-                self.brain_wake.notify_one();
+        brain.enqueue(BrainCommand::ChildSeen(child_id.to_owned()));
+        self.brain_wake.notify_one();
+    }
+
+    fn drain_pending_brain_events(&mut self) -> Vec<EventKind> {
+        self.pending_brain_events.drain(..).collect()
+    }
+
+    /// Sends queued brain events in bounded chunks without blocking or dropping any event.
+    ///
+    /// Returns `Ok(true)` when empty, `Ok(false)` when channel capacity ran out with remaining
+    /// events preserved in order, or `Err(())` when the event receiver closed.
+    fn flush_pending_brain_events(
+        &mut self,
+        events: &mpsc::Sender<RuntimeEvent>,
+        generation: RuntimeGeneration,
+    ) -> Result<bool, ()> {
+        while !self.pending_brain_events.is_empty() {
+            let want = self.pending_brain_events.len().min(BRAIN_FLUSH_CHUNK);
+            match events.try_reserve_many(want) {
+                Ok(permits) => {
+                    for permit in permits {
+                        if let Some(kind) = self.pending_brain_events.pop_front() {
+                            permit.send(RuntimeEvent { generation, kind });
+                        }
+                    }
+                }
+                Err(mpsc::error::TrySendError::Full(())) => {
+                    if want > 1 {
+                        // Drain whatever individual slots are currently free before backing off.
+                        while !self.pending_brain_events.is_empty() {
+                            match events.try_reserve() {
+                                Ok(permit) => {
+                                    if let Some(kind) = self.pending_brain_events.pop_front() {
+                                        permit.send(RuntimeEvent { generation, kind });
+                                    }
+                                }
+                                Err(mpsc::error::TrySendError::Full(())) => return Ok(false),
+                                Err(mpsc::error::TrySendError::Closed(())) => return Err(()),
+                            }
+                        }
+                        return Ok(true);
+                    }
+                    return Ok(false);
+                }
+                Err(mpsc::error::TrySendError::Closed(())) => return Err(()),
             }
         }
+        Ok(true)
     }
 
     fn advance_poll_seq(&mut self) -> u64 {
@@ -757,7 +922,7 @@ impl Session {
             }
             return Vec::new();
         }
-        let mut events = Vec::new();
+        let mut events = self.drain_pending_brain_events();
         match update {
             acp::SessionUpdate::AgentMessageChunk(_)
             | acp::SessionUpdate::UserMessageChunk(_)
@@ -815,6 +980,7 @@ impl Session {
                     let id = tool.tool_call_id.clone();
                     let raw_name = tool.name.clone();
                     let raw_input = tool.raw_input.clone();
+                    let status = tool.status;
                     let owner_child = child_of(&id).map(str::to_owned);
                     if owner_child.is_none() {
                         self.question_tools.remove(&id);
@@ -823,6 +989,19 @@ impl Session {
                             prompt.flush_thought(&mut events);
                         }
                         self.note_brain_trigger(raw_name.as_deref(), raw_input.as_ref());
+                        if raw_name.as_deref() == Some("manage_subagents") {
+                            if status == acp::ToolCallStatus::Completed {
+                                if let Some(input) = raw_input.as_ref() {
+                                    self.note_brain_kill_confirmed(input);
+                                }
+                            } else if status != acp::ToolCallStatus::Failed
+                                && let Some(prompt) = &mut self.prompt
+                            {
+                                prompt
+                                    .pending_manage_subagents
+                                    .insert(id.clone(), raw_input.clone());
+                            }
+                        }
                     } else if let Some(caller) = &owner_child {
                         self.note_brain_child(caller);
                     }
@@ -873,13 +1052,40 @@ impl Session {
                     let id = update.tool_call_id.clone();
                     let raw_name = update.fields.name.clone();
                     let raw_input = update.fields.raw_input.clone();
+                    let status = update.fields.status;
                     let owner_child = child_of(&id).map(str::to_owned);
+                    let mut confirmed_kill_input: Option<Value> = None;
                     if owner_child.is_none() {
                         self.question_tools.remove(&id);
                         if let Some(prompt) = &mut self.prompt {
                             prompt.flush_thought(&mut events);
+                            if raw_name.as_deref() == Some("manage_subagents") {
+                                let slot = prompt
+                                    .pending_manage_subagents
+                                    .entry(id.clone())
+                                    .or_insert(None);
+                                if raw_input.is_some() {
+                                    *slot = raw_input.clone();
+                                }
+                            } else if raw_input.is_some()
+                                && let Some(slot) = prompt.pending_manage_subagents.get_mut(&id)
+                            {
+                                *slot = raw_input.clone();
+                            }
+                            if status == Some(acp::ToolCallStatus::Completed) {
+                                if let Some(stored) = prompt.pending_manage_subagents.remove(&id)
+                                    && !prompt.denied.contains(&id)
+                                {
+                                    confirmed_kill_input = raw_input.clone().or(stored);
+                                }
+                            } else if status == Some(acp::ToolCallStatus::Failed) {
+                                prompt.pending_manage_subagents.remove(&id);
+                            }
                         }
                         self.note_brain_trigger(raw_name.as_deref(), raw_input.as_ref());
+                        if let Some(input) = confirmed_kill_input.as_ref() {
+                            self.note_brain_kill_confirmed(input);
+                        }
                     } else if let Some(caller) = &owner_child {
                         self.note_brain_child(caller);
                     }
@@ -1014,11 +1220,11 @@ impl Session {
                 tool: tool.clone(),
             },
         );
-        let mut events: Vec<_> = self
-            .runtime
-            .processing(prompt.submission.clone(), prompt.turn.clone())
-            .into_iter()
-            .collect();
+        let mut events: Vec<_> = self.pending_brain_events.drain(..).collect();
+        events.extend(
+            self.runtime
+                .processing(prompt.submission.clone(), prompt.turn.clone()),
+        );
         let owner_child = child_of(&tool).map(str::to_owned);
         if owner_child.is_none() {
             self.question_tools.remove(&tool);
@@ -1098,7 +1304,8 @@ impl Session {
                 },
             }];
         }
-        let mut events: Vec<_> = processing.into_iter().collect();
+        let mut events = self.drain_pending_brain_events();
+        events.extend(processing);
         if let Some(prompt) = &mut self.prompt {
             prompt.flush_message(&mut events);
             if thought_nonempty {
@@ -1112,7 +1319,8 @@ impl Session {
             (outcome, _) => outcome,
         };
         // Synchronous bounded drain before TurnEnded / SubAgentEnded so every child event
-        // strictly precedes TurnEnded in the supervisor stream.
+        // (including any previously queued brain_poller suffix) strictly precedes TurnEnded
+        // in the supervisor stream.
         if !self.native_subagents
             && let Some(brain) = self.brain.clone()
         {
@@ -1121,17 +1329,7 @@ impl Session {
             } else {
                 PollMode::TurnAborted
             };
-            let deltas = brain
-                .lock()
-                .ok()
-                .map(|mut sync| {
-                    let mut deltas = std::mem::take(&mut sync.staged);
-                    if sync.observer.is_active() {
-                        deltas.extend(sync.observer.poll(poll_mode));
-                    }
-                    deltas
-                })
-                .unwrap_or_default();
+            let deltas = brain.drain_turn_end(poll_mode);
             if !deltas.is_empty() || self.has_deferred_brain_tools() {
                 let poll_seq = self.advance_poll_seq();
                 apply_brain_deltas_into(
@@ -1657,6 +1855,11 @@ impl Peer for Session {
     }
 
     fn retain_on_loss(&mut self, events: &mut Vec<EventKind>) {
+        if !self.pending_brain_events.is_empty() {
+            let mut queued: Vec<EventKind> = self.pending_brain_events.drain(..).collect();
+            queued.append(events);
+            *events = queued;
+        }
         if let Some(prompt) = &mut self.prompt
             && prompt.thought.len() > prompt.checkpointed_thought_bytes
         {
@@ -1668,6 +1871,7 @@ impl Peer for Session {
         self.runtime.disconnected();
         self.prompt = None;
         self.children.clear();
+        self.pending_brain_events.clear();
         self.attachment_files.clear();
         self.question_tools.clear();
         self.brain_wake.notify_one();
@@ -1846,10 +2050,7 @@ impl AcpRuntime {
                 let active = observer.is_active();
                 let mut state = self.connection.state();
                 if !state.is_closed() {
-                    state.peer.brain = Some(Arc::new(Mutex::new(BrainSync {
-                        observer,
-                        staged: Vec::new(),
-                    })));
+                    state.peer.brain = Some(Arc::new(BrainSync::new(observer)));
                     if active {
                         state.peer.brain_wake.notify_one();
                     }
@@ -2120,20 +2321,58 @@ fn native_subagent_capability(initialize_reply: &Value) -> bool {
 
 async fn brain_poller(
     connection: Arc<Connection<Session>>,
-    brain: Arc<Mutex<BrainSync>>,
+    brain: Arc<BrainSync>,
     wake: Arc<Notify>,
     events: mpsc::Sender<RuntimeEvent>,
     generation: RuntimeGeneration,
 ) {
     let mut next_periodic: Option<Instant> = None;
     let mut might_have_deferred = false;
-    let mut send_timeout_logged = false;
+    let mut backpressure_logged = false;
     loop {
-        if events.is_closed() || connection.state().is_closed() {
+        if events.is_closed() {
             break;
         }
-        let active = brain.lock().is_ok_and(|sync| sync.observer.is_active());
-        if !active {
+        let (pending_len, is_closed) = {
+            let state = connection.state();
+            (state.peer.pending_brain_events.len(), state.is_closed())
+        };
+        if is_closed {
+            break;
+        }
+
+        // If the ordered pending queue has reached its cap, pause disk polling so the observer
+        // cursor never advances past what can be buffered losslessly, and retry flushing.
+        if pending_len >= MAX_PENDING_BRAIN_EVENTS {
+            if !backpressure_logged {
+                backpressure_logged = true;
+                tracing::debug!(
+                    generation = generation.0,
+                    queued = pending_len,
+                    "antigravity brain poller pausing disk scan until pending events drain"
+                );
+            }
+            tokio::select! {
+                _ = sleep_until(Instant::now() + BRAIN_RETRY_INTERVAL) => {}
+                _ = wake.notified() => {}
+                _ = events.closed() => break,
+            }
+            let mut state = connection.state();
+            if state.is_closed() {
+                break;
+            }
+            if state
+                .peer
+                .flush_pending_brain_events(&events, generation)
+                .is_err()
+            {
+                return;
+            }
+            continue;
+        }
+
+        let active = brain.has_work();
+        if !active && pending_len == 0 && !might_have_deferred {
             next_periodic = None;
             tokio::select! {
                 _ = wake.notified() => {}
@@ -2142,7 +2381,16 @@ async fn brain_poller(
             continue;
         }
 
-        if let Some(due) = next_periodic {
+        if pending_len > 0 {
+            // Unsent events are waiting for channel space; wake shortly to flush them without
+            // waiting a full poll interval.
+            let due = Instant::now() + BRAIN_RETRY_INTERVAL;
+            tokio::select! {
+                _ = sleep_until(due) => {}
+                _ = wake.notified() => {}
+                _ = events.closed() => break,
+            }
+        } else if let Some(due) = next_periodic {
             tokio::select! {
                 _ = sleep_until(due) => {
                     next_periodic = Some(Instant::now() + BRAIN_POLL_INTERVAL);
@@ -2158,82 +2406,50 @@ async fn brain_poller(
             break;
         }
 
-        let brain_for_poll = Arc::clone(&brain);
-        let span = tracing::Span::current();
-        let Ok(has_staged) = tokio::task::spawn_blocking(move || {
-            let _entered = span.enter();
-            let Ok(mut sync) = brain_for_poll.lock() else {
-                return false;
-            };
-            if sync.observer.is_active() {
-                let polled = sync.observer.poll(PollMode::Live);
-                sync.staged.extend(polled);
+        let has_staged = if active {
+            let brain_for_poll = Arc::clone(&brain);
+            let span = tracing::Span::current();
+            match tokio::task::spawn_blocking(move || {
+                let _entered = span.enter();
+                brain_for_poll.poll_blocking(PollMode::Live)
+            })
+            .await
+            {
+                Ok(has_staged) => has_staged,
+                Err(_) => break,
             }
-            !sync.staged.is_empty()
-        })
-        .await
-        else {
-            break;
+        } else {
+            false
         };
 
-        if !has_staged && !might_have_deferred {
+        if !has_staged && !might_have_deferred && pending_len == 0 {
             continue;
         }
 
-        let blocked_batch = {
-            let mut state = connection.state();
-            if state.is_closed() {
-                break;
-            }
-            let deltas = brain
-                .lock()
-                .map(|mut sync| std::mem::take(&mut sync.staged))
-                .unwrap_or_default();
-            let emitted = if !deltas.is_empty() {
-                state.peer.apply_brain_deltas(deltas)
-            } else if state.peer.has_deferred_brain_tools() {
-                state.peer.flush_deferred_brain_tools_on_tick()
-            } else {
-                might_have_deferred = false;
-                continue;
-            };
-            might_have_deferred = state.peer.has_deferred_brain_tools();
-            if emitted.is_empty() {
-                continue;
-            }
-            match events.try_reserve_many(emitted.len()) {
-                Ok(permits) => {
-                    send_timeout_logged = false;
-                    for (permit, kind) in permits.zip(emitted) {
-                        permit.send(RuntimeEvent { generation, kind });
-                    }
-                    None
-                }
-                Err(mpsc::error::TrySendError::Full(())) => Some(emitted),
-                Err(mpsc::error::TrySendError::Closed(())) => return,
-            }
+        let mut state = connection.state();
+        if state.is_closed() {
+            break;
+        }
+        let deltas = brain.take_staged();
+        let emitted = if !deltas.is_empty() {
+            state.peer.apply_brain_deltas(deltas)
+        } else if state.peer.has_deferred_brain_tools() {
+            state.peer.flush_deferred_brain_tools_on_tick()
+        } else {
+            Vec::new()
         };
-
-        if let Some(emitted) = blocked_batch {
-            for kind in emitted {
-                let event = RuntimeEvent { generation, kind };
-                match timeout(BRAIN_SEND_TIMEOUT, events.send(event)).await {
-                    Ok(Ok(())) => {
-                        send_timeout_logged = false;
-                    }
-                    Ok(Err(_)) => return,
-                    Err(_) => {
-                        if !send_timeout_logged {
-                            send_timeout_logged = true;
-                            tracing::debug!(
-                                generation = generation.0,
-                                "antigravity brain poller timed out delivering event batch"
-                            );
-                        }
-                        break;
-                    }
-                }
+        might_have_deferred = state.peer.has_deferred_brain_tools();
+        if !emitted.is_empty() {
+            state.peer.pending_brain_events.extend(emitted);
+        }
+        // Flush strictly while holding `connection.state()` so TurnEnded can never overtake
+        // an unsent suffix, and keep any unreserved remainder queued rather than dropping it.
+        match state.peer.flush_pending_brain_events(&events, generation) {
+            Ok(true) => {
+                backpressure_logged = false;
             }
+            Ok(false) => {}
+            Err(()) => return,
         }
     }
 }

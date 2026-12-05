@@ -4968,3 +4968,395 @@ async fn failed_turn_retires_observer_children_so_later_send_message_wakes_run_t
 
     opened.runtime.close().await;
 }
+
+#[tokio::test]
+async fn acp_first_second_run_in_same_prompt_gets_distinct_run_id() {
+    use crate::SubAgentOutcome;
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-acp-seq";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::OWN,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("acp-seq-1")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    // Run 1 opens ACP-first on a child tool call.
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{child_id}:call_run1"),
+            "name": "run_command",
+            "status": "completed",
+            "kind": "execute",
+            "title": "Run 1 command",
+            "rawInput": { "CommandLine": "echo run1" }
+        })),
+    )
+    .await;
+
+    // Brain ends Run 1 mid-prompt via idle notice, then poller delivers SubAgentEnded(run 1).
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Run 1 done.",
+            "tool_calls": []
+        }),
+    );
+    append_brain_jsonl(
+        &brain_root,
+        "session-1",
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": format!("Subagent {child_id} has gone idle.")
+        }),
+    );
+
+    let mut run1_id = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let next = tokio::time::timeout_at(deadline, opened.events.recv())
+            .await
+            .expect("run 1 should end via brain poller")
+            .expect("event stream open");
+        match next.kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => {
+                run1_id.get_or_insert(start.run);
+            }
+            EventKind::SubAgentEnded {
+                sub_agent,
+                outcome: SubAgentOutcome::Completed,
+                ..
+            } if sub_agent.0 == child_id => break,
+            _ => {}
+        }
+    }
+    let run1_id = run1_id.flatten().expect("run 1 id recorded");
+
+    // Same Prompt: child makes an ACP tool call for Run 2 before brain discovers Run 2.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{child_id}:call_run2"),
+            "name": "run_command",
+            "status": "completed",
+            "kind": "execute",
+            "title": "Run 2 command",
+            "rawInput": { "CommandLine": "echo run2" }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, rest) = prompt_end(&mut opened.events, "acp-seq-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    let run2_id = rest
+        .iter()
+        .find_map(|kind| match kind {
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id => start.run.clone(),
+            _ => None,
+        })
+        .expect("run 2 should open with a new SubAgentStarted");
+    assert_ne!(
+        run1_id, run2_id,
+        "second ACP-first run in the same Prompt must get a distinct run id"
+    );
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn oversized_final_brain_drain_delivers_all_events_before_turn_ended() {
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-many-msgs";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("many-msgs")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    // Write 1,200 small messages (> EVENT_BUFFER = 1,028) into the child transcript before the
+    // final drain triggers on PromptResponse.
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Bulk",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let total_messages = 1_200usize;
+    for step in 1..=total_messages {
+        append_brain_jsonl(
+            &brain_root,
+            child_id,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("m-{step}"),
+                "tool_calls": []
+            }),
+        );
+    }
+
+    // Trigger activation and immediately finish the Prompt so all 1,200 messages land in the
+    // single final-drain RPC batch ahead of TurnEnded.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_many",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+                "Role": "Bulk",
+                "TypeName": "self",
+                "Prompt": "Emit many messages"
+            }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "many-msgs").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(
+        !events
+            .iter()
+            .any(|kind| matches!(kind, EventKind::RuntimeLost { .. })),
+        "oversized final drain must not cause RuntimeLost"
+    );
+    let child_messages: Vec<&str> = events
+        .iter()
+        .filter_map(|kind| match kind {
+            EventKind::SubAgentMessage {
+                sub_agent, text, ..
+            } if sub_agent.0 == child_id => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(child_messages.len(), total_messages);
+    assert_eq!(child_messages.first().copied(), Some("m-1"));
+    assert_eq!(child_messages.last().copied(), Some("m-1200"));
+
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
+    use crate::{SubAgentOutcome, SubAgentStopper};
+
+    let temp = tempfile::tempdir().unwrap();
+    let brain_root = temp.path().join("brain");
+    std::fs::create_dir_all(&brain_root).unwrap();
+    let child_id = "child-kill-confirm";
+
+    let (mut peer, mut opened) = open_with_brain(
+        PROMPT,
+        SessionStart::New,
+        settings::FULL,
+        Some(brain_root.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        opened.runtime.submit(start_turn("kill-confirm")).await,
+        DispatchOutcome::Written
+    );
+    let p1 = peer.written().await;
+
+    write_brain_subagent_meta(
+        &brain_root,
+        "session-1",
+        child_id,
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_launch_k",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": { "Role": "Worker", "TypeName": "self", "Prompt": "Work" }
+        })),
+    )
+    .await;
+
+    // Wait for the child to start via brain poller.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let next = tokio::time::timeout_at(deadline, opened.events.recv())
+            .await
+            .expect("child should start")
+            .expect("stream open");
+        if matches!(
+            &next.kind,
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == child_id
+        ) {
+            break;
+        }
+    }
+
+    // Send a manage_subagents kill call that FAILS -> child must NOT be stopped.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill_fail",
+            "name": "manage_subagents",
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run manage_subagents",
+            "rawInput": { "Action": "kill", "ConversationIds": [child_id] }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_fail",
+            "name": "manage_subagents",
+            "status": "failed"
+        })),
+    )
+    .await;
+
+    // Append a child message AFTER the failed kill to confirm the child is still active.
+    append_brain_jsonl(
+        &brain_root,
+        child_id,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Still alive after failed kill.",
+            "tool_calls": []
+        }),
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let next = tokio::time::timeout_at(deadline, opened.events.recv())
+            .await
+            .expect("child message should arrive while still active")
+            .expect("stream open");
+        assert!(
+            !matches!(
+                &next.kind,
+                EventKind::SubAgentEnded {
+                    sub_agent,
+                    outcome: SubAgentOutcome::Stopped(_),
+                    ..
+                } if sub_agent.0 == child_id
+            ),
+            "failed manage_subagents call must not stop the child"
+        );
+        if matches!(
+            &next.kind,
+            EventKind::SubAgentMessage { sub_agent, text, .. }
+                if sub_agent.0 == child_id && text == "Still alive after failed kill."
+        ) {
+            break;
+        }
+    }
+
+    // Now send a COMPLETED manage_subagents kill call -> child stops with MainAgent.
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill_ok",
+            "name": "manage_subagents",
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run manage_subagents",
+            "rawInput": { "Action": "kill", "ConversationIds": [child_id] }
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &session_update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_ok",
+            "name": "manage_subagents",
+            "status": "completed"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": p1["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "kill-confirm").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentEnded {
+            sub_agent,
+            outcome: SubAgentOutcome::Stopped(SubAgentStopper::MainAgent),
+            ..
+        } if sub_agent.0 == child_id
+    )));
+
+    opened.runtime.close().await;
+}
