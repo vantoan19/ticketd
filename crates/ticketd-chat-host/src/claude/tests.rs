@@ -1866,6 +1866,28 @@ mod sub_agents {
     }
 
     #[test]
+    fn usage_progress_and_completion_belong_to_the_sub_agent_run() {
+        let mut session = Session::default();
+        session.event("sub_agent_started", &started("t1", "toolu_a", true));
+        for (frame, total) in [("sub_agent_updated", 250), ("sub_agent_ended", 420)] {
+            let (events, _) = session
+                .event(
+                    frame,
+                    &json!({
+                        "task_id": "t1", "run_id": "r1",
+                        "status": (frame == "sub_agent_ended").then_some("completed"),
+                        "usage": {"total_tokens": total},
+                    }),
+                )
+                .expect("modeled");
+            assert!(events.iter().any(|event| matches!(event,
+                EventKind::SubAgentUpdated { sub_agent, run: Some(run), native: Some(native), .. }
+                if sub_agent.0 == "t1" && run == "r1" && native["usage"] == json!({"total_tokens": total})
+            )), "{events:?}");
+        }
+    }
+
+    #[test]
     fn a_sub_agents_frames_open_no_turn_and_are_its_own() {
         let mut session = Session::default();
         session.event("sub_agent_started", &started("t1", "toolu_a", false));

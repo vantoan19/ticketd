@@ -510,6 +510,15 @@ pub async fn chat_set_muted(
 }
 
 #[tauri::command]
+pub async fn chat_set_pinned(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    pinned: bool,
+) -> Outcome<()> {
+    bridge.chats.set_pinned(&chat_id, pinned).await
+}
+
+#[tauri::command]
 pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<LabelDigest>> {
     overview_for_window(&bridge.chats)
 }
@@ -673,6 +682,35 @@ pub fn chat_capture_attachment(
 }
 
 #[tauri::command(async)]
+pub fn chat_attachment_preview(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+    bridge.chats.attachment_preview(&chat_id, &attachment_id)
+}
+
+#[tauri::command]
+pub async fn chat_attachment_pdf(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<tauri::ipc::Response> {
+    let chats = Arc::clone(&bridge.chats);
+    tauri::async_runtime::spawn_blocking(move || {
+        chats
+            .attachment_pdf(&chat_id, &attachment_id)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| ChatFailure {
+        code: "failed",
+        message: error.to_string(),
+        prepared_worktree: None,
+    })?
+}
+
+#[tauri::command(async)]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -742,6 +780,19 @@ pub async fn chat_remove_queued(
     }
 }
 
+#[tauri::command]
+pub async fn chat_reorder_queued(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    expected_order: Vec<String>,
+    order: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .reorder_queued(&chat_id, expected_order, order)
+        .await
+}
+
 #[tauri::command(async)]
 pub fn chat_check_queue_edits(
     bridge: State<'_, ChatBridge>,
@@ -788,6 +839,25 @@ pub async fn chat_change_setting(
     value: String,
 ) -> Outcome<SettingChangeView> {
     bridge.chats.change_setting(&chat_id, setting, &value).await
+}
+
+#[tauri::command(async)]
+pub fn chat_file_diff(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    tool_id: Option<String>,
+) -> Outcome<ticketd_core::ChatFileDiff> {
+    bridge.chats.file_diff(&chat_id, &path, tool_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn chat_read_local_image(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<String> {
+    bridge.chats.read_local_image(&chat_id, &path)
 }
 
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
@@ -856,6 +926,20 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
 #[tauri::command]
 pub async fn chat_stop(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
     bridge.chats.stop(&chat_id).await
+}
+
+/// Sends text directly to a sub-agent that accepts input.
+#[tauri::command]
+pub async fn chat_send_sub_agent(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent: String,
+    text: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .await
 }
 
 /// Stops one sub-agent of a Chat and nothing else. Stale when it no longer runs.

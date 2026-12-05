@@ -4,12 +4,10 @@ import { ChatError } from "@/features/chats/client";
 import {
   ChatFilesContext,
   splitPath,
+  splitStepPath,
   tailLength,
 } from "@/features/chats/files";
 import { Tooltip } from "@/components/ui/tooltip";
-
-/** A path in a step row is cut shorter than a changed file's, so two fit on a line. */
-const STEP_PATH = 36;
 
 /** A path as its muted folder, cut from the start, then its name in ink. */
 export function PathText({ path, max }: { path: string; max?: number }) {
@@ -24,10 +22,12 @@ export function PathText({ path, max }: { path: string; max?: number }) {
 
 /** A folder or file a step named, in mono, with its full path in the tooltip. */
 export function PathCode({ path }: { path: string }) {
+  const { folder, name } = splitStepPath(path);
   return (
     <Tooltip content={path}>
       <code className="chat-path">
-        <PathText path={path} max={STEP_PATH} />
+        {folder && <span className="chat-path-dir">{folder}</span>}
+        {name}
       </code>
     </Tooltip>
   );
@@ -42,14 +42,19 @@ export function PathCode({ path }: { path: string }) {
 export function FileName({
   path,
   onFailed,
+  diff,
+  toolId,
 }: {
   /** Relative to the Chat's folder. */
   path: string;
   onFailed: (message: string) => void;
+  diff?: boolean;
+  toolId?: string | undefined;
 }) {
-  const { open } = useContext(ChatFilesContext);
+  const { open, preview } = useContext(ChatFilesContext);
+  const openDiff = diff ? preview : undefined;
   const [gone, setGone] = useState(false);
-  const { folder, name } = splitPath(path, STEP_PATH);
+  const { folder, name } = splitStepPath(path);
   // A name of twelve characters or fewer is never cut; a longer one gives way
   // down to "…" and its tail.
   const split = name.length > 12 ? name.length - tailLength(name) : 0;
@@ -64,7 +69,7 @@ export function FileName({
   const keep = {
     "--keep": name.length - split + (split > 0 ? 1 : 0),
   } as CSSProperties;
-  if (!open || gone)
+  if ((!open && !openDiff) || gone)
     return (
       <Tooltip content={path}>
         <code className="chat-file-name" style={keep}>
@@ -79,8 +84,20 @@ export function FileName({
         className="chat-file-name"
         style={keep}
         aria-label={`Open ${path}`}
-        onClick={() =>
-          void open(path).then(
+        onClick={(event) => {
+          if (openDiff) {
+            openDiff(
+              {
+                kind: "diff",
+                title: name,
+                path,
+                ...(toolId !== undefined && { toolId }),
+              },
+              event.currentTarget,
+            );
+            return;
+          }
+          void open?.(path).then(
             () => onFailed(""),
             (reason: unknown) => {
               if (reason instanceof ChatError && reason.code === "gone") {
@@ -88,8 +105,8 @@ export function FileName({
                 onFailed(`${name} is no longer in this folder.`);
               } else onFailed(failureText(reason, `open ${name}`));
             },
-          )
-        }
+          );
+        }}
       >
         {text}
       </button>

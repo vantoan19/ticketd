@@ -37,6 +37,7 @@ import {
   SidebarMenuItem,
   SidebarMenuButton,
 } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/use-sidebar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -65,7 +66,6 @@ import {
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -250,7 +250,8 @@ export function WorkspaceSidebar({
 }) {
   // While the workspace graph is open no other entry reads as current.
   const view: View | null = workspaceGraphOpen ? null : viewName;
-  const isMobile = useIsMobile();
+  // The close button and its Sheet must switch layouts together.
+  const { isMobile } = useSidebar();
   const { sidebarCollapsed } = usePreferences();
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarCollapsed;

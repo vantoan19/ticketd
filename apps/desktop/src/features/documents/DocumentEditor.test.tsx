@@ -17,6 +17,7 @@ import { DocumentEditor } from "./DocumentEditor";
 import { documents } from "./api";
 import { TickingChanges } from "@/test/ticking-changes";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { syncReview } from "@/lib/sync-review-api";
 import { StatusLineRegion } from "@/components/ui/status-line";
 
@@ -348,16 +349,32 @@ it("keeps a failed capture open and retries the same request before returning", 
 });
 it("after a failed capture save, closing explains the risk and can discard", async () => {
   // DR-08: closing never waits on a save that cannot succeed.
-  vi.mocked(documents.save).mockRejectedValue({
+  vi.useFakeTimers();
+  const pendingSave = deferred<Awaited<ReturnType<typeof documents.save>>>();
+  const failure = {
     code: "workspace_read_only",
     message: "workspace database error: attempt to write a readonly database",
-  });
+  };
+  vi.mocked(documents.save)
+    .mockReturnValueOnce(pendingSave.promise)
+    .mockRejectedValue(failure);
   const close = vi.fn();
   renderEditor(<DocumentEditor initial={null} onClose={close} />);
   fireEvent.change(screen.getByLabelText("Your thought"), {
     target: { value: "A thought" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(documents.save).toHaveBeenCalledOnce();
+  // The debounce can expire after the rejection, before React commits the notice.
+  await act(async () => {
+    pendingSave.reject(failure);
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  expect(documents.save).toHaveBeenCalledOnce();
+  vi.useRealTimers();
   expect(
     await screen.findByText(
       "The workspace is read-only, so nothing changed. Your draft is still here.",

@@ -550,7 +550,8 @@ pub(super) fn writing_agents(
                     .query_row(
                         "SELECT r.state = 'running' FROM chat_sub_agent_runs r
                          JOIN chat_sub_agents s ON s.id = r.sub_agent_id
-                         WHERE s.chat_id = ?1 AND s.native_id = ?2 ORDER BY r.run DESC LIMIT 1",
+                         WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
+                         ORDER BY r.run DESC LIMIT 1",
                         params![credit.chat_id, native_id],
                         |row| row.get(0),
                     )

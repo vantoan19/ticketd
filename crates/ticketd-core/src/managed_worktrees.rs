@@ -83,7 +83,7 @@ struct AdminIdentity {
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
-struct FileIdentity {
+pub(super) struct FileIdentity {
     created: Option<std::time::SystemTime>,
     physical: PhysicalId,
 }
@@ -95,7 +95,7 @@ enum PhysicalId {
 }
 
 impl FileIdentity {
-    fn read(path: &Path) -> std::io::Result<Self> {
+    pub(super) fn read(path: &Path) -> std::io::Result<Self> {
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             return Err(std::io::Error::other("expected a directory"));
@@ -134,7 +134,7 @@ impl FileIdentity {
         })
     }
 
-    fn matches(&self, path: &Path) -> bool {
+    pub(super) fn matches(&self, path: &Path) -> bool {
         Self::read(path).is_ok_and(|identity| identity == *self)
     }
 }

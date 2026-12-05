@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ImageIcon } from "lucide-react";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
+import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { attachments } from "@/lib/api/attachments";
 
@@ -59,6 +60,7 @@ export function AttachmentImage({
   onReplace?: ReferenceReplacement | undefined;
 }) {
   const url = useInlineImage(uri);
+  const openInPane = useContext(AttachmentOpenInPane);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const label = alt || "Attachment";
@@ -74,7 +76,10 @@ export function AttachmentImage({
         type="button"
         className="markdown-image"
         aria-label={`Open ${label}`}
-        onClick={() => setOpen(true)}
+        onClick={(event) => {
+          if (openInPane) openInPane(uri, label, event.currentTarget);
+          else setOpen(true);
+        }}
       >
         <img src={url} alt={alt} onError={() => setFailed(url)} />
       </button>

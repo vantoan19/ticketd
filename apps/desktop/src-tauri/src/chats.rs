@@ -177,6 +177,15 @@ pub struct AttachmentInput {
     data_url: String,
 }
 
+impl AttachmentInput {
+    pub(crate) fn from_content(file: ChatAttachmentContent) -> Self {
+        Self {
+            name: file.name().to_owned(),
+            data_url: file.data_url(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct QueuedDraft {
     text: String,
@@ -1627,6 +1636,12 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Outcome<()> {
+        let host = self.host()?;
+        self.workspace()?.set_chat_pinned(chat_id, pinned)?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
         let live = self.started_host().map(|host| host.live());
@@ -2425,7 +2440,7 @@ impl Chats {
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
-        let tracker =
+        let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
         let mut chat = attached.snapshot.chat;
         let mut workspace = self.workspace();
@@ -2440,6 +2455,15 @@ impl Chats {
             Err(failure) => return Err(failure.clone()),
         };
         let around_stale = stored.is_none();
+        // Older sub-agent tools are a Workspace read; a busy Workspace leaves them for the
+        // next view refresh rather than blocking the live attach.
+        if let (Some(workspace), Some(before)) = (
+            stored,
+            history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()),
+        ) {
+            tracker.older_sub_agent_tools =
+                workspace.chat_sub_agent_tools_before(chat_id, before)?;
+        }
         let around = if let Some(workspace) = stored {
             let mut around = surroundings(
                 workspace,
@@ -3012,6 +3036,18 @@ impl Chats {
         Ok(())
     }
 
+    pub fn attachment_preview(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+        Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
+    }
+
+    pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        Ok(self.workspace()?.chat_attachment_pdf(chat_id, id)?)
+    }
+
     pub fn export_attachment(&self, chat_id: &str, id: &str, destination: &Path) -> Outcome<()> {
         self.host()?;
         self.workspace()?
@@ -3069,16 +3105,25 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn reorder_queued(
+        &self,
+        chat_id: &str,
+        expected_order: Vec<String>,
+        order: Vec<String>,
+    ) -> Outcome<()> {
+        Ok(self
+            .host()?
+            .reorder_queued(chat_id, expected_order, order)
+            .await?)
+    }
+
     pub async fn edit_queued(&self, chat_id: &str, message_id: &str) -> Outcome<QueuedDraft> {
         let (text, attachments) = self.host()?.prepare_queue_edit(chat_id, message_id).await?;
         Ok(QueuedDraft {
             text,
             attachments: attachments
                 .into_iter()
-                .map(|file| AttachmentInput {
-                    name: file.name().to_owned(),
-                    data_url: file.data_url(),
-                })
+                .map(AttachmentInput::from_content)
                 .collect(),
         })
     }
@@ -3148,6 +3193,15 @@ impl Chats {
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
         Ok(self.host()?.stop(chat_id).await?)
+    }
+
+    /// Sends the person's text to one sub-agent in the live session.
+    pub async fn send_sub_agent(&self, chat_id: &str, sub_agent: &str, text: &str) -> Outcome<()> {
+        text_argument(text, "The message")?;
+        Ok(self
+            .host()?
+            .send_sub_agent(chat_id, sub_agent, text)
+            .await?)
     }
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
@@ -3678,6 +3732,42 @@ impl Chats {
     /// The whole output of one of the Chat's steps; views carry only its last lines.
     pub fn step_output(&self, chat_id: &str, tool_id: &str) -> Outcome<Option<String>> {
         Ok(self.workspace()?.chat_tool_output(chat_id, tool_id)?)
+    }
+
+    pub fn file_diff(
+        &self,
+        chat_id: &str,
+        path: &str,
+        tool_id: Option<&str>,
+    ) -> Outcome<ticketd_core::ChatFileDiff> {
+        let workspace = self.workspace()?;
+        let patches = if let Some(tool_id) = tool_id {
+            let Some(ChatItem::Tool(tool)) = workspace.chat_history_item(chat_id, tool_id)? else {
+                return Err(ticketd_core::Error::Chat(
+                    "This step could not be found in the Chat.".into(),
+                )
+                .into());
+            };
+            let chat = workspace.chat(chat_id)?;
+            if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
+                workspace
+                    .chat_steps_for_report(chat_id, &tool)?
+                    .iter()
+                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .collect()
+            } else {
+                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
+    }
+
+    pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
+        Ok(self
+            .workspace()?
+            .chat_read_local_image(chat_id, Path::new(path))?)
     }
 
     /// A file in the Chat's folder, for the system to open: one a step named

@@ -36,11 +36,11 @@ One run of the harness from a message the person sent, from the main agent resum
 One thing the main agent or a sub-agent did, in ticketd's words, whatever the harness called it. A step belongs to the agent that did it, and not necessarily to a turn: a sub-agent can keep working after the turn that started it has ended.
 
 **Main agent**:
-The agent a Chat's harness runs for the person, the one the person's messages go to. Sub-agents work for it. Say "main agent" where a harness name would be ambiguous.
+The agent a Chat's harness runs for the person. Messages sent in Main Chat go to it. Sub-agents work for it. Say "main agent" where a harness name would be ambiguous.
 _Avoid_: Parent, lead
 
 **Sub-agent**:
-An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. It is not a Chat, and the person cannot message it. ticketd shows it, can stop it where the harness allows, and credits ticket writes to it, but never starts one. A sub-agent the main agent resumes is the same sub-agent with a new run. Background commands and monitors are Steps, not sub-agents.
+An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. When the main agent or the person resumes a sub-agent, it begins a new run of the same sub-agent. Background commands and monitors are Steps, not sub-agents.
 _Avoid_: Subagent, helper, child, task, thread, worker
 
 **Steer**:

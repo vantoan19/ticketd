@@ -5,8 +5,8 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Chat, ChatInputStanding, QUEUED_CHAT_INPUT, credit, delete_queued_input, invalid, log,
-    read_chat, read_message, request_outcome, save_outcome, trim,
+    Chat, ChatInputStanding, QUEUED_CHAT_INPUT, credit, delete_user_input, invalid, log, read_chat,
+    read_message, request_outcome, save_outcome, trim,
 };
 use crate::{Error, SendBackOutcome, Workspace, ticket_change, write_scope::WriteScope};
 
@@ -90,7 +90,7 @@ pub(crate) fn withdraw(connection: &Connection, activity_id: &str) -> Result<(),
     if let Some(Target { chat_id, .. }) = target(connection, activity_id)?
         && read_message(connection, activity_id)?.is_some_and(|message| message.queued)
     {
-        delete_queued_input(connection, activity_id)?;
+        delete_user_input(connection, activity_id)?;
         log(connection, &chat_id, "chat", &chat_id)?;
         trim(connection, &chat_id)?;
     }

@@ -183,6 +183,8 @@ pub struct SubAgentSupport {
     pub reasoning: bool,
     /// It reports the model a sub-agent runs on; when false the view names the harness.
     pub model: bool,
+    /// It can report a sub-agent's token usage.
+    pub usage: bool,
     /// It reports when a sub-agent finishes.
     pub end: bool,
     /// One sub-agent can be stopped without the others, while it runs in the background
@@ -190,6 +192,8 @@ pub struct SubAgentSupport {
     pub stop: bool,
     /// A sub-agent that was lost can be resumed.
     pub resume: bool,
+    /// The adapter can send direct input when the loaded sub-agent confirms it.
+    pub direct_message: bool,
     /// The harness never resumes the main agent when a sub-agent finishes, so ticketd
     /// sends the message that does.
     pub wake: bool,
@@ -269,9 +273,11 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
         text: true,
         reasoning: true,
         model: true,
+        usage: true,
         end: true,
         stop: true,
         resume: true,
+        direct_message: false,
         wake: false,
         // Claude Code gives a sub-agent's command no key of its own: its writes are
         // credited by commit order.
@@ -335,9 +341,11 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
         // A child's reasoning items are not mapped; only its messages are.
         reasoning: false,
         model: true,
+        usage: true,
         end: true,
         stop: true,
         resume: false,
+        direct_message: true,
         wake: true,
         call_variable: Some("CODEX_TOOL_CALL_ID"),
         call_key_path: &[],
@@ -415,10 +423,12 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
         text: false,
         reasoning: false,
         model: true,
+        usage: false,
         end: false,
         // `session/cancel` ends everything; there is no stop for one child.
         stop: false,
         resume: false,
+        direct_message: false,
         wake: false,
         // `ANTIGRAVITY_SOURCE_METADATA` is JSON that carries the ID of the tool call that
         // runs the command (the ID a sub-agent's Step has after its `<childId>:` prefix).
@@ -539,6 +549,8 @@ mod tests {
         // resumes the main agent by itself, so ticketd never wakes it; its commands carry
         // no per-call key.
         let claude = declared("claude-code");
+        assert!(claude.usage);
+        assert!(!claude.direct_message);
         assert_eq!(
             flags(claude),
             (true, true, true, true, true, true, true, true, false)
@@ -551,6 +563,8 @@ mod tests {
         // Codex does not say what a child was asked or its reasoning, cannot resume a lost
         // one, never resumes an idle main agent (ticketd wakes it), and names the command.
         let codex = declared("codex");
+        assert!(codex.usage);
+        assert!(codex.direct_message);
         assert_eq!(
             flags(codex),
             (true, false, true, false, true, true, true, false, true)
@@ -564,6 +578,8 @@ mod tests {
         // nothing of its words, reasoning or end; it cannot stop one alone; the key of a
         // command is inside a JSON value.
         let antigravity = declared("antigravity");
+        assert!(!antigravity.usage);
+        assert!(!antigravity.direct_message);
         assert_eq!(
             flags(antigravity),
             (true, true, false, false, true, false, false, false, false)

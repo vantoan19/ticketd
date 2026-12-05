@@ -61,6 +61,9 @@ impl StopReason {
             | HostError::InteractionExpired
             | HostError::SubAgentGone
             | HostError::SubAgentNotStopped(_)
+            | HostError::SubAgentInputRefused(_)
+            | HostError::SubAgentInputRejected(_)
+            | HostError::SubAgentInputUnconfirmed
             | HostError::ContactLost
             | HostError::PermissionRestartCleanupUnconfirmed
             | HostError::Harness(_)

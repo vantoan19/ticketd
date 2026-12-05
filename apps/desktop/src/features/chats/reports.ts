@@ -106,9 +106,11 @@ export function fileKind(file: ChangedFile): string | null {
   }
 }
 
-/** "Open src/auth/limiter.ts in your editor, new file, 48 lines added". */
-export function fileLabel(file: ChangedFile): string {
-  const parts = [`Open ${file.path} in your editor`];
+/** "Open src/auth/limiter.ts diff, new file, 48 lines added". */
+export function fileLabel(file: ChangedFile, preview: boolean): string {
+  const parts = [
+    preview ? `Open ${file.path} diff` : `Open ${file.path} in your editor`,
+  ];
   const kind = fileKind(file);
   if (kind) parts.push(`${kind} file`);
   if (!file.confirmed) parts.push("not confirmed");

@@ -1813,6 +1813,7 @@ describe("reasoning, files, context and settings", () => {
         change: null,
         added_lines: 2,
         removed_lines: 1,
+        patch: "@@ -1,2 +1,3 @@\n-a\n+b\n+c\n d\n",
       },
       {
         kind: "file",
@@ -1820,6 +1821,7 @@ describe("reasoning, files, context and settings", () => {
         change: "create",
         added_lines: 2,
         removed_lines: 0,
+        patch: "@@ -0,0 +1,2 @@\n+one\n+two\n",
       },
       { kind: "task_created", task_id: "1", subject: "Write tests" },
       null,
@@ -2018,6 +2020,34 @@ describe("sub-agents", () => {
         reason: null,
         summary: 'Agent "Find limiter bypasses" finished',
       },
+    ]);
+  });
+
+  it("only forwards reported token totals for registered sub-agent tasks", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(started());
+    const progress = {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "agent-1",
+      run_id: "run-a",
+      usage: { total_tokens: 250, tool_uses: 2, duration_ms: 500 },
+    };
+    fake.push({ ...progress, task_id: "shell-1" });
+    fake.push(progress);
+    fake.push({
+      ...progress,
+      subtype: "task_notification",
+      status: "completed",
+      usage: { total_tokens: 420, tool_uses: 3, duration_ms: 1000 },
+    });
+    await settle();
+    expect(h.named("sub_agent_updated")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 250 } },
+    ]);
+    expect(h.named("sub_agent_ended")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 420 } },
     ]);
   });
 

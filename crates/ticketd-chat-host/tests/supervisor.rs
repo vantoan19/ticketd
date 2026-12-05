@@ -7870,6 +7870,60 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_worktree_stop_warning_clears_when_the_harness_exits_in_the_background() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+    f.send("Start a sub-agent").await;
+    f.emit(EventKind::SubAgentStarted(
+        ticketd_chat_host::SubAgentStart {
+            sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+            run: None,
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Slow check"}),
+        },
+    ))
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(f.live().await.sub_agents, 1);
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: "the process did not exit".to_owned(),
+    });
+    assert!(matches!(
+        f.host.stop(&f.chat.id).await,
+        Err(HostError::SubAgentNotStopped(_))
+    ));
+    let (view, mut subscription) = f.host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(view.live.activity, Activity::Idle);
+    assert!(view.live.can_retry_stop);
+    assert!(matches!(
+        view.live.problem,
+        Some(ChatProblem::CleanupUnconfirmed { .. })
+    ));
+
+    f.fake
+        .set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(update) = subscription.next().await {
+            if matches!(update, ChatUpdate::Live(live) if live.problem.is_none() && !live.can_retry_stop) {
+                return;
+            }
+        }
+        panic!("Chat subscription closed during cleanup");
+    })
+    .await
+    .expect("the cleanup warning should clear without another host command");
+    assert_eq!(f.host.live()[&f.chat.id].problem, None);
+    assert!(!f.host.live()[&f.chat.id].can_retry_stop);
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut core = f.core();

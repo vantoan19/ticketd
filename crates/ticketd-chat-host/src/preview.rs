@@ -578,6 +578,7 @@ pub(crate) fn assistant_message(
         note: None,
         attempts: Vec::new(),
         created_at: String::new(),
+        native_sub_agent_run_id: None,
     }
 }
 

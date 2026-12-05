@@ -1,5 +1,6 @@
 import type { LinkedRecord } from "@/features/chats/client";
 import { createContext } from "react";
+import type { OpenChatFile } from "./chat-file-tabs";
 
 /**
  * What a transcript's file names need from their Chat: its folder's name, and how
@@ -8,6 +9,9 @@ import { createContext } from "react";
  */
 export type ChatFiles = {
   folder: string;
+  chatId?: string;
+  folderPath?: string;
+  preview?: OpenChatFile;
   /** Fails with a `gone` ChatError when the file is no longer there. */
   open?: (path: string) => Promise<void>;
   /** A step's whole output by its tool call, for a row that carries only its end. */
@@ -20,6 +24,19 @@ export const SentLinksContext = createContext<{
   links: LinkedRecord[];
   trashed: string[];
 }>({ links: [], trashed: [] });
+
+/** Admit image paths as data for the host's Chat-folder-scoped reader. */
+export function localChatImagePath(source: string) {
+  try {
+    const path = decodeURIComponent(source);
+    if (!path || path.startsWith("//")) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path))
+      return null;
+    return path;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A path as its folder and its file name, cut from the start: a long folder keeps its
@@ -45,6 +62,11 @@ export function splitPath(
     kept = next;
   }
   return { folder: `…/${kept}`, name };
+}
+
+/** Step labels keep paths short enough to show two on one line. */
+export function splitStepPath(path: string) {
+  return splitPath(path, 36);
 }
 
 // A search scope that names a place; a glob (one with * ? [ or {) is a pattern.

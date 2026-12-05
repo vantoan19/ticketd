@@ -1,0 +1,10 @@
+{"note":"Continues sub_agent_direct_input_stop. A fresh load accepts another start while the timed-out start can still be acknowledged."}
+{"server":{"method":"thread/status/changed","params":{"threadId":"child-1","status":{"type":"notLoaded"}}}}
+{"mark":"the idle child unloaded"}
+{"server":{"method":"thread/started","params":{"thread":{"id":"child-1","status":{"type":"idle"},"canAcceptDirectInput":true}}}}
+{"mark":"the child reported a fresh grant"}
+{"client":{"id":6,"method":"turn/start","params":{"threadId":"child-1","clientUserMessageId":"sub-3","input":[{"type":"text","text":"Follow up","text_elements":[]}]}}}
+{"server":{"id":5,"result":{"turn":{"id":"old-direct","status":"completed","rootTurnId":"old-direct"}}}}
+{"mark":"the old request received its reply"}
+{"server":{"id":6,"result":{"turn":{"id":"new-direct","status":"interrupted","rootTurnId":"new-direct"}}}}
+{"mark":"the new request received its reply"}

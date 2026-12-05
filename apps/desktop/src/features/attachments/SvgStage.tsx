@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import type { StageSource } from "./stage-source";
 import {
   describeFailure,
   type FailureDescription,
@@ -23,6 +24,7 @@ type Loaded =
  */
 export function SvgStage({
   workspace,
+  content,
   file,
   attempt,
   onRetry,
@@ -30,13 +32,11 @@ export function SvgStage({
   onNaturalSize,
   scrollerRef,
   keysRef,
-}: {
-  workspace: string;
-  file: Attachment;
+}: StageSource<string> & {
   attempt: number;
   onRetry: () => void;
   onError: () => void;
-  onNaturalSize: (size: Size) => void;
+  onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
@@ -44,7 +44,11 @@ export function SvgStage({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
-    attachments.text(workspace, file.id).then(
+    const svg =
+      content === undefined
+        ? attachments.text(workspace, file.id)
+        : Promise.resolve(content);
+    svg.then(
       (source) => {
         if (active)
           setLoaded({
@@ -63,7 +67,7 @@ export function SvgStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, file.id]);
+  }, [key, workspace, content, file.id]);
   const current = loaded?.key === key ? loaded : null;
   if (!current) return <PreviewLoading />;
   if ("failure" in current)
@@ -73,7 +77,7 @@ export function SvgStage({
       file={file}
       url={current.url}
       onError={onError}
-      onNaturalSize={onNaturalSize}
+      {...(onNaturalSize && { onNaturalSize })}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
     />

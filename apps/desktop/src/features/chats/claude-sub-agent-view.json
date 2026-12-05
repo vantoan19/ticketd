@@ -50,6 +50,8 @@
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "steps_count": 2,
+        "files_changed": 0,
         "brief": {
           "text": "Review src/limiter.ts and have the tests checked.",
           "source": "main_agent"
@@ -59,9 +61,11 @@
           "text": true,
           "reasoning": true,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
+          "resume": true,
+          "direct_message": false
         }
       },
       {
@@ -75,6 +79,8 @@
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "steps_count": 1,
+        "files_changed": 0,
         "brief": {
           "text": "Read the limiter tests.",
           "source": "sub_agent"
@@ -84,9 +90,11 @@
           "text": true,
           "reasoning": true,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
+          "resume": true,
+          "direct_message": false
         }
       }
     ]
