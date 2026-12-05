@@ -9,11 +9,12 @@ use serde_json::{Map, Value, json};
 
 use crate::runtime::RuntimeState;
 use crate::{
-    ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand, InteractionAnswer,
-    InteractionKind, InteractionRequest, InteractionResolution, NativeItemId, NativeRequestId,
-    NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem, ProblemKind,
-    ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart, SubAgentStopper,
-    SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter, reset_time,
+    ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand,
+    InteractionAnswer, InteractionKind, InteractionRequest, InteractionResolution, NativeItemId,
+    NativeRequestId, NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem,
+    ProblemKind, ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart,
+    SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
+    reset_time,
 };
 
 use super::background::Tasks;
@@ -334,7 +335,10 @@ impl Session {
             "sub_agent_ended" => self.sub_agent_ended(event, &mut events),
             "background_task_started" => {
                 let agents = &self.sub_agents.known;
-                events.extend(self.background.started(event, &|id| agents.contains_key(id)));
+                events.extend(
+                    self.background
+                        .started(event, &|id| agents.contains_key(id)),
+                );
             }
             "background_task_updated" => events.extend(self.background.updated(event)),
             "background_task_ended" => {
@@ -343,7 +347,10 @@ impl Session {
             }
             "background_tasks_snapshot" => {
                 let agents = &self.sub_agents.known;
-                events.extend(self.background.snapshot(event, &|id| agents.contains_key(id)));
+                events.extend(
+                    self.background
+                        .snapshot(event, &|id| agents.contains_key(id)),
+                );
             }
             "task_output_result" => events.extend(self.background.output(event)),
             "context_usage" => events.extend(Reports::context(event)),

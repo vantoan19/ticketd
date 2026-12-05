@@ -3166,7 +3166,11 @@ mod background_tasks {
                     "prompt": "Look around.", "spawn_depth": 1}),
         );
 
-        let events = play(&mut session, "background_task_started", &start("bg", Some("r1"), Some("sa")));
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), Some("sa")),
+        );
         let [EventKind::BackgroundTaskStarted(started)] = events.as_slice() else {
             panic!("one start: {events:?}");
         };
@@ -3177,7 +3181,11 @@ mod background_tasks {
         assert_eq!(started.run.as_deref(), Some("r1"));
 
         // A parent that is no known sub-agent owns nothing: the Main Chat does.
-        let events = play(&mut session, "background_task_started", &start("bg2", None, Some("nobody")));
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg2", None, Some("nobody")),
+        );
         let [EventKind::BackgroundTaskStarted(started)] = events.as_slice() else {
             panic!("one start: {events:?}");
         };
@@ -3187,10 +3195,28 @@ mod background_tasks {
     #[test]
     fn frames_of_an_older_run_are_late_and_a_newer_run_replaces_the_task() {
         let mut session = Session::default();
-        play(&mut session, "background_task_started", &start("bg", Some("r2"), None));
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r2"), None),
+        );
 
-        assert!(play(&mut session, "background_task_started", &start("bg", Some("r1"), None)).is_empty());
-        assert!(play(&mut session, "background_task_ended", &end("bg", Some("r1"), "completed")).is_empty());
+        assert!(
+            play(
+                &mut session,
+                "background_task_started",
+                &start("bg", Some("r1"), None)
+            )
+            .is_empty()
+        );
+        assert!(
+            play(
+                &mut session,
+                "background_task_ended",
+                &end("bg", Some("r1"), "completed")
+            )
+            .is_empty()
+        );
         assert!(
             play(
                 &mut session,
@@ -3201,19 +3227,44 @@ mod background_tasks {
             .is_empty()
         );
 
-        let events = play(&mut session, "background_task_ended", &end("bg", Some("r2"), "completed"));
-        assert!(matches!(events.as_slice(), [EventKind::BackgroundTaskEnded(_)]));
+        let events = play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r2"), "completed"),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskEnded(_)]
+        ));
         // The end settles once; a repeat says nothing new.
-        assert!(play(&mut session, "background_task_ended", &end("bg", Some("r2"), "completed")).is_empty());
+        assert!(
+            play(
+                &mut session,
+                "background_task_ended",
+                &end("bg", Some("r2"), "completed")
+            )
+            .is_empty()
+        );
         // A newer run brings it back.
-        let events = play(&mut session, "background_task_started", &start("bg", Some("r3"), None));
-        assert!(matches!(events.as_slice(), [EventKind::BackgroundTaskStarted(_)]));
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r3"), None),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskStarted(_)]
+        ));
     }
 
     #[test]
     fn an_update_carries_what_changed_and_progress_what_it_reports() {
         let mut session = Session::default();
-        play(&mut session, "background_task_started", &start("bg", None, None));
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
         let nothing = json!({"task_id": "bg", "run_id": null, "description": null, "summary": null,
                              "tool_use_id": null, "background": null, "usage": null});
         assert!(play(&mut session, "background_task_updated", &nothing).is_empty());
@@ -3225,8 +3276,10 @@ mod background_tasks {
                     "summary": "12 of 40", "tool_use_id": null, "background": null,
                     "usage": {"total_tokens": 9, "tool_uses": null, "duration_ms": 5}}),
         );
-        let [EventKind::BackgroundTaskUpdated(update), EventKind::BackgroundTaskProgress(progress)] =
-            events.as_slice()
+        let [
+            EventKind::BackgroundTaskUpdated(update),
+            EventKind::BackgroundTaskProgress(progress),
+        ] = events.as_slice()
         else {
             panic!("an update and progress: {events:?}");
         };
@@ -3239,21 +3292,35 @@ mod background_tasks {
     fn how_a_task_ended_comes_from_the_notification_and_a_stop_ticketd_asked_for_is_the_persons() {
         let mut session = Session::default();
         for task in ["done", "bad", "killed", "asked"] {
-            play(&mut session, "background_task_started", &start(task, None, None));
+            play(
+                &mut session,
+                "background_task_started",
+                &start(task, None, None),
+            );
         }
         session.task_stop_asked("asked").unwrap();
 
-        let outcome = |session: &mut Session, task: &str, status: &str| {
-            match play(session, "background_task_ended", &end(task, None, status)).as_slice() {
-                [EventKind::BackgroundTaskEnded(end)] => {
-                    assert_eq!(end.output_file.as_deref(), Some("/work/out"));
-                    end.outcome
-                }
-                other => panic!("one end: {other:?}"),
+        let outcome = |session: &mut Session, task: &str, status: &str| match play(
+            session,
+            "background_task_ended",
+            &end(task, None, status),
+        )
+        .as_slice()
+        {
+            [EventKind::BackgroundTaskEnded(end)] => {
+                assert_eq!(end.output_file.as_deref(), Some("/work/out"));
+                end.outcome
             }
+            other => panic!("one end: {other:?}"),
         };
-        assert_eq!(outcome(&mut session, "done", "completed"), BackgroundTaskOutcome::Completed);
-        assert_eq!(outcome(&mut session, "bad", "failed"), BackgroundTaskOutcome::Failed);
+        assert_eq!(
+            outcome(&mut session, "done", "completed"),
+            BackgroundTaskOutcome::Completed
+        );
+        assert_eq!(
+            outcome(&mut session, "bad", "failed"),
+            BackgroundTaskOutcome::Failed
+        );
         assert_eq!(
             outcome(&mut session, "killed", "stopped"),
             BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::MainAgent)
@@ -3263,16 +3330,34 @@ mod background_tasks {
             BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::Person)
         );
         // Nothing is running to stop now.
-        assert_eq!(session.task_stop_asked("asked"), Err(Refusal::UnknownBackgroundTask));
-        assert_eq!(session.task_stop_asked("never"), Err(Refusal::UnknownBackgroundTask));
+        assert_eq!(
+            session.task_stop_asked("asked"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
+        assert_eq!(
+            session.task_stop_asked("never"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
     }
 
     #[test]
     fn a_snapshot_lists_what_runs_and_never_brings_back_or_ends_a_task() {
         let mut session = Session::default();
-        play(&mut session, "background_task_started", &start("a", Some("r1"), None));
-        play(&mut session, "background_task_started", &start("b", Some("r1"), None));
-        play(&mut session, "background_task_ended", &end("b", Some("r1"), "completed"));
+        play(
+            &mut session,
+            "background_task_started",
+            &start("a", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_started",
+            &start("b", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("b", Some("r1"), "completed"),
+        );
 
         let listed = |task: &str, run: &str| {
             json!({"task_id": task, "run_id": run, "kind": "monitor", "parent_task_id": null,
@@ -3287,11 +3372,22 @@ mod background_tasks {
         let [EventKind::BackgroundTasksSnapshot(snapshot)] = events.as_slice() else {
             panic!("one snapshot: {events:?}");
         };
-        let named: Vec<_> = snapshot.running.iter().map(|start| start.task.0.as_str()).collect();
+        let named: Vec<_> = snapshot
+            .running
+            .iter()
+            .map(|start| start.task.0.as_str())
+            .collect();
         assert_eq!(named, ["a", "c"]);
         // `a` was listed after ticketd saw it end? No: it still runs, so its end still counts.
-        let events = play(&mut session, "background_task_ended", &end("a", Some("r1"), "failed"));
-        assert!(matches!(events.as_slice(), [EventKind::BackgroundTaskEnded(_)]));
+        let events = play(
+            &mut session,
+            "background_task_ended",
+            &end("a", Some("r1"), "failed"),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskEnded(_)]
+        ));
     }
 
     fn output(task: &str, tail: &str, total: u64) -> Value {
@@ -3312,7 +3408,11 @@ mod background_tasks {
     #[test]
     fn polled_output_becomes_the_text_that_grew_and_only_while_the_task_runs() {
         let mut session = Session::default();
-        play(&mut session, "background_task_started", &start("bg", Some("r1"), None));
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
         play(
             &mut session,
             "background_task_started",
@@ -3324,33 +3424,70 @@ mod background_tasks {
         // One question is open at a time.
         assert!(session.output_polls().is_empty());
 
-        assert_eq!(deltas(play(&mut session, "task_output_result", &output("bg", "one\n", 4))), ["one\n"]);
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )),
+            ["one\n"]
+        );
         assert_eq!(session.output_polls(), ["bg"]);
         // Nothing new: no delta. Then growth: only the new bytes of the tail.
-        assert!(play(&mut session, "task_output_result", &output("bg", "one\n", 4)).is_empty());
+        assert!(
+            play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )
+            .is_empty()
+        );
         session.output_polls();
         assert_eq!(
-            deltas(play(&mut session, "task_output_result", &output("bg", "one\ntwo\n", 8))),
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\ntwo\n", 8)
+            )),
             ["two\n"]
         );
         // More than the tail holds grew: the tail is all there is.
         session.output_polls();
         assert_eq!(
-            deltas(play(&mut session, "task_output_result", &output("bg", "xyz", 5000))),
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "xyz", 5000)
+            )),
             ["xyz"]
         );
 
         // An answer that arrives after the end adds nothing, and an ended task is not asked.
         session.output_polls();
-        play(&mut session, "background_task_ended", &end("bg", Some("r1"), "completed"));
-        assert!(play(&mut session, "task_output_result", &output("bg", "late", 5004)).is_empty());
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        assert!(
+            play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "late", 5004)
+            )
+            .is_empty()
+        );
         assert!(session.output_polls().is_empty());
     }
 
     #[test]
     fn a_task_whose_output_is_refused_is_not_asked_again() {
         let mut session = Session::default();
-        play(&mut session, "background_task_started", &start("bg", None, None));
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
         session.output_polls();
         let refused = json!({"id": "c9", "task_id": "bg", "outcome": "refused", "output": "",
                              "total_bytes": 0, "truncated": false, "message": "no"});
@@ -3401,8 +3538,14 @@ mod background_tasks {
                 if end.outcome == BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::Person)
         ));
         // Nothing runs now, and nothing unknown ever did.
-        assert_eq!(runtime.stop_background_task(stop("bg")).await, StopBackgroundTaskOutcome::NotRunning);
-        assert_eq!(runtime.stop_background_task(stop("nope")).await, StopBackgroundTaskOutcome::NotRunning);
+        assert_eq!(
+            runtime.stop_background_task(stop("bg")).await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
+        assert_eq!(
+            runtime.stop_background_task(stop("nope")).await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -3424,7 +3567,9 @@ mod background_tasks {
         let (outcome, ()) = tokio::join!(runtime.stop_background_task(stop("bg")), answering);
         assert_eq!(
             outcome,
-            StopBackgroundTaskOutcome::Refused { reason: "no such task".to_owned() }
+            StopBackgroundTaskOutcome::Refused {
+                reason: "no such task".to_owned()
+            }
         );
         peer.load(
             r#"{"server":{"v":1,"generation":7,"event":"background_task_ended","task_id":"bg","run_id":null,"tool_use_id":null,"status":"stopped","reason":null,"summary":null,"output_file":null,"exit_code":null}}"#,
@@ -3449,7 +3594,10 @@ mod background_tasks {
 
         for (tail, total) in [("one\n", 4), ("one\ntwo\n", 8)] {
             let written = peer.written().await;
-            assert_eq!((written["cmd"].as_str(), written["task_id"].as_str()), (Some("task_output"), Some("bg")));
+            assert_eq!(
+                (written["cmd"].as_str(), written["task_id"].as_str()),
+                (Some("task_output"), Some("bg"))
+            );
             let id = written["id"].clone();
             peer.send(&format!(
                 "{{\"v\":1,\"generation\":7,\"event\":\"task_output_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"ok\",\"output\":\"{}\",\"total_bytes\":{total},\"truncated\":false,\"message\":null}}\n",

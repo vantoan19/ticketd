@@ -182,7 +182,11 @@ impl Tasks {
     }
 
     /// `stopper` is who a stop is credited to when ticketd did not ask for this task's.
-    pub(super) fn ended(&mut self, event: &Value, stopper: BackgroundTaskStopper) -> Vec<EventKind> {
+    pub(super) fn ended(
+        &mut self,
+        event: &Value,
+        stopper: BackgroundTaskStopper,
+    ) -> Vec<EventKind> {
         let Some(task) = text(event, "task_id") else {
             return Vec::new();
         };
@@ -237,9 +241,9 @@ impl Tasks {
             // A task this session saw end, or an older run of one, is not running.
             .filter(|start| self.observe_start(start))
             .collect();
-        vec![EventKind::BackgroundTasksSnapshot(BackgroundTasksSnapshot {
-            running,
-        })]
+        vec![EventKind::BackgroundTasksSnapshot(
+            BackgroundTasksSnapshot { running },
+        )]
     }
 
     /// ticketd is about to ask Claude Code to stop `task`.

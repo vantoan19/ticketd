@@ -12,11 +12,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use std::sync::Weak;
 use ticketd_core::ChatAttachmentContent;
 use tokio::io::BufReader;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::time::{sleep, timeout};
-use std::sync::Weak;
 
 use crate::attachment_input::AttachmentFiles;
 use crate::install::parse_version;
@@ -31,8 +31,9 @@ use crate::{
     InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
     NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal,
     RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey,
-    SettingOutcome, StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
-    SubmissionId, SubmissionKind, UsageState, UsageWindow,
+    SettingOutcome, StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest,
+    StopSubAgentOutcome, StopSubAgentRequest, Submission, SubmissionId, SubmissionKind, UsageState,
+    UsageWindow,
 };
 
 use super::attachment_refusal;
@@ -646,7 +647,13 @@ impl Connection {
             }
             "task_output_result" => {
                 state.commands.remove(id);
-                return events(state.session.event(name, &event).map(|(e, _)| e).unwrap_or_default());
+                return events(
+                    state
+                        .session
+                        .event(name, &event)
+                        .map(|(e, _)| e)
+                        .unwrap_or_default(),
+                );
             }
             "setting_result" => {
                 let applied = match state.commands.get(id).map(|command| &command.kind) {
@@ -1415,7 +1422,12 @@ impl HarnessRuntime for ClaudeRuntime {
                 Ok((command, Kind::StopTask))
             })
             .await;
-        let not_asked = || self.connection.state().session.task_stop_not_asked(&request.task.0);
+        let not_asked = || {
+            self.connection
+                .state()
+                .session
+                .task_stop_not_asked(&request.task.0)
+        };
         match outcome {
             CallOutcome::Refused(Refusal::UnknownBackgroundTask) => {
                 StopBackgroundTaskOutcome::NotRunning

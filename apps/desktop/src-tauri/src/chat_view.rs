@@ -6628,11 +6628,17 @@ mod tests {
             let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents)
                 .with_background_tasks(&stored.background_tasks);
             let views = tracker.background_task_views(&stored.chat);
-            let kinds: Vec<_> = views.iter().map(|view| (view.native_id.as_str(), view.kind)).collect();
+            let kinds: Vec<_> = views
+                .iter()
+                .map(|view| (view.native_id.as_str(), view.kind))
+                .collect();
             assert_eq!(kinds, [("bg-1", "command"), ("mon-1", "monitor")], "{name}");
             for view in &views {
                 assert_eq!(view.owner, None);
-                assert!(view.stoppable == (view.state == "running"), "{name} {view:?}");
+                assert!(
+                    view.stoppable == (view.state == "running"),
+                    "{name} {view:?}"
+                );
             }
             if name == "running" {
                 assert!(views.iter().all(|view| view.state == state));
