@@ -393,6 +393,7 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
                 let options = Options {
                     client_version: "0.0.0-test".to_owned(),
                     list_settings: false,
+                    reconcile_terminals: false,
                     ..Options::default()
                 };
                 runtime::open_over(io, &request, options).await
