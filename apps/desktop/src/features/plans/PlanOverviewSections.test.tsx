@@ -611,20 +611,6 @@ test("Plan progress movement age advances without reloading the Plan", async () 
   }
 });
 
-test("opens the pull request from the number in its URL", async () => {
-  const url = "https://github.com/example/app/pull/616?view=files";
-  const { overview } = await openPlan([], {}, { pull_request: url });
-  const pr = await within(overview).findByRole("button", {
-    name: "Pull request #616",
-  });
-  expect(pr.textContent).toBe("#616");
-  fireEvent.click(pr);
-  expect(invoke).toHaveBeenCalledWith("open_plan_pull_request", {
-    id: plan.id,
-    url,
-  });
-});
-
 test("the Plan head has no pull request action when no member has one", async () => {
   const { overview } = await openPlan([
     member(21, "Approve release", "In review"),

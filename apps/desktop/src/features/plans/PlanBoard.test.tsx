@@ -453,9 +453,7 @@ test("Plans keep their header and remember List or Board without repeating the O
       .getAttribute("aria-checked"),
   ).toBe("true");
   expect(screen.getByText("Ship across projects")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Spec: Release specification" }),
-  ).toBeTruthy();
+  // The Spec is the record column's (Files & Documents), not the head's.
   expect(screen.getByText("1 of 2 done")).toBeTruthy();
   await chooseView("Board");
   await settle();

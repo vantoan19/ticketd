@@ -214,12 +214,3 @@
   padding-block: 24px 40px;
   padding-inline: 24px calc(24px - var(--plan-overview-scrollbar));
 }
-
-:where([data-width~="max-600"])
-  :is(
-    .plan-overview-purpose,
-    .plan-overview-links,
-    .plan-overview-progress-word
-  ) {
-  display: none;
-}
