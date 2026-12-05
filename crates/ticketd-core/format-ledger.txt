@@ -1536,3 +1536,30 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 125
 + column chat_sub_agent_runs.terminal_only
+
+## 126
++ table chat_background_tasks
++ column chat_background_tasks.chat_id
++ column chat_background_tasks.command
++ column chat_background_tasks.detail
++ column chat_background_tasks.ended_at
++ column chat_background_tasks.exit_code
++ column chat_background_tasks.id
++ column chat_background_tasks.kind
++ column chat_background_tasks.native_id
++ column chat_background_tasks.output_file
++ column chat_background_tasks.output_preview
++ column chat_background_tasks.owner_sub_agent_id
++ column chat_background_tasks.payload
++ column chat_background_tasks.position
++ column chat_background_tasks.run_id
++ column chat_background_tasks.started_at
++ column chat_background_tasks.state
++ column chat_background_tasks.stop_reason
++ column chat_background_tasks.stopped_by
++ column chat_background_tasks.summary
++ column chat_background_tasks.title
++ column chat_background_tasks.tool_id
++ column chat_background_tasks.turn_id
++ column chat_background_tasks.updated_at
++ column chats.background_restart_notice

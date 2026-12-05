@@ -57,7 +57,10 @@ pub use ticket_work::{
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod background_tasks;
-pub use background_tasks::{BackgroundTaskKind, BackgroundTaskState};
+pub use background_tasks::{
+    BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind,
+    BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask,
+};
 pub(crate) mod sub_agents;
 pub use receipt::ChatTurnReceipt;
 pub use sub_agents::{
@@ -545,6 +548,10 @@ pub struct ChatMessageNote {
     pub kind: ChatMessageNoteKind,
     /// The native IDs of the sub-agents it is about.
     pub sub_agents: Vec<String>,
+    /// The native IDs of the background tasks it is about. A note that tells both says
+    /// `LostSubAgents` and names both lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<String>,
     /// Exactly the text that was added.
     pub text: String,
 }
@@ -554,6 +561,8 @@ pub struct ChatMessageNote {
 pub enum ChatMessageNoteKind {
     /// Sub-agents lost contact when ticketd quit.
     LostSubAgents,
+    /// Background tasks lost contact when ticketd quit (and no sub-agent did).
+    LostBackgroundTasks,
 }
 
 /// A saved request can outlive its queued message.
@@ -1051,6 +1060,77 @@ pub enum ChatObservation {
         #[serde(default)]
         detail: Option<String>,
     },
+    /// A background task started, or a task ID came back with a newer `run_id` (which
+    /// replaces the old run). The same run again changes nothing but what was unknown; a
+    /// run the task already left behind is ignored.
+    BackgroundTaskStarted {
+        /// The harness's ID for the task, unique within the Chat.
+        native_id: String,
+        #[serde(default)]
+        run_id: Option<String>,
+        kind: BackgroundTaskKind,
+        /// The native ID of the owning sub-agent; `None` for the Main Chat.
+        #[serde(default)]
+        owner: Option<String>,
+        /// The Step that started it.
+        #[serde(default)]
+        tool_id: Option<String>,
+        /// The turn it began in, when one was active. Must be this Chat's.
+        #[serde(default)]
+        turn_id: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        command: Option<String>,
+        #[serde(default)]
+        output_file: Option<String>,
+    },
+    /// More is known of a task; only the fields given apply. Ignored for a task never
+    /// seen and for a run the task left behind.
+    BackgroundTaskUpdated {
+        native_id: String,
+        #[serde(default)]
+        run_id: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default)]
+        tool_id: Option<String>,
+        #[serde(default)]
+        output_file: Option<String>,
+    },
+    /// Output text, appended in order. Only the last `BACKGROUND_TASK_OUTPUT_LIMIT` bytes
+    /// are kept; the count of everything appended is kept too.
+    BackgroundTaskOutput {
+        native_id: String,
+        #[serde(default)]
+        run_id: Option<String>,
+        text: String,
+    },
+    /// A task ended; `state` is anything but `Running`. The first end settles it: a later
+    /// one (or one of an older run) is ignored, as is one for a task never seen.
+    BackgroundTaskEnded {
+        native_id: String,
+        #[serde(default)]
+        run_id: Option<String>,
+        state: BackgroundTaskState,
+        /// Kept for `Stopped` only.
+        #[serde(default)]
+        stopped_by: Option<BackgroundTaskStopper>,
+        #[serde(default)]
+        stop_reason: Option<String>,
+        #[serde(default)]
+        summary: Option<String>,
+        /// What the harness said went wrong, for a task that failed.
+        #[serde(default)]
+        detail: Option<String>,
+        /// The exit code the harness reported.
+        #[serde(default)]
+        exit_code: Option<i32>,
+        #[serde(default)]
+        output_file: Option<String>,
+    },
     /// `state` is `Answered` or `Expired`.
     InteractionResolved {
         interaction_id: String,
@@ -1092,6 +1172,9 @@ pub struct ChatSnapshot {
     /// holds: a row in the history names one whose record is older than the page.
     #[serde(default)]
     pub sub_agents: Vec<ChatSubAgent>,
+    /// Every background task of the Chat, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<ChatBackgroundTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1105,6 +1188,8 @@ pub enum ChatRecord {
     /// A sub-agent and its runs. It is not an entry of the Chat's history (each run is);
     /// a follower is told when the record changed.
     SubAgent(ChatSubAgent),
+    /// A background task; like a sub-agent record it is not a history entry.
+    BackgroundTask(ChatBackgroundTask),
 }
 
 /// The current state of a record that changed, at the sequence of its latest change.
@@ -2391,6 +2476,88 @@ fn observe(
                 detail,
             },
         ),
+        ChatObservation::BackgroundTaskStarted {
+            native_id,
+            run_id,
+            kind,
+            owner,
+            tool_id,
+            turn_id,
+            title,
+            command,
+            output_file,
+        } => background_tasks::observe(
+            connection,
+            chat_id,
+            background_tasks::Change::Started {
+                native_id,
+                run_id,
+                kind,
+                owner,
+                tool_id,
+                turn_id,
+                title,
+                command,
+                output_file,
+            },
+        ),
+        ChatObservation::BackgroundTaskUpdated {
+            native_id,
+            run_id,
+            title,
+            summary,
+            tool_id,
+            output_file,
+        } => background_tasks::observe(
+            connection,
+            chat_id,
+            background_tasks::Change::Updated {
+                native_id,
+                run_id,
+                title,
+                summary,
+                tool_id,
+                output_file,
+            },
+        ),
+        ChatObservation::BackgroundTaskOutput {
+            native_id,
+            run_id,
+            text,
+        } => background_tasks::observe(
+            connection,
+            chat_id,
+            background_tasks::Change::Output {
+                native_id,
+                run_id,
+                text,
+            },
+        ),
+        ChatObservation::BackgroundTaskEnded {
+            native_id,
+            run_id,
+            state,
+            stopped_by,
+            stop_reason,
+            summary,
+            detail,
+            exit_code,
+            output_file,
+        } => background_tasks::observe(
+            connection,
+            chat_id,
+            background_tasks::Change::Ended {
+                native_id,
+                run_id,
+                state,
+                stopped_by,
+                stop_reason,
+                summary,
+                detail,
+                exit_code,
+                output_file,
+            },
+        ),
         ChatObservation::InteractionResolved {
             interaction_id,
             state,
@@ -2629,6 +2796,7 @@ fn lose_contact(
     credit::close_windows(connection, chat_id)?;
     expire_interactions(connection, chat_id, None)?;
     sub_agents::lose_contact(connection, chat_id)?;
+    background_tasks::lose_contact(connection, chat_id)?;
     for id in ids(
         "SELECT DISTINCT message_id FROM chat_submission_attempts WHERE chat_id = ?1 AND delivery = 'possible' AND turn_id IS NULL",
     )? {
@@ -2648,6 +2816,7 @@ pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), 
     for table in [
         "chat_record_writes",
         "chat_changes",
+        "chat_background_tasks",
         "chat_sub_agent_runs",
         "chat_sub_agents",
         "chat_step_windows",
@@ -4251,6 +4420,7 @@ impl Workspace {
                   OR EXISTS (SELECT 1 FROM chat_tools WHERE chat_id = chats.id AND state = 'running')
                   OR EXISTS (SELECT 1 FROM chat_interactions WHERE chat_id = chats.id AND state = 'pending')
                   OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')
+                  OR EXISTS (SELECT 1 FROM chat_background_tasks WHERE chat_id = chats.id AND state = 'running')
                   OR EXISTS (SELECT 1 FROM chat_submission_attempts WHERE chat_id = chats.id AND delivery = 'possible' AND turn_id IS NULL))
                  ORDER BY rowid",
             )?;
@@ -4460,6 +4630,7 @@ impl Workspace {
                 items: page.items,
                 earlier: page.earlier,
                 sub_agents: sub_agents::read_all(transaction, chat_id)?,
+                background_tasks: background_tasks::read_all(transaction, chat_id)?,
             })
         })
     }
@@ -4484,6 +4655,49 @@ impl Workspace {
         })
     }
 
+    /// Every background task of the Chat, oldest first.
+    pub fn chat_background_tasks(&self, chat_id: &str) -> Result<Vec<ChatBackgroundTask>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            background_tasks::read_all(connection, chat_id)
+        })
+    }
+
+    /// One background task by the harness's ID for it, or `None` when the Chat has none.
+    pub fn chat_background_task(
+        &self,
+        chat_id: &str,
+        native_id: &str,
+    ) -> Result<Option<ChatBackgroundTask>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            background_tasks::read_record(
+                connection,
+                &background_tasks::record_id(chat_id, native_id),
+            )
+        })
+    }
+
+    /// The background tasks the next message has to tell the harness about: the ones that
+    /// lost contact and are still lost, oldest first. Empty when there is nothing to tell.
+    pub fn chat_background_restart_notice(
+        &self,
+        chat_id: &str,
+    ) -> Result<Vec<ChatBackgroundTask>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            let mut lost = Vec::new();
+            for native_id in background_tasks::notice(connection, chat_id)? {
+                let task = background_tasks::read_record(
+                    connection,
+                    &background_tasks::record_id(chat_id, &native_id),
+                )?;
+                lost.extend(task.filter(|task| task.state == BackgroundTaskState::Lost));
+            }
+            Ok(lost)
+        })
+    }
+
     /// Keeps `note` as what ticketd added to the person's message `message_id` for the
     /// harness, and clears the Chat's notice: it has been told.
     pub fn record_chat_message_note(
@@ -4502,7 +4716,8 @@ impl Workspace {
                 return Err(invalid("the message the note belongs to is missing"));
             }
             log(connection, chat_id, "message", message_id)?;
-            sub_agents::set_notice(connection, chat_id, &[])
+            sub_agents::set_notice(connection, chat_id, &[])?;
+            background_tasks::set_notice(connection, chat_id, &[])
         })
     }
 
@@ -4653,6 +4868,9 @@ impl Workspace {
                     Some(ChatRecord::Chat(read_chat(transaction, &id)?))
                 } else if kind == "sub_agent" {
                     sub_agents::read_record(transaction, &id)?.map(ChatRecord::SubAgent)
+                } else if kind == "background_task" {
+                    background_tasks::read_record(transaction, &id)?
+                        .map(ChatRecord::BackgroundTask)
                 } else {
                     read_item(transaction, &kind, &id)?.map(ChatRecord::Item)
                 };

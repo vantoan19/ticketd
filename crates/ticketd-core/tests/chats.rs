@@ -3899,6 +3899,7 @@ fn the_note_is_stored_on_the_message_that_carries_it_and_clears_the_notice() {
     let note = ticketd_core::ChatMessageNote {
         kind: ticketd_core::ChatMessageNoteKind::LostSubAgents,
         sub_agents: vec!["agent-1".into()],
+        background_tasks: Vec::new(),
         text: "From ticketd: this sub-agent was lost.".into(),
     };
     let since = workspace.chat_change_sequence().unwrap();

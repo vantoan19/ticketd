@@ -5156,6 +5156,7 @@ mod tests {
         let note = ticketd_core::ChatMessageNote {
             kind: ticketd_core::ChatMessageNoteKind::LostSubAgents,
             sub_agents: vec!["task_a".to_owned()],
+            background_tasks: Vec::new(),
             text: "From ticketd: this sub-agent was running when ticketd quit and is not running now: Find limiter bypasses. You can resume it.".to_owned(),
         };
         let mut message = ticketd_core::ChatMessage {
