@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 use tokio::io::BufReader;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
+use std::sync::Weak;
 
 use crate::attachment_input::AttachmentFiles;
 use crate::install::parse_version;
@@ -30,7 +31,7 @@ use crate::{
     InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
     NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal,
     RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey,
-    SettingOutcome, StartSettings, StopSubAgentOutcome, StopSubAgentRequest, Submission,
+    SettingOutcome, StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
     SubmissionId, SubmissionKind, UsageState, UsageWindow,
 };
 
@@ -53,6 +54,9 @@ pub(super) struct Options {
     pub open_timeout: Duration,
     /// How long `close` waits for the bridge to exit after its input closes.
     pub close_timeout: Duration,
+    /// How often the output of each running background task is asked for: Claude Code has
+    /// no stream of it, and a task that is not running costs nothing.
+    pub output_poll: Duration,
     /// What `inspect` reported, shared by every bridge the adapter starts.
     pub inspected: Inspected,
 }
@@ -67,6 +71,7 @@ impl Default for Options {
             reply_timeout: Duration::from_secs(30),
             open_timeout: Duration::from_secs(90),
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
+            output_poll: Duration::from_secs(1),
             inspected: Inspected::default(),
         }
     }
@@ -83,6 +88,8 @@ enum Kind {
     Interrupt,
     /// `stop_task`: one task asked to stop.
     StopTask,
+    /// `task_output`: the output of one running task, asked for by the poller.
+    TaskOutput(String),
     /// The change asked for: once applied, it is what the session runs with.
     Setting(SettingKey, String),
 }
@@ -216,6 +223,10 @@ impl Connection {
         }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
         tokio::spawn(Arc::clone(&connection).read(io.stdout, sender));
+        tokio::spawn(poll_output(
+            Arc::downgrade(&connection),
+            connection.options.output_poll,
+        ));
         (connection, events)
     }
 
@@ -633,6 +644,10 @@ impl Connection {
             | "stop_task_result" => {
                 state.settle(by_id, Reply::Event(event.clone()));
             }
+            "task_output_result" => {
+                state.commands.remove(id);
+                return events(state.session.event(name, &event).map(|(e, _)| e).unwrap_or_default());
+            }
             "setting_result" => {
                 let applied = match state.commands.get(id).map(|command| &command.kind) {
                     Some(Kind::Setting(setting, value)) if event["outcome"] == "applied" => {
@@ -764,6 +779,40 @@ impl Connection {
     }
 }
 
+/// Asks the bridge for the output of each running background task, every `every`, for as
+/// long as the session lives. The answers are mapped on the protocol reader, in order with
+/// the task's other frames. A session with no task to ask about writes nothing.
+async fn poll_output(connection: Weak<Connection>, every: Duration) {
+    loop {
+        sleep(every).await;
+        let Some(connection) = connection.upgrade() else {
+            return;
+        };
+        let tasks = {
+            let mut state = connection.state();
+            if state.closed || state.lost {
+                return;
+            }
+            state.session.output_polls()
+        };
+        let generation = connection.generation.0;
+        for task in tasks {
+            let asked = task.clone();
+            let written = connection
+                .write(false, move |_| {
+                    let command =
+                        json!({"cmd": "task_output", "generation": generation, "task_id": task});
+                    Ok((command, Kind::TaskOutput(task)))
+                })
+                .await;
+            if written.is_err() {
+                connection.state().session.output_poll_failed(&asked);
+                return;
+            }
+        }
+    }
+}
+
 fn reason(message: &Value) -> String {
     let message = message.as_str().unwrap_or("no reason given");
     message.chars().take(MAX_REASON_CHARS).collect()
@@ -809,6 +858,11 @@ fn rejected(state: &mut State, id: &str, event: &Value) -> Vec<EventKind> {
                     evidence: DeliveryEvidence::Rejected { reason },
                 }];
             }
+            Vec::new()
+        }
+        Kind::TaskOutput(task) => {
+            state.session.output_poll_failed(&task);
+            waiter_gone(command.waiter, reason);
             Vec::new()
         }
         Kind::Plain | Kind::Open | Kind::Interrupt | Kind::StopTask | Kind::Setting(..) => {
@@ -1340,6 +1394,52 @@ impl HarnessRuntime for ClaudeRuntime {
 
     /// Claude Code applies a change from its next request; the supervisor sends it
     /// only between turns, so a turn never changes model part-way.
+    /// Stops one background task through the SDK's `stopTask`. Claude Code reports the task
+    /// ended as a task notification; the session knows ticketd asked, so that end is the
+    /// person's.
+    async fn stop_background_task(
+        &self,
+        request: StopBackgroundTaskRequest,
+    ) -> StopBackgroundTaskOutcome {
+        if let Some(refusal) = self.stale(request.generation) {
+            return StopBackgroundTaskOutcome::NotSent(refusal);
+        }
+        let generation = self.connection.generation.0;
+        let task = request.task.0.clone();
+        let outcome = self
+            .connection
+            .call(|session| {
+                session.task_stop_asked(&task)?;
+                let command =
+                    json!({"cmd": "stop_task", "generation": generation, "task_id": task});
+                Ok((command, Kind::StopTask))
+            })
+            .await;
+        let not_asked = || self.connection.state().session.task_stop_not_asked(&request.task.0);
+        match outcome {
+            CallOutcome::Refused(Refusal::UnknownBackgroundTask) => {
+                StopBackgroundTaskOutcome::NotRunning
+            }
+            CallOutcome::Refused(refusal) => StopBackgroundTaskOutcome::NotSent(refusal),
+            CallOutcome::Event(event) if event["outcome"] == "asked" => {
+                StopBackgroundTaskOutcome::Asked
+            }
+            CallOutcome::Event(event) => {
+                not_asked();
+                StopBackgroundTaskOutcome::Refused {
+                    reason: reason(&event["message"]),
+                }
+            }
+            CallOutcome::Rejected(reason) => {
+                not_asked();
+                StopBackgroundTaskOutcome::Refused { reason }
+            }
+            CallOutcome::NotDelivered | CallOutcome::TimedOut | CallOutcome::Lost => {
+                StopBackgroundTaskOutcome::Unconfirmed
+            }
+        }
+    }
+
     async fn change_setting(&self, change: SettingChange) -> SettingOutcome {
         if self.stale(change.generation).is_some() {
             return SettingOutcome::Refused {

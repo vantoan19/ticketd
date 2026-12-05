@@ -9,13 +9,14 @@ use serde_json::{Map, Value, json};
 
 use crate::runtime::RuntimeState;
 use crate::{
-    ApprovalDecision, DeliveryEvidence, EventKind, HarnessCommand, InteractionAnswer,
+    ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand, InteractionAnswer,
     InteractionKind, InteractionRequest, InteractionResolution, NativeItemId, NativeRequestId,
     NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem, ProblemKind,
     ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart, SubAgentStopper,
     SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter, reset_time,
 };
 
+use super::background::Tasks;
 use super::report::{PLAN_TOOLS, Reports};
 
 /// Where the Chat's record keeps the permission mode a reopened session asks with
@@ -55,6 +56,8 @@ pub(super) struct Session {
     reports: Reports,
     /// The sub-agents of this session, by task ID, and the tool uses frames name them by.
     sub_agents: SubAgents,
+    /// The background tasks of this session (shells, monitors, ...), by task ID.
+    background: Tasks,
     /// Inputs of the person's written to the harness whose processing was not shown yet.
     /// Output can come before the harness says it is processing them, and a turn they
     /// start is not one the harness started by itself.
@@ -142,7 +145,7 @@ struct Agent {
     last_text: Option<String>,
 }
 
-fn text<'a>(event: &'a Value, field: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(event: &'a Value, field: &str) -> Option<&'a str> {
     event.get(field).and_then(Value::as_str)
 }
 
@@ -249,6 +252,7 @@ impl Session {
         self.declined.clear();
         self.streams.clear();
         self.sub_agents = SubAgents::default();
+        self.background = Tasks::default();
     }
 
     /// The open turn, opening one when Claude Code shows activity outside a turn.
@@ -328,6 +332,20 @@ impl Session {
             "sub_agent_started" => self.sub_agent_started(event, &mut events),
             "sub_agent_updated" => self.sub_agent_updated(event, &mut events),
             "sub_agent_ended" => self.sub_agent_ended(event, &mut events),
+            "background_task_started" => {
+                let agents = &self.sub_agents.known;
+                events.extend(self.background.started(event, &|id| agents.contains_key(id)));
+            }
+            "background_task_updated" => events.extend(self.background.updated(event)),
+            "background_task_ended" => {
+                let stopper = self.task_stopper();
+                events.extend(self.background.ended(event, stopper));
+            }
+            "background_tasks_snapshot" => {
+                let agents = &self.sub_agents.known;
+                events.extend(self.background.snapshot(event, &|id| agents.contains_key(id)));
+            }
+            "task_output_result" => events.extend(self.background.output(event)),
             "context_usage" => events.extend(Reports::context(event)),
             "compacted" => events.push(EventKind::Compacted),
             "assistant_content" => self.assistant_content(event, &mut events),
@@ -705,6 +723,37 @@ impl Session {
         } else {
             SubAgentStopper::MainAgent
         }
+    }
+
+    /// Who a task's stop is credited to when ticketd did not ask for it: the person when
+    /// they interrupted the turn, otherwise the main agent.
+    fn task_stopper(&self) -> BackgroundTaskStopper {
+        if self
+            .active_turn()
+            .is_some_and(|turn| self.runtime.interrupted(turn))
+        {
+            BackgroundTaskStopper::Person
+        } else {
+            BackgroundTaskStopper::MainAgent
+        }
+    }
+
+    /// ticketd is about to ask Claude Code to stop one background task.
+    pub fn task_stop_asked(&mut self, task: &str) -> Result<(), Refusal> {
+        self.background.stop_asked(task)
+    }
+
+    pub fn task_stop_not_asked(&mut self, task: &str) {
+        self.background.stop_not_asked(task);
+    }
+
+    /// The tasks whose output is asked for now.
+    pub fn output_polls(&mut self) -> Vec<String> {
+        self.background.to_poll()
+    }
+
+    pub fn output_poll_failed(&mut self, task: &str) {
+        self.background.output_unavailable(task);
     }
 
     fn sub_agent_started(&mut self, event: &Value, events: &mut Vec<EventKind>) {
