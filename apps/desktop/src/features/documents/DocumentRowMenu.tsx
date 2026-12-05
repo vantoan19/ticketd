@@ -1,0 +1,118 @@
+import { useRef, useState, type ReactElement } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
+import { RecordHistory } from "@/features/sync-review/RecordHistory";
+import { DocumentActionRows } from "./DocumentActionRows";
+import { documents } from "./api";
+import { useCopyDocumentLink } from "./use-copy-document-link";
+
+/**
+ * A Document list row that opens the Document's shared actions on right-click
+ * or Shift+F10 without opening the Document. Trash acts at once with Undo.
+ */
+export function DocumentRowMenu({
+  id,
+  heading,
+  trashed,
+  pinned,
+  canTrash,
+  selected,
+  onOpen,
+  onOpenGraph,
+  onTogglePin,
+  onOpenTicket,
+  onChanged,
+  onFailure,
+  children,
+}: {
+  id: string;
+  heading: string;
+  /** The row is in the Trash list. */
+  trashed: boolean;
+  pinned: boolean;
+  /** Workflow guides leave through their own reader. */
+  canTrash: boolean;
+  selected: boolean;
+  onOpen: () => void;
+  onOpenGraph?: (() => void) | undefined;
+  onTogglePin: () => void;
+  onOpenTicket: (reference: string) => void;
+  /** Something moved: read the lists again. */
+  onChanged: () => void;
+  onFailure: (action: string, retry: () => void, reason: unknown) => void;
+  children: ReactElement;
+}) {
+  const statusLine = useStatusLine();
+  const copyLink = useCopyDocumentLink();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const returnFocus = useRef<HTMLElement>(null);
+  const exporter = useMarkdownExport({ kind: "document", id }, returnFocus);
+  const setTrashed = (next: boolean) => {
+    const change = () =>
+      documents.setTrashed(id, next, crypto.randomUUID()).then(
+        () => {
+          onChanged();
+          statusLine.show({
+            message: next ? "Moved to Trash" : "Restored",
+            undo: () =>
+              documents
+                .setTrashed(id, !next, crypto.randomUUID())
+                .then(onChanged),
+          });
+        },
+        (reason: unknown) =>
+          onFailure(next ? "move it to Trash" : "restore it", change, reason),
+      );
+    void change();
+  };
+  return (
+    <>
+      <ContextMenuTarget
+        label={`${heading} actions`}
+        selected={selected}
+        menu={() => (
+          <DocumentActionRows
+            actions={{
+              onOpen,
+              ...(onOpenGraph && { onOpenGraph }),
+              onHistory: () => setHistoryOpen(true),
+              ...(!trashed && {
+                pin: { pinned, toggle: onTogglePin },
+                onCreateTicket: () => {
+                  const create = () =>
+                    documents
+                      .createTicket(id, heading, crypto.randomUUID())
+                      .then(
+                        (ticket) => onOpenTicket(ticket.reference),
+                        (reason: unknown) =>
+                          onFailure("create the ticket", create, reason),
+                      );
+                  void create();
+                },
+              }),
+              onCopyLink: () => copyLink(id, heading),
+              onExport: () => void exporter.run(),
+              exportBusy: exporter.busy,
+              ...(canTrash && {
+                trash: { trashed, toggle: () => setTrashed(!trashed) },
+              }),
+            }}
+          />
+        )}
+      >
+        {children}
+      </ContextMenuTarget>
+      {exporter.element}
+      {historyOpen && (
+        <RecordHistory
+          kind="document"
+          id={id}
+          subtitle={heading}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={onChanged}
+        />
+      )}
+    </>
+  );
+}
