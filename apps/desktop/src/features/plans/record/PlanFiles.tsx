@@ -172,7 +172,10 @@ export function PlanFiles({
                     Stop using as spec
                   </DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem disabled={doc.trashed} onSelect={() => setSpec(doc)}>
+                  <DropdownMenuItem
+                    disabled={doc.trashed}
+                    onSelect={() => setSpec(doc)}
+                  >
                     <Star aria-hidden="true" className="text-icon-caution" />
                     Set as spec
                   </DropdownMenuItem>

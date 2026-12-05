@@ -102,7 +102,13 @@ function file(name: string, id = name): Attachment {
   };
 }
 const pullRequest = {
-  key: { host: "github.com", owner: "ticketd", repo: "app", repository: "ticketd/app", number: 684 },
+  key: {
+    host: "github.com",
+    owner: "ticketd",
+    repo: "app",
+    repository: "ticketd/app",
+    number: 684,
+  },
   evidence: [
     {
       id: "ev-pr",
@@ -186,8 +192,7 @@ function Column({
   );
 }
 const column = () => screen.getByTestId("plan-record-column");
-const written = (command: string) =>
-  calls.filter(([name]) => name === command);
+const written = (command: string) => calls.filter(([name]) => name === command);
 
 const midRun = () => {
   record = planRecordFixture({
@@ -254,8 +259,12 @@ test("renders head, Latest card, Evidence, Files & Documents and Activity in ord
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(order.every((index) => index >= 0)).toBe(true);
   // Evidence: the pull request row and the flat record row.
-  expect(screen.getByRole("button", { name: /Open Integration PR/ })).toBeTruthy();
-  expect(column().querySelector(".pull-request-identity")?.textContent).toBe("#684");
+  expect(
+    screen.getByRole("button", { name: /Open Integration PR/ }),
+  ).toBeTruthy();
+  expect(column().querySelector(".pull-request-identity")?.textContent).toBe(
+    "#684",
+  );
   expect(column().querySelectorAll(".evidence-item")).toHaveLength(1);
   // Files & Documents: the Spec, then the Plan's files, with a Plan-only walk.
   const cards = within(
@@ -351,12 +360,25 @@ test("event sentences name the actor and the change", async () => {
   feed = planFeedFixture([
     planEventFixture({ kind: "plan_purpose_changed" }, { id: "a" }),
     planEventFixture(
-      { kind: "plan_spec_changed", from: null, to: "d", to_heading: "Spec doc" },
+      {
+        kind: "plan_spec_changed",
+        from: null,
+        to: "d",
+        to_heading: "Spec doc",
+      },
       { id: "b", editing_agent: "codex" },
     ),
-    planEventFixture({ kind: "plan_archived_or_reactivated", archived: true }, { id: "c" }),
     planEventFixture(
-      { kind: "plan_evidence_changed", evidence_kind: "branch", name: "main", added: true },
+      { kind: "plan_archived_or_reactivated", archived: true },
+      { id: "c" },
+    ),
+    planEventFixture(
+      {
+        kind: "plan_evidence_changed",
+        evidence_kind: "branch",
+        name: "main",
+        added: true,
+      },
       { id: "d" },
     ),
   ]);
@@ -380,7 +402,12 @@ test("never shows or reads member ticket records", async () => {
       url: "https://github.com/ticketd/app/pull/999",
       title: "Member ticket PR",
     } as never,
-    latest_updates: { "T-1": { activity_id: "m", brief: { text: "Member update", truncated: false } } } as never,
+    latest_updates: {
+      "T-1": {
+        activity_id: "m",
+        brief: { text: "Member update", truncated: false },
+      },
+    } as never,
   };
   render(<Column />);
   await screen.findByRole("heading", { name: "Activity 2" });
@@ -405,15 +432,22 @@ test("a slow first read shows a skeleton only after 300ms", async () => {
         release = resolve;
       });
     return Promise.resolve(
-      planRecordBridge()(command, args) ?? bridgeDefault(command, args as never),
+      planRecordBridge()(command, args) ??
+        bridgeDefault(command, args as never),
     );
   });
   render(<Column />);
-  expect(screen.queryByRole("status", { name: "Loading the Plan record" })).toBeNull();
+  expect(
+    screen.queryByRole("status", { name: "Loading the Plan record" }),
+  ).toBeNull();
   act(() => void vi.advanceTimersByTime(300));
-  expect(screen.getByRole("status", { name: "Loading the Plan record" })).toBeTruthy();
+  expect(
+    screen.getByRole("status", { name: "Loading the Plan record" }),
+  ).toBeTruthy();
   await act(async () => release(planRecordFixture()));
-  expect(screen.queryByRole("status", { name: "Loading the Plan record" })).toBeNull();
+  expect(
+    screen.queryByRole("status", { name: "Loading the Plan record" }),
+  ).toBeNull();
 });
 
 test("a failed re-read keeps the known record and Retry reads again", async () => {
@@ -450,7 +484,9 @@ test("fresh Plan folds Evidence, Files and Activity behind one quiet add row", a
   expect(await screen.findByRole("heading", { name: "Activity" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Post update" })).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
-  expect(await screen.findByRole("dialog", { name: "Add evidence" })).toBeTruthy();
+  expect(
+    await screen.findByRole("dialog", { name: "Add evidence" }),
+  ).toBeTruthy();
 });
 
 test("Add file opens the picker and attaching writes to the Plan", async () => {
@@ -489,9 +525,15 @@ test("R opens the composer when shortcuts are active, and not otherwise", async 
 test("posting an update writes to the Plan and shows no New for your own", async () => {
   midRun();
   render(<Column />);
-  fireEvent.click(await screen.findByRole("button", { name: "Write a Plan update…" }));
   fireEvent.click(
-    await screen.findByRole("button", { name: "Edit Markdown source" }, { timeout: 5000 }),
+    await screen.findByRole("button", { name: "Write a Plan update…" }),
+  );
+  fireEvent.click(
+    await screen.findByRole(
+      "button",
+      { name: "Edit Markdown source" },
+      { timeout: 5000 },
+    ),
   );
   fireEvent.change(screen.getByRole("textbox", { name: "New update source" }), {
     target: { value: "Handoff ready" },
@@ -526,11 +568,15 @@ test("an archived Plan stays writable for records and keeps Document actions rea
   view = { ...view, plan: { ...view.plan, archived: true } };
   render(<Column />);
   expect(
-    await screen.findByRole("button", { name: "Write a follow-up Plan update…" }),
+    await screen.findByRole("button", {
+      name: "Write a follow-up Plan update…",
+    }),
   ).toBeTruthy();
   // Evidence and Files both still offer Add.
   expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(2);
-  expect(screen.queryByRole("button", { name: "Actions for The spec" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Actions for The spec" }),
+  ).toBeNull();
 });
 
 test("adds Plan evidence through the dialog", async () => {
@@ -566,6 +612,8 @@ test("Review walks only the Plan's own files", async () => {
   await waitFor(() => expect(viewer.textContent).toContain("Wave report"));
   expect(written("set_plan_attachment")).toHaveLength(0);
   expect(
-    calls.filter(([name]) => /ticket_attachments|attachment_list_for_ticket/.test(name)),
+    calls.filter(([name]) =>
+      /ticket_attachments|attachment_list_for_ticket/.test(name),
+    ),
   ).toHaveLength(0);
 });

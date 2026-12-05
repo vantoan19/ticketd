@@ -38,7 +38,10 @@ export const valueLabels = {
 } as const;
 
 /** A rejected save: the core's validation sentence without its prefix. */
-export function saveFailure(reason: unknown, editing: boolean): FailureDescription {
+export function saveFailure(
+  reason: unknown,
+  editing: boolean,
+): FailureDescription {
   const failure = describeFailure(
     reason,
     editing ? "save the evidence" : "add the evidence",

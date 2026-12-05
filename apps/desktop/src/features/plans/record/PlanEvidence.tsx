@@ -206,7 +206,10 @@ export function PlanEvidence({
     const identity = `${link.key.repository} #${link.key.number}`;
     const url = first.value;
     return (
-      <li key={`${link.key.repository}#${link.key.number}`} className="pull-request-row">
+      <li
+        key={`${link.key.repository}#${link.key.number}`}
+        className="pull-request-row"
+      >
         <div className="pull-request-heading">
           <span className="evidence-kind-icon text-muted-foreground">
             <GitPullRequest aria-hidden="true" />
@@ -295,7 +298,11 @@ export function PlanEvidence({
           <strong className="block truncate">{item.name}</strong>
           <RecordOriginLine parts={evidenceOriginParts(item)} />
         </div>
-        <EvidenceValue sources={sources} item={item} onOpenFailed={openFailed} />
+        <EvidenceValue
+          sources={sources}
+          item={item}
+          onOpenFailed={openFailed}
+        />
         <span className="evidence-item-meta">
           <Time value={item.created_at} />
         </span>
@@ -337,7 +344,10 @@ export function PlanEvidence({
       </li>
     );
   }
-  const hiddenCount = Math.max(0, (evidence.ordinary_total ?? items.length) - shown);
+  const hiddenCount = Math.max(
+    0,
+    (evidence.ordinary_total ?? items.length) - shown,
+  );
   const hidden = items.slice(shown);
   return (
     <>
@@ -392,7 +402,11 @@ export function PlanEvidence({
               open={expanded}
               onOpenChange={setExpanded}
             >
-              {expanded && <ol className="evidence-list" start={shown + 1}>{hidden.map(row)}</ol>}
+              {expanded && (
+                <ol className="evidence-list" start={shown + 1}>
+                  {hidden.map(row)}
+                </ol>
+              )}
             </Disclosure>
           )}
         </section>
@@ -473,7 +487,9 @@ export function PlanEvidence({
               </FieldLabel>
               <Textarea
                 id={`${formId}-value`}
-                className={draft.kind === "pull_request" ? "min-h-20" : undefined}
+                className={
+                  draft.kind === "pull_request" ? "min-h-20" : undefined
+                }
                 required
                 value={draft.value}
                 onChange={(event) => {

@@ -121,7 +121,8 @@ export function PlanRecordColumn({
     record.update_count === 0 &&
     record.event_count === 0 &&
     activityAsked !== planId;
-  const quiet = record !== null && (evidenceEmpty || filesEmpty || activityEmpty);
+  const quiet =
+    record !== null && (evidenceEmpty || filesEmpty || activityEmpty);
   const refresh = () => reload();
 
   return (

@@ -23,7 +23,11 @@ export function useSlow(waiting: boolean, delay = SKELETON_DELAY_MS) {
   return waiting && elapsed;
 }
 
-type Loaded<T> = { key: string; value: T | null; failure: FailureDescription | null };
+type Loaded<T> = {
+  key: string;
+  value: T | null;
+  failure: FailureDescription | null;
+};
 
 /**
  * One Plan's record, read again whenever the Workspace changes (UI and CLI

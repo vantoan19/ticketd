@@ -42,11 +42,7 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
-import {
-  CommentRow,
-  EventRow,
-  Timeline,
-} from "@/components/ui/timeline";
+import { CommentRow, EventRow, Timeline } from "@/components/ui/timeline";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -384,7 +380,9 @@ export function PlanActivity({
             time={<Time value={event.occurred_at} format="compact" />}
           >
             <strong>{eventActor(event)}</strong> {text}
-            {detail && <span className="plan-record-event-detail"> {detail}</span>}
+            {detail && (
+              <span className="plan-record-event-detail"> {detail}</span>
+            )}
           </EventRow>
         </Fragment>
       );
@@ -415,7 +413,9 @@ export function PlanActivity({
               {edited && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <Tooltip content={`Edited ${formatDateTime(update.updated_at)}`}>
+                  <Tooltip
+                    content={`Edited ${formatDateTime(update.updated_at)}`}
+                  >
                     <span tabIndex={0}>edited</span>
                   </Tooltip>
                 </>
@@ -467,7 +467,12 @@ export function PlanActivity({
             </form>
           ) : (
             <div className="markdown-preview activity-note">
-              <Clamp lines={updateClampLines(update.brief, view === "updates" ? 6 : 8)}>
+              <Clamp
+                lines={updateClampLines(
+                  update.brief,
+                  view === "updates" ? 6 : 8,
+                )}
+              >
                 <MarkdownDocument source={update.brief} attachmentCards />
               </Clamp>
             </div>
@@ -566,7 +571,9 @@ export function PlanActivity({
                     </Button>
                   </span>
                   <LazyMarkdownEditor
-                    chromeHost={controlsOwner === "details" ? controlsHost : null}
+                    chromeHost={
+                      controlsOwner === "details" ? controlsHost : null
+                    }
                     controlsHidden={controlsOwner !== "details"}
                     label="Details"
                     recoveryOwner={`plan-update:${planId}:details`}
@@ -582,7 +589,9 @@ export function PlanActivity({
                 <div className="activity-attached">
                   <Badge variant="record">
                     <FileText aria-hidden="true" />
-                    <span className="truncate">{supportTitle || "Document"}</span>
+                    <span className="truncate">
+                      {supportTitle || "Document"}
+                    </span>
                     <button
                       type="button"
                       data-slot="badge-remove"

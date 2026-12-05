@@ -27,8 +27,7 @@ export function usePlanUpdateShortcut(active: boolean, open: () => void) {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest(typing) || target?.closest("[data-ticket-reference]"))
         return;
-      if (document.querySelector(overlays))
-        return;
+      if (document.querySelector(overlays)) return;
       event.preventDefault();
       write();
     };
