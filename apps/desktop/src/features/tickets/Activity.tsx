@@ -1665,9 +1665,12 @@ export function UpdateActions<Note extends UpdateActionsNote>({
 export function DetailsChip({
   info,
   open,
+  headingOnly,
 }: {
   info: { heading: string; trashed: boolean; attached: boolean } | undefined;
   open: () => void;
+  /** Name the chip by the Document's heading alone, without the "Attached ·" lead-in. */
+  headingOnly?: boolean;
 }) {
   return (
     <span className="activity-details-chip">
@@ -1683,9 +1686,11 @@ export function DetailsChip({
         >
           <FileText aria-hidden="true" />
           <span className="truncate">
-            {info
-              ? `${info.attached ? "Attached" : "Details"} · ${info.heading}`
-              : "Details"}
+            {info && headingOnly
+              ? info.heading
+              : info
+                ? `${info.attached ? "Attached" : "Details"} · ${info.heading}`
+                : "Details"}
           </span>
         </button>
       </Badge>

@@ -4,7 +4,7 @@ import { useEditingHarness } from "@/features/chats/editing-harness";
 import { NewUpdateDot } from "@/features/tickets/NewUpdateDot";
 import { progressBrief } from "@/features/tickets/progress-brief";
 import type { LatestUpdate } from "@/lib/api/progress";
-import { formatDateTime, plural, relativeDateTime } from "@/lib/format";
+import { formatDateTime, agoSentence, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 
 /**
@@ -47,7 +47,7 @@ export function PlanLatestCard({
           {author}
         </span>
         <span aria-hidden="true">·</span>
-        <span>{relativeDateTime(update.reported_at, now)}</span>
+        <span>{agoSentence(update.reported_at, now)}</span>
         {unread && (
           <span className="plan-latest-new">
             <NewUpdateDot />

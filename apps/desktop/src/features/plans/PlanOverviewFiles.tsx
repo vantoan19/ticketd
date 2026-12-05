@@ -57,6 +57,12 @@ export function PlanOverviewFiles({
           {failure && (
             <FailureAlert size="compact" failure={failure} onRetry={retry} />
           )}
+          {archived && count > 0 && (
+            <p className="plan-overview-fold-note">
+              Open <strong>Go through all</strong> to inspect member ticket
+              files.
+            </p>
+          )}
           {!archived && count > 0 && (
             <>
               <div className="plan-overview-file-groups" id={groupsId}>

@@ -113,7 +113,7 @@ export function PlanActivity({
   const statusLine = useStatusLine();
   const editingHarness = useEditingHarness();
   const openDocument = useContext(DocumentNavigation);
-  const [view, setView] = useState<View>("updates");
+  const [view, setView] = useState<View>("all");
   const feed = usePlanFeed(planId, view === "updates");
   const [saved, setSaved] = useState<Draft>(
     () => drafts.get(planId) ?? emptyDraft,
@@ -377,7 +377,7 @@ export function PlanActivity({
           {divider}
           <EventRow
             icon={History}
-            time={<Time value={event.occurred_at} format="compact" />}
+            time={<Time value={event.occurred_at} format="ago" />}
           >
             <strong>{eventActor(event)}</strong> {text}
             {detail && (
@@ -408,7 +408,7 @@ export function PlanActivity({
             <span className="activity-author">
               <strong>{author}</strong>
               <span aria-hidden="true">·</span>
-              <Time value={update.reported_at} />
+              <Time value={update.reported_at} format="ago" />
               {fresh && <NewUpdateDot />}
               {edited && (
                 <>
@@ -480,6 +480,7 @@ export function PlanActivity({
           {update.supporting_document_id && (
             <DetailsChip
               info={update.details ?? undefined}
+              headingOnly
               open={() => openDocument?.(update.supporting_document_id!)}
             />
           )}

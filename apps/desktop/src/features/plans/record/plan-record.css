@@ -27,6 +27,13 @@
 .plan-record-column .ticket-files {
   gap: 10px;
 }
+/* The 576px text column holds three 140px cards: the row wraps, as in the
+   design, rather than scrolling sideways. */
+.plan-record-column .ticket-files-grid:not([data-show-all]) {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 12px;
+}
 /* One entry has nothing to connect to: the rail waits for a second. */
 .plan-record-column .ui-timeline:has(> li:only-child)::before {
   display: none;
@@ -115,4 +122,6 @@
   line-height: var(--text-doc-line);
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
+  /* The design's paragraph balances its last line. */
+  text-wrap: pretty;
 }

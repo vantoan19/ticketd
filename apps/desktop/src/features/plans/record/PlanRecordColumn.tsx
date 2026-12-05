@@ -172,7 +172,7 @@ export function PlanRecordColumn({
               Add evidence
             </Button>
           )}
-          {filesEmpty && (
+          {(filesEmpty || (activityEmpty && evidenceEmpty)) && (
             <Button
               variant="ghost"
               size="compact"

@@ -8,7 +8,6 @@ import {
   type RefObject,
 } from "react";
 import { Pencil } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -254,7 +253,6 @@ function moveBetweenPlanOverviewRows(event: KeyboardEvent<HTMLElement>) {
 function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
   const act = usePlanAction(state);
   const [draft, setDraft] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
@@ -310,11 +308,7 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
   return (
     <div className="plan-overview-purpose">
       {plan.archived ? (
-        <p
-          id={purposeId}
-          className="plan-overview-purpose-text"
-          data-expanded={expanded}
-        >
+        <p id={purposeId} className="plan-overview-purpose-text">
           {purpose}
         </p>
       ) : (
@@ -325,26 +319,11 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
           aria-label={purpose ? `Edit purpose: ${purpose}` : "Add purpose"}
           onClick={() => setDraft(purpose)}
         >
-          <span
-            id={purposeId}
-            className="plan-overview-purpose-text"
-            data-expanded={expanded}
-          >
+          <span id={purposeId} className="plan-overview-purpose-text">
             {purpose || "Add purpose"}
           </span>
           <Pencil aria-hidden="true" />
         </button>
-      )}
-      {purpose.length > 150 && (
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-controls={purposeId}
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? "Show less" : "Show more"}
-        </Button>
       )}
     </div>
   );

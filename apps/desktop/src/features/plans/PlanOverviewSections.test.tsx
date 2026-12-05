@@ -476,6 +476,30 @@ test("J and K move between visible rows, Enter opens beside the Plan, and closin
   expect(review.hasAttribute("aria-current")).toBe(false);
 });
 
+test("a Plan with every ticket done says so under the folded Done, and only until it opens", async () => {
+  const { overview } = await openPlan([
+    member(11, "Write release notes", "Done"),
+    member(12, "Ship it", "Done"),
+  ]);
+  const said = () =>
+    within(overview).queryByText("Every ticket in this Plan is done.");
+  expect(said()).toBeTruthy();
+  await userEvent.click(
+    within(overview).getByRole("button", { name: "Done 2" }),
+  );
+  expect(said()).toBeNull();
+});
+
+test("a Plan with open tickets has no every-ticket-done line", async () => {
+  const { overview } = await openPlan([
+    member(11, "Review copy", "In review"),
+    member(13, "Write release notes", "Done"),
+  ]);
+  expect(
+    within(overview).queryByText("Every ticket in this Plan is done."),
+  ).toBeNull();
+});
+
 test("closing a ticket returns to its strip segment when the work row is folded", async () => {
   const { overview } = await openPlan([
     member(11, "Review copy", "In review"),

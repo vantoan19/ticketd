@@ -266,6 +266,9 @@ test("archived Plans keep only the Files heading and the full walk", async () =>
     await within(overview).findByRole("region", { name: "Ticket files" }),
   );
   expect(files.getByRole("heading", { name: "Ticket files 10" })).toBeTruthy();
+  expect(
+    files.getByText("to inspect member ticket files.", { exact: false }),
+  ).toBeTruthy();
   expect(files.getAllByRole("button")).toEqual([
     files.getByRole("button", { name: "Go through all" }),
   ]);

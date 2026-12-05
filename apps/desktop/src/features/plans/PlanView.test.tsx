@@ -454,6 +454,14 @@ test.each([
     } else {
       fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
     }
+    if (archived) {
+      // An archived Plan keeps Reactivate as its one action: no chat starts from it.
+      await screen.findByRole("button", { name: "Reactivate" });
+      expect(
+        screen.queryByRole("button", { name: "Start a chat with this plan" }),
+      ).toBeNull();
+      return;
+    }
     const start = await screen.findByRole("button", {
       name: "Start a chat with this plan",
     });
@@ -1289,18 +1297,13 @@ test("a failed Overview refresh retains work and Retry reads the Plan again", as
   expect(overview.getByText("Ship the release")).toBeTruthy();
 });
 
-test("a long purpose expands and folds again", async () => {
+test("a long purpose is shown whole, with no fold control", async () => {
   plans[0]!.purpose = "Make the launch safe and easy to verify. ".repeat(4);
   await openLaunch();
-  const more = within(context()).getByRole("button", { name: "Show more" });
-  expect(more.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(more);
-  const less = within(context()).getByRole("button", { name: "Show less" });
-  expect(less.getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(less);
   expect(
-    within(context()).getByRole("button", { name: "Show more" }),
-  ).toBeTruthy();
+    within(context()).queryByRole("button", { name: "Show more" }),
+  ).toBeNull();
+  expect(within(context()).getByText(plans[0]!.purpose.trim())).toBeTruthy();
 });
 
 test("a first visit records a last look only after leaving the Plan", async () => {
