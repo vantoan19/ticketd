@@ -16,11 +16,12 @@
 .plan-overview-column {
   display: flex;
   flex-direction: column;
-  gap: 40px;
-  box-sizing: content-box;
-  max-width: 640px;
+  gap: 32px;
+  box-sizing: border-box;
+  /* The 640px measure includes the 32px gutters, as in the design. */
+  max-width: calc(640px + var(--plan-overview-scrollbar));
   margin-inline: auto;
-  padding-block: 36px 40px;
+  padding-block: 28px 64px;
   /* Balance a reserved scrollbar so the column centers on the full pane. */
   padding-inline: calc(32px + var(--plan-overview-scrollbar)) 32px;
 }
@@ -34,15 +35,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
-.plan-overview-head {
-  margin-block-end: -12px;
-}
-.plan-overview-progress,
 .plan-overview-loading {
   gap: 4px;
-}
-.plan-overview-progress {
-  margin-block-end: -4px;
 }
 .plan-overview-title {
   margin: 0;
@@ -69,12 +63,6 @@
 }
 .plan-overview-purpose-edit:is(:hover, :focus-visible) > svg {
   visibility: visible;
-}
-.plan-overview-purpose-text[data-expanded="false"] {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .plan-overview-links {
   display: flex;
@@ -210,7 +198,13 @@
   align-self: center;
 }
 
-:where([data-width~="max-600"]) .plan-overview-column {
-  padding-block: 24px 40px;
-  padding-inline: 24px calc(24px - var(--plan-overview-scrollbar));
+:where([data-width~="max-999"]) .plan-overview-column {
+  gap: 28px;
+  padding-block: 24px 56px;
+  padding-inline: calc(24px + var(--plan-overview-scrollbar)) 24px;
+}
+:where([data-width~="max-599"]) .plan-overview-column {
+  gap: 24px;
+  padding-block: 20px 48px;
+  padding-inline: calc(16px + var(--plan-overview-scrollbar)) 16px;
 }

@@ -355,6 +355,14 @@ test("the timeline flags updates newer than the last look and divides Earlier", 
   expect(column().querySelector(".ui-event-row")?.textContent).toContain("You");
 });
 
+test("Activity opens on All, so the Plan's own events read with its updates", async () => {
+  midRun();
+  render(<Column />);
+  const all = await screen.findByRole("radio", { name: "All" });
+  expect(all.getAttribute("aria-checked")).toBe("true");
+  await within(column()).findByText(/renamed the Plan to New name/);
+});
+
 test("event sentences name the actor and the change", async () => {
   midRun();
   feed = planFeedFixture([

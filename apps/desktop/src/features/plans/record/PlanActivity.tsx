@@ -113,7 +113,7 @@ export function PlanActivity({
   const statusLine = useStatusLine();
   const editingHarness = useEditingHarness();
   const openDocument = useContext(DocumentNavigation);
-  const [view, setView] = useState<View>("updates");
+  const [view, setView] = useState<View>("all");
   const feed = usePlanFeed(planId, view === "updates");
   const [saved, setSaved] = useState<Draft>(
     () => drafts.get(planId) ?? emptyDraft,
