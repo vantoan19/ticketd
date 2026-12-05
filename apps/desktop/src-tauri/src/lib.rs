@@ -31,6 +31,7 @@ mod tag_group_organizing_commands;
 mod ticket_agents;
 mod ticket_credit;
 mod updates;
+mod upgrade_progress;
 mod usage_scheduler;
 mod wake;
 mod webview_report;
@@ -182,17 +183,34 @@ impl From<ticketd_core::Error> for BridgeFailure {
 }
 
 static SESSION: workspace_session::Session = workspace_session::Session::new();
+static UPGRADE: upgrade_progress::UpgradeStore = upgrade_progress::UpgradeStore::new();
+
+/// Opens the workspace, telling the window how an upgrade goes (see `upgrade_progress`).
+fn open_default_observed() -> Result<Workspace, ticketd_core::Error> {
+    let opened = Workspace::open_default_observed(&|state| UPGRADE.observe(state));
+    UPGRADE.opened(&opened);
+    opened
+}
 
 /// The workspace for one command, as the person using the desktop: their own changes
 /// do not notify them.
 fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> {
-    SESSION.open(Workspace::open_default)
+    SESSION.open(open_default_observed)
+}
+
+/// The startup recovery screen's Retry: open the workspace again after a failed upgrade.
+#[tauri::command(async)]
+fn retry_workspace_open() {
+    // Reset first: once the failure is released a command may start the open, and a later
+    // reset would overwrite its live progress.
+    UPGRADE.reset();
+    SESSION.retry();
 }
 
 /// The desktop's warm session, for work that replaces the workspace file.
 fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>
 {
-    SESSION.session(Workspace::open_default)
+    SESSION.session(open_default_observed)
 }
 
 #[tauri::command(async)]
@@ -3204,6 +3222,14 @@ pub fn run() -> Result<(), tauri::Error> {
             start_periodic_refresh(coordinator, refresh_registry);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
+            let handle = app.handle().clone();
+            UPGRADE.attach(move |snapshot| {
+                if let Err(error) =
+                    tauri::Emitter::emit(&handle, upgrade_progress::UPGRADE_EVENT, snapshot)
+                {
+                    tracing::warn!(%error, "could not publish workspace upgrade state");
+                }
+            });
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
@@ -3387,6 +3413,7 @@ pub fn run() -> Result<(), tauri::Error> {
             save_document,
             restore_points::restore_points,
             restore_points::daily_restore_point_status,
+            upgrade_progress::workspace_upgrade_state,
             restore_points::save_restore_point,
             list_sources,
             source_extension_prepare,
@@ -3490,6 +3517,7 @@ pub fn run() -> Result<(), tauri::Error> {
             set_following,
             set_inbox_read,
             sidebar_counts,
+            retry_workspace_open,
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,

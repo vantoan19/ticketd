@@ -351,6 +351,17 @@ pub enum Error {
     InvalidChatLinkTarget(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
+    /// The copy saved before a format migration could not be made, so nothing was migrated.
+    /// Shared (`Arc`) so a session can keep the failure for callers queued behind it.
+    #[error(
+        "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
+        workspace.display()
+    )]
+    PreMigrationBackup {
+        workspace: std::path::PathBuf,
+        #[source]
+        source: std::sync::Arc<Error>,
+    },
     #[error(
         "cannot save a complete safety copy of the current workspace: {source}. The current workspace is unchanged. Repair missing current files, or restore the complete backup separately with `ticketd restore-workspace <backup> --target <new-database-path>`; this does not switch the desktop workspace"
     )]
@@ -800,6 +811,24 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     Ok(())
 }
 
+/// Where opening an old Workspace stands. A failed upgrade is the error `open` returns:
+/// [`Error::Migration`] carries the backup path, [`Error::PreMigrationBackup`] the cause. Opening a
+/// current-format Workspace reports nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeState {
+    /// The format is older than this version's, so a backup and an upgrade will run.
+    NeedsUpgrade,
+    /// Saving the backup made before the upgrade; `percent` is whole numbers, 0 to 100.
+    BackingUp {
+        percent: u8,
+    },
+    Upgrading,
+    /// Another process holds the migration lock; its progress is not visible from here.
+    Waiting,
+    /// The Workspace is open and current.
+    Done,
+}
+
 pub struct Workspace {
     connection: Connection,
     _lock: std::fs::File,
@@ -810,20 +839,45 @@ impl Workspace {
         Self::open(default_path()?)
     }
 
+    /// [`Workspace::open_default`] telling `observer` how an upgrade goes.
+    pub fn open_default_observed(observer: &dyn Fn(UpgradeState)) -> Result<Self, Error> {
+        Self::open_observed(default_path()?, observer)
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, true)
+        Self::open_within(
+            path.as_ref(),
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+        )
+    }
+
+    /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
+    pub fn open_observed(
+        path: impl AsRef<Path>,
+        observer: &dyn Fn(UpgradeState),
+    ) -> Result<Self, Error> {
+        Self::open_within(
+            path.as_ref(),
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            Some(observer),
+        )
     }
 
     /// Opens an initialized workspace without creating a missing database.
     /// Existing workspaces still receive the same migration and restore recovery.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false).map_err(|source| {
-            Error::WorkspaceUnavailable {
+        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false, None).map_err(
+            |source| Error::WorkspaceUnavailable {
                 path: path.to_path_buf(),
                 source: Box::new(source),
-            }
-        })
+            },
+        )
     }
 
     /// [`Workspace::open`] with other bounds on its two waits, so a test of
@@ -834,7 +888,7 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), open_workspaces, migration, true)
+        Self::open_within(path.as_ref(), open_workspaces, migration, true, None)
     }
 
     fn open_within(
@@ -842,7 +896,18 @@ impl Workspace {
         open_workspaces_wait: Duration,
         migration_wait: Duration,
         create: bool,
+        observer: Option<&dyn Fn(UpgradeState)>,
     ) -> Result<Self, Error> {
+        // The observer hears each change once, and is told when the open is done if it heard anything.
+        let last = std::cell::Cell::new(None);
+        let tell = |state| {
+            if let Some(observer) = observer
+                && last.get() != Some(state)
+            {
+                last.set(Some(state));
+                observer(state);
+            }
+        };
         let mut flags = OpenFlags::default();
         if !create {
             flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
@@ -869,6 +934,7 @@ impl Workspace {
                 }
                 // Only a migration or a restore holds the lock exclusively.
                 open_elsewhere = None;
+                tell(UpgradeState::Waiting);
                 wait_for_migration_lock(migrating)?;
                 continue;
             }
@@ -918,8 +984,14 @@ impl Workspace {
             if version > FORMAT_VERSION {
                 return Err(Error::NewerSchema(version));
             }
+            if version > 0 && version < FORMAT_VERSION {
+                tell(UpgradeState::NeedsUpgrade);
+            }
             if version == FORMAT_VERSION {
                 connection.pragma_update(None, "foreign_keys", "ON")?;
+                if last.get().is_some() {
+                    tell(UpgradeState::Done);
+                }
                 return Ok(Self {
                     connection,
                     _lock: lock,
@@ -957,12 +1029,25 @@ impl Workspace {
             }
             if version < FORMAT_VERSION {
                 let backup = if version > 0 {
-                    Some(Self::migration_backup(&connection, path).map_err(|source| {
-                        Error::Backup(format!("cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry", path.display()))
-                    })?)
+                    Some(
+                        Self::migration_backup(&connection, path, &|percent| {
+                            tell(UpgradeState::BackingUp { percent });
+                        })
+                        .map_err(|source| Error::PreMigrationBackup {
+                            workspace: path.to_path_buf(),
+                            source: std::sync::Arc::new(match source {
+                                // Its own text already says "backup or restore failed".
+                                Error::Backup(reason) => Error::Path(reason),
+                                other => other,
+                            }),
+                        })?,
+                    )
                 } else {
                     None
                 };
+                if version > 0 {
+                    tell(UpgradeState::Upgrading);
+                }
                 let result = format::migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {

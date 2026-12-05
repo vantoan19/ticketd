@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace,
+    backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
 use rusqlite::{Connection, backup::Backup};
@@ -64,16 +65,47 @@ pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
 /// Copies `source` into `destination`, which is left a single file whatever the
 /// journal mode of `source`: the copy takes its header, WAL flag included.
 pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<(), Error> {
-    #[cfg(test)]
-    let progress = Some(tests::after_copy_step as fn(_));
-    #[cfg(not(test))]
-    let progress = None;
-    Backup::new(source, destination)?.run_to_completion(
-        100,
-        Duration::from_millis(25),
-        progress,
-    )?;
+    copy_metered(source, destination, None, false)
+}
+
+/// [`copy`], counting the database bytes copied into `meter`. The pause between small steps lets
+/// other connections write meanwhile; `exclusive` is for a caller that holds the Workspace
+/// exclusively, so nothing can write and the copy runs in large steps without pausing.
+fn copy_metered(
+    source: &Connection,
+    destination: &mut Connection,
+    meter: Option<&Meter<'_>>,
+    exclusive: bool,
+) -> Result<(), Error> {
+    let (pages_per_step, pause) = if exclusive {
+        (2000, Duration::ZERO)
+    } else {
+        (100, Duration::from_millis(25))
+    };
+    let page_size = database_page_size(source)?;
+    let backup = Backup::new(source, destination)?;
+    let mut copied_pages = 0;
+    loop {
+        let step = backup.step(pages_per_step)?;
+        let progress = backup.progress();
+        #[cfg(test)]
+        tests::after_copy_step(progress);
+        let pages = u64::try_from(progress.pagecount - progress.remaining).unwrap_or(0);
+        if let Some(meter) = meter {
+            meter.add((pages - copied_pages) * page_size);
+        }
+        copied_pages = pages;
+        if step == rusqlite::backup::StepResult::Done {
+            break;
+        }
+        std::thread::sleep(pause);
+    }
+    drop(backup);
     crate::session::single_file(destination)
+}
+
+fn database_page_size(connection: &Connection) -> Result<u64, Error> {
+    Ok(connection.pragma_query_value(None, "page_size", |row| row.get(0))?)
 }
 
 pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool, Error> {
@@ -207,13 +239,17 @@ impl Workspace {
         }
     }
 
+    /// `report` takes the percent of the backup's work done. That work is reading the database
+    /// once, then each retained file twice: hashed as it is linked, and checked again after.
     pub(crate) fn migration_backup(
         connection: &Connection,
         workspace: &Path,
+        report: &dyn Fn(u8),
     ) -> Result<PathBuf, Error> {
         let root = crate::backup_archive::attachment_root(workspace);
         std::fs::create_dir_all(&root)?;
         let _uploads = crate::attachments::lock_uploads(&root)?;
+        remove_stale_link_folders(workspace);
         let mut name = workspace.as_os_str().to_os_string();
         // The version that migrated the file names the update in the list of restore points.
         name.push(format!(
@@ -222,9 +258,90 @@ impl Workspace {
             env!("CARGO_PKG_VERSION")
         ));
         let path = PathBuf::from(name);
-        save_snapshot(connection, &root, &path, false)?;
+        let pages: u64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
+        let retained = crate::backup_archive::retained_file_inventory(&root)?
+            .iter()
+            .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
+            .sum::<u64>();
+        let meter = Meter::new(
+            pages * database_page_size(connection)? + 2 * retained,
+            report,
+        );
+        let stage = format!(
+            "{}{PRE_MIGRATION_MARKER}stage-",
+            workspace.file_name().unwrap_or_default().to_string_lossy()
+        );
+        save_snapshot_packed(
+            connection,
+            &root,
+            &path,
+            false,
+            &Packing::Linked(&stage),
+            Some(&meter),
+        )?;
+        meter.finish();
         Ok(path)
     }
+}
+
+/// Length of the random part of a staged file's name, so cleanup matches only what staging makes.
+const STAGE_RANDOM: usize = 8;
+
+/// Remove link folders a killed backup of `workspace` left beside it: a staged
+/// `<workspace>.pre-migration-stage-<8 random characters>.files` folder with its staged file, and a
+/// `<workspace>.pre-migration-<uuid>-for-<version>.sqlite3.files` folder whose backup file is not
+/// there. Publishing renames the folder into place before the file, but both happen inside
+/// `migration_backup` under the same uploads lock, so this never sees that gap for its own workspace. The caller holds
+/// this workspace's migration lock, so its staged names are stale; nothing else in the folder,
+/// including another workspace's staged files, is ours.
+fn remove_stale_link_folders(workspace: &Path) {
+    let (Some(folder), Some(file)) = (workspace.parent(), workspace.file_name()) else {
+        return;
+    };
+    let owned = format!("{}{PRE_MIGRATION_MARKER}", file.to_string_lossy());
+    let staged = format!("{owned}stage-");
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(backup) = name.strip_suffix(".files") else {
+            continue;
+        };
+        if !name.starts_with(&owned) || !entry.path().is_dir() {
+            continue;
+        }
+        let generated = backup.strip_prefix(&staged).is_some_and(|random| {
+            random.len() == STAGE_RANDOM && random.bytes().all(|b| b.is_ascii_alphanumeric())
+        });
+        if generated {
+            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = std::fs::remove_file(folder.join(backup));
+        } else if published_shape(backup, &owned) && !folder.join(backup).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether `backup` is exactly what `migration_backup` publishes for the workspace whose name
+/// with the marker is `owned`: `<owned><uuid>-for-<version>.sqlite3`. Another workspace whose
+/// name only starts with ours puts its own text where the UUID goes, so it does not match.
+fn published_shape(backup: &str, owned: &str) -> bool {
+    let Some(rest) = backup.strip_prefix(owned) else {
+        return false;
+    };
+    let Some((uuid, rest)) = rest.split_at_checked(36) else {
+        return false;
+    };
+    let Some(version) = rest
+        .strip_prefix(PRE_MIGRATION_VERSION_MARKER)
+        .and_then(|rest| rest.strip_suffix(".sqlite3"))
+    else {
+        return false;
+    };
+    Uuid::try_parse(uuid).is_ok_and(|id| id.hyphenated().to_string() == uuid)
+        && !version.is_empty()
+        && !version.contains(PRE_MIGRATION_MARKER)
 }
 
 /// How a snapshot holds the retained attachment files.
@@ -233,6 +350,10 @@ pub(crate) enum Packing<'a> {
     Embedded,
     /// In this folder, shared with other snapshots: a restore point.
     Shared(&'a Path),
+    /// As hard links in a folder of its own beside the snapshot, which costs no copy: the
+    /// copy saved before a format migration. It restores only on this computer. The prefix
+    /// names the staged files, which belong to the workspace being migrated.
+    Linked(&'a str),
 }
 
 /// Publish only a fully written single-file snapshot; never clobber another file.
@@ -242,7 +363,7 @@ pub(crate) fn save_snapshot(
     path: &Path,
     check_schema: bool,
 ) -> Result<(), Error> {
-    save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded)
+    save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded, None)
 }
 
 pub(crate) fn save_snapshot_packed(
@@ -251,6 +372,7 @@ pub(crate) fn save_snapshot_packed(
     path: &Path,
     check_schema: bool,
     packing: &Packing<'_>,
+    meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
@@ -267,8 +389,14 @@ pub(crate) fn save_snapshot_packed(
             "save the backup outside managed attachment storage".into(),
         ));
     }
-    let staged = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|e| crate::path_error("destination folder", parent, e))?;
+    let staged = match packing {
+        Packing::Linked(prefix) => tempfile::Builder::new()
+            .prefix(prefix)
+            .rand_bytes(STAGE_RANDOM)
+            .tempfile_in(parent),
+        _ => tempfile::NamedTempFile::new_in(parent),
+    }
+    .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
     // while pinning the database snapshot and capturing the matching file inventory.
@@ -286,31 +414,76 @@ pub(crate) fn save_snapshot_packed(
         snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
         let files = crate::backup_archive::retained_file_inventory(root)?;
         drop(barrier);
-        copy(snapshot, &mut destination)?;
+        // The copy saved before a migration is made while the migration holds the Workspace
+        // exclusively (see `Workspace::open_within`).
+        copy_metered(
+            snapshot,
+            &mut destination,
+            meter,
+            matches!(packing, Packing::Linked(_)),
+        )?;
         Ok(files)
     })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
-    match packing {
-        Packing::Embedded => crate::backup_archive::pack(&destination, files)?,
+    // Links are made beside the staged file, and move to the final name before the file does.
+    let staged_store = linked_store(staged.path());
+    let had_files = !files.is_empty();
+    let result = match packing {
+        Packing::Embedded => pack(&destination, files),
         Packing::Shared(store) => {
-            crate::backup_archive::pack_external(&destination, files, store)?;
+            pack_external(&destination, files, store, ExternalFiles::Copied, meter)
         }
+        Packing::Linked(_) => pack_external(
+            &destination,
+            files,
+            &staged_store,
+            ExternalFiles::Linked,
+            meter,
+        ),
     }
-    if check_schema {
-        // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
-        validate_against(&destination, Ladder::Unchecked)?;
-    }
+    .and_then(|()| {
+        if check_schema {
+            // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
+            validate_against(&destination, Ladder::Unchecked)?;
+        }
+        Ok(())
+    });
     drop(destination);
-    staged.as_file().sync_all()?;
-    staged.persist_noclobber(path).map_err(|error| {
-        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-            Error::FileExists(path.to_path_buf())
-        } else {
-            Error::Directory(error.error)
+    let mut published_store = None;
+    let published = (|| -> Result<(), Error> {
+        result?;
+        if matches!(packing, Packing::Linked(_)) {
+            if staged_store.exists() {
+                let store = linked_store(path);
+                std::fs::rename(&staged_store, &store).map_err(Error::Directory)?;
+                published_store = Some(store);
+            } else if had_files {
+                // Never publish a backup without the files it was made to keep.
+                return Err(Error::Backup(
+                    "the folder holding the backup's attachment links is missing".into(),
+                ));
+            }
         }
-    })?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::FileExists(path.to_path_buf())
+            } else {
+                Error::Directory(error.error)
+            }
+        })?;
+        Ok(())
+    })();
+    if published.is_err() {
+        // Links in a store pin attachment bytes: a failed snapshot leaves none.
+        let _ = std::fs::remove_dir_all(&staged_store);
+        if let Some(store) = published_store {
+            let _ = std::fs::remove_dir_all(store);
+        }
+    }
+    published?;
     crate::backup_archive::sync_directory(parent)
 }
 
@@ -438,5 +611,121 @@ mod tests {
             .query_row("SELECT count(*) FROM chat_notices", [], |row| row.get(0))
             .unwrap();
         assert_eq!(notices, 0, "the copy must retain the earlier snapshot");
+    }
+
+    #[test]
+    fn a_migration_backup_removes_link_folders_a_killed_backup_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let make = |name: &str| std::fs::create_dir(dir.path().join(name)).unwrap();
+        let id = Uuid::new_v4();
+        let shape = format!("{id}{PRE_MIGRATION_VERSION_MARKER}1.2.3.sqlite3.files");
+        let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}{shape}");
+        let not_uuid = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}notauuid.files");
+        // The backups' folder of a workspace named `workspace.sqlite3.pre-migration-x`.
+        let other_backups =
+            format!("workspace.sqlite3{PRE_MIGRATION_MARKER}x{PRE_MIGRATION_MARKER}{shape}");
+        let kept = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}b.sqlite3");
+        let own = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-Ab3dE9xZ");
+        let neighbour = format!("other.sqlite3{PRE_MIGRATION_MARKER}stage-Qw8Rt2Lm");
+        for staged in [&own, &neighbour, &".tmpfoo".to_string()] {
+            std::fs::write(dir.path().join(staged), b"staged").unwrap();
+            make(&format!("{staged}.files"));
+        }
+        make(&orphan);
+        make(&not_uuid);
+        make(&other_backups);
+        make(&format!("{kept}.files"));
+        std::fs::write(dir.path().join(&kept), b"backup").unwrap();
+        make("notes.files");
+        // A workspace named like a staged file, with its completed backup, is not stale.
+        let lookalike = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-copy.sqlite3");
+        std::fs::write(dir.path().join(&lookalike), b"backup").unwrap();
+        make(&format!("{lookalike}.files"));
+
+        Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+
+        let exists = |name: &str| dir.path().join(name).exists();
+        assert!(!exists(&format!("{own}.files")) && !exists(&own) && !exists(&orphan));
+        assert!(exists(&not_uuid) && exists(&other_backups));
+        // Another workspace's staged pair, and a folder that is not ours, stay.
+        assert!(exists(&format!("{neighbour}.files")) && exists(&neighbour));
+        assert!(exists(".tmpfoo.files") && exists(".tmpfoo"));
+        assert!(exists(&format!("{kept}.files")) && exists("notes.files"));
+        assert!(exists(&format!("{lookalike}.files")) && exists(&lookalike));
+    }
+
+    #[test]
+    fn a_migration_backup_copies_files_an_application_may_open_and_links_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let mut import = |request: &str, name: &str, bytes: &[u8]| {
+            let attachment = workspace
+                .import_attachment_bytes(request, name, bytes, |_, _| true)
+                .unwrap();
+            crate::backup_archive::attachment_root(&path)
+                .join(&attachment.id)
+                .join("bytes")
+                .join(name)
+        };
+        let text = import("r1", "note.txt", b"original text");
+        let binary = import("r2", "data.bin", b"original bin");
+
+        let backup = Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+
+        // An editor that saves in place changes the file it was given.
+        std::fs::write(&text, b"edited text!").unwrap();
+        std::fs::write(&binary, b"edited bin!!").unwrap();
+        let kept: Vec<Vec<u8>> = std::fs::read_dir(crate::backup_archive::linked_store(&backup))
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(kept.contains(&b"original text".to_vec()), "{kept:?}");
+        assert!(!kept.contains(&b"edited text!".to_vec()));
+        // A file nothing opens is linked: the link shows what was written through the original.
+        assert!(kept.contains(&b"edited bin!!".to_vec()), "{kept:?}");
+    }
+
+    #[test]
+    fn a_linked_snapshot_that_fails_to_publish_leaves_no_files_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace_path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&workspace_path).unwrap();
+        workspace
+            .import_attachment_bytes("req", "kept.txt", b"kept bytes", |_, _| true)
+            .unwrap();
+        // More than one copy step, so the target can appear while the snapshot is made.
+        workspace
+            .connection
+            .execute_batch("CREATE TABLE padding AS SELECT zeroblob(10 * 1024 * 1024)")
+            .unwrap();
+        let target = dir.path().join("snapshot.sqlite3");
+        DURING_COPY.set(Some(Box::new({
+            let target = target.clone();
+            move || std::fs::write(target, b"someone else").unwrap()
+        })));
+        let root = crate::backup_archive::attachment_root(&workspace_path);
+        let result = save_snapshot_packed(
+            &workspace.connection,
+            &root,
+            &target,
+            false,
+            &Packing::Linked("snapshot.sqlite3.stage-"),
+            None,
+        );
+        assert!(
+            DURING_COPY.take().is_none(),
+            "the target was made during the copy"
+        );
+        assert!(matches!(result, Err(Error::FileExists(_))), "{result:?}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"someone else");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".files"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

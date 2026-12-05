@@ -69,7 +69,6 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { WindowBar } from "@/components/layout/WindowBar";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { UpdatePrompt } from "@/features/updates/UpdatePrompt";
 import {
@@ -1151,7 +1150,6 @@ function AppContent() {
                         >
                           Skip to content
                         </a>
-                        <WindowBar />
                         <StatusLineRegion host={{ current: contentPanel }}>
                           <UpdatePrompt
                             // About already shows the update inline.

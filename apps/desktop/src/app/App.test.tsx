@@ -5201,11 +5201,14 @@ test("startup permission recovery opens the App without a stale workspace band",
   readable = true;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: /^All tickets/ });
-  expect(
-    screen.queryByText(
-      "ticketd can't read this workspace file. Changes can't be saved.",
-    ),
-  ).toBeNull();
+  // The band clears once the write-access check after the reopen settles.
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByText(
+        "ticketd can't read this workspace file. Changes can't be saved.",
+      ),
+    ).toBeNull(),
+  );
 });
 
 test.each(["palette", "chip"])(
