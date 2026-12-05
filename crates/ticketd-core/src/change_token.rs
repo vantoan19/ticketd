@@ -12,6 +12,8 @@ fn is_untracked(table: &str) -> bool {
         || table == "attachment_opens"
         // The event log is read by its own cursor and shown nowhere.
         || table == "workspace_events"
+        // Device-local: when this person last looked at a Plan's updates.
+        || table == "plan_update_reads"
         // Chat tables change many times a second while a turn streams; Chat views
         // follow `chat_changes` instead.
         || table == "chats"
