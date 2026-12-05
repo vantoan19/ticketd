@@ -3452,7 +3452,7 @@ test("a folded turn keeps its background task's Step row, with the badge, under 
   expect(row.querySelector(".lucide-terminal")).toBeNull();
 });
 
-test("a turn whose only work started background tasks shows those Steps, not a Ran N commands row", async () => {
+test("a turn whose only work started background tasks keeps its work line, with the Step visible beneath it", async () => {
   const task = {
     id: "bt-1",
     native_id: "native-bt-1",
@@ -3487,6 +3487,13 @@ test("a turn whose only work started background tasks shows those Steps, not a R
       inTurn(reply("r1", "Started.")),
     ]),
   );
+  expect(button("Worked for 2m 13s").getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  expect(button(/^Background task, completed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
+  fireEvent.click(button("Worked for 2m 13s"));
   expect(button(/^Background task, completed/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
 });

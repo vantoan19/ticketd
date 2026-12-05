@@ -1362,7 +1362,8 @@ const TurnView = memo(function TurnView({
     (each.kind === "step" &&
       Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
       backgroundTasks.some((task) => task.tool_id === each.step.toolId));
-  const folds = turn.rows.some((row) => !keeps(row));
+  // Their Steps still count as work the line folds; they just stay visible beneath it.
+  const folds = turn.rows.some((row) => row.kept !== true);
   const showRow = !turn.live && folds;
   const open =
     !showRow || Boolean(searched) || (toggled ?? (turn.unconfirmed || kept));
@@ -1397,7 +1398,7 @@ const TurnView = memo(function TurnView({
         readOnly={readOnly}
         actions={actions}
         live={rowLive}
-        // Steps that only started background tasks show as they are: there is no work to fold them into.
+        // A stretch of only background task Steps has nothing to summarise: they stay visible.
         open={turn.unconfirmed || block.rows.every(keeps)}
         revealed={revealed}
         found={searched?.stretch === block.key}
