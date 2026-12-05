@@ -3131,3 +3131,423 @@ async fn ordinary_tool_reusing_a_prior_ask_question_id_keeps_its_completion_upda
     }
     opened.runtime.close().await;
 }
+
+// ---------------------------------------------------------------------------
+// Backgrounded `execute` calls
+// ---------------------------------------------------------------------------
+
+const BACKGROUND_EXECUTE: &str =
+    include_str!("../../tests/fixtures/antigravity/background_execute.jsonl");
+
+fn execute_frame(kind: &str, id: &str, status: &str, raw: Option<Value>) -> Value {
+    let command = "sleep 30; echo done";
+    let mut update = json!({
+        "sessionUpdate": kind, "toolCallId": id, "name": "run_command",
+        "status": status, "kind": "execute", "title": command,
+        "rawInput": {"CommandLine": command, "WaitMsBeforeAsync": 3000}
+    });
+    if let Some(raw) = raw {
+        update["rawOutput"] = raw;
+    }
+    json!({"jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "session-1", "update": update}})
+}
+
+fn plan_frame() -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1",
+        "update": {"sessionUpdate": "plan",
+            "entries": [{"content": "Next", "priority": "medium", "status": "pending"}]}}})
+}
+
+fn read_frame(id: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1",
+        "update": {"sessionUpdate": "tool_call", "toolCallId": id, "name": "view_file",
+            "status": "completed", "kind": "read", "title": "Read a file"}}})
+}
+
+fn is_task(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::BackgroundTaskStarted(_)
+            | EventKind::BackgroundTaskUpdated(_)
+            | EventKind::BackgroundTaskProgress(_)
+            | EventKind::BackgroundTaskOutputDelta(_)
+            | EventKind::BackgroundTaskEnded(_)
+            | EventKind::BackgroundTasksSnapshot(_)
+    )
+}
+
+fn tasks(events: &[EventKind]) -> Vec<&EventKind> {
+    events.iter().filter(|kind| is_task(kind)).collect()
+}
+
+/// A Prompt in flight over the plain Prompt recording's startup.
+async fn prompting() -> (Peer, OpenedRuntime, Value) {
+    let (mut peer, opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    assert_eq!(
+        opened.runtime.submit(start_turn("bg")).await,
+        DispatchOutcome::Written
+    );
+    let prompt = peer.written().await;
+    (peer, opened, prompt)
+}
+
+async fn reply(peer: &mut Peer, prompt: &Value, stop: &str) {
+    send(
+        peer,
+        &json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": stop}}),
+    )
+    .await;
+}
+
+/// The next `count` task events, with the check that nothing else arrived before them:
+/// a report between Prompts is the task's alone and opens no turn.
+async fn next_tasks(events: &mut EventStream, count: usize) -> Vec<EventKind> {
+    let mut found = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while found.len() < count {
+            let event = events.recv().await.expect("event stream closed");
+            assert!(
+                is_task(&event.kind),
+                "a task report opened {:?}",
+                event.kind
+            );
+            found.push(event.kind);
+        }
+    })
+    .await
+    .expect("task events did not arrive");
+    found
+}
+
+fn started(kind: &EventKind) -> &crate::BackgroundTaskStart {
+    match kind {
+        EventKind::BackgroundTaskStarted(start) => start,
+        other => panic!("not a start: {other:?}"),
+    }
+}
+
+fn ended(kind: &EventKind) -> &crate::BackgroundTaskEnd {
+    match kind {
+        EventKind::BackgroundTaskEnded(end) => end,
+        other => panic!("not an end: {other:?}"),
+    }
+}
+
+fn told(kind: &EventKind) -> &str {
+    match kind {
+        EventKind::BackgroundTaskOutputDelta(delta) => &delta.text,
+        other => panic!("not output: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_command_the_agent_moved_on_from_is_a_task_that_reports_after_the_prompt() {
+    let frames = recorded(BACKGROUND_EXECUTE);
+    let (mut peer, mut opened, prompt) = prompting().await;
+    // Everything the recording says up to the Prompt's reply: the command is
+    // `in_progress` when the agent speaks.
+    let reply_at = frames
+        .iter()
+        .position(|frame| frame["server"]["result"]["stopReason"].is_string())
+        .unwrap();
+    let prompt_at = frames
+        .iter()
+        .position(|frame| frame["client"]["method"] == "session/prompt")
+        .unwrap();
+    for frame in &frames[prompt_at + 1..reply_at] {
+        send(&mut peer, &frame["server"]).await;
+    }
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (outcome, before) = prompt_end(&mut opened.events, "bg").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    let before = tasks(&before);
+    assert_eq!(before.len(), 2, "{before:?}");
+    let start = started(before[0]);
+    assert_eq!(start.task.0, "tool-1");
+    assert_eq!(start.kind, crate::BackgroundTaskKind::Command);
+    assert_eq!(start.owner, None);
+    assert_eq!(start.tool.as_ref().unwrap().0, "tool-1");
+    assert_eq!(start.command.as_deref(), Some("sleep 30; echo done"));
+    assert_eq!(told(before[1]), "started\n");
+
+    // After the reply: output, then the end, with no Prompt running.
+    for frame in &frames[reply_at + 1..] {
+        send(&mut peer, &frame["server"]).await;
+    }
+    let after = next_tasks(&mut opened.events, 3).await;
+    assert_eq!(told(&after[0]), "tick\n");
+    assert_eq!(told(&after[1]), "done\n");
+    let end = ended(&after[2]);
+    assert_eq!(end.task.0, "tool-1");
+    assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Completed);
+    assert_eq!(end.exit_code, Some(0));
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn each_planner_advance_promotes_a_running_command() {
+    for advance in [
+        text_update("agent_message_chunk", "Moving on."),
+        text_update("agent_thought_chunk", "Thinking."),
+        plan_frame(),
+        read_frame("tool-2"),
+    ] {
+        let (mut peer, mut opened, prompt) = prompting().await;
+        send(
+            &mut peer,
+            &execute_frame("tool_call", "tool-1", "in_progress", None),
+        )
+        .await;
+        send(&mut peer, &advance).await;
+        reply(&mut peer, &prompt, "end_turn").await;
+        let (_, events) = prompt_end(&mut opened.events, "bg").await;
+        let found = tasks(&events);
+        assert_eq!(found.len(), 1, "{advance}: {events:?}");
+        assert_eq!(started(found[0]).task.0, "tool-1");
+        // The advance came first: the start precedes the reply's own events.
+        opened.runtime.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_finishes_before_the_agent_moves_on_is_no_task() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "completed",
+            Some(json!({"output": "ok\n", "exit_code": 0})),
+        ),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Done.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    assert!(tasks(&events).is_empty(), "{events:?}");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_command_running_when_the_prompt_completes_is_a_task_but_not_when_it_was_cancelled() {
+    for (stop, becomes_task) in [("end_turn", true), ("cancelled", false)] {
+        let (mut peer, mut opened, prompt) = prompting().await;
+        send(
+            &mut peer,
+            &execute_frame(
+                "tool_call",
+                "tool-1",
+                "in_progress",
+                Some(json!({"output": "first\n"})),
+            ),
+        )
+        .await;
+        reply(&mut peer, &prompt, stop).await;
+        let (_, events) = prompt_end(&mut opened.events, "bg").await;
+        let found = tasks(&events);
+        // A start, and the output it had.
+        assert_eq!(
+            found.len(),
+            if becomes_task { 2 } else { 0 },
+            "{stop}: {events:?}"
+        );
+        if becomes_task {
+            // It was running with the output it had; it is not told a second time.
+            send(
+                &mut peer,
+                &execute_frame(
+                    "tool_call_update",
+                    "tool-1",
+                    "in_progress",
+                    Some(json!({"output": "first\nsecond\n"})),
+                ),
+            )
+            .await;
+            assert_eq!(
+                told(&next_tasks(&mut opened.events, 1).await[0]),
+                "second\n"
+            );
+        }
+        opened.runtime.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_sub_agents_command_belongs_to_that_sub_agent() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "child_1:call-1", "in_progress", None),
+    )
+    .await;
+    // The main agent speaking does not leave the child's command behind.
+    send(&mut peer, &text_update("agent_message_chunk", "Waiting.")).await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "child_1:call-1",
+            "in_progress",
+            Some(json!({"output": "warming\n"})),
+        ),
+    )
+    .await;
+    // Its own next call does.
+    send(&mut peer, &read_frame("child_1:call-2")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    let found = tasks(&events);
+    assert_eq!(found.len(), 2, "{events:?}");
+    let start = started(found[0]);
+    assert_eq!(start.task.0, "child_1:call-1");
+    assert_eq!(start.owner.as_ref().unwrap().0, "child_1");
+    assert_eq!(start.tool.as_ref().unwrap().0, "child_1:call-1");
+    assert_eq!(told(found[1]), "warming\n");
+    // The Step is the sub-agent's too.
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::SubAgentToolUpdated { sub_agent, item, .. }
+            if sub_agent.0 == "child_1" && item.0 == "child_1:call-1"
+    )));
+
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "child_1:call-1",
+            "completed",
+            Some(json!({"output": "warming\nready\n", "exit_code": 0})),
+        ),
+    )
+    .await;
+    let after = next_tasks(&mut opened.events, 2).await;
+    assert_eq!(told(&after[0]), "ready\n");
+    assert_eq!(ended(&after[1]).task.0, "child_1:call-1");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_main_agents_command_is_not_left_behind_by_a_sub_agents_call() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &read_frame("child_1:call-1")).await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "completed",
+            Some(json!({"output": "ok\n", "exit_code": 0})),
+        ),
+    )
+    .await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    assert!(tasks(&events).is_empty(), "{events:?}");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_failing_exit_code_fails_the_task_and_both_output_spellings_are_read() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    // The start came before the reply.
+    let (_, before) = prompt_end(&mut opened.events, "bg").await;
+    assert_eq!(tasks(&before).len(), 1);
+
+    // The schema's camel-case names, as well as the recordings' snake case.
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "completed",
+            Some(json!({"combinedOutput": "boom\n", "exitCode": 2})),
+        ),
+    )
+    .await;
+    let after = next_tasks(&mut opened.events, 2).await;
+    assert_eq!(told(&after[0]), "boom\n");
+    let end = ended(&after[1]);
+    assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
+    assert_eq!(end.exit_code, Some(2));
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_task_that_failed_without_an_exit_code_fails() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    // The start came before the reply.
+    let (_, before) = prompt_end(&mut opened.events, "bg").await;
+    assert_eq!(tasks(&before).len(), 1);
+    send(
+        &mut peer,
+        &execute_frame("tool_call_update", "tool-1", "failed", None),
+    )
+    .await;
+    let after = next_tasks(&mut opened.events, 1).await;
+    let end = ended(&after[0]);
+    assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
+    assert_eq!(end.exit_code, None);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn stopping_one_task_is_refused_and_sends_nothing() {
+    let (mut peer, opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+
+    for owner in [None, Some(crate::NativeSubAgentId::new("child_1"))] {
+        let outcome = opened
+            .runtime
+            .stop_background_task(crate::StopBackgroundTaskRequest {
+                generation: GENERATION,
+                task: crate::NativeBackgroundTaskId::new("tool-1"),
+                owner,
+            })
+            .await;
+        assert_eq!(
+            outcome,
+            crate::StopBackgroundTaskOutcome::NotSent(Refusal::Unsupported)
+        );
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), peer.written())
+            .await
+            .is_err(),
+        "a stop request reached agy"
+    );
+    assert!(!ticketd_core::harnesses::ANTIGRAVITY.background_tasks.stop);
+    opened.runtime.close().await;
+}

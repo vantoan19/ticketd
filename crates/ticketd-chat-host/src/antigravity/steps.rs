@@ -295,6 +295,20 @@ impl Tool {
         self.native.status
     }
 
+    pub(super) fn is_execute(&self) -> bool {
+        self.native.kind == acp::ToolKind::Execute
+    }
+
+    /// The command line, when it was small enough to keep.
+    pub(super) fn command(&self) -> Option<String> {
+        input_text(self.native.raw_input.as_ref()?, COMMAND).map(str::to_owned)
+    }
+
+    /// The tail of the output the call has reported so far.
+    pub(super) fn output(&self) -> Option<&str> {
+        self.raw_output.as_deref()
+    }
+
     pub(super) fn merge(&mut self, mut update: acp::ToolCallUpdateFields) {
         if let Some(locations) = &mut update.locations {
             // Location metadata is opaque. The reader only uses the path and line.
@@ -306,13 +320,9 @@ impl Tool {
             self.merge_input(input);
         }
         if let Some(output) = update.raw_output.take() {
-            self.raw_output = output
-                .as_str()
-                .or_else(|| output["output"].as_str())
-                .map(output_tail);
-            self.native.raw_output = output["exit_code"]
-                .as_i64()
-                .map(|code| json!({"exit_code": code}));
+            let facts = raw_facts(&output);
+            self.raw_output = facts.output.as_deref().map(output_tail);
+            self.native.raw_output = facts.exit_code.map(|code| json!({"exit_code": code}));
         }
         if let Some(content) = update.content.take() {
             self.files = content
@@ -513,6 +523,26 @@ fn file_change(diff: &acp::Diff) -> FileChange {
             .then(|| u32::try_from(diff.new_text.lines().count()).unwrap_or(u32::MAX)),
         removed_lines: created.then_some(0),
         confirmed: false,
+    }
+}
+
+/// What a `rawOutput` says. The recordings show `{output, exit_code}`; the camel-case
+/// `combinedOutput` / `exitCode` of the harness's schema are read as well.
+pub(super) struct RawFacts {
+    pub(super) output: Option<String>,
+    pub(super) exit_code: Option<i64>,
+}
+
+pub(super) fn raw_facts(raw: &Value) -> RawFacts {
+    RawFacts {
+        output: raw
+            .as_str()
+            .or_else(|| raw["output"].as_str())
+            .or_else(|| raw["combinedOutput"].as_str())
+            .map(str::to_owned),
+        exit_code: raw["exit_code"]
+            .as_i64()
+            .or_else(|| raw["exitCode"].as_i64()),
     }
 }
 
