@@ -44,7 +44,8 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
-import { useStepTask } from "./background-task-context";
+import { BackgroundTasksContext, useStepTask } from "./background-task-context";
+import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -757,13 +758,18 @@ export const StepRow = memo(function StepRow({
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
-  const Icon = call
-    ? TICKETD_ICONS[call.verb]
-    : STEP_ICONS[step.explored ? "read" : step.kind];
+  // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
+  const Icon = task
+    ? KIND_ICONS[task.kind]
+    : call
+      ? TICKETD_ICONS[call.verb]
+      : STEP_ICONS[step.explored ? "read" : step.kind];
   const anchor = anchorGroup("step", step.sourceKeys ?? []);
   const line = (
     <RowLine
       line={
+        // The badge sits one 6px gap after the words, as the design's flex row does.
+        Boolean(task && openFile) ||
         words.parts.some((part) => part.command) ||
         // A file or a pattern the step named: its row keeps to one line, and the
         // names give way before the verb and the outcome do.
@@ -1260,8 +1266,8 @@ function StretchView({
 }
 
 /**
- * What a folded turn keeps visible under its work line, in order: receipts and
- * notes, and its sub-agents as one group, so delegated work is never hidden
+ * What a folded turn keeps visible under its work line, in order: receipts,
+ * notes and background task Steps, and its sub-agents as one group, so delegated work is never hidden
  * behind "Worked for 30s".
  */
 function KeptRows({
@@ -1348,7 +1354,15 @@ const TurnView = memo(function TurnView({
   );
   // A turn seen running here fades its fold row in when it ends; history doesn't.
   const [endsHere] = useState(turn.live);
-  const folds = turn.rows.some((row) => row.kept !== true);
+  // A background task's Step row stays under the folded work line like a
+  // sub-agent row (design decision 10).
+  const { tasks: backgroundTasks } = useContext(BackgroundTasksContext);
+  const keeps = (each: TurnRow) =>
+    each.kept === true ||
+    (each.kind === "step" &&
+      Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
+      backgroundTasks.some((task) => task.tool_id === each.step.toolId));
+  const folds = turn.rows.some((row) => !keeps(row));
   const showRow = !turn.live && folds;
   const open =
     !showRow || Boolean(searched) || (toggled ?? (turn.unconfirmed || kept));
@@ -1383,7 +1397,8 @@ const TurnView = memo(function TurnView({
         readOnly={readOnly}
         actions={actions}
         live={rowLive}
-        open={turn.unconfirmed}
+        // Steps that only started background tasks show as they are: there is no work to fold them into.
+        open={turn.unconfirmed || block.rows.every(keeps)}
         revealed={revealed}
         found={searched?.stretch === block.key}
       />
@@ -1446,10 +1461,8 @@ const TurnView = memo(function TurnView({
             </div>
           ) : (
             // Collapsed, receipts and notes sit under the turn row in order.
-            turn.rows.some((row) => row.kept === true) && (
-              <KeptRows rows={turn.rows.filter((each) => each.kept === true)}>
-                {row}
-              </KeptRows>
+            turn.rows.some(keeps) && (
+              <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
             )
           )}
         </div>

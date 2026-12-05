@@ -1132,7 +1132,7 @@ button.chat-steps:hover .chat-step-command {
 .chat-task-depth {
   background: var(--recessed);
 }
-.chat-task-group-item + .chat-task-group-item > .chat-task-group {
+.chat-task-group {
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-task-note {

@@ -122,6 +122,17 @@ test("running tasks come first, and an owner's tasks come before its child sub-a
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   const at = (text: RegExp) => names.findIndex((name) => text.test(name ?? ""));
+  // Running tasks list newest first, like the finished ones; a monitor keeps its place.
+  const startedAgo = (title: string) =>
+    Date.now() -
+    Date.parse(
+      claudeTasks().chat.chat.background_tasks.find(
+        (one) => one.title === title,
+      )!.started_at,
+    );
+  expect(startedAgo("Watch the deploy log")).toBeGreaterThan(
+    startedAgo("Run the API tests"),
+  );
   expect(at(/Run the API tests/)).toBeLessThan(at(/Watch the deploy log/));
   expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
   expect(at(/Run the API tests/)).toBeLessThan(at(/Build the docs/));

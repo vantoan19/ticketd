@@ -2119,6 +2119,7 @@
   display: flex;
   flex: 0 0 288px;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -2324,12 +2325,38 @@
 
 [data-chat-tree-select="task"] {
   gap: 6px;
+  padding-inline: 0 8px;
+}
+
+/* The 16px icon column every row keeps, so leaf titles line up with agents'. */
+.chat-tree-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--muted-foreground);
+}
+
+.chat-tree-slot > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-tree-slot > svg.chat-spin {
+  width: 12px;
+  height: 12px;
 }
 
 .chat-tree-leaf-title {
-  flex: 1 1 auto;
+  /* Basis 0: a long title ellipsizes inside the 288px rail instead of widening it. */
+  flex: 1 1 0;
   min-width: 0;
   text-align: start;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 
 .chat-tree-leaf-title[data-command] {
@@ -2441,6 +2468,11 @@
 
 /* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
    sub-agent list's 32px rows. */
+/* The design's popover: 4px inset and the menu shadow, rows 352px wide. */
+.ui-popover[data-variant]:has(> .chat-task-head) {
+  padding: 4px;
+  box-shadow: var(--shadow-menu);
+}
 .chat-task-head {
   display: flex;
   align-items: center;
@@ -2464,9 +2496,6 @@
   height: 28px;
   margin: 4px 0 0;
   padding: 0 8px;
-}
-.chat-task-group-item:first-child > .chat-task-group {
-  margin-top: 0;
 }
 .chat-task-owner {
   min-width: 0;
