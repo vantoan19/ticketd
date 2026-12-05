@@ -1277,10 +1277,18 @@ function KeptRows({
   rows: TurnRow[];
   children: (row: TurnRow) => ReactNode;
 }) {
+  // Sub-agents and background Steps are work, so they sit at the work's indent under
+  // the line; receipts and notes stay at the column's edge.
+  const indented = (row: TurnRow) =>
+    row.kind === "sub_agent" || row.kind === "step";
   const groups: TurnRow[][] = [];
   for (const row of rows) {
     const last = groups.at(-1);
-    if (last && (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent"))
+    if (
+      last &&
+      indented(last[0]!) === indented(row) &&
+      (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent")
+    )
       last.push(row);
     else groups.push([row]);
   }
@@ -1295,7 +1303,14 @@ function KeptRows({
         {group.map(children)}
       </div>
     ) : (
-      <div key={group[0]?.key} className="chat-turn-rows">
+      <div
+        key={group[0]?.key}
+        className={
+          indented(group[0]!)
+            ? "chat-turn-rows chat-subagent-kept"
+            : "chat-turn-rows"
+        }
+      >
         {group.map(children)}
       </div>
     ),
