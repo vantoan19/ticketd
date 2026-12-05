@@ -2432,6 +2432,38 @@ describe("background tasks", () => {
     ]);
   });
 
+  it("follows a task first seen in a snapshot to its end, and never claims a sub-agent", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", { task_id: "agent-2", task_type: "local_agent" }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          { task_id: "sh-9", task_type: "local_bash", description: "make" },
+          { task_id: "agent-2", task_type: "local_bash", description: "x" },
+        ],
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "sh-9",
+        status: "failed",
+        output_file: "/x",
+        summary: "make failed",
+      }),
+    );
+    await settle();
+    expect(h.named("background_tasks_snapshot")).toMatchObject([
+      { running: [{ task_id: "sh-9" }] },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      { task_id: "sh-9", status: "failed" },
+    ]);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+  });
+
   it("stops a background task through the SDK", async () => {
     const h = harness();
     const fake = await h.open();

@@ -6693,6 +6693,30 @@ mod background {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_stale_snapshot_does_not_revive_a_task_that_already_ended() {
+        let f = running(&[("a", BackgroundTaskKind::Command)]).await;
+        f.emit(end("a", BackgroundTaskOutcome::Failed)).await;
+        // An in-flight list reply, taken before the end, still names it.
+        f.emit(EventKind::BackgroundTasksSnapshot(
+            BackgroundTasksSnapshot {
+                running: vec![start("a", BackgroundTaskKind::Command, None)],
+            },
+        ))
+        .await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(task(&f, "a").state, BackgroundTaskState::Failed);
+        assert_eq!(f.live().await.background_tasks, 0);
+        // The harness really starting it again (a started frame) still runs it.
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "a",
+            BackgroundTaskKind::Command,
+            None,
+        )))
+        .await;
+        assert_eq!(task(&f, "a").state, BackgroundTaskState::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_frame_of_an_older_run_cannot_change_a_newer_one() {
         let f = Fixture::new(FakeAdapter::codex());
         f.send("first").await;

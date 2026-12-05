@@ -1399,8 +1399,6 @@ impl HarnessRuntime for ClaudeRuntime {
         }
     }
 
-    /// Claude Code applies a change from its next request; the supervisor sends it
-    /// only between turns, so a turn never changes model part-way.
     /// Stops one background task through the SDK's `stopTask`. Claude Code reports the task
     /// ended as a task notification; the session knows ticketd asked, so that end is the
     /// person's.
@@ -1452,6 +1450,8 @@ impl HarnessRuntime for ClaudeRuntime {
         }
     }
 
+    /// Claude Code applies a change from its next request; the supervisor sends it
+    /// only between turns, so a turn never changes model part-way.
     async fn change_setting(&self, change: SettingChange) -> SettingOutcome {
         if self.stale(change.generation).is_some() {
             return SettingOutcome::Refused {
