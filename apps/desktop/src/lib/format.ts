@@ -94,7 +94,16 @@ export function agoSentence(timestamp: string, now = Date.now()): string {
   if (minutes < 60) return `${minutes}m ago`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
   const days = Math.floor(minutes / 1440);
-  if (days === 1) return "Yesterday";
+  if (days === 1) {
+    // Yesterday means the calendar day before, not just 24 to 48 hours ago.
+    const today = new Date(now);
+    const yesterday = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - 1,
+    );
+    if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
+  }
   if (days < 7) return `${days}d ago`;
   return shortDate(then, now);
 }

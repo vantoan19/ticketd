@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactAgo, listTime, ofTotal, plural } from "./format";
+import { agoSentence, compactAgo, listTime, ofTotal, plural } from "./format";
 
 describe("compactAgo", () => {
   const now = Date.parse("2026-01-15T12:00:00Z");
@@ -43,5 +43,19 @@ describe("listTime", () => {
   });
   it("returns null for a value that is not a date", () => {
     expect(read("nope")).toBeNull();
+  });
+});
+
+describe("agoSentence", () => {
+  it("says Yesterday only for the previous calendar day", () => {
+    const early = new Date(2026, 11, 10, 1, 0).getTime();
+    expect(agoSentence(new Date(2026, 11, 9, 0, 30).toISOString(), early)).toBe(
+      "Yesterday",
+    );
+    // Over 24 hours ago, but two calendar days back.
+    const morning = new Date(2026, 11, 10, 9, 0).getTime();
+    expect(
+      agoSentence(new Date(2026, 11, 8, 20, 0).toISOString(), morning),
+    ).toBe("1d ago");
   });
 });
