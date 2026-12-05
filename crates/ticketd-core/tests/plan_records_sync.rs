@@ -315,10 +315,7 @@ fn a_brief_edited_on_one_desktop_arrives_and_on_two_keeps_the_local_edit_for_rev
     let conflicts = devices.workspaces[1].sync_conflicts().unwrap();
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].kind, SyncKind::Plan);
-    assert_eq!(
-        conflicts[0].fields[0].field,
-        format!("{}:body", update.id)
-    );
+    assert_eq!(conflicts[0].fields[0].field, format!("{}:body", update.id));
     settle(&mut devices, [2, 0, 1]);
     for workspace in &devices.workspaces {
         assert_eq!(
@@ -408,9 +405,21 @@ fn a_plan_event_must_carry_what_its_kind_needs() {
     assert!(SyncRecord::parse(&file("plan_purpose_changed", "")).is_ok());
     assert!(SyncRecord::parse(&file("plan_renamed", "from: \"A\"\nto: \"B\"\n")).is_ok());
     assert!(SyncRecord::parse(&file("plan_renamed", "from: \"A\"\n")).is_err());
-    assert!(SyncRecord::parse(&file("plan_archived_or_reactivated", "from: \"active\"\nto: \"archived\"\n")).is_ok());
+    assert!(
+        SyncRecord::parse(&file(
+            "plan_archived_or_reactivated",
+            "from: \"active\"\nto: \"archived\"\n"
+        ))
+        .is_ok()
+    );
     assert!(SyncRecord::parse(&file("plan_archived_or_reactivated", "to: \"gone\"\n")).is_err());
-    assert!(SyncRecord::parse(&file("plan_evidence_changed", "evidence_kind: commit\nto: \"abc\"\n")).is_ok());
+    assert!(
+        SyncRecord::parse(&file(
+            "plan_evidence_changed",
+            "evidence_kind: commit\nto: \"abc\"\n"
+        ))
+        .is_ok()
+    );
     assert!(SyncRecord::parse(&file("plan_evidence_changed", "to: \"abc\"\n")).is_err());
     assert!(SyncRecord::parse(&file("mood", "")).is_err());
     // An event section is not a ticket's.
@@ -427,7 +436,12 @@ fn publication_and_pull_request_code_never_read_the_plan_tables() {
         ),
         ("pull_requests.rs", include_str!("../src/pull_requests.rs")),
     ] {
-        for table in ["plan_updates", "plan_evidence", "plan_events", "plan_attachments"] {
+        for table in [
+            "plan_updates",
+            "plan_evidence",
+            "plan_events",
+            "plan_attachments",
+        ] {
             assert!(!text.contains(table), "{name} reads {table}");
         }
     }
