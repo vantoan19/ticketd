@@ -58,7 +58,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A ticketd that does not know the format leaves the file alone. Other records use format 1.
+- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A ticketd that does not know the format leaves the file alone. Other records use format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -106,11 +106,12 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Discovered                        | The ticket the work was done on: `discovered`      |
 | Project and Plan membership       | The ticket: `project`, `plan`                      |
 | Linked Documents                  | The ticket or Plan: `documents`; the Plan's `spec` |
-| Attachments                       | The ticket: `attachments`                          |
+| Attachments                       | The ticket or Plan: `attachments`                  |
 | Ordinary ticket and Document tags | The tagged record: `tags`                          |
 | Grouped tags                      | The tagged record's `group_values`                 |
 | Supporting Document               | The Activity: `document`                           |
 | Originating Activity              | The Document: `origin_activity`                    |
+| Originating Plan update           | The Document: `origin_plan_update`                 |
 | Workflow guide in use             | The Workspace instructions file: `guide`           |
 
 A file may arrive before a record it names. The relationship is then left out and reported; applying the same file again after the other record arrives completes it. Mentions and links inside Markdown text resolve once their target is present.
@@ -122,7 +123,7 @@ The ticket that lost the relationship lists it in `blocked_by_removed` or `paren
 
 The `ticket_tag_layout` record has the fixed ID `93833a4b-73e3-4fb3-833c-7a3363538cab`. Its body is a JSON object with `groups` in display order (each has an `id`, `name` and `look`), a `membership` object mapping stored tag names to group IDs, and `other_look`. A format-1 layout defaults groups to Tickets. A format-8 layout also has a `scopes` object with an entry for every group ID. Each entry lists the collections where a group allows one choice, using `tickets`, `documents` and `files`. An empty list applies the group to no collection. Once the layout uses format 8, it keeps that format when scope returns to Tickets or all groups are removed. Competing layout edits go to Needs review as one field.
 
-A `ticket_tag_appearance` record has the tag's stable ID in the header and carries `name`, `color`, an optional `description` and an optional `icon`. The ID is UUID v5 using namespace `e8c8aa24-34c4-4e0a-a898-37456ce30366` and the exact stored tag name in UTF-8. The tag name is trimmed and lowercased at creation and kept when moving between groups. The `icon` field is a JSON string containing a built-in glyph or a base64-encoded static PNG thumbnail of at most 96 by 96 pixels and 48 KiB. One file per tag keeps artwork independently bounded. A built-in glyph name is 1 to 64 characters of `[a-z0-9_]`. A name this version does not know is accepted and drawn as a plain tag, so a newer version can add glyphs; a malformed name rejects the record. The record is written in format 9 when its icon is a built-in glyph beyond the five a released ticketd reads (`bug`, `pen_tool`, `sparkles`, `flask_conical`, `wrench`). Builds up to v0.2.0-rc.5 read format 8 yet know only those five, so they would accept the format, reject the glyph as a mistake and replace the file; they do not read format 9 and leave the file alone until updated. Otherwise the record is format 1, so those versions keep syncing ordinary tags. The format follows the current icon and is not sticky: choosing a legacy glyph, an image or no icon writes format 1 again. This version reads formats 1 to 9 and accepts any well-formed glyph name in a format-1 or format-8 file. A cleared icon is represented by absence. Files have no original image path and apply regardless of Attachment download settings.
+A `ticket_tag_appearance` record has the tag's stable ID in the header and carries `name`, `color`, an optional `description` and an optional `icon`. The ID is UUID v5 using namespace `e8c8aa24-34c4-4e0a-a898-37456ce30366` and the exact stored tag name in UTF-8. The tag name is trimmed and lowercased at creation and kept when moving between groups. The `icon` field is a JSON string containing a built-in glyph or a base64-encoded static PNG thumbnail of at most 96 by 96 pixels and 48 KiB. One file per tag keeps artwork independently bounded. A built-in glyph name is 1 to 64 characters of `[a-z0-9_]`. A name this version does not know is accepted and drawn as a plain tag, so a newer version can add glyphs; a malformed name rejects the record. The record is written in format 9 when its icon is a built-in glyph beyond the five a released ticketd reads (`bug`, `pen_tool`, `sparkles`, `flask_conical`, `wrench`). Builds up to v0.2.0-rc.5 read format 8 yet know only those five, so they would accept the format, reject the glyph as a mistake and replace the file; they do not read format 9 and leave the file alone until updated. Otherwise the record is format 1, so those versions keep syncing ordinary tags. The format follows the current icon and is not sticky: choosing a legacy glyph, an image or no icon writes format 1 again. This version reads formats 1 to 10 and accepts any well-formed glyph name in a format-1 or format-8 file. A cleared icon is represented by absence. Files have no original image path and apply regardless of Attachment download settings.
 
 Tickets, Documents and managed Attachments write each grouped selection as one `<group GUID> <stored tag name>` item in `group_values`. Each applicable group is one field for merge, so a selection and a concurrent clear can conflict. Ordinary tags combine as sets. Ticket formats 1–6 and Document formats 1–7 represent all selections in the flat `tags` list. Once a record uses a format that carries its grouped choices, it keeps that format through a clear or a move to Other tags. Tickets that require explicit collection scope use format 8. Unaffected Tickets keep their earlier encoding.
 
@@ -187,7 +188,7 @@ after a connection was removed and the issue conversation already cached there.
 
 ### Activity section
 
-Starts with the line `<!-- ticketd:activity -->`, then its own header and the brief as Markdown.
+Starts with the line `<!-- ticketd:activity -->`, then its own header and the brief as Markdown. A Plan's file holds its Plan updates the same way, and `document` is the update's Details or linked Document.
 
 | Field         | Value                            |
 | ------------- | -------------------------------- |
@@ -210,7 +211,22 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 | `agent`                    | The editing agent.                                                |
 
 Worktree values are written as short labels, using the folder name for a path. The
-computer that recorded the Worktree keeps its full local value.
+computer that recorded the Worktree keeps its full local value. A Plan's file holds its Implementation evidence the same way.
+
+### Plan event section
+
+Only a Plan's file has these (format 10). Starts with the line `<!-- ticketd:plan_event -->`, then a header only. Events are made once and never edited, so they merge as a set by GUID.
+
+| Field         | Value                                                                                                                                  |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | Required. The event's GUID.                                                                                                            |
+| `kind`        | Required: plan_renamed, plan_purpose_changed, plan_spec_changed, plan_archived_or_reactivated or plan_evidence_changed.                |
+| `from`, `to`  | The old and new value. A rename has both; a spec change at least one (Document GUIDs kept as text); an archive change has `to` of `archived` or `active`; an evidence change has exactly one (the evidence name); a purpose change has neither. |
+| `evidence_kind` | Required for plan_evidence_changed: pull_request, commit, branch, worktree or verification.                                          |
+| `occurred_at` | Required.                                                                                                                              |
+| `agent`       | The editing agent.                                                                                                                     |
+
+Applying a file records no event of its own, and a Plan's updates, evidence, events and files are never published to GitHub or any external source.
 
 ### Record origin
 
@@ -252,6 +268,7 @@ An older writer's status changes have no origin comment and remain visible.
 | `group_values`    | One `<group GUID> <stored tag name>` item per selected applicable group (format 8).                                                      |
 | `tags`            | Lowercase tag names. Ordinary tags only in format 8.                                                                                     |
 | `origin_activity` | GUID of the Activity whose details created the Document.                                                                                 |
+| `origin_plan_update` | GUID of the Plan update whose details created the Document (format 10). A Document has at most one origin.                            |
 | `trashed`         | Whether the Document is in Trash.                                                                                                        |
 | `kept`            | Whether Activity details were kept as a standalone Document.                                                                             |
 | `pinned`          | Whether the Document is pinned.                                                                                                          |
@@ -277,8 +294,9 @@ The field merges as one value and goes to Needs review when desktops make differ
 | `archived`  | Whether the Plan is archived.     |
 | `spec`      | GUID of the Plan's spec Document. |
 | `documents` | GUIDs of the Plan's Documents.    |
+| `attachments` | GUIDs of the files the Plan holds directly (format 10). |
 
-The text after the header is the Plan's purpose.
+The text after the header is the Plan's purpose. After it come the Plan's Activity (Plan update), evidence and event sections, oldest first.
 
 ### Project
 
