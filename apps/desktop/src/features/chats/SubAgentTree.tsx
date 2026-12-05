@@ -10,9 +10,23 @@ import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Count } from "@/components/ui/count";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { ChatState, SubAgent } from "@/features/chats/client";
+import {
+  branchHasLiveWork,
+  leavesOf,
+  MAIN_OWNER,
+  tasksByOwner,
+  type OwnerLeaves,
+} from "@/features/chats/activity-tree";
+import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
+import type {
+  BackgroundTask,
+  ChatState,
+  SubAgent,
+} from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { TaskLeaf } from "@/features/chats/TaskLeaf";
 import type { AgentBranch } from "@/features/chats/sub-agents";
+import { useNow } from "@/features/chats/use-now";
 
 const outcome: Record<SubAgent["status"], string> = {
   running: "Working",
@@ -22,27 +36,91 @@ const outcome: Record<SubAgent["status"], string> = {
   lost: "Contact lost",
 };
 
-type Filter = "all" | "live" | "attention";
-
-const filterBranches: Record<Filter, (branch: AgentBranch) => boolean> = {
-  all: () => true,
-  live: (branch) => branch.live,
-  attention: (branch) => branch.needsApproval,
-};
+type Filter = "all" | "live" | "tasks" | "attention";
 
 export type AgentTreeState = {
   filter: Filter;
   showEarlier: boolean;
   expanded: ReadonlyMap<string, boolean>;
+  /** Owners whose finished tasks are all shown, not the latest few. */
+  earlierTasks: ReadonlySet<string>;
 };
 
 type TreeControls = {
   selected: string | null;
   filter: Filter;
   expanded: ReadonlyMap<string, boolean>;
+  groups: ReadonlyMap<string, BackgroundTask[]>;
+  earlierTasks: ReadonlySet<string>;
+  now: number;
+  chatId: string;
+  harness: string;
+  openFile: OpenChatFile;
   select: (id: string | null) => void;
   setBranchOpen: (id: string, open: boolean) => void;
+  toggleTasks: (owner: string) => void;
 };
+
+const showsBranch = (
+  filter: Filter,
+  branch: AgentBranch,
+  groups: ReadonlyMap<string, BackgroundTask[]>,
+) =>
+  filter === "live"
+    ? branchHasLiveWork(branch, groups)
+    : filter === "attention"
+      ? branch.needsApproval
+      : true;
+
+/** An owner's task leaves, then `Show N earlier tasks` when finished ones are held back. */
+function Leaves({
+  owner,
+  leaves,
+  controls,
+}: {
+  owner: string;
+  leaves: OwnerLeaves;
+  controls: TreeControls;
+}) {
+  const open = controls.earlierTasks.has(owner);
+  return (
+    <>
+      {leaves.shown.map((task) => (
+        <TaskLeaf
+          key={task.id}
+          chatId={controls.chatId}
+          harness={controls.harness}
+          task={task}
+          now={controls.now}
+          openFile={controls.openFile}
+        />
+      ))}
+      {(leaves.hidden > 0 || (open && leaves.foldable)) && (
+        <li>
+          <Button
+            variant="ghost"
+            size="compact-caption"
+            data-chat-tree-more=""
+            aria-expanded={open}
+            onClick={() => controls.toggleTasks(owner)}
+          >
+            {open
+              ? "Show fewer"
+              : `Show ${leaves.hidden} earlier ${leaves.hidden === 1 ? "task" : "tasks"}`}
+          </Button>
+        </li>
+      )}
+    </>
+  );
+}
+
+const leavesFor = (owner: string, controls: TreeControls): OwnerLeaves =>
+  controls.filter === "attention"
+    ? { shown: [], hidden: 0, foldable: false }
+    : leavesOf(controls.groups.get(owner), {
+        liveOnly: controls.filter === "live",
+        expanded: controls.earlierTasks.has(owner),
+      });
 
 function Branch({
   branch,
@@ -53,8 +131,14 @@ function Branch({
 }) {
   const { agent, depth, children, approval, needsApproval, live } = branch;
   const listId = useId();
-  const visible = children.filter(filterBranches[controls.filter]);
-  const open = controls.expanded.get(agent.id) ?? (live || needsApproval);
+  const visible = children.filter((child) =>
+    showsBranch(controls.filter, child, controls.groups),
+  );
+  const leaves = leavesFor(agent.id, controls);
+  const hasContent =
+    visible.length > 0 || leaves.shown.length > 0 || leaves.hidden > 0;
+  const liveWork = live || branchHasLiveWork(branch, controls.groups);
+  const open = controls.expanded.get(agent.id) ?? liveWork;
   const attention = approval || (!open && needsApproval);
   const step = agent.status === "running" ? agent.current_step : undefined;
   const detail = approval
@@ -65,7 +149,7 @@ function Branch({
   return (
     <li>
       <div className="chat-tree-row">
-        {visible.length > 0 ? (
+        {hasContent ? (
           <IconButton
             size="icon-xs"
             label={`${open ? "Collapse" : "Expand"} ${agent.title}`}
@@ -108,12 +192,14 @@ function Branch({
           {depth >= 5 && <span className="chat-tree-meta">L{depth}</span>}
         </Button>
       </div>
-      {visible.length > 0 && open && (
+      {hasContent && open && (
         <ul
           id={listId}
           className="chat-tree-children"
           data-flat={depth >= 4 || undefined}
+          data-live={liveWork || undefined}
         >
+          <Leaves owner={agent.id} leaves={leaves} controls={controls} />
           {visible.map((child) => (
             <Branch key={child.agent.id} branch={child} controls={controls} />
           ))}
@@ -128,10 +214,10 @@ function moveInTree(event: KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   const row = (event.target as HTMLElement)
     .closest(".chat-tree-row")
-    ?.querySelector<HTMLButtonElement>("[data-sub-agent]");
+    ?.querySelector<HTMLButtonElement>("[data-chat-tree-select]");
   const rows = [
     ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-      "[data-sub-agent]",
+      "[data-chat-tree-select]",
     ),
   ];
   const at = rows.indexOf(row ?? (event.target as HTMLButtonElement));
@@ -142,11 +228,27 @@ function moveInTree(event: KeyboardEvent<HTMLDivElement>) {
   next.focus();
 }
 
+const countApprovals = (branches: readonly AgentBranch[]): number =>
+  branches.reduce(
+    (total, branch) =>
+      total + (branch.approval ? 1 : 0) + countApprovals(branch.children),
+    0,
+  );
+
+/** The sub-agents in tree order, flat, for the Tasks filter's owner labels. */
+const flatten = (branches: readonly AgentBranch[]): AgentBranch[] =>
+  branches.flatMap((branch) => [branch, ...flatten(branch.children)]);
+
+/**
+ * The Chat's Activity: Main Chat, its sub-agents, and the background tasks each
+ * one started, one line per task. Hidden by the caller when both are zero.
+ */
 export function SubAgentTree({
   chat,
   branches,
   selected,
   select,
+  openFile,
   state,
   setState,
 }: {
@@ -154,20 +256,44 @@ export function SubAgentTree({
   branches: AgentBranch[];
   selected: string | null;
   select: (id: string | null) => void;
+  openFile: OpenChatFile;
   state: AgentTreeState;
   setState: Dispatch<SetStateAction<AgentTreeState>>;
 }) {
-  const { filter, showEarlier, expanded } = state;
+  const { showEarlier, expanded, earlierTasks } = state;
+  const approvals = countApprovals(branches);
+  // The attention filter only exists while something needs the person.
+  const filter =
+    state.filter === "attention" && !approvals ? "all" : state.filter;
+  const groups = tasksByOwner(
+    chat.background_tasks,
+    new Set(chat.sub_agents.map((agent) => agent.id)),
+  );
+  const now = useNow(
+    chat.background_tasks.some((task) => task.state === "running"),
+  );
   const controls: TreeControls = {
     selected,
     filter,
     expanded,
+    groups,
+    earlierTasks,
+    now,
+    chatId: chat.id,
+    harness: chat.harness.name,
+    openFile,
     select,
     setBranchOpen: (id, open) =>
       setState((current) => ({
         ...current,
         expanded: new Map(current.expanded).set(id, open),
       })),
+    toggleTasks: (owner) =>
+      setState((current) => {
+        const next = new Set(current.earlierTasks);
+        if (!next.delete(owner)) next.add(owner);
+        return { ...current, earlierTasks: next };
+      }),
   };
   const earlier = new Set(
     branches
@@ -181,71 +307,164 @@ export function SubAgentTree({
   );
   const visible = branches.filter(
     (branch) =>
-      filterBranches[filter](branch) && (showEarlier || !earlier.has(branch)),
+      showsBranch(filter, branch, groups) &&
+      (showEarlier || !earlier.has(branch)),
   );
+  const mainLeaves = leavesFor(MAIN_OWNER, controls);
   const groupId = useId();
+  const filterOptions = [
+    { value: "all" as const, label: "All" },
+    { value: "live" as const, label: "Live" },
+    { value: "tasks" as const, label: "Tasks" },
+    ...(approvals
+      ? [
+          {
+            value: "attention" as const,
+            label: String(approvals),
+            attention: "needs you",
+            title: "Needs you",
+          },
+        ]
+      : []),
+  ];
+  const owners =
+    filter === "tasks"
+      ? [
+          ...(groups.has(MAIN_OWNER)
+            ? [
+                {
+                  key: MAIN_OWNER,
+                  branch: undefined as AgentBranch | undefined,
+                },
+              ]
+            : []),
+          ...flatten(branches)
+            .filter((branch) => groups.has(branch.agent.id))
+            .map((branch) => ({
+              key: branch.agent.id,
+              branch: branch as AgentBranch | undefined,
+            })),
+        ]
+      : [];
+  const empty =
+    filter === "tasks"
+      ? owners.length === 0 && "No background tasks."
+      : filter === "live"
+        ? mainLeaves.shown.length === 0 &&
+          visible.length === 0 &&
+          "Nothing running."
+        : false;
   return (
-    <section className="chat-agent-region" aria-label="Agents">
+    <section className="chat-agent-region" aria-label="Activity">
       <div className="chat-tree-header">
         <span>
-          Agents <Count>{chat.sub_agents.length}</Count>
+          Activity{" "}
+          <Count>{chat.sub_agents.length + chat.background_tasks.length}</Count>
         </span>
         <SegmentedControl
-          aria-label="Filter agents"
+          aria-label="Filter activity"
           value={filter}
           onValueChange={(value) =>
             setState((current) => ({ ...current, filter: value }))
           }
-          options={[
-            { value: "all", label: "All" },
-            { value: "live", label: "Live" },
-            {
-              value: "attention",
-              label: "Attention",
-              ...(branches.some((branch) => branch.needsApproval) && {
-                attention: "approval needed",
-              }),
-            },
-          ]}
+          options={filterOptions}
         />
       </div>
       <div className="chat-tree-scroll" onKeyDown={moveInTree}>
-        <Button
-          variant="ghost"
-          size="compact"
-          aria-current={selected === null || undefined}
-          data-sub-agent="tree:main"
-          data-chat-tree-select="main"
-          onClick={() => select(null)}
-        >
-          <HarnessMark
-            harness={chat.harness.id}
-            name={chat.harness.name}
-            decorative
-          />
-          Main Chat
-        </Button>
-        <ul id={groupId} className="chat-tree-roots">
-          {visible.map((branch) => (
-            <Branch key={branch.agent.id} branch={branch} controls={controls} />
-          ))}
-        </ul>
-        {filter === "all" && earlier.size > 0 && (
-          <Button
-            variant="ghost"
-            size="compact-caption"
-            aria-expanded={showEarlier}
-            aria-controls={groupId}
-            onClick={() =>
-              setState((current) => ({
-                ...current,
-                showEarlier: !current.showEarlier,
-              }))
-            }
-          >
-            {showEarlier ? "Hide earlier" : `Show ${earlier.size} earlier`}
-          </Button>
+        {filter === "tasks" ? (
+          <ul className="chat-tree-owners">
+            {owners.map(({ key, branch }) => (
+              <li key={key}>
+                <div className="chat-tree-owner">
+                  {branch ? (
+                    <>
+                      <Bot aria-hidden />
+                      <span className="truncate">{branch.agent.title}</span>
+                      <span className="chat-tree-pill">L{branch.depth}</span>
+                    </>
+                  ) : (
+                    <>
+                      <HarnessMark
+                        harness={chat.harness.id}
+                        name={chat.harness.name}
+                        decorative
+                      />
+                      <span className="truncate">Main Chat</span>
+                    </>
+                  )}
+                </div>
+                <ul className="chat-tree-flat">
+                  <Leaves
+                    owner={key}
+                    leaves={leavesFor(key, controls)}
+                    controls={controls}
+                  />
+                </ul>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <>
+            <div className="chat-tree-row">
+              <span data-chat-tree-branch="" />
+              <Button
+                variant="ghost"
+                size="compact"
+                aria-current={selected === null || undefined}
+                data-sub-agent="tree:main"
+                data-chat-tree-select="main"
+                onClick={() => select(null)}
+              >
+                <HarnessMark
+                  harness={chat.harness.id}
+                  name={chat.harness.name}
+                  decorative
+                />
+                <span className="truncate">Main Chat</span>
+              </Button>
+            </div>
+            <ul
+              id={groupId}
+              className="chat-tree-roots chat-tree-children"
+              data-live=""
+            >
+              <Leaves
+                owner={MAIN_OWNER}
+                leaves={mainLeaves}
+                controls={controls}
+              />
+              {visible.map((branch) => (
+                <Branch
+                  key={branch.agent.id}
+                  branch={branch}
+                  controls={controls}
+                />
+              ))}
+              {filter === "all" && earlier.size > 0 && (
+                <li>
+                  <Button
+                    variant="ghost"
+                    size="compact-caption"
+                    data-chat-tree-more=""
+                    aria-expanded={showEarlier}
+                    aria-controls={groupId}
+                    onClick={() =>
+                      setState((current) => ({
+                        ...current,
+                        showEarlier: !current.showEarlier,
+                      }))
+                    }
+                  >
+                    {showEarlier
+                      ? "Hide earlier"
+                      : `Show ${earlier.size} earlier`}
+                  </Button>
+                </li>
+              )}
+            </ul>
+          </>
         )}
+        {empty && <p className="chat-tree-empty">{empty}</p>}
       </div>
     </section>
   );
