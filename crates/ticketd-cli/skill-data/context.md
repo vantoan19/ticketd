@@ -131,10 +131,11 @@ ticketd attachment link FILE_ID --plan PLAN_ID
 ticketd attachment list --plan PLAN_ID
 ```
 
-`--plan PLAN_ID` replaces the ticket reference on `activity` and `evidence`
-(`add`, `edit`, `delete`, `list`, `show`) and on `attachment add|list|link|detach`;
+`--plan PLAN_ID` replaces the ticket reference on `activity` (`add`, `edit`,
+`delete`, `list`, `show`), on `evidence` (`add`, `edit`, `delete`, `list`) and on
+`attachment add|list|link|detach`;
 giving both is a usage error. With `--plan`, `edit`, `delete` and `show` take only the
-update or evidence ID. `activity list --plan` mixes your Plan updates with the Plan's
+update or evidence ID (evidence has no `show`). `activity list --plan` mixes your Plan updates with the Plan's
 automatic events (renamed, purpose, spec, archived, evidence added or removed); add
 `--updates` for the updates alone. `plan context` shows the latest Plan update,
 evidence and files; follow its `fetch` command for the full update. Archived Plans

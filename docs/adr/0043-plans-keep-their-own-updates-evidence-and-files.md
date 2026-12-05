@@ -74,3 +74,14 @@ delete`. `activity list` gains `--all` and `--updates`. `plan context` adds the
   `--agent`, so their events are unattributed.
 - Existing tickets, Activities and evidence are untouched by the migration, which
   only adds tables and one column.
+- **Workspace instructions.** The Workspace `plans` instructions are not changed by
+  this work, because a released CLI must support `--plan` first. Once one does, the
+  approved wording is applied: "Record run-level progress directly on the Plan with
+  `--plan <ID>` (never via a master ticket): post a Plan update at start, when a wave
+  merges, on a change of direction, when blocked or needing the person, and at
+  handoff (`ticketd activity add --plan <ID>`). Record the integration branch, pull
+  request, and final verification as Plan evidence (`ticketd evidence add --plan
+<ID>`), and attach Plan-level deliverables or QA artifacts directly to the Plan
+  (`ticketd attachment add --plan <ID>`). Before asking for Plan acceptance, verify
+  the integrated revision and link the outcome evidence on the Plan." It follows the
+  existing opening paragraphs of the `plans` instructions.
