@@ -1,5 +1,4 @@
 import {
-  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -8,35 +7,34 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { FileText, GitPullRequest, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
-import { RecordLink } from "@/components/ui/record-link";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { Tooltip } from "@/components/ui/tooltip";
-import { useStatusLine } from "@/components/ui/use-status-line";
-import { DocumentNavigation } from "@/features/documents/navigation";
 import type { Project } from "@/lib/api/client";
-import { plansClient, type Plan, type View } from "@/lib/api/plans";
-import { compactAgo, formatDateTime } from "@/lib/format";
+import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
-import { useNow } from "@/lib/use-now";
-import { Visibility } from "@/lib/workspace-reads";
-import { PlanDocuments } from "./PlanDocuments";
-import { PlanEmptyState } from "./PlanEmptyState";
-import { PlanOverviewChanges } from "./PlanOverviewChanges";
-import { PlanOverviewFiles } from "./PlanOverviewFiles";
-import { PlanOverviewSections } from "./PlanOverviewSections";
-import { PlanOverviewStrip } from "./PlanOverviewStrip";
+import { useVisible } from "@/lib/workspace-reads";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
+import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
-import { usePlanOverviewFiles } from "./usePlanOverviewFiles";
+import { PlanRecordColumn } from "./record/PlanRecordColumn";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview.css";
+import "./plan-overview-split.css";
 
+type NarrowPane = "plan" | "tickets";
+
+/**
+ * The Plan Overview, a Dual-Column Split: the Plan's own record on the left,
+ * the member tickets on the right. Beside an open ticket (`header` given) only
+ * the tickets stay, as the navigator. Narrower than the workspace's stack
+ * width, a `Plan | Tickets` switch shows one at a time; both stay mounted.
+ */
 export function PlanOverview({
   plan,
   plans,
@@ -49,6 +47,7 @@ export function PlanOverview({
   activityVisible,
   onActivitySeen,
   header,
+  narrow = false,
   onScroll,
 }: {
   plan: Plan;
@@ -63,11 +62,21 @@ export function PlanOverview({
   onActivitySeen: ReportPlanActivity;
   /** The Plan's compact header, when a ticket is open beside this pane. */
   header?: ReactNode;
+  /** The workspace is too narrow for two columns. */
+  narrow?: boolean;
   /** How far the Overview is scrolled, as it changes. */
   onScroll?: (top: number) => void;
 }) {
   const { view, loadError, reload } = state;
   const titleId = useId();
+  const beside = Boolean(header);
+  const layout = beside ? "navigator" : narrow ? "narrow" : "split";
+  const [pane, setPane] = useState<NarrowPane>("plan");
+  const [unread, setUnread] = useState(false);
+  const shown = useVisible() && activityVisible;
+  const planShown = !narrow || pane === "plan";
+  const ticketsShown = beside || !narrow || pane === "tickets";
+  // The scroller that is remembered: the record column, or the navigator beside a ticket.
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -81,176 +90,131 @@ export function PlanOverview({
     const observer = new ResizeObserver(update);
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, []);
-  const openDocument = useContext(DocumentNavigation);
+  }, [beside]);
   const current = view?.plan.id === plan.id ? view.plan : plan;
-  const files = usePlanOverviewFiles(
-    view?.members.length ? plan.id : null,
-    work,
+  const head = (
+    <header className="plan-overview-head">
+      <h1
+        id={titleId}
+        className="ui-section-title plan-overview-title"
+        data-archived={current.archived || undefined}
+        tabIndex={-1}
+      >
+        {current.name}
+      </h1>
+      <PlanPurpose key={plan.id} plan={current} state={state} />
+    </header>
   );
-  const spec = view?.documents.find(
-    (document) => document.id === view.plan.spec_document_id,
-  );
+  const wrapUp =
+    view && view.members.length > 0 ? (
+      <PlanOverviewWrapUp view={view} plans={plans} state={state} />
+    ) : null;
+  const remember = (event: { currentTarget: HTMLElement }) =>
+    onScroll?.(event.currentTarget.scrollTop);
   return (
     <section
       className="plan-overview"
-      aria-labelledby={titleId}
+      data-layout={layout}
+      {...(beside
+        ? { "aria-label": current.name }
+        : { "aria-labelledby": titleId })}
       onKeyDown={moveBetweenPlanOverviewRows}
       ref={paneRef}
     >
       {header}
       <StatusLineRegion host={paneRef}>
-        <div
-          className="plan-overview-scroll"
-          ref={scrollRef}
-          onScroll={(event) => onScroll?.(event.currentTarget.scrollTop)}
-        >
-          <div className="plan-overview-column">
-            <header className="plan-overview-head">
-              <h1
-                id={titleId}
-                className="ui-section-title plan-overview-title"
-                tabIndex={-1}
-              >
-                {current.name}
-              </h1>
-              <PlanPurpose key={plan.id} plan={current} state={state} />
-              {(spec || view?.pull_request) && (
-                <div className="plan-overview-links">
-                  {spec && (
-                    <RecordLink
-                      variant="row"
-                      onClick={() =>
-                        openDocument?.(spec.id, `Back to ${current.name}`)
-                      }
-                      aria-label={`Spec: ${spec.heading}`}
-                    >
-                      <FileText aria-hidden="true" />
-                      {spec.heading}
-                    </RecordLink>
-                  )}
-                  {view?.pull_request && (
-                    <PlanPullRequestLink
-                      planId={current.id}
-                      url={view.pull_request}
-                    />
-                  )}
-                </div>
-              )}
-            </header>
-            {view && work ? (
-              <>
-                {loadError && (
-                  <FailureAlert
-                    failure={loadError}
-                    onRetry={reload}
-                    size="compact"
-                  />
-                )}
-                {view.members.length > 0 ? (
-                  <>
-                    <div className="plan-overview-progress">
-                      <PlanOverviewProgress view={view} work={work} />
-                      <PlanOverviewStrip
-                        strip={work.strip}
-                        selected={selected}
-                        onOpen={onOpen}
-                      />
-                    </div>
-                    <PlanOverviewWrapUp
-                      view={view}
-                      plans={plans}
-                      state={state}
-                    />
-                    <PlanOverviewSections
-                      work={work}
-                      updates={view.latest_updates}
-                      statusSince={view.status_since}
-                      projects={projects}
-                      selected={selected}
-                      onOpen={onOpen}
-                      files={files.byTicket}
-                      onOpenFiles={files.openGroup}
-                    />
-                    <PlanOverviewFiles
-                      archived={current.archived}
-                      state={files}
-                      onOpenTicket={onOpen}
-                    />
-                  </>
-                ) : (
-                  <PlanEmptyState
-                    variant="overview"
-                    view={view}
-                    onAdd={() => state.setAdding(true)}
-                  />
-                )}
-                <Visibility hidden={!activityVisible}>
-                  <PlanOverviewChanges
-                    plan={current}
-                    selected={selected}
-                    onOpen={onOpen}
-                    onSeen={onActivitySeen}
-                  />
-                </Visibility>
-                <PlanDocuments view={view} state={state} />
-              </>
-            ) : loadError ? (
-              <FailureState failure={loadError} onRetry={reload} />
-            ) : (
-              <div
-                className="plan-overview-loading"
-                role="status"
-                aria-label="Loading Plan"
-              >
-                <Skeleton className="h-6 w-32" />
-                <div className="plan-overview-strip" aria-hidden="true">
-                  <div className="plan-overview-strip-track">
-                    <Skeleton className="h-full w-full" />
-                  </div>
-                </div>
-                <div className="plan-overview-loading-rows" aria-hidden="true">
-                  {[1, 2, 3].map((row) => (
-                    <div className="plan-overview-loading-row" key={row}>
-                      <Skeleton className="h-4" />
-                      <Skeleton className="h-4" />
-                      <Skeleton className="h-4" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+        {layout === "narrow" && (
+          <div className="plan-overview-switch">
+            <SegmentedControl<NarrowPane>
+              aria-label="Show"
+              value={pane}
+              onValueChange={setPane}
+              options={[
+                {
+                  value: "plan",
+                  label: "Plan",
+                  ...(unread && { unread: "new update" }),
+                },
+                {
+                  value: "tickets",
+                  label: "Tickets",
+                  ...(view && { count: view.members.length }),
+                },
+              ]}
+            />
           </div>
+        )}
+        <div className="plan-overview-split" data-layout={layout}>
+          {!beside && (
+            <div
+              className="plan-overview-record plan-overview-scroll"
+              ref={scrollRef}
+              hidden={!planShown}
+              onScroll={remember}
+            >
+              <div className="plan-overview-column">
+                {view ? (
+                  <PlanRecordColumn
+                    view={view}
+                    state={state}
+                    head={head}
+                    wrapUp={wrapUp}
+                    visible={shown && planShown}
+                    shortcutsActive={shown && planShown && selected === null}
+                    onUnreadChange={setUnread}
+                  />
+                ) : (
+                  <>
+                    {head}
+                    {loadError ? (
+                      <FailureState failure={loadError} onRetry={reload} />
+                    ) : (
+                      <div
+                        className="plan-overview-loading"
+                        role="status"
+                        aria-label="Loading Plan"
+                      >
+                        <Skeleton className="h-4 w-3/4" />
+                        <Skeleton className="h-4 w-1/2" />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+          <aside
+            className="plan-overview-rail"
+            hidden={!ticketsShown}
+            aria-label="Plan tickets"
+          >
+            <div
+              className={
+                beside
+                  ? "plan-overview-rail-scroll plan-overview-scroll"
+                  : "plan-overview-rail-scroll"
+              }
+              ref={beside ? scrollRef : undefined}
+              onScroll={beside ? remember : undefined}
+            >
+              <div className="plan-overview-rail-column">
+                <PlanTicketsRail
+                  plan={plan}
+                  state={state}
+                  work={work}
+                  projects={projects}
+                  selected={selected}
+                  onOpen={onOpen}
+                  activityVisible={shown && ticketsShown}
+                  onActivitySeen={onActivitySeen}
+                  failureHere={beside}
+                />
+              </div>
+            </div>
+          </aside>
         </div>
       </StatusLineRegion>
     </section>
-  );
-}
-
-function PlanPullRequestLink({ planId, url }: { planId: string; url: string }) {
-  const statusLine = useStatusLine();
-  let number: string | undefined;
-  try {
-    number = new URL(url).pathname.match(/\/(\d+)\/?$/)?.[1];
-  } catch {
-    return null;
-  }
-  return (
-    <RecordLink
-      variant="row"
-      aria-label={number ? `Pull request #${number}` : "Pull request"}
-      onClick={() => {
-        void plansClient.openPullRequest(planId, url).catch(() => {
-          statusLine.show({
-            tone: "error",
-            message: "Couldn’t open the pull request.",
-          });
-        });
-      }}
-    >
-      <GitPullRequest aria-hidden="true" />
-      {number ? `#${number}` : "Pull request"}
-    </RecordLink>
   );
 }
 
@@ -285,79 +249,6 @@ function moveBetweenPlanOverviewRows(event: KeyboardEvent<HTMLElement>) {
   if (!next) return;
   event.preventDefault();
   next.focus();
-}
-
-function PlanOverviewProgress({
-  view,
-  work,
-}: {
-  view: View;
-  work: PlanOverviewWork;
-}) {
-  const { counts } = view;
-  const now = useNow();
-  const words = [
-    { count: counts.in_review, label: "in review", status: "review" },
-    { count: counts.in_progress, label: "in progress", status: "progress" },
-    { count: work.sections.ready.length, label: "ready", status: "ready" },
-    {
-      count: work.sections.blocked.length,
-      label: "blocked",
-      status: "blocked",
-    },
-    {
-      count: work.sections.held.length,
-      label: "held by source",
-      status: "held",
-    },
-  ];
-  let newest: { timestamp: string; epoch: number } | undefined;
-  for (const member of view.members) {
-    for (const timestamp of [
-      member.updated_at,
-      member.latest_update?.reported_at,
-    ]) {
-      if (!timestamp) continue;
-      const epoch = Date.parse(timestamp);
-      if (Number.isFinite(epoch) && (!newest || epoch > newest.epoch))
-        newest = { timestamp, epoch };
-    }
-  }
-  const age = newest && compactAgo(newest.timestamp, now);
-  const moved =
-    age === "now"
-      ? "just now"
-      : age && /^\d+[mhd]$/.test(age)
-        ? `${age} ago`
-        : age;
-  return (
-    <div className="plan-overview-progress-line">
-      <span className="plan-overview-progress-count">
-        {counts.done} of{" "}
-        {counts.done + counts.todo + counts.in_review + counts.in_progress} done
-      </span>
-      {words.map(
-        ({ count, label, status }) =>
-          count > 0 && (
-            <span className="plan-overview-progress-word" key={status}>
-              <span
-                className="plan-overview-swatch"
-                data-status={status}
-                aria-hidden="true"
-              />
-              {count} {label}
-            </span>
-          ),
-      )}
-      {newest && moved && (
-        <Tooltip content={formatDateTime(newest.timestamp)}>
-          <time dateTime={newest.timestamp} tabIndex={0}>
-            {moved}
-          </time>
-        </Tooltip>
-      )}
-    </div>
-  );
 }
 
 function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
