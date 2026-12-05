@@ -28,3 +28,8 @@ process restarts.
 
 The captures do not establish signed-in account behavior, persistent approval
 scope, or shell environment propagation inside agy's sandbox.
+
+`background_execute.jsonl` is not a recording of a background command. It reuses
+`prompt.jsonl`'s startup and the `run_command` frame shape of `resume-full-access.jsonl`
+(`rawOutput` is `{output, exit_code}`), and scripts a command that is still `in_progress`
+when the agent speaks, then keeps reporting after the Prompt's reply. agy was not run for it.

@@ -31,6 +31,7 @@ use crate::{
     Submission, SubmissionId, TurnOutcome,
 };
 
+use super::background::{Advance, Executes};
 use super::{QUESTION_TOOL, capabilities, problem, settings, steps};
 
 const MIN_THOUGHT_CHECKPOINT_BYTES: usize = 256;
@@ -404,6 +405,9 @@ struct Session {
     /// `ask_question` calls already suppressed, kept across Prompts so Turn 2's completion
     /// update is ignored even when it omits `name`.
     question_tools: HashSet<acp::ToolCallId>,
+    /// `execute` calls that may be, or are, background tasks. Unlike a Prompt's tools they
+    /// outlive it: a backgrounded command goes on reporting after the Prompt replies.
+    executes: Executes,
 }
 
 impl Session {
@@ -504,18 +508,29 @@ impl Session {
             _ => {}
         }
         let Some(prompt) = self.prompt.as_mut() else {
-            // A pending `ask_question` can finish between prompts; retire its tracked ID so a
-            // later ordinary tool call reusing that ID is never swallowed.
-            if let acp::SessionUpdate::ToolCallUpdate(update) = update
-                && child_of(&update.tool_call_id).is_none()
-                && matches!(
+            let mut events = Vec::new();
+            if let acp::SessionUpdate::ToolCallUpdate(update) = update {
+                // A pending `ask_question` can finish between prompts; retire its tracked ID so
+                // a later ordinary tool call reusing that ID is never swallowed.
+                if child_of(&update.tool_call_id).is_none()
+                    && matches!(
+                        update.fields.status,
+                        Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
+                    )
+                {
+                    self.question_tools.remove(&update.tool_call_id);
+                }
+                // A backgrounded command reports between prompts. This says nothing of a
+                // turn, so it opens none: the events are the task's alone.
+                self.executes.observe(
+                    &update.tool_call_id,
                     update.fields.status,
-                    Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
-                )
-            {
-                self.question_tools.remove(&update.tool_call_id);
+                    None,
+                    update.fields.raw_output.as_ref(),
+                    &mut events,
+                );
             }
-            return Vec::new();
+            return events;
         };
         let mut events = Vec::new();
         match update {
@@ -537,6 +552,8 @@ impl Session {
                 if let acp::ContentBlock::Text(text) = &chunk.content =>
             {
                 prompt.flush_thought(&mut events);
+                self.executes
+                    .advance(Advance::Main, &prompt.tools, &mut events);
                 prompt.quota_diagnostic =
                     is_quota_diagnostic(&text.text).then(|| text.text.clone());
                 let delta = prompt.append_message(&text.text);
@@ -552,6 +569,8 @@ impl Session {
                 // All thoughts in a Prompt share one reasoning item; mid-turn thoughts must not
                 // split the visible response into a folded progress note.
                 prompt.add_thought(&text.text, &mut events);
+                self.executes
+                    .advance(Advance::Main, &prompt.tools, &mut events);
             }
             acp::SessionUpdate::ToolCall(tool) => {
                 if child_of(&tool.tool_call_id).is_none()
@@ -576,10 +595,29 @@ impl Session {
                     }
                     prompt.note_launch(&tool);
                     let id = tool.tool_call_id.clone();
+                    // A new call by the same caller leaves its earlier commands behind.
+                    self.executes.advance(
+                        Advance::Call {
+                            caller: child_of(&id),
+                            call: &id,
+                        },
+                        &prompt.tools,
+                        &mut events,
+                    );
+                    let raw = (tool.kind == acp::ToolKind::Execute)
+                        .then(|| tool.raw_output.clone())
+                        .flatten();
                     prompt
                         .tools
                         .insert(id.clone(), steps::Tool::from_call(tool));
                     prompt.report_tool(&id, true, &mut events);
+                    self.executes.observe(
+                        &id,
+                        None,
+                        prompt.tools.get(&id),
+                        raw.as_ref(),
+                        &mut events,
+                    );
                 }
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
@@ -604,11 +642,27 @@ impl Session {
                         self.question_tools.remove(&update.tool_call_id);
                         prompt.flush_thought(&mut events);
                     }
+                    let id = update.tool_call_id.clone();
+                    let raw = (self.executes.tracks(&id)
+                        || update.fields.kind == Some(acp::ToolKind::Execute)
+                        || prompt.tools.get(&id).is_some_and(steps::Tool::is_execute))
+                    .then(|| update.fields.raw_output.clone())
+                    .flatten();
+                    let status = update.fields.status;
                     prompt.tool_update(update, &mut events);
+                    self.executes.observe(
+                        &id,
+                        status,
+                        prompt.tools.get(&id),
+                        raw.as_ref(),
+                        &mut events,
+                    );
                 }
             }
             acp::SessionUpdate::Plan(plan) => {
                 prompt.flush_thought(&mut events);
+                self.executes
+                    .advance(Advance::Main, &prompt.tools, &mut events);
                 events.push(EventKind::PlanUpdated {
                     turn: prompt.turn.clone(),
                     plan: Plan {
@@ -800,6 +854,12 @@ impl Session {
                     }),
             );
         }
+        // A command still running when a Prompt completed was left running: a task.
+        self.executes.settle(
+            outcome == TurnOutcome::Completed,
+            &prompt.tools,
+            &mut events,
+        );
         events.extend(self.runtime.end_turn(turn, outcome, |_| Default::default()));
         events
     }
@@ -915,6 +975,7 @@ impl Peer for Session {
     fn disconnected(&mut self) {
         self.runtime.disconnected();
         self.prompt = None;
+        self.executes.clear();
         self.attachment_files.clear();
         self.question_tools.clear();
     }
