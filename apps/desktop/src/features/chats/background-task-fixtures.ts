@@ -42,6 +42,10 @@ function build(
     stoppable: task.state === "running" && offer.stoppable,
     output_source:
       task.output_available === false ? ("none" as const) : offer.output_source,
+    ...(harness === "claude-code" &&
+      task.output_available !== false && {
+        output_file: `/private/tmp/claude-501/…/tasks/${task.id}.output`,
+      }),
   }));
   const chat = chatWith({
     id,
@@ -122,6 +126,7 @@ export function claudeTasks(now = Date.now()): TaskFixture {
         startedAgo: 7 * MIN,
         ended_at: ago(now, 6 * MIN),
         summary: "Exited with code 1",
+        exit_code: 1,
       }),
       t("bt-stopped", {
         kind: "command",
@@ -138,6 +143,7 @@ export function claudeTasks(now = Date.now()): TaskFixture {
         title: "Rebuild the index",
         command: "npm run index",
         startedAgo: 30 * MIN,
+        ended_at: ago(now, 20 * MIN),
       }),
       t("bt-monitor", {
         kind: "monitor",
@@ -207,6 +213,7 @@ export function codexTasks(now = Date.now()): TaskFixture {
         command: "cargo fmt --check",
         startedAgo: 5 * MIN,
         ended_at: ago(now, 4 * MIN),
+        exit_code: 0,
         owner: DEMO.tests.id,
       }),
     ],
