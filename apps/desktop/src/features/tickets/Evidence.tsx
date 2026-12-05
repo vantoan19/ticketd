@@ -27,6 +27,7 @@ import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   CheckCheck,
+  Copy,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
@@ -37,6 +38,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useCopy } from "@/components/ui/record-link-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -353,22 +357,18 @@ export function Evidence({
       editing_agent: item.editing_agent,
     });
   }
-  function evidenceMenuItems(item: EvidenceRecord, trigger: string) {
+  function evidenceMenuItems(
+    item: EvidenceRecord,
+    trigger: string,
+    copy = false,
+  ) {
     return (
-      <>
-        <DropdownMenuItem onSelect={() => startEditing(item, trigger)}>
-          <Pencil aria-hidden="true" />
-          Edit
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          onSelect={() => void remove(item.id)}
-        >
-          <Trash2 aria-hidden="true" />
-          Delete
-        </DropdownMenuItem>
-      </>
+      <EvidenceRows
+        item={item}
+        copy={copy}
+        onEdit={() => startEditing(item, trigger)}
+        onDelete={() => void remove(item.id)}
+      />
     );
   }
   function openFailed() {
@@ -477,55 +477,62 @@ export function Evidence({
   function evidenceRow(item: EvidenceRecord) {
     const Icon = evidenceIcons[item.kind];
     return (
-      <li key={item.id} className="evidence-item">
-        <span
-          className="evidence-kind-icon"
-          role="img"
-          aria-label={typeNames[item.kind]}
-        >
-          <Icon aria-hidden="true" />
-        </span>
-        <div className="evidence-item-name">
-          <strong className="block truncate">{item.name}</strong>
-          <RecordOriginLine parts={evidenceOriginParts(item)} />
-        </div>
-        <EvidenceValue
-          sources={sources}
-          item={item}
-          onOpenFailed={openFailed}
-        />
-        <span className="evidence-item-meta">
-          <Time value={item.created_at} />
-        </span>
-        <span className="evidence-item-actions">
-          <span className="evidence-reveal">
-            <CopyButton label="Copy" subject={item.name} text={item.value} />
+      <ContextMenuTarget
+        key={item.id}
+        label={`${item.name} actions`}
+        disabled={trashed || pending}
+        menu={() => evidenceMenuItems(item, item.id, true)}
+      >
+        <li className="evidence-item">
+          <span
+            className="evidence-kind-icon"
+            role="img"
+            aria-label={typeNames[item.kind]}
+          >
+            <Icon aria-hidden="true" />
           </span>
-          {!trashed && (
+          <div className="evidence-item-name">
+            <strong className="block truncate">{item.name}</strong>
+            <RecordOriginLine parts={evidenceOriginParts(item)} />
+          </div>
+          <EvidenceValue
+            sources={sources}
+            item={item}
+            onOpenFailed={openFailed}
+          />
+          <span className="evidence-item-meta">
+            <Time value={item.created_at} />
+          </span>
+          <span className="evidence-item-actions">
             <span className="evidence-reveal">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    ref={(element) => {
-                      if (element) menuTriggers.current.set(item.id, element);
-                      else menuTriggers.current.delete(item.id);
-                    }}
-                    tooltipSide="top"
-                    type="button"
-                    disabled={pending}
-                    label={`Actions for ${item.name}`}
-                  >
-                    <MoreHorizontal />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {evidenceMenuItems(item, item.id)}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <CopyButton label="Copy" subject={item.name} text={item.value} />
             </span>
-          )}
-        </span>
-      </li>
+            {!trashed && (
+              <span className="evidence-reveal">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      ref={(element) => {
+                        if (element) menuTriggers.current.set(item.id, element);
+                        else menuTriggers.current.delete(item.id);
+                      }}
+                      tooltipSide="top"
+                      type="button"
+                      disabled={pending}
+                      label={`Actions for ${item.name}`}
+                    >
+                      <MoreHorizontal />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {evidenceMenuItems(item, item.id)}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
+            )}
+          </span>
+        </li>
+      </ContextMenuTarget>
     );
   }
   return (
@@ -738,6 +745,45 @@ export function Evidence({
         </fieldset>
       </DialogShell>
     </section>
+  );
+}
+
+/**
+ * A record's rows, written once for its "…" menu and its right-click menu:
+ * Edit, Copy (the evidence itself, right-click only: the row has a Copy
+ * button), then Delete, which stays undoable from the status line.
+ */
+function EvidenceRows({
+  item,
+  copy,
+  onEdit,
+  onDelete,
+}: {
+  item: EvidenceRecord;
+  copy: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { Item, Separator } = useMenuParts();
+  const copied = useCopy();
+  return (
+    <>
+      <Item onSelect={onEdit}>
+        <Pencil aria-hidden="true" />
+        Edit
+      </Item>
+      {copy && (
+        <Item onSelect={() => copied(item.name, item.value)}>
+          <Copy aria-hidden="true" />
+          Copy
+        </Item>
+      )}
+      <Separator />
+      <Item variant="destructive" onSelect={onDelete}>
+        <Trash2 aria-hidden="true" />
+        Delete
+      </Item>
+    </>
   );
 }
 

@@ -57,6 +57,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { RecordLink } from "@/components/ui/record-link";
+import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -229,7 +230,14 @@ function SentMention({
     }
   };
   return ticket ? (
-    <RecordLink reference={text} onClick={open} />
+    <RecordChipMenu
+      label={`${text} actions`}
+      reference={text}
+      markdown={`[${text}](ticketd://ticket/${text})`}
+      onOpen={open}
+    >
+      <RecordLink reference={text} onClick={open} />
+    </RecordChipMenu>
   ) : (
     <RecordLink onClick={open}>{text}</RecordLink>
   );
