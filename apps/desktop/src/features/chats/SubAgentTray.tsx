@@ -318,7 +318,10 @@ export function SubAgentTray({
                   size="compact"
                   data-sub-agent="needs-you"
                   onClick={() =>
-                    onReview(askerOf(other, chat.sub_agents)?.id ?? null, other.id)
+                    onReview(
+                      askerOf(other, chat.sub_agents)?.id ?? null,
+                      other.id,
+                    )
                   }
                 >
                   Review
