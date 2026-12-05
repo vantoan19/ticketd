@@ -243,3 +243,60 @@ test("the selection panel reloads its lists when the graph changes", async () =>
   );
   await waitFor(() => expect(shows()).toBe(before + 1));
 });
+
+test("right-clicking a card offers Open, Center here and the Copy rows, and rings the card while it is open", async () => {
+  const { onCenter, onOpen } = renderGraph();
+  const card = await screen.findByRole("button", { name: /^T-KQ3\b/ });
+  fireEvent.contextMenu(card);
+
+  const menu = screen.getByRole("menu", { name: "T-KQ3 actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Open", "Center here", "Copy reference", "Copy Markdown link"]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  expect(card.getAttribute("data-ctx-target")).toBe("card");
+  // Right-clicking does not select the card.
+  expect(screen.queryByRole("complementary", { name: "Selected ticket" })).toBe(
+    null,
+  );
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Center here" }));
+  expect(onCenter).toHaveBeenCalledWith("T-KQ3");
+  expect(onOpen).not.toHaveBeenCalled();
+  await waitFor(() => expect(card.hasAttribute("data-ctx-target")).toBe(false));
+});
+
+test("the centre card has no Center here, and Shift+F10 opens a focused card's menu", async () => {
+  const { onOpen } = renderGraph();
+  const card = await screen.findByRole("button", { name: /^T-KQ2\b/ });
+  card.focus();
+  fireEvent.keyDown(card, { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu", { name: "T-KQ2 actions" });
+  expect(
+    within(menu).queryByRole("menuitem", { name: "Center here" }),
+  ).toBeNull();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Open" }));
+  expect(onOpen).toHaveBeenCalledWith("T-KQ2");
+});
+
+test("right-clicking the empty canvas offers the zoom control's four actions", async () => {
+  renderGraph();
+  await screen.findByRole("button", { name: /^T-KQ3\b/ });
+  fireEvent.contextMenu(
+    screen.getByRole("region", { name: "Dependencies of T-KQ2" }),
+  );
+  const menu = screen.getByRole("menu", {
+    name: "Dependencies of T-KQ2 actions",
+  });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Zoom in", "Zoom out", "Zoom to 100%", "Fit to view"]);
+  // The canvas has no zoom keys, so the menu shows none.
+  expect(menu.querySelector("[data-slot='context-menu-shortcut']")).toBeNull();
+  // A card's own menu is the one that opens over a card.
+  fireEvent.keyDown(menu, { key: "Escape" });
+});

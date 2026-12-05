@@ -41,6 +41,12 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  AutomationRowActions,
+  AutomationRowDialogs,
+  type RowDialog,
+} from "@/features/automations/AutomationRowMenu";
 import { AgentForm } from "@/features/automations/AgentForm";
 import { AutomationEditor } from "@/features/automations/AutomationEditor";
 import {
@@ -52,6 +58,7 @@ import {
   type AutomationDefinition,
   type AutomationExample,
   type ListedRun,
+  definitionOf,
 } from "@/features/automations/client";
 import { scheduleText } from "@/features/automations/automation-text";
 import { AllRunsList } from "@/features/automations/RunsList";
@@ -188,6 +195,8 @@ export function AutomationsView({
     runs: null,
   });
   const [expanded, setExpanded] = useState(false);
+  /** The dialog an Automation row's menu opened. */
+  const [rowDialog, setRowDialog] = useState<RowDialog | null>(null);
   /** Why the lists could not be read; a read that works clears it. */
   const [error, setError] = useState("");
   /**
@@ -434,9 +443,30 @@ export function AutomationsView({
         setAutomations(
           (current) => current?.filter((a) => a.id !== id) ?? null,
         );
-        close();
+        // Deleted from its row while another is open: that one stays open.
+        if (openIds.automations === id) close();
       },
       failed("delete", "The Automation could not be deleted."),
+    );
+
+  /** An Automation's runs that are queued or running, as the core has them now. */
+  const activeRuns = (id: string) =>
+    automationsClient
+      .runs(id)
+      .then((all) =>
+        all.filter(
+          (item) => item.status === "queued" || item.status === "running",
+        ),
+      );
+  /** Turn off or Delete from a row: runs in progress make it a question. */
+  const askFromRow = (automation: Automation, kind: "turn-off" | "delete") =>
+    void activeRuns(automation.id).then(
+      (active) => {
+        if (kind === "delete") setRowDialog({ kind, automation, active });
+        else if (active.length > 0) setRowDialog({ kind, automation, active });
+        else void setEnabled(automation.id, false);
+      },
+      failed(kind === "delete" ? "delete" : "switch", "That did not work."),
     );
 
   const count = { automations, agents, runs }[tab]?.length;
@@ -612,37 +642,79 @@ export function AutomationsView({
                       : "On";
               return (
                 <li key={automation.id}>
-                  <button
-                    type="button"
-                    className="chat-row"
-                    // One that is run by hand is neither on nor off.
-                    data-off={
-                      (!automation.enabled &&
-                        automation.trigger?.kind !== "by_hand") ||
-                      undefined
-                    }
-                    aria-current={automation.id === openId ? "true" : undefined}
-                    onClick={() => setOpenId(automation.id)}
+                  <ContextMenuTarget
+                    label={`${automation.name.trim() || "New Automation"} actions`}
+                    selected={automation.id === openId}
+                    menu={() => (
+                      <AutomationRowActions
+                        automation={automation}
+                        stopsRuns={
+                          runs?.some(
+                            (item) =>
+                              item.automation_id === automation.id &&
+                              (item.status === "queued" ||
+                                item.status === "running"),
+                          ) ?? false
+                        }
+                        onOpen={() => setOpenId(automation.id)}
+                        onSetEnabled={(enabled) =>
+                          enabled
+                            ? void setEnabled(automation.id, true)
+                            : askFromRow(automation, "turn-off")
+                        }
+                        onRename={() =>
+                          setRowDialog({
+                            kind: "rename",
+                            automation,
+                            name: automation.name,
+                          })
+                        }
+                        onDuplicate={() =>
+                          void added(
+                            automationsClient.duplicateAutomation(
+                              automation.id,
+                            ),
+                          )
+                        }
+                        onDelete={() => askFromRow(automation, "delete")}
+                      />
+                    )}
                   >
-                    <span className="chat-row-mark">
-                      <Workflow size={14} aria-hidden />
-                    </span>
-                    <Tooltip
-                      overflowOnly
-                      content={automation.name.trim() || "New Automation"}
+                    <button
+                      type="button"
+                      className="chat-row"
+                      data-slot="item"
+                      // One that is run by hand is neither on nor off.
+                      data-off={
+                        (!automation.enabled &&
+                          automation.trigger?.kind !== "by_hand") ||
+                        undefined
+                      }
+                      aria-current={
+                        automation.id === openId ? "true" : undefined
+                      }
+                      onClick={() => setOpenId(automation.id)}
                     >
-                      <span className="chat-row-title">
-                        {automation.name.trim() || "New Automation"}
+                      <span className="chat-row-mark">
+                        <Workflow size={14} aria-hidden />
                       </span>
-                    </Tooltip>
-                    <span className="chat-row-time">
-                      {latest && chatTime(latest.created_at)}
-                    </span>
-                    <span className="chat-row-sub">
-                      {state && <span>{state}</span>}
-                      {startedBy(automation.trigger)}
-                    </span>
-                  </button>
+                      <Tooltip
+                        overflowOnly
+                        content={automation.name.trim() || "New Automation"}
+                      >
+                        <span className="chat-row-title">
+                          {automation.name.trim() || "New Automation"}
+                        </span>
+                      </Tooltip>
+                      <span className="chat-row-time">
+                        {latest && chatTime(latest.created_at)}
+                      </span>
+                      <span className="chat-row-sub">
+                        {state && <span>{state}</span>}
+                        {startedBy(automation.trigger)}
+                      </span>
+                    </button>
+                  </ContextMenuTarget>
                 </li>
               );
             })}
@@ -660,6 +732,7 @@ export function AutomationsView({
                 <button
                   type="button"
                   className="chat-row"
+                  data-slot="item"
                   aria-current={agent.id === openId ? "true" : undefined}
                   onClick={() => setOpenId(agent.id)}
                 >
@@ -779,6 +852,19 @@ export function AutomationsView({
   const open = openAgent ?? openAutomation ?? listedRun;
   return (
     <div ref={workspaceRef} className="plan-workspace" data-own-entrance="">
+      <AutomationRowDialogs
+        dialog={rowDialog}
+        onChange={setRowDialog}
+        onRename={(automation, name) =>
+          void saveAutomation(
+            automation.id,
+            { ...definitionOf(automation), name },
+            false,
+          ).catch(failed("rename", "It could not be renamed."))
+        }
+        onStopAndTurnOff={(automation) => void stopAndTurnOff(automation.id)}
+        onDelete={(automation) => void deleteAutomation(automation.id)}
+      />
       {failure && (
         <div className="auto-failure">
           <Alert size="compact" tone="error">
