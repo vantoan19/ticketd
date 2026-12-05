@@ -4501,6 +4501,18 @@ async fn a_step_s_whole_output_is_read_when_its_row_opens() {
 }
 
 #[test]
+fn stopping_a_task_maps_the_hosts_refusals_to_the_contract_codes() {
+    use ticketd_chat_host::HostError;
+    let code = |error: HostError| ChatFailure::from(error).code;
+    assert_eq!(code(HostError::BackgroundTaskGone), "stale");
+    assert_eq!(code(HostError::BackgroundTaskUnconfirmed), "unconfirmed");
+    assert_eq!(
+        code(HostError::BackgroundTaskNotStopped("no".to_owned())),
+        "failed"
+    );
+}
+
+#[test]
 fn a_failed_background_action_logs_the_chat_and_the_kind_but_not_the_failure_text() {
     let dir = tempfile::tempdir().unwrap();
     let logs = ticketd_diagnostics::DesktopLogs::open(dir.path(), Default::default());
