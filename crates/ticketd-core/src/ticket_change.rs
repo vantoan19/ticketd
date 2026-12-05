@@ -596,11 +596,17 @@ pub(crate) fn record_patch_auto_link(
         || has_activities;
     if has_ticket_field {
         // Plan-batch restraint applies to creating Plan member Tickets, not qualifying edits to existing Tickets.
+        let op = if patch.status.is_some() {
+            crate::chats::auto_link::AutoWriteOp::Status
+        } else {
+            crate::chats::auto_link::AutoWriteOp::TicketChange
+        };
         crate::chats::auto_link::record_write(
             scope,
             crate::ChatLinkKind::Ticket,
             &ticket.id,
             Some(&ticket.reference),
+            op,
             false,
             None,
         )?;
@@ -611,6 +617,7 @@ pub(crate) fn record_patch_auto_link(
             crate::ChatLinkKind::Plan,
             plan_id,
             None,
+            crate::chats::auto_link::AutoWriteOp::Plan,
             false,
             None,
         )?;
@@ -661,6 +668,7 @@ impl Workspace {
                 crate::ChatLinkKind::Ticket,
                 &ticket.id,
                 Some(&ticket.reference),
+                crate::chats::auto_link::AutoWriteOp::Any,
                 plan_id.is_some(),
                 plan_id,
             )?;
@@ -687,7 +695,13 @@ impl Workspace {
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
             let activity = post_update(scope, reference, content, agent)?;
-            crate::chats::auto_link::record_ticket_write(scope, &activity.ticket_id, false, None)?;
+            crate::chats::auto_link::record_ticket_write(
+                scope,
+                &activity.ticket_id,
+                crate::chats::auto_link::AutoWriteOp::Activity,
+                false,
+                None,
+            )?;
             Ok(activity)
         })
     }

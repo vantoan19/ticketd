@@ -40,7 +40,7 @@ function tooltipOf(row: ItemOf<"sub_agent">, record: SubAgent | undefined) {
 }
 
 function ticketAnchorLabel(ticket: SubAgentLinkedTicket) {
-  return `Open ${ticket.reference} ${ticket.title}${ticket.trashed ? goneWords("trashed") : ""}`;
+  return `Open ${ticket.reference} ${ticket.title}, ${ticket.status}${ticket.trashed ? goneWords("trashed") : ""}`;
 }
 
 /**

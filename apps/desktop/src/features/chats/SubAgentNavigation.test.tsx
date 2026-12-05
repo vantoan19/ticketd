@@ -396,6 +396,60 @@ test("Agents filters keep deep parents and the finished cap applies only to comp
   }
 });
 
+test("ChatBreadcrumbs reserves space for a leading Ticket crumb when checking ancestor overflow", async () => {
+  const base = deepApprovalChat();
+  // deepApprovalChat's `review-2` has 1 ancestor (`review-1`, "Review request scheduling").
+  show(base, {
+    kind: "open",
+    chatId: base.chat.id,
+    retention: "active",
+    from: "T-KQ29",
+    subAgent: "review-2",
+  });
+  await ask(base.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+  const breadcrumbs = screen.getByRole("navigation", {
+    name: "Conversation path",
+  });
+  expect(
+    within(breadcrumbs).getByRole("button", {
+      name: "Back to T-KQ29",
+    }),
+  ).toBeTruthy();
+
+  // At 300px without a Ticket crumb, 1 ancestor stays expanded (300 >= 180 + 86);
+  // with a Ticket crumb reserving space, the ancestor collapses cleanly.
+  resize(breadcrumbs, 300);
+  expect(
+    within(breadcrumbs).getByRole("button", { name: "Show 1 ancestor" }),
+  ).toBeTruthy();
+  expect(
+    within(breadcrumbs).queryByRole("button", {
+      name: "Back to Review request scheduling",
+    }),
+  ).toBeNull();
+
+  // Re-check 300px without `from` using a separate render so contrast is explicit.
+  cleanup();
+  show(base, {
+    kind: "open",
+    chatId: base.chat.id,
+    retention: "active",
+    subAgent: "review-2",
+  });
+  await ask(base.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+  const plainBreadcrumbs = screen.getByRole("navigation", {
+    name: "Conversation path",
+  });
+  resize(plainBreadcrumbs, 300);
+  expect(
+    within(plainBreadcrumbs).getByRole("button", {
+      name: "Back to Review request scheduling",
+    }),
+  ).toBeTruthy();
+});
+
 test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable and Escape returns to Main Chat", async () => {
   const user = userEvent.setup();
   const chat = deepApprovalChat();

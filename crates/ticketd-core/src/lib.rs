@@ -1030,7 +1030,13 @@ impl Workspace {
                 rusqlite::params![document_id, activity.id],
             )?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
-            chats::auto_link::record_ticket_write(tx, &ticket, false, None)?;
+            chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                chats::auto_link::AutoWriteOp::Activity,
+                false,
+                None,
+            )?;
             activities::get(tx, &ticket, &activity.id)
         })
     }
@@ -1042,8 +1048,16 @@ impl Workspace {
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
             let id_ticket = scope.editable(reference)?;
-            let activity = activities::edit(scope, &id_ticket, id, patch)?;
-            chats::auto_link::record_ticket_write(scope, &id_ticket, false, None)?;
+            let (activity, brief_changed) = activities::edit(scope, &id_ticket, id, patch)?;
+            if brief_changed {
+                chats::auto_link::record_ticket_write(
+                    scope,
+                    &id_ticket,
+                    chats::auto_link::AutoWriteOp::Activity,
+                    false,
+                    None,
+                )?;
+            }
             Ok(activity)
         })
     }

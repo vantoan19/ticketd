@@ -118,6 +118,7 @@ impl Workspace {
                         ChatLinkKind::Ticket,
                         &ticket.id,
                         Some(&ticket.reference),
+                        crate::chats::auto_link::AutoWriteOp::Any,
                         ticket.plan_id.is_some(),
                         ticket.plan_id.as_deref(),
                     )?;

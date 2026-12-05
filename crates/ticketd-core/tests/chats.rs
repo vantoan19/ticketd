@@ -6650,3 +6650,320 @@ fn a_chat_diff_reports_changes_in_non_utf8_text_as_binary() {
     assert!(diff.binary);
     assert!(diff.hunks.is_empty());
 }
+
+#[test]
+fn unkeyed_auto_link_guards_pre_window_sub_agent_writes_unrelated_sub_agent_targets_and_noop_edits()
+{
+    use ticketd_core::{ActivityPatch, ChatPlannedWrite, ChatPlannedWriteKind, ChatSubAgentState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut host = Workspace::open(&path).unwrap();
+
+    // 1. Pre-window sub-agent write while a running main-agent window matches the same Ticket
+    //    must stay pending during the sub-agent run and settle Ambiguous once the sub-agent's
+    //    matching window is later ingested.
+    let chat_pre = host.create_chat(None, new_chat()).unwrap();
+    let t_raced = host.create_ticket("Raced sub-agent target").unwrap();
+    let t_legit_main = host.create_ticket("Legitimate main target").unwrap();
+    host.record_chat_observations(
+        &chat_pre.id,
+        vec![
+            start_sub_agent("sa-race", Some("run-race"), None),
+            ChatObservation::Tool {
+                tool_id: "bash-main-race".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-main-race".into(),
+                writes: vec![
+                    ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::Activity,
+                        references: vec![t_raced.reference.clone()],
+                    },
+                    ChatPlannedWrite {
+                        kind: ChatPlannedWriteKind::Activity,
+                        references: vec![t_legit_main.reference.clone()],
+                    },
+                ],
+            },
+        ],
+    )
+    .unwrap();
+
+    let mut cli_pre = Workspace::open(&path).unwrap();
+    cli_pre.act_for_chat(&chat_pre.id).unwrap();
+    // Written BEFORE `bash-sa-race` is ingested: must NOT leak onto the parent Chat.
+    cli_pre
+        .add_activity(&t_raced.reference, "Pre-window sub-agent update", None)
+        .unwrap();
+    // Legitimate main-agent write while sub-agent runs: held pending until sub-agent settles.
+    cli_pre
+        .add_activity(&t_legit_main.reference, "Legit main update", None)
+        .unwrap();
+    assert!(
+        host.chat(&chat_pre.id).unwrap().links.is_empty(),
+        "matching main window must not settle unkeyed writes while a sub-agent runs"
+    );
+
+    // Sub-agent's ShellStep is now ingested and both Steps finish alongside the sub-agent.
+    host.record_chat_observations(
+        &chat_pre.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-sa-race".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-race".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa-race".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Activity,
+                    references: vec![t_raced.reference.clone()],
+                }],
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-sa-race".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-race".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-main-race".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+            end_sub_agent("sa-race", Some("run-race"), ChatSubAgentState::Completed),
+        ],
+    )
+    .unwrap();
+    let pre_links = host.chat(&chat_pre.id).unwrap().links;
+    assert!(
+        !pre_links.iter().any(|l| l.id == t_raced.id),
+        "raced ticket matched later by sub-agent window must stay excluded from parent Chat"
+    );
+    assert!(
+        pre_links.iter().any(|l| l.id == t_legit_main.id),
+        "main-agent target never matched by any sub-agent settles once the sub-agent ends"
+    );
+
+    // 2. Single sub-agent window planning Ticket X must NOT capture an unkeyed write to Ticket Y.
+    let chat_pos = host.create_chat(None, new_chat()).unwrap();
+    let t_planned = host.create_ticket("Sub-agent planned X").unwrap();
+    let t_unrelated = host.create_ticket("Unrelated Y").unwrap();
+    host.record_chat_observations(
+        &chat_pos.id,
+        vec![
+            start_sub_agent("sa-pos", Some("run-pos"), None),
+            ChatObservation::Tool {
+                tool_id: "bash-sa-pos".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-pos".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa-pos".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Activity,
+                    references: vec![t_planned.reference.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_pos = Workspace::open(&path).unwrap();
+    cli_pos.act_for_chat(&chat_pos.id).unwrap();
+    cli_pos
+        .add_activity(&t_unrelated.reference, "Unrelated write Y", None)
+        .unwrap();
+    assert!(
+        !host
+            .sub_agent_linked_tickets(&chat_pos.id)
+            .unwrap()
+            .get("sa-pos")
+            .is_some_and(|list| list.iter().any(|t| t.id == t_unrelated.id)),
+        "single sub-agent window must require a positive target match before linking"
+    );
+    assert!(host.chat(&chat_pos.id).unwrap().links.is_empty());
+
+    // 3. Concurrent main-agent Status plan and sub-agent Activity plan on the SAME Ticket X:
+    //    operation subtype disambiguates the sub-agent Activity immediately, and the main
+    //    status move settles to the parent Chat once the sub-agent ends.
+    let chat_op = host.create_chat(None, new_chat()).unwrap();
+    let t_shared = host
+        .create_ticket("Shared Status vs Activity ticket")
+        .unwrap();
+    host.record_chat_observations(
+        &chat_op.id,
+        vec![
+            start_sub_agent("sa-act", Some("run-act"), None),
+            ChatObservation::Tool {
+                tool_id: "bash-main-status".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-main-status".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Status,
+                    references: vec![t_shared.reference.clone()],
+                }],
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-sa-act".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-act".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-sa-act".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Activity,
+                    references: vec![t_shared.reference.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_op = Workspace::open(&path).unwrap();
+    cli_op.act_for_chat(&chat_op.id).unwrap();
+    cli_op
+        .add_activity(&t_shared.reference, "Sub-agent activity on shared", None)
+        .unwrap();
+    cli_op
+        .change_ticket(
+            &t_shared.reference,
+            TicketPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        host.sub_agent_linked_tickets(&chat_op.id).unwrap()["sa-act"]
+            .iter()
+            .any(|t| t.id == t_shared.id),
+        "sub-agent Activity plan must disambiguate from concurrent main Status plan"
+    );
+    host.record_chat_observations(
+        &chat_op.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-sa-act".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-act".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-main-status".into(),
+                turn_id: None,
+                owner: ChatOwner::Main,
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Completed,
+                output: None,
+            },
+            end_sub_agent("sa-act", Some("run-act"), ChatSubAgentState::Completed),
+        ],
+    )
+    .unwrap();
+    assert!(
+        host.chat(&chat_op.id)
+            .unwrap()
+            .links
+            .iter()
+            .any(|l| l.id == t_shared.id),
+        "main status move must link parent Chat after sub-agent completes"
+    );
+
+    // 4. `edit_activity` with unchanged brief (exact no-op and metadata-only `editing_agent`)
+    //    must NOT auto-link, whereas changing the brief DOES auto-link.
+    let chat_noop = host.create_chat(None, new_chat()).unwrap();
+    let t_noop = host.create_ticket("No-op activity edit").unwrap();
+    let activity = host
+        .add_activity(&t_noop.reference, "Initial brief", Some("antigravity"))
+        .unwrap();
+    let mut cli_noop = Workspace::open(&path).unwrap();
+    cli_noop.act_for_chat(&chat_noop.id).unwrap();
+    cli_noop
+        .edit_activity(
+            &t_noop.reference,
+            &activity.id,
+            ActivityPatch {
+                brief: Some("Initial brief".into()),
+                editing_agent: Some("antigravity".into()),
+            },
+        )
+        .unwrap();
+    cli_noop
+        .edit_activity(
+            &t_noop.reference,
+            &activity.id,
+            ActivityPatch {
+                brief: None,
+                editing_agent: Some("codex".into()),
+            },
+        )
+        .unwrap();
+    assert!(
+        host.chat(&chat_noop.id).unwrap().links.is_empty(),
+        "no-op and attribution-only activity edits must not auto-link"
+    );
+    cli_noop
+        .edit_activity(
+            &t_noop.reference,
+            &activity.id,
+            ActivityPatch {
+                brief: Some("Revised brief".into()),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        host.chat(&chat_noop.id)
+            .unwrap()
+            .links
+            .iter()
+            .any(|l| l.id == t_noop.id),
+        "activity edit that changes brief must auto-link"
+    );
+}

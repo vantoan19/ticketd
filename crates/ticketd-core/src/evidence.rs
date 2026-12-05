@@ -222,7 +222,13 @@ impl Workspace {
                 &input.name,
                 input.editing_agent.as_deref(),
             )?;
-            crate::chats::auto_link::record_ticket_write(tx, &ticket, false, None)?;
+            crate::chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                crate::chats::auto_link::AutoWriteOp::Evidence,
+                false,
+                None,
+            )?;
             get(tx, &ticket, &id)
         })
     }
@@ -245,7 +251,13 @@ impl Workspace {
                 &input.name,
                 input.editing_agent.as_deref(),
             )?;
-            crate::chats::auto_link::record_ticket_write(tx, &ticket, false, None)?;
+            crate::chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                crate::chats::auto_link::AutoWriteOp::Evidence,
+                false,
+                None,
+            )?;
             get(tx, &ticket, id)
         })
     }

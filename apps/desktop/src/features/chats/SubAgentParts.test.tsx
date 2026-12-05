@@ -934,7 +934,7 @@ test("the multi-agent strip popover shows sibling Ticket anchors that open the T
   expect(firstRowButton.querySelector("button")).toBeNull();
   const rowLi = firstRowButton.closest("li") as HTMLElement;
   const ticketRef = within(rowLi).getByRole("button", {
-    name: "Open T-UB471 Add OAuth PKCE callback",
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
   });
   expect(
     within(rowLi).getByRole("button", {

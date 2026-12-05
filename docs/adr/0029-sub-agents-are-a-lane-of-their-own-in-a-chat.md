@@ -14,6 +14,9 @@ the sub-agents the harness starts; it does not start them.
 [ADR 0041](0041-allow-direct-input-when-codex-confirms-it.md) supersedes the
 read-only rule in decision 8 for supported Codex sub-agents.
 
+[ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) supersedes
+parts of decisions 15, 16, and 17 for autonomous linking in Workspace format 126.
+
 ## Decision
 
 ### Scope
@@ -115,40 +118,17 @@ read-only rule in decision 8 for supported Codex sub-agents.
   Commands are never modified. Status changes and Activities are credited;
   evidence and Documents are not yet. Chats are not synced, so a sub-agent's
   name on a credited record is local to the device.
-  - _Extension (format 126 — autonomous linking):_ For autonomous linking, the
-    same attribution model extends `chat_step_windows` with monotonic
-    `link_obs_start` and `link_obs_end` boundaries bracketing
-    `chat_link_observations`, and widens the host's planned-write classifier
-    (`write_credit`) to cover `create`, non-status `change`, `evidence add`/
-    `edit`, `plan` writes, `batch`/`write`, and `ticketd chat link`/`unlink`/
-    `links`. When overlapping windows cannot be disambiguated, autonomous linking
-    skips creating a link rather than guessing or leaking a sub-agent write into
-    the parent Chat's links.
+  _(Partially superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for autonomous-linking observation boundaries, planned-write coverage, and ambiguity restraint.)_
 - (16) A sub-agent is linked to a ticket only through its credited writes. There
   is no "mentioned" link.
-  - _Extension (format 126 — autonomous linking):_ The strict prohibition
-    against `"mentioned"` prompt/brief or prose scraping remains unchanged.
-    Durable sub-agent Ticket links (`chat_sub_agent_links`, isolated from
-    parent `chat_links` and retained across sub-agent resumes) are created in
-    two controlled ways: (a) expanding qualifying auto-link writes beyond status
-    moves and Activities to include Ticket `create`, non-status `change`,
-    `evidence add`/`edit`, and `batch`/`write`, and (b) allowing explicit
-    `ticketd chat link <TICKET_REF>` and `ticketd chat unlink <TICKET_REF>` from
-    a sub-agent (supporting read-only review or research sub-agents and
-    corrections while refusing non-Ticket targets with exit status 2). Unlinking
-    a Ticket from a sub-agent records a per-sub-agent suppression
-    (`chat_sub_agent_link_suppressions`) cleared only by explicit re-link.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for expanded autonomous sub-agent Ticket writes, explicit `ticketd chat link`/`unlink` commands, and per-sub-agent suppression; the ban on `"mentioned"` links remains.)_
 - (17) **Ticket label.** The ticket's agent strip reads "{model} is working on
   this ticket" for any main agent or sub-agent with a credited write on the
   ticket while it runs, and collapses to "and N others". Each name opens that
   agent's view. The label goes when the work ends. The model is the
   sub-agent's own `message.model` for Claude, `subAgentActivity.model` for
   Codex, and otherwise the harness name.
-  - _Extension (format 126 — autonomous linking):_ Running sub-agents linked to a
-    ticket in `chat_sub_agent_links` also appear immediately in the ticket's
-    working label (`ticket_agents`), even before a status move or Activity, and
-    linked sub-agents remain durably listed in the ticket's unified **Chats**
-    dropdown (`chat_linked_to`), opening directly to the sub-agent's view.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) to include running linked sub-agents immediately and list linked sub-agents in the Ticket's **Chats** menu.)_
 
 ### Harnesses and Automations
 

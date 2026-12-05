@@ -268,6 +268,7 @@ impl Workspace {
                 ChatLinkKind::Plan,
                 &id,
                 None,
+                crate::chats::auto_link::AutoWriteOp::Plan,
                 false,
                 None,
             )?;
@@ -298,6 +299,7 @@ impl Workspace {
                     ChatLinkKind::Plan,
                     id,
                     None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
                     false,
                     None,
                 )?;
@@ -317,6 +319,7 @@ impl Workspace {
                 ChatLinkKind::Plan,
                 id,
                 None,
+                crate::chats::auto_link::AutoWriteOp::Plan,
                 false,
                 None,
             )?;
@@ -601,6 +604,7 @@ impl Workspace {
                     ChatLinkKind::Plan,
                     plan_id,
                     None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
                     false,
                     None,
                 )?;
@@ -637,6 +641,7 @@ impl Workspace {
                 ChatLinkKind::Plan,
                 plan_id,
                 None,
+                crate::chats::auto_link::AutoWriteOp::Plan,
                 false,
                 None,
             )?;

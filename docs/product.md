@@ -1072,8 +1072,10 @@ shows its setup and skill status with usage marked “Not reported.”
   intentionally (for example, a read-only review sub-agent attaching a ticket);
   sub-agent calls route to that sub-agent for tickets only and refuse non-ticket flags.
   Unlinking a record in the desktop UI or with `ticketd chat unlink` suppresses future
-  automatic re-linking for that record on that Chat or sub-agent until it is explicitly
-  linked again (via the Link picker or `ticketd chat link`). Agent-driven link changes
+  automatic re-linking for that record on that scope until it is explicitly
+  linked again: via the Link picker or `ticketd chat link` for a Chat, or via the
+  sub-agent's Undo control or `ticketd chat link` run for that sub-agent for a
+  sub-agent Ticket link. Agent-driven link changes
   do not trigger redundant mid-session context re-injection on live sessions; manual UI
   link edits and fresh or resumed sessions continue to build or refresh Chat context.
 - **Chats list.** Search locally by title, linked ticket reference or project, and

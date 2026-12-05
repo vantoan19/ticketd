@@ -216,18 +216,44 @@ impl LinkWindow {
                         ChatPlannedWriteKind::ChatUnlink | ChatPlannedWriteKind::Other
                     )
                 }
-                _ => matches!(
+                "auto_write:status" => matches!(
+                    plan.kind,
+                    ChatPlannedWriteKind::Status
+                        | ChatPlannedWriteKind::Work
+                        | ChatPlannedWriteKind::Other
+                ),
+                "auto_write:activity" => matches!(
+                    plan.kind,
+                    ChatPlannedWriteKind::Activity
+                        | ChatPlannedWriteKind::Work
+                        | ChatPlannedWriteKind::Other
+                ),
+                "auto_write:ticket_change" => matches!(
+                    plan.kind,
+                    ChatPlannedWriteKind::TicketChange | ChatPlannedWriteKind::Other
+                ),
+                "auto_write:evidence" => matches!(
+                    plan.kind,
+                    ChatPlannedWriteKind::Evidence | ChatPlannedWriteKind::Other
+                ),
+                "auto_write:plan" => matches!(
+                    plan.kind,
+                    ChatPlannedWriteKind::Plan | ChatPlannedWriteKind::Other
+                ),
+                "auto_write" => matches!(
                     (kind, plan.kind),
                     (_, ChatPlannedWriteKind::Other)
                         | (
                             ChatLinkKind::Ticket,
                             ChatPlannedWriteKind::Status
                                 | ChatPlannedWriteKind::Activity
+                                | ChatPlannedWriteKind::Work
                                 | ChatPlannedWriteKind::TicketChange
                                 | ChatPlannedWriteKind::Evidence
                         )
                         | (ChatLinkKind::Plan, ChatPlannedWriteKind::Plan)
                 ),
+                _ => false,
             };
             kind_matches && refs.iter().any(|reference| plan.names(reference))
         })
@@ -417,7 +443,8 @@ fn caller_from_windows(
         };
     }
     if let Some(owner) = consensus_owner(windows.iter().copied()) {
-        if owner.is_none() && sub_agent_active && !windows.iter().any(|w| matches(w)) {
+        let matched = windows.iter().any(|w| matches(w));
+        if !matched && (owner.is_some() || sub_agent_active) {
             return Caller::Ambiguous;
         }
         return caller_from_owner(owner);
@@ -457,11 +484,29 @@ fn attribute_observation(
             &ref_pair[..1]
         }
     };
-    Attribution::Settled(caller_from_windows(
-        &inside,
-        ctx.sub_agent_active,
-        |window| window.could_write(&obs.action, obs.kind, refs),
-    ))
+    let matches_obs = |window: &LinkWindow| window.could_write(&obs.action, obs.kind, refs);
+    let caller = caller_from_windows(&inside, ctx.sub_agent_active, matches_obs);
+    if caller == Caller::MainAgent {
+        // A sub-agent's shell Step can commit its CLI write before the host ingests that
+        // Step (giving the sub-agent window a start >= obs.seq). Guard against settling a
+        // matching main-agent window until sub-agent windows are closed and checked.
+        let competing_sub_agent = ctx.windows.iter().any(|window| {
+            window.owner.is_some()
+                && window.link_obs.1.is_none_or(|end| end >= obs.seq)
+                && matches_obs(window)
+        });
+        if competing_sub_agent {
+            return Attribution::Settled(Caller::Ambiguous);
+        }
+        if ctx.sub_agent_active {
+            return if force_settle {
+                Attribution::Settled(Caller::Ambiguous)
+            } else {
+                Attribution::Pending
+            };
+        }
+    }
+    Attribution::Settled(caller)
 }
 
 fn load_unresolved_observations(
@@ -550,9 +595,39 @@ fn target_exists(
     Ok(connection.query_row(sql, [target_id], |row| row.get(0))?)
 }
 
+/// Operation subtype stored in `chat_link_observations.action` so unkeyed writes match
+/// planned writes with the same specificity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoWriteOp {
+    Any,
+    Status,
+    Activity,
+    TicketChange,
+    Evidence,
+    Plan,
+}
+
+impl AutoWriteOp {
+    fn action_name(self) -> &'static str {
+        match self {
+            Self::Any => "auto_write",
+            Self::Status => "auto_write:status",
+            Self::Activity => "auto_write:activity",
+            Self::TicketChange => "auto_write:ticket_change",
+            Self::Evidence => "auto_write:evidence",
+            Self::Plan => "auto_write:plan",
+        }
+    }
+}
+
 fn observation_to_event(obs: Observation) -> Option<AutoLinkEvent> {
     match obs.action.as_str() {
-        "auto_write" => Some(AutoLinkEvent::AutoWrite {
+        "auto_write"
+        | "auto_write:status"
+        | "auto_write:activity"
+        | "auto_write:ticket_change"
+        | "auto_write:evidence"
+        | "auto_write:plan" => Some(AutoLinkEvent::AutoWrite {
             kind: obs.kind,
             target_id: obs.target_id,
             in_plan_batch: obs.in_plan_batch,
@@ -580,6 +655,7 @@ pub(crate) fn record_write(
     kind: ChatLinkKind,
     target_id: &str,
     target_reference: Option<&str>,
+    op: AutoWriteOp,
     in_plan_batch: bool,
     plan_id: Option<&str>,
 ) -> Result<(), Error> {
@@ -589,11 +665,12 @@ pub(crate) fn record_write(
     let inserted = connection.execute(
         "INSERT INTO chat_link_observations
              (chat_id, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id, source, resolved)
-         SELECT ?1, ?2, 'auto_write', ?3, ?4, ?5, ?6, ?7, 'cli', 0
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'cli', 0
          WHERE EXISTS(SELECT 1 FROM chats WHERE id = ?1)",
         params![
             chat_id,
             call_id,
+            op.action_name(),
             name(kind)?,
             target_id,
             target_reference,
@@ -612,6 +689,7 @@ pub(crate) fn record_write(
 pub(crate) fn record_ticket_write(
     connection: &Connection,
     ticket_id: &str,
+    op: AutoWriteOp,
     in_plan_batch: bool,
     plan_id: Option<&str>,
 ) -> Result<(), Error> {
@@ -630,6 +708,7 @@ pub(crate) fn record_ticket_write(
         ChatLinkKind::Ticket,
         ticket_id,
         reference.as_deref(),
+        op,
         in_plan_batch,
         plan_id,
     )

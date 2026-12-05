@@ -11,6 +11,9 @@ import { ReturnCrumb } from "@/components/ui/list-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { SubAgent } from "@/features/chats/client";
 
+const TICKET_CRUMB_FALLBACK_WIDTH = 176;
+const CRUMB_GAP = 4;
+
 export function ChatBreadcrumbs({
   crumb,
   ancestors,
@@ -24,22 +27,53 @@ export function ChatBreadcrumbs({
 }) {
   const nav = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
+  const [crumbWidth, setCrumbWidth] = useState(0);
+  const hasCrumb = Boolean(crumb);
   useLayoutEffect(() => {
     const element = nav.current;
     if (!element) return;
+    const measureCrumb = (node: Element | null) => {
+      if (!(node instanceof HTMLElement)) return 0;
+      return Math.max(node.offsetWidth, node.getBoundingClientRect().width);
+    };
     setWidth(element.clientWidth);
+    setCrumbWidth(hasCrumb ? measureCrumb(element.firstElementChild) : 0);
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry && entry.contentRect.width > 0)
-        setWidth(entry.contentRect.width);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === element && entry.contentRect.width > 0) {
+          setWidth(entry.contentRect.width);
+        } else if (
+          hasCrumb &&
+          entry.target === element.firstElementChild &&
+          entry.contentRect.width > 0
+        ) {
+          setCrumbWidth(
+            entry.target instanceof HTMLElement
+              ? Math.max(entry.target.offsetWidth, entry.contentRect.width)
+              : entry.contentRect.width,
+          );
+        }
+      }
     });
     observer.observe(element);
+    if (hasCrumb && element.firstElementChild) {
+      observer.observe(element.firstElementChild);
+    }
     return () => observer.disconnect();
-  }, []);
-  // Leave room for Main Chat and the current title, with enough of each
-  // ancestor's label to recognize it. The menu keeps the full names.
+  }, [hasCrumb]);
+  // Reserve any leading Ticket crumb's width alongside Main Chat and the current
+  // title, leaving enough of each ancestor's label to recognize it.
+  const reserved = hasCrumb
+    ? crumbWidth > 0
+      ? crumbWidth + CRUMB_GAP
+      : TICKET_CRUMB_FALLBACK_WIDTH
+    : 0;
+  const available = Math.max(0, width - reserved);
   const overflow =
-    ancestors.length > 0 && width > 0 && width < 180 + ancestors.length * 86;
+    ancestors.length > 0 &&
+    width > 0 &&
+    available < 180 + ancestors.length * 86;
   return (
     <nav ref={nav} className="chat-crumb-path" aria-label="Conversation path">
       {crumb}

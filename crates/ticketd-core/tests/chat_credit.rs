@@ -549,7 +549,12 @@ fn auto_linking_attributes_calls_and_windows_without_leaking_sub_agent_writes_to
 
     // 1. Single sub-agent shell window (Claude Code): must NOT leak into chat_links.
     setup.observe(vec![start_sub_agent("sa-a")]);
-    open(&mut setup, "run-1:bash-a", sub_agent("sa-a"), vec![]);
+    open(
+        &mut setup,
+        "run-1:bash-a",
+        sub_agent("sa-a"),
+        vec![plans(ChatPlannedWriteKind::Activity, &t_sub_win.reference)],
+    );
     setup
         .cli(None)
         .add_activity(&t_sub_win.reference, "Sub-agent update", None)

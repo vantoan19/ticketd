@@ -508,7 +508,7 @@ async fn claude_sub_agent_links_stay_isolated_and_skip_ambiguous_overlaps() {
     let mut h = HostScript::claude()
         .process([
             fixture!("claude", "handshake"),
-            fixture!("claude", "sub_agent_shell"),
+            fixture!("claude", "sub_agent_auto_link"),
         ])
         .start();
     let mut core = h.core();
