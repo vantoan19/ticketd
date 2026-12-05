@@ -168,6 +168,15 @@ pub struct AttachmentInput {
     data_url: String,
 }
 
+impl AttachmentInput {
+    pub(crate) fn from_content(file: ChatAttachmentContent) -> Self {
+        Self {
+            name: file.name().to_owned(),
+            data_url: file.data_url(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct QueuedDraft {
     text: String,
@@ -852,8 +861,10 @@ fn surroundings(
         .filter(|record| record.trashed)
         .map(|record| record.id)
         .collect();
+    let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
     Ok(Surroundings {
         trashed_links,
+        sub_agent_links,
         workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
         folder_missing,
@@ -1499,19 +1510,41 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Outcome<()> {
+        let host = self.host()?;
+        self.workspace()?.set_chat_pinned(chat_id, pinned)?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
-        let live = self.started_host().map(|host| host.live());
-        // ponytail: one bounded history read per Chat; add a core summary query when a
-        // workspace holds enough Chats for the list to feel slow.
+        let chats = workspace.list_chats(filter)?;
+        if chats.is_empty() {
+            return Ok(Vec::new());
+        }
         let folder_users = folder_users(&workspace)?;
-        let mut summaries = Vec::new();
-        for chat in workspace.list_chats(filter)? {
+        self.summaries_for(&workspace, &chats, &folder_users)
+    }
+
+    fn summaries_for(
+        &self,
+        workspace: &Workspace,
+        chats: &[Chat],
+        folder_users: &[Chat],
+    ) -> Outcome<Vec<Summary>> {
+        if chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live = self.started_host().map(|host| host.live());
+        // ponytail: one bounded history read per relevant Chat; add a core summary query when a
+        // workspace holds enough Chats for the list to feel slow.
+        let mut summaries = Vec::with_capacity(chats.len());
+        for chat in chats {
             let live = live
                 .as_ref()
                 .and_then(|live| live.get(&chat.id).cloned())
                 .unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(&workspace, &chat, &folder_users, &live)?);
+            summaries.push(self.summary(workspace, chat, folder_users, &live)?);
         }
         Ok(summaries)
     }
@@ -2293,8 +2326,12 @@ impl Chats {
             .await?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let workspace = self.workspace()?;
-        let tracker =
+        let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
+        if let Some(before) = history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()) {
+            tracker.older_sub_agent_tools =
+                workspace.chat_sub_agent_tools_before(chat_id, before)?;
+        }
         let chat = attached.snapshot.chat;
         let mut around = surroundings(
             &workspace,
@@ -2418,14 +2455,7 @@ impl Chats {
                     Vec::new()
                 }
                 Update::Workspace => {
-                    if let Some(around) = &mut view.around
-                        && around.workflow_guide.is_some()
-                        && let Ok(guide) = self.workspace().and_then(|workspace| {
-                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
-                        })
-                    {
-                        around.workflow_guide = guide;
-                    }
+                    view.around = None;
                     Vec::new()
                 }
                 Update::Chat(Some(ChatUpdate::Changes(changes))) => {
@@ -2435,6 +2465,7 @@ impl Chats {
                     for change in &changes {
                         if let ChatRecord::SubAgent(record) = &change.record {
                             view.tracker.note_sub_agent(record);
+                            view.around = None;
                             hidden |= std::iter::once(record.tool_id.as_deref())
                                 .chain(record.runs.iter().map(|run| run.tool_id.as_deref()))
                                 .flatten()
@@ -2809,6 +2840,18 @@ impl Chats {
         Ok(())
     }
 
+    pub fn attachment_preview(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+        Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
+    }
+
+    pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        Ok(self.workspace()?.chat_attachment_pdf(chat_id, id)?)
+    }
+
     pub fn export_attachment(&self, chat_id: &str, id: &str, destination: &Path) -> Outcome<()> {
         self.host()?;
         self.workspace()?
@@ -2834,26 +2877,118 @@ impl Chats {
         Ok(folder_files(Path::new(&folder), query))
     }
 
-    /// The Chats outside the trash linked to one record, for the record's own page.
+    /// The Chats (and, for a ticket, linked sub-agents) outside the trash linked to
+    /// one record, for the record's own page.
     pub fn linked_to(&self, link: &LinkRef) -> Outcome<Vec<Summary>> {
         self.host()?;
         let link = ChatLink::from(link.clone());
         let workspace = self.workspace()?;
-        let mut ids = HashSet::new();
-        for filter in [ChatListFilter::Active, ChatListFilter::Archived] {
-            for chat in workspace.list_chats(filter)? {
-                if chat
-                    .links
+        let mut all_chats = workspace.list_chats(ChatListFilter::Active)?;
+        all_chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        let direct_ids: HashSet<String> = all_chats
+            .iter()
+            .filter(|chat| {
+                chat.links
                     .iter()
                     .any(|old| old.kind == link.kind && old.id == link.id)
-                {
-                    ids.insert(chat.id);
+            })
+            .map(|chat| chat.id.clone())
+            .collect();
+        let linked_subs = if link.kind == ChatLinkKind::Ticket {
+            workspace.ticket_linked_sub_agents(&link.id)?
+        } else {
+            Vec::new()
+        };
+        if direct_ids.is_empty() && linked_subs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sub_chat_ids: HashSet<&str> = linked_subs
+            .iter()
+            .map(|linked_sub| linked_sub.chat_id.as_str())
+            .collect();
+        let relevant_chats: Vec<Chat> = all_chats
+            .iter()
+            .filter(|chat| direct_ids.contains(&chat.id) || sub_chat_ids.contains(chat.id.as_str()))
+            .cloned()
+            .collect();
+        if relevant_chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        let summaries = self.summaries_for(&workspace, &relevant_chats, &all_chats)?;
+        let by_id: HashMap<String, Summary> = summaries
+            .iter()
+            .map(|row| (row.id.clone(), row.clone()))
+            .collect();
+        let mut rows: Vec<Summary> = summaries
+            .into_iter()
+            .filter(|row| direct_ids.contains(&row.id))
+            .collect();
+
+        if !linked_subs.is_empty() {
+            let live_map = self
+                .started_host()
+                .map(|host| host.live())
+                .unwrap_or_default();
+            let mut snapshots = HashMap::new();
+            for linked_sub in linked_subs {
+                let Some(parent) = by_id.get(&linked_sub.chat_id) else {
+                    continue;
+                };
+                let live = live_map
+                    .get(&linked_sub.chat_id)
+                    .cloned()
+                    .unwrap_or_else(ChatLive::idle);
+                if !snapshots.contains_key(&linked_sub.chat_id) {
+                    let snapshot = workspace.chat_snapshot(&linked_sub.chat_id, SUMMARY_ITEMS)?;
+                    let outside = live_requests_outside(
+                        &workspace,
+                        &linked_sub.chat_id,
+                        &live,
+                        &snapshot.items,
+                    )?;
+                    snapshots.insert(linked_sub.chat_id.clone(), (snapshot, outside));
+                }
+                let Some((snapshot, outside)) = snapshots.get(&linked_sub.chat_id) else {
+                    continue;
+                };
+                let Some(sub_agent) = snapshot
+                    .sub_agents
+                    .iter()
+                    .find(|record| record.native_id == linked_sub.sub_agent_id)
+                else {
+                    continue;
+                };
+                if let Some(sub_row) = chat_view::sub_agent_summary(
+                    parent,
+                    &live,
+                    sub_agent,
+                    snapshot.items.iter().chain(outside),
+                ) {
+                    rows.push(sub_row);
                 }
             }
         }
-        let mut rows = self.summaries(ChatListFilter::Active)?;
-        rows.extend(self.summaries(ChatListFilter::Archived)?);
-        rows.retain(|row| ids.contains(&row.id));
+
+        let mut seen = HashSet::new();
+        rows.retain(|row| {
+            seen.insert((
+                row.id.clone(),
+                row.sub_agent.as_ref().map(|sub| sub.id.clone()),
+            ))
+        });
+        rows.sort_by(|a, b| {
+            a.status
+                .rank
+                .cmp(&b.status.rank)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| {
+                    a.sub_agent
+                        .as_ref()
+                        .map(|sub| sub.id.as_str())
+                        .cmp(&b.sub_agent.as_ref().map(|sub| sub.id.as_str()))
+                })
+        });
         Ok(rows)
     }
 
@@ -2866,16 +3001,25 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn reorder_queued(
+        &self,
+        chat_id: &str,
+        expected_order: Vec<String>,
+        order: Vec<String>,
+    ) -> Outcome<()> {
+        Ok(self
+            .host()?
+            .reorder_queued(chat_id, expected_order, order)
+            .await?)
+    }
+
     pub async fn edit_queued(&self, chat_id: &str, message_id: &str) -> Outcome<QueuedDraft> {
         let (text, attachments) = self.host()?.prepare_queue_edit(chat_id, message_id).await?;
         Ok(QueuedDraft {
             text,
             attachments: attachments
                 .into_iter()
-                .map(|file| AttachmentInput {
-                    name: file.name().to_owned(),
-                    data_url: file.data_url(),
-                })
+                .map(AttachmentInput::from_content)
                 .collect(),
         })
     }
@@ -2945,6 +3089,15 @@ impl Chats {
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
         Ok(self.host()?.stop(chat_id).await?)
+    }
+
+    /// Sends the person's text to one sub-agent in the live session.
+    pub async fn send_sub_agent(&self, chat_id: &str, sub_agent: &str, text: &str) -> Outcome<()> {
+        text_argument(text, "The message")?;
+        Ok(self
+            .host()?
+            .send_sub_agent(chat_id, sub_agent, text)
+            .await?)
     }
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
@@ -3250,6 +3403,43 @@ impl Chats {
         Ok(host.links_changed(chat_id).await?)
     }
 
+    pub fn sub_agent_link_digest(&self) -> Outcome<Vec<(String, String, String)>> {
+        Ok(self.workspace()?.all_sub_agent_link_pairs()?)
+    }
+
+    pub async fn set_sub_agent_ticket_link(
+        &self,
+        chat_id: &str,
+        sub_agent_id: &str,
+        ticket_id: &str,
+        present: bool,
+    ) -> Outcome<bool> {
+        let changed = {
+            let restore = lock(&self.restore_state);
+            if restore.replacing {
+                return Err(failed(RESTORING_WORKSPACE));
+            }
+            self.workspace()?.set_sub_agent_ticket_link(
+                chat_id,
+                sub_agent_id,
+                ticket_id,
+                present,
+            )?
+        };
+        if changed {
+            self.resync(chat_id);
+            if let Some(host) = self.started_host() {
+                log_failure(
+                    Some(chat_id),
+                    "publish sub-agent link change",
+                    host.notify_changed(chat_id).await.map_err(Into::into),
+                );
+            }
+            crate::wake::CHANGED.notify();
+        }
+        Ok(changed)
+    }
+
     /// Continues the same Chat in a fresh harness session, optionally with selected
     /// history. Nothing is re-sent, and uncertain submissions stay as they are.
     pub async fn resume(&self, chat_id: &str, selection: HistorySelection) -> Outcome<()> {
@@ -3453,6 +3643,42 @@ impl Chats {
     /// The whole output of one of the Chat's steps; views carry only its last lines.
     pub fn step_output(&self, chat_id: &str, tool_id: &str) -> Outcome<Option<String>> {
         Ok(self.workspace()?.chat_tool_output(chat_id, tool_id)?)
+    }
+
+    pub fn file_diff(
+        &self,
+        chat_id: &str,
+        path: &str,
+        tool_id: Option<&str>,
+    ) -> Outcome<ticketd_core::ChatFileDiff> {
+        let workspace = self.workspace()?;
+        let patches = if let Some(tool_id) = tool_id {
+            let Some(ChatItem::Tool(tool)) = workspace.chat_history_item(chat_id, tool_id)? else {
+                return Err(ticketd_core::Error::Chat(
+                    "This step could not be found in the Chat.".into(),
+                )
+                .into());
+            };
+            let chat = workspace.chat(chat_id)?;
+            if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
+                workspace
+                    .chat_steps_for_report(chat_id, &tool)?
+                    .iter()
+                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .collect()
+            } else {
+                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
+    }
+
+    pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
+        Ok(self
+            .workspace()?
+            .chat_read_local_image(chat_id, Path::new(path))?)
     }
 
     /// A file in the Chat's folder, for the system to open: one a step named

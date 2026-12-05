@@ -292,6 +292,7 @@ impl Workspace {
             &path,
             true,
             &Packing::Shared(&store),
+            None,
         )?;
         drop(uploads);
         // The check a restore would make, on the file as saved. A point that fails it is kept

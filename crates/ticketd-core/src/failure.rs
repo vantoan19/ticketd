@@ -81,6 +81,10 @@ impl Error {
             Self::BatchOperation { source, .. }
             | Self::BatchNamed { source, .. }
             | Self::SafetyCopy { source } => source.kind(),
+            Self::PreMigrationBackup { source, .. } => match source.kind() {
+                kind if kind.is_workspace() => kind,
+                _ => FailureKind::Failed,
+            },
             Self::Restore { source, .. } | Self::Migration { source, .. } => match source.kind() {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
@@ -166,6 +170,7 @@ impl Error {
             | Self::ChatTrashed(_)
             | Self::ChatSubmissionUnresolved(_)
             | Self::Chat(_)
+            | Self::InvalidChatLinkTarget(_)
             | Self::Worktree(_)
             | Self::Backup(_)
             | Self::LegacyEffortWorkspace
@@ -276,6 +281,30 @@ mod tests {
             rusqlite::ffi::Error::new(code),
             Some("raw".into()),
         ))
+    }
+
+    #[test]
+    fn a_pre_migration_backup_failure_reports_the_kind_of_its_cause() {
+        let failed = |source: Error| Error::PreMigrationBackup {
+            workspace: "w.db".into(),
+            source: std::sync::Arc::new(source),
+        };
+        let full = failed(Error::Directory(std::io::ErrorKind::StorageFull.into()));
+        assert_eq!(full.kind().code(), "disk_full");
+        assert!(
+            full.to_string()
+                .contains("cannot create a pre-migration backup for w.db")
+        );
+        assert_eq!(
+            failed(sqlite(rusqlite::ffi::SQLITE_FULL)).kind(),
+            FailureKind::DiskFull
+        );
+        assert_eq!(failed(Error::Path("x".into())).kind(), FailureKind::Failed);
+        // Waiting for another process's migration is not a failed backup.
+        assert_eq!(
+            Error::Backup("timed out".into()).kind(),
+            FailureKind::Failed
+        );
     }
 
     #[test]

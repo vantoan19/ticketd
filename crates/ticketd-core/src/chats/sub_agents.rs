@@ -10,8 +10,9 @@
 //!
 //! Each time the harness starts or resumes it there is a **run**, a row of its own in the
 //! Chat's history (it has a `position`, so it shows where it began). The record's status
-//! is its latest run's. A resume adds a run; output of an earlier run that arrives late is
-//! dropped.
+//! is its latest observed live run's. An accepted direct input can also bring terminal
+//! evidence for a run the host never followed live. That run belongs to the transcript
+//! history and does not divide the Steps or approvals of the runs the host followed.
 //!
 //! The Steps and approvals a sub-agent owns are in `chat_tools` and `chat_interactions`
 //! (`sub_agent_id` is the native ID); which run one belongs to is told by its position
@@ -58,6 +59,9 @@ pub struct ChatSubAgentRun {
     pub run: i64,
     /// The harness's own ID for the run, when it names runs.
     pub native_run_id: Option<String>,
+    /// Observed only after ending, without following it as the current run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_only: bool,
     /// The turn that was active when the run began, if any.
     pub turn_id: Option<String>,
     /// For a run after the first, the Step that resumed it (the main agent's `SendMessage`);
@@ -70,6 +74,7 @@ pub struct ChatSubAgentRun {
     pub stop_reason: Option<String>,
     /// What the harness said went wrong, for a run that failed.
     pub detail: Option<String>,
+    /// For terminal-only runs, the observation time also serves as the transcript timestamp.
     pub started_at: String,
     pub ended_at: Option<String>,
 }
@@ -87,17 +92,17 @@ pub struct ChatSubAgent {
     /// It runs in the background: its work can outlast the turn it started in.
     pub background: bool,
     /// What the harness said about it, as one JSON object: `description`,
-    /// `subagent_type`, `prompt`, `model`. Merged over as more is reported.
+    /// `subagent_type`, `prompt`, `model` and reported `usage`. Merged as more is reported.
     pub payload: String,
     pub created_at: String,
-    /// Every run, oldest first.
+    /// Every run, in observation order.
     pub runs: Vec<ChatSubAgentRun>,
 }
 
 impl ChatSubAgent {
-    /// The latest run: where the sub-agent stands.
+    /// The most recent run followed live, which determines the sub-agent's status.
     pub fn latest(&self) -> Option<&ChatSubAgentRun> {
-        self.runs.last()
+        self.runs.iter().rfind(|run| !run.terminal_only)
     }
 
     /// A string the harness reported about it, from the payload.
@@ -167,7 +172,7 @@ pub(super) fn record_id(chat_id: &str, native_id: &str) -> String {
     format!("{chat_id}:sub-agent:{native_id}")
 }
 
-const RUN_COLUMNS: &str = "id, position, sub_agent_id, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id";
+const RUN_COLUMNS: &str = "id, position, sub_agent_id, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only";
 
 fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ChatSubAgentRun> {
     Ok(ChatSubAgentRun {
@@ -196,6 +201,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ChatSubAgentRun> {
         started_at: row.get(10)?,
         ended_at: row.get(11)?,
         tool_id: row.get(12)?,
+        terminal_only: row.get(13)?,
     })
 }
 
@@ -210,7 +216,7 @@ pub(super) fn read_run(
                 "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id) FROM chat_sub_agent_runs WHERE id = ?1"
             ),
             [id],
-            |row| Ok((run_from_row(row)?, row.get::<_, String>(13)?)),
+            |row| Ok((run_from_row(row)?, row.get::<_, String>(14)?)),
         )
         .optional()?;
     Ok(run.map(|(mut run, native)| {
@@ -225,7 +231,7 @@ fn read_runs(connection: &Connection, record: &str) -> Result<Vec<ChatSubAgentRu
     ))?;
     let runs = statement
         .query_map([record], |row| {
-            Ok((run_from_row(row)?, row.get::<_, String>(13)?))
+            Ok((run_from_row(row)?, row.get::<_, String>(14)?))
         })?
         .map(|row| {
             row.map(|(mut run, native)| {
@@ -290,8 +296,11 @@ pub(super) fn read_all(connection: &Connection, chat_id: &str) -> Result<Vec<Cha
         .collect()
 }
 
-fn merged(kept: &str, incoming: &str) -> Result<String, Error> {
+fn merged(kept: &str, incoming: &str, new_run: bool) -> Result<String, Error> {
     let mut payload: Map<String, Value> = serde_json::from_str(kept).unwrap_or_default();
+    if new_run {
+        payload.remove("usage");
+    }
     let Value::Object(incoming) = serde_json::from_str(incoming)? else {
         return Err(invalid("a sub-agent's payload must be a JSON object"));
     };
@@ -313,7 +322,17 @@ fn without_prompt(payload: &str) -> Result<String, Error> {
 
 /// The newest run of a record, with its record ID.
 fn latest_run(connection: &Connection, record: &str) -> Result<Option<ChatSubAgentRun>, Error> {
-    Ok(read_runs(connection, record)?.pop())
+    Ok(read_runs(connection, record)?
+        .into_iter()
+        .rfind(|run| !run.terminal_only))
+}
+
+fn next_run_number(connection: &Connection, record: &str) -> Result<i64, Error> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(MAX(run), 0) + 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1",
+        [record],
+        |row| row.get(0),
+    )?)
 }
 
 /// Whether `incoming` is the run `latest` already is: the harness names runs and the names
@@ -328,8 +347,8 @@ fn same_run(latest: &ChatSubAgentRun, incoming: &Option<String>) -> bool {
 }
 
 /// Whether a frame naming run `incoming` is late: it names a run the record already left
-/// behind. Runs are told apart by when they arrived, never by comparing their IDs (a
-/// harness may name runs with random IDs); a name the record has not seen is a new run.
+/// behind or saw only after it ended. Runs are told apart by when they arrived, never by
+/// comparing their IDs (a harness may name runs with random IDs).
 fn late(
     connection: &Connection,
     record: &str,
@@ -343,7 +362,7 @@ fn late(
         return Ok(false);
     }
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND run < ?3)",
+        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND (run < ?3 OR terminal_only = 1))",
         params![record, incoming, latest.run],
         |row| row.get(0),
     )?)
@@ -388,8 +407,14 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             // What it was asked is what it was asked first: a resume says what to do next,
             // which the main agent's own Step shows.
             let payload = match &stored {
-                Some(kept) => merged(kept, &without_prompt(&payload)?)?,
-                None => merged("{}", &payload)?,
+                Some(kept) => merged(
+                    kept,
+                    &without_prompt(&payload)?,
+                    latest
+                        .as_ref()
+                        .is_none_or(|run| !same_run(run, &native_run_id)),
+                )?,
+                None => merged("{}", &payload, true)?,
             };
             if stored.is_none() {
                 connection.execute(
@@ -418,8 +443,8 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                         )?;
                     }
                 }
-                latest => {
-                    let run = latest.map_or(1, |latest| latest.run + 1);
+                _ => {
+                    let run = next_run_number(connection, &record)?;
                     let id = format!("{record}:run-{run}");
                     let position = log(connection, chat_id, "sub_agent_run", &id)?;
                     connection.execute(
@@ -464,7 +489,7 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 return Ok(());
             }
             let payload = match payload {
-                Some(payload) => merged(&stored, &payload)?,
+                Some(payload) => merged(&stored, &payload, false)?,
                 None => stored.clone(),
             };
             if payload == stored && background.is_none() {
@@ -508,12 +533,59 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
 }
 
 /// How a run ended: its state, who stopped it, why ticketd stopped it, and what went wrong.
-type Ending = (
+pub(super) type Ending = (
     ChatSubAgentState,
     Option<ChatSubAgentStopper>,
     Option<String>,
     Option<String>,
 );
+
+/// Keep the terminal outcome of an accepted input's run without changing the live run.
+pub(super) fn record_terminal_input(
+    connection: &Connection,
+    chat_id: &str,
+    native_id: &str,
+    native_run_id: &str,
+    (state, stopped_by, _, detail): Ending,
+) -> Result<(), Error> {
+    if state == ChatSubAgentState::Running {
+        return Err(invalid("a sub-agent run cannot end as running"));
+    }
+    let record = record_id(chat_id, native_id);
+    let known: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2)",
+        params![record, native_run_id],
+        |row| row.get(0),
+    )?;
+    if known {
+        return Ok(());
+    }
+    let run = next_run_number(connection, &record)?;
+    let id = format!("{record}:run-{run}");
+    touch_record(connection, chat_id, &record)?;
+    let position = log(connection, chat_id, "sub_agent_run", &id)?;
+    let stopped_by = stopped_by
+        .filter(|_| state == ChatSubAgentState::Stopped)
+        .map(name)
+        .transpose()?;
+    connection.execute(
+        &format!(
+            "INSERT INTO chat_sub_agent_runs (id, chat_id, sub_agent_id, position, run, native_run_id, state, stopped_by, detail, ended_at, terminal_only)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW}, 1)"
+        ),
+        params![
+            id, chat_id, record, position, run, native_run_id, name(state)?, stopped_by,
+            end_detail(state, detail)
+        ],
+    )?;
+    Ok(())
+}
+
+fn end_detail(state: ChatSubAgentState, detail: Option<String>) -> Option<String> {
+    detail
+        .filter(|_| state == ChatSubAgentState::Failed)
+        .map(|detail| detail.chars().take(super::CHAT_NOTICE_LIMIT).collect())
+}
 
 fn end_run(
     connection: &Connection,
@@ -527,14 +599,7 @@ fn end_run(
         _ => None,
     };
     let stop_reason = stopped_by.as_ref().and(stop_reason);
-    let detail = detail
-        .filter(|_| state == ChatSubAgentState::Failed)
-        .map(|detail| {
-            detail
-                .chars()
-                .take(super::CHAT_NOTICE_LIMIT)
-                .collect::<String>()
-        });
+    let detail = end_detail(state, detail);
     connection.execute(
         &format!(
             "UPDATE chat_sub_agent_runs SET state = ?2, stopped_by = ?3, stop_reason = ?4, detail = ?5, ended_at = {NOW} WHERE id = ?1"
@@ -557,7 +622,7 @@ fn capture_changes(
 ) -> Result<(), Error> {
     let (native_id, from, until): (String, i64, Option<i64>) = connection.query_row(
         "SELECT a.native_id, r.position,
-                (SELECT MIN(o.position) FROM chat_sub_agent_runs o WHERE o.sub_agent_id = r.sub_agent_id AND o.run > r.run)
+                (SELECT MIN(o.position) FROM chat_sub_agent_runs o WHERE o.sub_agent_id = r.sub_agent_id AND o.run > r.run AND o.terminal_only = 0)
          FROM chat_sub_agent_runs r JOIN chat_sub_agents a ON a.id = r.sub_agent_id
          WHERE r.id = ?1 AND a.id = ?2",
         params![run, record],

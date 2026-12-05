@@ -50,6 +50,8 @@
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "steps_count": 2,
+        "files_changed": 1,
         "brief": {
           "text": "Say what you will check, read README.txt, write a note file with the limit, then report the limit.",
           "source": "main_agent"
@@ -59,10 +61,13 @@
           "text": true,
           "reasoning": true,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
-        }
+          "resume": true,
+          "direct_message": false
+        },
+        "linked_tickets": []
       }
     ]
   },

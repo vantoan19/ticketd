@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { FolderOpen, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -8,6 +7,7 @@ import { PathText } from "@/components/ui/path-text";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
+import { useWorkspaceLocation } from "@/lib/workspace-location";
 
 /** The plain cause of a workspace that cannot be opened, by kind. */
 function cause(reason: unknown): string {
@@ -32,7 +32,7 @@ function cause(reason: unknown): string {
  * in the middle, the full path in a tooltip), with Copy path and Show in
  * Finder beside it.
  */
-function WorkspacePath({ path }: { path: string }) {
+export function WorkspacePath({ path }: { path: string }) {
   return (
     <div className="recovery-path">
       <PathText path={path} />
@@ -67,19 +67,7 @@ export function RecoveryScreen({
   reason: unknown;
   onRetry: () => void;
 }) {
-  const [path, setPath] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    void workspaceClient.location().then(
-      (value) => {
-        if (active) setPath(value);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, []);
+  const path = useWorkspaceLocation();
   return (
     <main className="recovery-screen">
       <div role="alert" className="recovery-screen-body">

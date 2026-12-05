@@ -535,3 +535,131 @@ fn a_sub_agent_keeps_the_records_it_changed_when_its_run_ends() {
         "it changed nothing"
     );
 }
+
+#[test]
+fn auto_linking_attributes_calls_and_windows_without_leaking_sub_agent_writes_to_chat_links() {
+    use ticketd_core::{ChatLink, ChatLinkKind};
+
+    let mut setup = setup();
+    let t_sub_win = setup.host.create_ticket("Subagent via window").unwrap();
+    let t_overlap = setup.host.create_ticket("Ambiguous overlap").unwrap();
+    let t_running_child = setup.host.create_ticket("Running child no window").unwrap();
+    let t_sub_call = setup.host.create_ticket("Subagent via call_id").unwrap();
+    let t_main_call = setup.host.create_ticket("Main via call_id").unwrap();
+
+    // 1. Single sub-agent shell window (Claude Code): must NOT leak into chat_links.
+    setup.observe(vec![start_sub_agent("sa-a")]);
+    open(
+        &mut setup,
+        "run-1:bash-a",
+        sub_agent("sa-a"),
+        vec![plans(ChatPlannedWriteKind::Activity, &t_sub_win.reference)],
+    );
+    setup
+        .cli(None)
+        .add_activity(&t_sub_win.reference, "Sub-agent update", None)
+        .unwrap();
+    close(&mut setup, "run-1:bash-a", sub_agent("sa-a"));
+    assert!(setup.host.chat(&setup.chat.id).unwrap().links.is_empty());
+
+    // 2. Overlapping Main + SubAgent windows with ambiguous writes: must NOT leak into chat_links.
+    open(&mut setup, "run-1:bash-main", ChatOwner::Main, vec![]);
+    open(&mut setup, "run-1:bash-sa", sub_agent("sa-a"), vec![]);
+    setup
+        .cli(None)
+        .change_ticket(
+            &t_overlap.reference,
+            TicketPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    close(&mut setup, "run-1:bash-main", ChatOwner::Main);
+    close(&mut setup, "run-1:bash-sa", sub_agent("sa-a"));
+    assert!(setup.host.chat(&setup.chat.id).unwrap().links.is_empty());
+
+    // 3. Running sub-agent with no open window: must NOT leak into chat_links, even after ending.
+    setup
+        .cli(None)
+        .add_activity(&t_running_child.reference, "While sub-agent running", None)
+        .unwrap();
+    setup.observe(vec![ends("sa-a", ChatSubAgentState::Completed)]);
+    assert!(setup.host.chat(&setup.chat.id).unwrap().links.is_empty());
+
+    // 4. Exact call_id arriving after CLI write: must not leak on read before Tool arrives,
+    //    and once Tool arrives, sub-agent stays off chat_links while main agent links to chat_links.
+    setup
+        .cli(Some("call-sub-late"))
+        .add_activity(&t_sub_call.reference, "Sub-agent keyed call", None)
+        .unwrap();
+    assert!(setup.host.chat(&setup.chat.id).unwrap().links.is_empty());
+
+    setup.observe(vec![
+        shell("call-sub-late", sub_agent("sa-a"), ChatToolState::Completed),
+        shell("call-main", ChatOwner::Main, ChatToolState::Running),
+    ]);
+    assert!(setup.host.chat(&setup.chat.id).unwrap().links.is_empty());
+
+    setup
+        .cli(Some("call-main"))
+        .add_activity(&t_main_call.reference, "Main agent keyed call", None)
+        .unwrap();
+    assert_eq!(
+        setup.host.chat(&setup.chat.id).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Ticket,
+            id: t_main_call.id,
+        }]
+    );
+
+    // Export shows sub-agent links recorded for sa-a without touching chat_links.
+    let export = setup.host.export().unwrap();
+    let sub_links = export["chat_sub_agent_links"].as_array().unwrap();
+    assert!(
+        sub_links
+            .iter()
+            .any(|row| row["sub_agent_id"] == "sa-a" && row["ticket_id"] == t_sub_win.id),
+        "expected t_sub_win in {sub_links:?}"
+    );
+    assert!(
+        sub_links
+            .iter()
+            .any(|row| row["sub_agent_id"] == "sa-a" && row["ticket_id"] == t_sub_call.id),
+        "expected t_sub_call in {sub_links:?}"
+    );
+}
+
+#[test]
+fn new_planned_write_kinds_do_not_match_status_or_activity_write_credit() {
+    let mut setup = setup();
+    let reference = setup.reference.clone();
+    setup.observe(vec![start_sub_agent("sa-a"), start_sub_agent("sa-b")]);
+    open(
+        &mut setup,
+        "run-1:bash-a",
+        sub_agent("sa-a"),
+        vec![plans(ChatPlannedWriteKind::Activity, &reference)],
+    );
+    open(
+        &mut setup,
+        "run-1:bash-b",
+        sub_agent("sa-b"),
+        vec![
+            plans(ChatPlannedWriteKind::TicketChange, &reference),
+            plans(ChatPlannedWriteKind::Evidence, &reference),
+            plans(ChatPlannedWriteKind::Plan, &reference),
+            plans(ChatPlannedWriteKind::ChatLink, &reference),
+            plans(ChatPlannedWriteKind::ChatUnlink, &reference),
+            ChatPlannedWrite {
+                kind: ChatPlannedWriteKind::ChatLinks,
+                references: Vec::new(),
+            },
+        ],
+    );
+    let activity = setup.activity(None, "Only sa-a names an Activity.");
+    assert_eq!(
+        setup.credit_of(&activity),
+        credited(&setup.chat, Some("sa-a"))
+    );
+}

@@ -168,6 +168,24 @@ export const worktreeBranchChoicesSchema = z.object({
 export type WorktreeBranchChoices = z.infer<typeof worktreeBranchChoicesSchema>;
 export type NewWorktree = { base_ref: string; branch: string };
 
+/** How a sub-agent, or one run of it, stands. */
+export const subAgentStatusSchema = z.enum([
+  "running",
+  "completed",
+  "failed",
+  "stopped",
+  /** ticketd quit while it ran: nothing says whether it still does. */
+  "lost",
+]);
+export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
+
+export const linkedSubAgentSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: subAgentStatusSchema,
+});
+export type LinkedSubAgent = z.infer<typeof linkedSubAgentSchema>;
+
 export const chatSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -202,7 +220,10 @@ export const chatSummarySchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   status: chatStatusSchema,
+  current_step: z.string().optional(),
   muted: z.boolean(),
+  sub_agent: linkedSubAgentSchema.optional(),
+  pinned: z.boolean().optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
 
@@ -403,17 +424,6 @@ const item = {
   owner: z.string().nullish(),
 };
 
-/** How a sub-agent, or one run of it, stands. */
-export const subAgentStatusSchema = z.enum([
-  "running",
-  "completed",
-  "failed",
-  "stopped",
-  /** ticketd quit while it ran: nothing says whether it still does. */
-  "lost",
-]);
-export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
-
 /** Who ended a stopped sub-agent. */
 export const subAgentStopperSchema = z.enum([
   "person",
@@ -437,8 +447,19 @@ export const subAgentCapabilitiesSchema = z.object({
   stop: z.boolean().default(false),
   /** A lost sub-agent can be resumed by the main agent (Claude Code). */
   resume: z.boolean().default(false),
+  /** The loaded sub-agent explicitly accepts messages and steering from the person. */
+  direct_message: z.boolean().default(false),
 });
 export type SubAgentCapabilities = z.infer<typeof subAgentCapabilitiesSchema>;
+
+export const subAgentLinkedTicketSchema = z.object({
+  id: z.string(),
+  reference: z.string(),
+  title: z.string(),
+  status: z.string(),
+  trashed: z.boolean(),
+});
+export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;
 
 /**
  * One sub-agent of a Chat: started by the Chat's harness, not by the person. It
@@ -471,6 +492,10 @@ export const subAgentSchema = z.object({
   ended_at: z.string().nullish(),
   /** How many runs it has had: 2 or more once it was resumed. */
   runs: z.number().int().positive().default(1),
+  current_step: z.string().optional(),
+  steps_count: z.number().int().nonnegative().default(0),
+  files_changed: z.number().int().nonnegative().default(0),
+  usage: z.object({ total_tokens: z.number().int().nonnegative() }).optional(),
   /** What it was asked. `text` is absent when the harness does not report it. */
   brief: z
     .object({
@@ -487,7 +512,9 @@ export const subAgentSchema = z.object({
     end: true,
     stop: false,
     resume: false,
+    direct_message: false,
   }),
+  linked_tickets: z.array(subAgentLinkedTicketSchema).optional(),
 });
 export type SubAgent = z.infer<typeof subAgentSchema>;
 
@@ -520,6 +547,47 @@ const chatAttachmentSchema = z.object({
   media_type: z.string(),
 });
 export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+
+// The host classifies passive image bytes before constructing these URLs.
+export const chatImageSource = z
+  .string()
+  .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
+
+export const chatFileDiffSchema = z.object({
+  path: z.string(),
+  binary: z.boolean(),
+  baseline_missing: z.boolean().optional(),
+  change: z.enum(["added", "deleted"]).optional(),
+  hunks: z.array(
+    z.object({
+      old_start: z.number().int().nonnegative(),
+      old_count: z.number().int().nonnegative(),
+      new_start: z.number().int().nonnegative(),
+      new_count: z.number().int().nonnegative(),
+      lines: z.array(
+        z.object({
+          kind: z.enum(["context", "add", "remove"]),
+          text: z.string(),
+          no_newline: z.boolean().optional(),
+        }),
+      ),
+    }),
+  ),
+});
+export type ChatFileDiff = z.infer<typeof chatFileDiffSchema>;
+
+export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("image"), src: chatImageSource }),
+  z.object({ kind: z.literal("pdf") }),
+  z.object({ kind: z.literal("html"), text: z.string() }),
+  z.object({ kind: z.literal("svg"), text: z.string() }),
+  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({ kind: z.literal("unsupported") }),
+]);
+
+export type ChatAttachmentPreview =
+  | Exclude<z.infer<typeof chatAttachmentPreviewSchema>, { kind: "pdf" }>
+  | { kind: "pdf"; bytes: Uint8Array };
 /**
  * A turn the person did not start (T-UB270): the harness resumed the main agent
  * after a sub-agent finished ("Started by Claude Code: sub-agent finished"), or
@@ -870,6 +938,8 @@ export const chatStateSchema = z.object({
   }),
   /** Stop was asked for and the turn has not ended; Stop waits. Not set once unconfirmed. */
   stopping: z.boolean().default(false),
+  /** The harness still has a retained shutdown to retry after the Chat goes idle. */
+  can_retry_stop: z.boolean().default(false),
   links: z.array(linkedRecordSchema),
   queue: z.array(
     z.object({
@@ -904,6 +974,7 @@ export const chatStateSchema = z.object({
     .nullish(),
   unseen: z.boolean(),
   muted: z.boolean(),
+  pinned: z.boolean().optional(),
   /** There is something to type into: not in trash, and the folder and session are there. */
   has_composer: z.boolean(),
   /** Linked records now in the trash: a mention of one reads "(in Trash)". */
@@ -1065,6 +1136,12 @@ export class ChatError extends Error {
 export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
 
+export type DroppedChatFiles = {
+  id: string;
+  names: string[];
+  position: { x: number; y: number };
+};
+
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
@@ -1137,6 +1214,15 @@ export interface ChatClient {
     queueEdit?: QueueEditSave,
   ): Promise<void>;
   captureAttachment(file: File): Promise<ChatAttachmentInput>;
+  onDroppedFiles(listener: (drop: DroppedChatFiles) => void): () => void;
+  captureDroppedFile(
+    batch: string,
+    index: number,
+  ): Promise<ChatAttachmentInput>;
+  attachmentPreview(
+    id: string,
+    attachmentId: string,
+  ): Promise<ChatAttachmentPreview>;
   exportAttachment(id: string, file: ChatAttachment): Promise<void>;
   queue(
     id: string,
@@ -1156,6 +1242,11 @@ export interface ChatClient {
   /** Files and folders under `folder` matching `query`, for the composer's `@` menu. */
   folderFiles(folder: string, query: string): Promise<FolderFile[]>;
   removeQueued(id: string, queuedId: string): Promise<void>;
+  reorderQueued(
+    id: string,
+    expectedOrder: string[],
+    order: string[],
+  ): Promise<void>;
   editQueued(
     id: string,
     queuedId: string,
@@ -1178,6 +1269,8 @@ export interface ChatClient {
   stop(id: string): Promise<void>;
   /** Stops one sub-agent, where its record's `capabilities.stop` allows. No confirmation. */
   stopSubAgent(id: string, subAgent: string): Promise<void>;
+  /** Sends directly to a loaded sub-agent whose capability confirms support. */
+  sendSubAgent(id: string, subAgent: string, text: string): Promise<void>;
   /** Rejects with a `stale` ChatError unless the request is the live one. */
   answer(id: string, requestId: string, answer: RequestAnswer): Promise<void>;
   /** The person's decision about a submission that may or may not have arrived. */
@@ -1198,6 +1291,12 @@ export interface ChatClient {
   searchRecords(query: string): Promise<LinkedRecord[]>;
   addLink(id: string, link: LinkRef): Promise<void>;
   removeLink(id: string, link: LinkRef): Promise<void>;
+  setSubAgentTicketLink(
+    chatId: string,
+    subAgentId: string,
+    ticketId: string,
+    present: boolean,
+  ): Promise<void>;
   /** Continues the same Chat in a fresh harness session started with the chosen history. */
   resume(id: string, history: HistorySelection): Promise<void>;
   /**
@@ -1217,6 +1316,10 @@ export interface ChatClient {
    * `gone` when the file is no longer there; a path outside the folder fails.
    */
   openFile(id: string, path: string): Promise<void>;
+  /** A passive image inside this Chat's folder, validated by the host. */
+  readLocalImage(id: string, path: string): Promise<string>;
+  /** One bounded unified diff, preferring the captured patch of a Step or files report. */
+  fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
   /** Ordinary core Document creation from a response or a plan; resolves to the Document's id. */
@@ -1237,6 +1340,7 @@ export interface ChatClient {
   /** The person had the transcript in view through `itemId`; kept with the Chat. */
   readThrough(id: string, itemId: string): Promise<void>;
   setMuted(id: string, muted: boolean): Promise<void>;
+  setPinned(id: string, pinned: boolean): Promise<void>;
   /** Settings > Attention > Chat notifications, as the person last chose it. */
   setNotify(enabled: boolean): Promise<void>;
   /** The person clicked a Chat's system notification. */

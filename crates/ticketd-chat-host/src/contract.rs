@@ -374,6 +374,17 @@ pub struct StopSubAgentRequest {
     pub sub_agent: NativeSubAgentId,
 }
 
+/// Sends text to one known sub-agent in this runtime. The adapter checks that the same
+/// run is still active for a steer, or that no run has begun for a new message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendSubAgentRequest {
+    pub generation: RuntimeGeneration,
+    pub sub_agent: NativeSubAgentId,
+    pub submission: SubmissionId,
+    pub kind: SubmissionKind,
+    pub text: String,
+}
+
 // ---------------------------------------------------------------------------
 // Command outcomes
 // ---------------------------------------------------------------------------
@@ -569,6 +580,41 @@ pub enum EventKind {
     /// recorded in the turn that is active, if one is. A sub-agent seen again with the
     /// same `run` changes nothing; one with another `run` is a resume.
     SubAgentStarted(SubAgentStart),
+    /// A known thread loaded again and can report fresh input availability.
+    SubAgentDirectInputRefreshNeeded(NativeSubAgentId),
+    /// The loaded sub-agent's current ability to receive a person's input.
+    SubAgentDirectInput {
+        sub_agent: NativeSubAgentId,
+        available: bool,
+    },
+    /// A thread unloaded before the adapter confirmed this start. This releases
+    /// the reservation while late delivery evidence can still arrive.
+    SubAgentStartInvalidated {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+    },
+    /// Native acknowledgment or a correlated echo of a person-sent sub-agent message.
+    SubAgentInputAccepted {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        run: NativeTurnId,
+        /// The adapter has processed the native start reply or seen the echoed run's lifecycle.
+        launch_confirmed: bool,
+    },
+    /// An accepted start's run was seen only after ending. No live run or
+    /// owned interaction changes as a result.
+    SubAgentInputEnded {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        run: NativeTurnId,
+        outcome: SubAgentOutcome,
+        detail: Option<String>,
+    },
+    /// A reply refusing a direct message after the caller stopped waiting.
+    SubAgentInputRejected {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+    },
     /// More is known of a sub-agent: its words, or that it moved to the background.
     SubAgentUpdated {
         sub_agent: NativeSubAgentId,
@@ -720,6 +766,8 @@ pub struct SubAgentStart {
     /// The tool item (a Step) that started it.
     pub tool: Option<NativeItemId>,
     pub background: bool,
+    /// A direct message started this run, independently of any Main Chat turn.
+    pub started_by_person: bool,
     /// What the harness said about it, as one JSON object (`description`,
     /// `subagent_type`, `prompt`, `model`): stored as given and read when a view is built.
     pub native: Value,
@@ -1355,6 +1403,16 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
     async fn stop_sub_agent(&self, request: StopSubAgentRequest) -> StopSubAgentOutcome {
         let _ = request;
         StopSubAgentOutcome::Unsupported
+    }
+
+    /// Refreshes input availability for a known live sub-agent. The adapter reports
+    /// the result in its ordered event stream alongside the thread's other lifetime events.
+    async fn refresh_sub_agent_direct_input(&self, _sub_agent: NativeSubAgentId) {}
+
+    /// Sends a direct message or steer to a sub-agent whose harness confirms support.
+    async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+        let _ = request;
+        DispatchOutcome::NotSent(Refusal::Unsupported)
     }
 
     /// Changes a session setting. The supervisor calls it only between turns, so each

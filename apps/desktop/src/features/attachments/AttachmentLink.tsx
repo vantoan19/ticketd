@@ -1,10 +1,11 @@
 import { RecordLink } from "@/components/ui/record-link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { attachments } from "@/lib/api/attachments";
 import { fileType, type FileFamily } from "./file-words";
 import { FileIcon } from "./AttachmentThumbnail";
 import "./file-card.css";
 import type { ReferenceReplacement } from "./AttachmentPreview";
+import { AttachmentOpenInPane } from "./attachment-place";
 import { PlacePreview } from "./AttachmentPlace";
 
 /** The glyph of a link's file family, once the reference resolves. */
@@ -44,13 +45,24 @@ export function AttachmentLink({
   glyph?: boolean;
 }) {
   const family = useFamily(uri, glyph);
+  const openInPane = useContext(AttachmentOpenInPane);
   const [preview, setPreview] = useState<{
     uri: string;
     replace: typeof onReplace;
   } | null>(null);
   return (
     <>
-      <RecordLink onClick={() => setPreview({ uri, replace: onReplace })}>
+      <RecordLink
+        onClick={(event) => {
+          if (openInPane)
+            openInPane(
+              uri,
+              typeof children === "string" ? children : undefined,
+              event.currentTarget,
+            );
+          else setPreview({ uri, replace: onReplace });
+        }}
+      >
         {family && (
           <FileIcon family={family} className="attachment-link-glyph" />
         )}

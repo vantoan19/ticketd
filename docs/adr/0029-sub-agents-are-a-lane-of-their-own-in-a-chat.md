@@ -11,6 +11,12 @@ running, and a ticket a sub-agent updated could not say who updated it.
 This decision gives a Chat a sub-agent lane beside its Turns. ticketd shows
 the sub-agents the harness starts; it does not start them.
 
+[ADR 0041](0041-allow-direct-input-when-codex-confirms-it.md) supersedes the
+read-only rule in decision 8 for supported Codex sub-agents.
+
+[ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) supersedes
+parts of decisions 15, 16, and 17 for autonomous linking in Workspace format 126.
+
 ## Decision
 
 ### Scope
@@ -112,14 +118,17 @@ the sub-agents the harness starts; it does not start them.
   Commands are never modified. Status changes and Activities are credited;
   evidence and Documents are not yet. Chats are not synced, so a sub-agent's
   name on a credited record is local to the device.
+  _(Partially superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for autonomous-linking observation boundaries, planned-write coverage, and ambiguity restraint.)_
 - (16) A sub-agent is linked to a ticket only through its credited writes. There
   is no "mentioned" link.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for expanded autonomous sub-agent Ticket writes, explicit `ticketd chat link`/`unlink` commands, and per-sub-agent suppression; the ban on `"mentioned"` links remains.)_
 - (17) **Ticket label.** The ticket's agent strip reads "{model} is working on
   this ticket" for any main agent or sub-agent with a credited write on the
   ticket while it runs, and collapses to "and N others". Each name opens that
   agent's view. The label goes when the work ends. The model is the
   sub-agent's own `message.model` for Claude, `subAgentActivity.model` for
   Codex, and otherwise the harness name.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) to include running linked sub-agents immediately and list linked sub-agents in the Ticket's **Chats** menu.)_
 
 ### Harnesses and Automations
 

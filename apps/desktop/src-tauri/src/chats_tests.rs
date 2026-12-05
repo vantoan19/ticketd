@@ -1195,6 +1195,7 @@ async fn a_launch_step_already_shown_is_taken_away_when_its_sub_agent_row_replac
         run: None,
         parent: None,
         tool: Some(NativeItemId::new("spawn-1")),
+        started_by_person: false,
         background: true,
         native: json!({ "description": "Check limiter test coverage" }),
     }))
@@ -1271,6 +1272,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         run: None,
         parent: None,
         tool: Some(NativeItemId::new("launch")),
+        started_by_person: false,
         background: true,
         native: json!({ "description": "Check the tests" }),
     }))
@@ -1356,6 +1358,33 @@ async fn queued_input_is_shown_as_the_queue_and_can_be_withdrawn() {
     assert!(f.core().chat_queue(&id).unwrap().is_empty());
     assert_eq!(seen.lock().unwrap().last().unwrap()["kind"], "resync");
     assert!(f.chats.remove_queued(&id, &queued.id).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pinning_reaches_the_chat_list_and_reordering_controls_the_next_message() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.chats.set_pinned(&id, true).await.unwrap();
+    assert!(f.chats.list(ChatListFilter::Active).unwrap()[0].pinned);
+
+    for text in ["first in queue", "second in queue"] {
+        f.chats.send(&id, text, SendMode::Queue).await.unwrap();
+    }
+    let (opened, _) = f.open(&id).await;
+    let expected: Vec<_> = opened
+        .snapshot
+        .chat
+        .queue
+        .iter()
+        .map(|row| row.id.clone())
+        .collect();
+    let new_order = expected.iter().rev().cloned().collect();
+    f.chats
+        .reorder_queued(&id, expected, new_order)
+        .await
+        .unwrap();
+    f.end_turn().await;
+    assert_eq!(f.submitted(), ["first", "second in queue"]);
 }
 
 /// #363: Steer always says what it does, Stop reads as in progress until the harness
@@ -4233,6 +4262,162 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_ticket_lists_linked_sub_agents_durably_without_polluting_parent_chat_links() {
+    let f = Fixture::new().await;
+    let plan = f.core().create_plan("Auth plan").unwrap();
+    let ticket = f.core().create_ticket("PKCE callback").unwrap();
+    let link = || LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    };
+    let mut input = f.input("Plan & implement Auth");
+    input.links = vec![LinkRef {
+        kind: LinkKind::Plan,
+        id: plan.id.clone(),
+    }];
+    let chat = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+
+    f.start_sub_agent("sa-pkce", json!({ "description": "Check PKCE callback" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&chat, "sa-pkce", &ticket.id, true)
+        .unwrap();
+
+    // While running, the sub-agent appears in linked_to with status "running".
+    let live_linked = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(live_linked.len(), 1);
+    assert_eq!(live_linked[0].id, chat);
+    assert_eq!(
+        live_linked[0].sub_agent.as_ref().map(|sub| (
+            sub.id.as_str(),
+            sub.title.as_str(),
+            sub.status
+        )),
+        Some(("sa-pkce", "Check PKCE callback", "running"))
+    );
+
+    // After finishing, the sub-agent entry stays durably in linked_to, even though
+    // the parent Chat links only to the Plan.
+    f.end_sub_agent("sa-pkce").await;
+    f.end_turn().await;
+    let durable = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(durable.len(), 1);
+    assert_eq!(durable[0].id, chat);
+    assert_eq!(durable[0].title, "Plan & implement Auth");
+    assert_eq!(
+        durable[0]
+            .sub_agent
+            .as_ref()
+            .map(|sub| (sub.id.as_str(), sub.title.as_str(), sub.status)),
+        Some(("sa-pkce", "Check PKCE callback", "completed"))
+    );
+    assert_eq!(
+        f.core().chat(&chat).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        }],
+        "parent chat links must stay free of sub-agent ticket links"
+    );
+
+    // Archiving the parent Chat keeps the entry with archived retention; trashing hides it.
+    f.chats
+        .set_retention(&chat, Retention::Archive)
+        .await
+        .unwrap();
+    let archived = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].retention, "archived");
+    assert_eq!(
+        archived[0].sub_agent.as_ref().map(|sub| sub.id.as_str()),
+        Some("sa-pkce")
+    );
+
+    f.chats
+        .set_retention(&chat, Retention::Trash)
+        .await
+        .unwrap();
+    assert!(f.chats.linked_to(&link()).unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn linked_to_skips_unrelated_chat_snapshots() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Linked lookup scope").unwrap();
+    let other_ticket = f.core().create_ticket("Unlinked lookup scope").unwrap();
+
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let harness = f.fake.harness().key.as_str().to_owned();
+    let mut workspace = f.core();
+    let unrelated_active = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated active".into()),
+                harness: harness.clone(),
+                execution_folder: folder.clone(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let unrelated_archived = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated archived".into()),
+                harness,
+                execution_folder: folder,
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    drop(workspace);
+    assert_ne!(unrelated_active, unrelated_archived);
+
+    f.chats
+        .set_retention(&unrelated_archived, Retention::Archive)
+        .await
+        .unwrap();
+    let parent_chat = f.chat().await;
+    f.start_sub_agent("sa-linked", json!({ "description": "Inspect target" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&parent_chat, "sa-linked", &ticket.id, true)
+        .unwrap();
+
+    // Unlinked record builds zero Chat summaries even when active and archived Chats exist.
+    let before_unlinked = f.chats.rows_built.load(Ordering::SeqCst);
+    assert!(
+        f.chats
+            .linked_to(&LinkRef {
+                kind: LinkKind::Ticket,
+                id: other_ticket.id,
+            })
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst), before_unlinked);
+
+    // Linked sub-agent builds a summary only for its parent Chat.
+    let before_linked = f.chats.rows_built.load(Ordering::SeqCst);
+    let rows = f
+        .chats
+        .linked_to(&LinkRef {
+            kind: LinkKind::Ticket,
+            id: ticket.id,
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, parent_chat);
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - before_linked, 1);
+}
+
 #[test]
 fn a_program_or_script_is_shown_in_its_folder_instead_of_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -4535,6 +4720,7 @@ impl Fixture {
             run: None,
             parent: None,
             tool: None,
+            started_by_person: false,
             background: true,
             native,
         }))
@@ -4970,6 +5156,66 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
     let question = worker.question.as_ref().unwrap();
     assert_eq!(question.summary, prompt);
     assert!(!question.id.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_running_linked_sub_agent_appears_immediately_on_the_ticket_before_any_write() {
+    let f = Fixture::new().await;
+    let plan = f.core().create_plan("Auth plan").unwrap();
+    let ticket = f.core().create_ticket("Review PKCE schema").unwrap();
+    let mut input = f.input("first");
+    input.links = vec![LinkRef {
+        kind: LinkKind::Plan,
+        id: plan.id.clone(),
+    }];
+    let chat = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+    f.start_sub_agent(
+        "sa-review",
+        json!({
+            "description": "Review PKCE schema diff",
+            "model": "claude-haiku-4-5",
+            "model_name": "Claude Haiku 4.5",
+        }),
+    )
+    .await;
+
+    assert!(f.agents(&ticket.id).is_empty());
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+
+    f.core()
+        .set_sub_agent_ticket_link(&chat, "sa-review", &ticket.id, true)
+        .unwrap();
+
+    let agents = f.agents(&ticket.id);
+    assert_eq!(agents.len(), 1, "expected linked sub-agent: {agents:?}");
+    assert_eq!(agents[0].chat_id, chat);
+    assert_eq!(agents[0].sub_agent.as_deref(), Some("sa-review"));
+    assert_eq!(agents[0].title, "Review PKCE schema diff");
+    assert_eq!(agents[0].model.as_deref(), Some("Claude Haiku 4.5"));
+    assert_eq!(
+        f.chats.ticket_agents_digest().unwrap(),
+        [(ticket.id.clone(), agents.clone())],
+        "the digest immediately surfaces the running linked sub-agent"
+    );
+
+    // Credited writes and pending requests deduplicate cleanly with the link.
+    f.sub_agent_writes(&chat, "sa-review", &ticket.reference);
+    assert_eq!(f.agents(&ticket.id).len(), 1);
+
+    // Parent Chat links remain untouched.
+    assert_eq!(
+        f.core().chat(&chat).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        }]
+    );
+
+    // Once finished, the sub-agent leaves the live working bar and digest.
+    f.end_sub_agent("sa-review").await;
+    assert!(f.agents(&ticket.id).is_empty());
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -6116,4 +6362,801 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
         .unwrap();
     assert_eq!(opened_folder(), source.canonicalize().unwrap());
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_suppression() {
+    use crate::chat_view::SubAgentLinkedTicket;
+
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let t1 = workspace.create_ticket("First sub-agent ticket").unwrap();
+    let t2 = workspace.create_ticket("Trashed sub-agent ticket").unwrap();
+    let t3 = workspace.create_ticket("Third sub-agent ticket").unwrap();
+    workspace.set_trashed(&t2.reference, true, None).unwrap();
+
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-links",
+        json!({ "description": "Investigate linked tickets" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t2.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t3.id, true)
+            .await
+            .unwrap()
+    );
+    // Re-linking an already linked Ticket is idempotent.
+    assert!(
+        !f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    let (opened, changes) = f.open(&chat_id).await;
+    let agent = opened
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .expect("sa-links in sub_agents");
+    assert_eq!(
+        agent.linked_tickets,
+        vec![
+            SubAgentLinkedTicket {
+                id: t1.id.clone(),
+                reference: t1.reference.clone(),
+                title: t1.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+            SubAgentLinkedTicket {
+                id: t2.id.clone(),
+                reference: t2.reference.clone(),
+                title: t2.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: true,
+            },
+            SubAgentLinkedTicket {
+                id: t3.id.clone(),
+                reference: t3.reference.clone(),
+                title: t3.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+        ]
+    );
+    // Sub-agent links never leak into the parent Chat's links.
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    // Unlinking emits a resync on open views and records suppression.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, false)
+            .await
+            .unwrap()
+    );
+    settle().await;
+    {
+        let recorded = lock(&changes);
+        assert!(
+            recorded.iter().any(|change| change["kind"] == "resync"),
+            "expected resync after unlink: {recorded:?}"
+        );
+    }
+
+    // Subsequent agent write to the unlinked Ticket remains suppressed.
+    f.sub_agent_writes(&chat_id, "sa-links", &t1.reference);
+    let (after_write, _) = f.open(&chat_id).await;
+    let agent = after_write
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str()]
+    );
+
+    // Explicit Undo (re-link with present=true) clears suppression and restores the Ticket.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    let (after_undo, _) = f.open(&chat_id).await;
+    let agent = after_undo
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str(), t1.id.as_str()]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_sub_agent_ticket_link_reports_committed_write_when_host_notification_fails() {
+    let f = Fixture::new().await;
+    let t1 = f
+        .core()
+        .create_ticket("Ticket kept linked on notify failure")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-notify-fail",
+        json!({ "description": "Sub-agent link survives host shutdown" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    // Turning off the host forces `host.notify_changed` to fail after SQLite commits.
+    let host = f.chats.started_host().expect("started host");
+    host.turn_off().await;
+
+    let unlinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, false)
+        .await
+        .expect("committed unlink must not fail on host notification error");
+    assert!(unlinked);
+    assert!(
+        f.core()
+            .ticket_linked_sub_agents(&t1.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    let relinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+        .await
+        .expect("committed relink must not fail on host notification error");
+    assert!(relinked);
+    assert_eq!(
+        f.core().ticket_linked_sub_agents(&t1.id).unwrap(),
+        vec![ticketd_core::TicketLinkedSubAgent {
+            chat_id,
+            sub_agent_id: "sa-notify-fail".to_owned(),
+        }]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_sub_agent_ticket_link_updates_sub_agent_link_digest_for_completed_sub_agent() {
+    let f = Fixture::new().await;
+    let ticket = f
+        .core()
+        .create_ticket("Completed sub-agent link ticket")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-digest",
+        json!({ "description": "Sub-agent completes with linked ticket" }),
+    )
+    .await;
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, true)
+            .await
+            .unwrap()
+    );
+    f.end_sub_agent("sa-digest").await;
+
+    let before_overview = f.chats.overview_digest().unwrap().1;
+    let before_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        before_digest,
+        vec![(chat_id.clone(), "sa-digest".to_owned(), ticket.id.clone())]
+    );
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, false)
+            .await
+            .unwrap()
+    );
+
+    let after_overview = f.chats.overview_digest().unwrap().1;
+    let after_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        after_overview, before_overview,
+        "removing a sub-agent link need not change parent Chat summaries"
+    );
+    assert!(
+        after_digest.is_empty(),
+        "sub_agent_link_digest must change so chat-overview refreshes Ticket linked Chats"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_reads_only_bounded_passive_images_inside_its_folder() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b";
+    let inside = root.join("image.gif");
+    std::fs::write(&inside, gif).unwrap();
+    std::fs::write(outside.path().join("image.gif"), gif).unwrap();
+    std::fs::write(root.join("pretend.png"), b"<html>not an image</html>").unwrap();
+    let large = root.join("large.gif");
+    std::fs::write(&large, gif).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(17 * 1024 * 1024)
+        .unwrap();
+
+    let relative = f.chats.read_local_image(&id, "image.gif").unwrap();
+    assert_eq!(relative, "data:image/gif;base64,R0lGODlhAQABAAAAADs=");
+    assert_eq!(
+        f.chats
+            .read_local_image(&id, inside.to_str().unwrap())
+            .unwrap(),
+        relative
+    );
+    for path in [
+        "../outside.gif",
+        "sub/../image.gif",
+        "pretend.png",
+        "large.gif",
+        outside.path().join("image.gif").to_str().unwrap(),
+    ] {
+        assert!(f.chats.read_local_image(&id, path).is_err(), "{path}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.path().join("image.gif"), root.join("escape.gif"))
+            .unwrap();
+        assert!(f.chats.read_local_image(&id, "escape.gif").is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let path = root.join("file.txt");
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(&path, "same\nold\n").unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(&path, "same\nnew\n").unwrap();
+    let relative = f.chats.file_diff(&id, "file.txt", None).unwrap();
+    let absolute = f
+        .chats
+        .file_diff(&id, path.to_str().unwrap(), None)
+        .unwrap();
+    assert_eq!(relative, absolute);
+    assert_eq!(
+        serde_json::to_value(relative).unwrap(),
+        json!({
+            "path": "file.txt", "binary": false,
+            "hunks": [{"old_start": 1, "old_count": 2, "new_start": 1, "new_count": 2,
+                "lines": [{"kind": "context", "text": "same"}, {"kind": "remove", "text": "old"}, {"kind": "add", "text": "new"}]}]
+        })
+    );
+    std::fs::write(&path, "x\n".repeat(25_000)).unwrap();
+    let large = f.chats.file_diff(&id, "file.txt", None).unwrap_err();
+    assert!(
+        large.message.contains("too many lines to preview"),
+        "{large:?}"
+    );
+    assert!(f.chats.file_diff(&id, "nested/../file.txt", None).is_err());
+    #[cfg(unix)]
+    {
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("escape.txt")).unwrap();
+        assert!(f.chats.file_diff(&id, "escape.txt", None).is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_chat_previews_small_edits_with_bounded_context_despite_git_diff_opts() {
+    const FIXTURE: &str = "TICKETD_TEST_CHAT_DIFF_OPTS";
+    if std::env::var_os(FIXTURE).is_none() {
+        // Isolate the inherited Git setting from other tests in this process.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("chats::tests::a_chat_previews_small_edits_with_bounded_context_despite_git_diff_opts")
+            .env(FIXTURE, "1")
+            .env("GIT_DIFF_OPTS", "--unified=21000")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let path = root.join("file.txt");
+    let context = "same\n".repeat(10_500);
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(&path, format!("{context}old\n{context}")).unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(&path, format!("{context}new\n{context}")).unwrap();
+
+    let diff = f.chats.file_diff(&id, "file.txt", None).unwrap();
+    let [hunk] = diff.hunks.as_slice() else {
+        panic!("expected one hunk");
+    };
+    assert_eq!(
+        hunk.lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["same", "same", "same", "old", "new", "same", "same", "same"]
+    );
+}
+
+#[tokio::test]
+async fn a_chat_opened_in_git_metadata_cannot_read_the_checkouts_head() {
+    let f = Fixture::new().await;
+    let root = f.dir.path();
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(root.join("file.txt"), "outside the Chat\n").unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    let metadata = root.join(".git");
+    let chat = f
+        .core()
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".to_owned(),
+                execution_folder: metadata.to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    let absent = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
+    assert!(absent.baseline_missing && absent.hunks.is_empty());
+    std::fs::write(metadata.join("file.txt"), "inside the Chat\n").unwrap();
+    let present = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
+    assert!(present.baseline_missing && present.hunks.is_empty());
+}
+
+#[tokio::test]
+async fn an_antigravity_step_without_a_saved_patch_uses_the_git_diff() {
+    let f = Fixture::new().await;
+    let root = f.dir.path();
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "antigravity".to_owned(),
+                execution_folder: root.to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::create_dir(root.join("old")).unwrap();
+    std::fs::write(root.join("old/deleted.txt"), "gone\n").unwrap();
+    std::fs::write(root.join("edit.txt"), "same").unwrap();
+    worktree_git::git(root, &["add", "--", "edit.txt", "old/deleted.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(root.join("edit.txt"), "same\n").unwrap();
+    std::fs::write(root.join("created.txt"), "").unwrap();
+    std::fs::remove_dir_all(root.join("old")).unwrap();
+    for (id, path, old) in [
+        ("edit", "edit.txt", json!("")),
+        ("create", "created.txt", json!(null)),
+    ] {
+        workspace.record_chat_observations(&chat.id, vec![ticketd_core::ChatObservation::Tool {
+            tool_id: id.to_owned(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Edit".to_owned(),
+            input: json!({"kind": "edit", "content": [{"type": "diff", "path": path, "oldText": old, "newText": ""}]}).to_string(),
+            state: ticketd_core::ChatToolState::Completed,
+            output: None,
+        }]).unwrap();
+    }
+
+    let edited = f
+        .chats
+        .file_diff(&chat.id, "edit.txt", Some("edit"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&edited.hunks[0].lines).unwrap(),
+        json!([
+            {"kind":"remove", "text":"same", "no_newline":true}, {"kind":"add", "text":"same"},
+        ])
+    );
+    let created = f
+        .chats
+        .file_diff(&chat.id, "created.txt", Some("create"))
+        .unwrap();
+    assert_eq!(created.change, Some(ticketd_core::ChatFileDiffKind::Added));
+    let deleted = f
+        .chats
+        .file_diff(&chat.id, "old/deleted.txt", None)
+        .unwrap();
+    assert_eq!(
+        deleted.change,
+        Some(ticketd_core::ChatFileDiffKind::Deleted)
+    );
+    assert_eq!(deleted.hunks[0].lines[0].text, "gone");
+}
+
+#[tokio::test]
+async fn an_edit_step_can_preview_its_recorded_diff_after_the_file_changes_again() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    std::fs::write(f.dir.path().join("file.txt"), "newer\n").unwrap();
+    f.core()
+        .record_chat_observations(
+            &chat,
+            vec![ticketd_core::ChatObservation::Tool {
+        tool_id: "edit".to_owned(),
+        turn_id: None,
+        owner: ChatOwner::Main,
+        name: "Edit".to_owned(),
+        input: json!({"type": "fileChange", "changes": [{
+            "path": "file.txt", "kind": {"type": "update"}, "diff": "@@ -3 +3 @@\n-old\n+new\n",
+        }]}).to_string(),
+        state: ticketd_core::ChatToolState::Completed,
+        output: None,
+    }],
+        )
+        .unwrap();
+
+    let diff = f.chats.file_diff(&chat, "file.txt", Some("edit")).unwrap();
+    let [hunk] = diff.hunks.as_slice() else {
+        panic!("expected the recorded hunk")
+    };
+    assert_eq!(hunk.old_start, 3);
+    assert_eq!(
+        hunk.lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["old", "new"]
+    );
+    assert!(f.chats.file_diff(&other, "file.txt", Some("edit")).is_err());
+}
+
+#[tokio::test]
+async fn a_changed_file_report_uses_its_steps_patch_or_reports_a_missing_baseline() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".to_owned(),
+                execution_folder: f.dir.path().to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let turn = "turn-for-report".to_owned();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: turn.clone(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    std::fs::write(f.dir.path().join("matched.txt"), "newer\n").unwrap();
+    std::fs::write(f.dir.path().join("unmatched.txt"), "existing file\n").unwrap();
+
+    for (id, name, input) in [
+        (
+            "edit",
+            "Edit",
+            json!({"type": "fileChange", "changes": [{
+                "path": "matched.txt", "kind": {"type": "update"},
+                "diff": "@@ -3 +3 @@\n-old\n+new\n",
+            }]}),
+        ),
+        (
+            "files",
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            json!({"files": [
+                {"path": "matched.txt", "kind": "modified", "confirmed": true},
+                {"path": "unmatched.txt", "kind": "modified", "confirmed": true},
+            ]}),
+        ),
+    ] {
+        workspace
+            .record_chat_observations(
+                &chat,
+                vec![ticketd_core::ChatObservation::Tool {
+                    tool_id: id.to_owned(),
+                    turn_id: Some(turn.clone()),
+                    owner: ChatOwner::Main,
+                    name: name.to_owned(),
+                    input: input.to_string(),
+                    state: ticketd_core::ChatToolState::Completed,
+                    output: None,
+                }],
+            )
+            .unwrap();
+    }
+
+    let absolute = f.dir.path().join("matched.txt");
+    let patch = f
+        .chats
+        .file_diff(&chat, absolute.to_str().unwrap(), Some("files"))
+        .unwrap();
+    assert_eq!(patch.path, "matched.txt");
+    assert_eq!(patch.hunks[0].old_start, 3);
+    assert_eq!(patch.hunks[0].lines[0].text, "old");
+    let unmatched = f
+        .chats
+        .file_diff(&chat, "unmatched.txt", Some("files"))
+        .unwrap();
+    assert!(unmatched.baseline_missing);
+    assert!(unmatched.hunks.is_empty());
+    assert!(unmatched.change.is_none());
+}
+
+#[tokio::test]
+async fn a_late_acknowledgment_keeps_input_in_its_childs_history() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut core = f.core();
+    let started = |run: &str| ticketd_core::ChatObservation::SubAgentStarted {
+        native_id: "child".to_owned(),
+        parent: None,
+        tool_id: None,
+        turn_id: None,
+        native_run_id: Some(run.to_owned()),
+        background: true,
+        payload: "{}".to_owned(),
+    };
+    core.record_chat_observations(
+        &id,
+        vec![
+            started("first"),
+            ticketd_core::ChatObservation::SubAgentEnded {
+                native_id: "child".to_owned(),
+                native_run_id: Some("first".to_owned()),
+                state: ticketd_core::ChatSubAgentState::Completed,
+                stopped_by: None,
+                stop_reason: None,
+                detail: None,
+            },
+        ],
+    )
+    .unwrap();
+    core.begin_chat_sub_agent_input(
+        &id,
+        "child",
+        "direct",
+        "Check again",
+        ChatSubmissionIntent::NewTurn,
+    )
+    .unwrap();
+    core.record_chat_observations(&id, vec![started("parent-run")])
+        .unwrap();
+    core.settle_chat_sub_agent_input(
+        &id,
+        "child",
+        "direct",
+        ticketd_core::ChatSubAgentInputOutcome::Accepted {
+            native_run_id: "person-run".to_owned(),
+        },
+    )
+    .unwrap();
+    drop(core);
+
+    let (opened, _) = f.open(&id).await;
+    let items = serde_json::to_value(&opened.snapshot.items).unwrap();
+    let input = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["text"] == "Check again")
+        .expect("the accepted input appears in the reopened Chat");
+    assert_eq!(input["owner"], "child");
+    assert_eq!(input["turn_id"], "child:native-run:person-run");
+    assert_eq!(input["delivery"], "delivered");
+    let state = serde_json::to_value(&opened.snapshot.chat).unwrap();
+    assert_eq!(state["sub_agents"][0]["status"], "running");
+}
+
+#[tokio::test]
+async fn a_chat_previews_its_saved_html_text_and_pdf_snapshots_in_memory() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let other = f.chat().await;
+    let mut core = f.core();
+
+    let pdf = b"leading preamble\n%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+    let files = [
+        ChatAttachmentContent::from_data_url(
+            "report.html",
+            "data:text/html;base64,PGgxPlJlcG9ydDwvaDE+",
+            1024,
+        )
+        .unwrap(),
+        ChatAttachmentContent::from_data_url(
+            "notes.txt",
+            "data:text/plain;base64,RXhhbXBsZSBoZWFkZXI6ICVQREYtMS43Cg==",
+            1024,
+        )
+        .unwrap(),
+        ChatAttachmentContent::from_data_url(
+            "report.pdf",
+            concat!(
+                "data:application/pdf;base64,bGVhZGluZyBwcmVhbWJsZQolUERGLTEuNwoxIDAgb2JqCjw8IC9U",
+                "eXBlIC9DYXRhbG9nID4+CmVuZG9iagolJUVPRgo=",
+            ),
+            1024,
+        )
+        .unwrap(),
+    ];
+    let saved = core
+        .save_chat_input_with_attachments(None, &id, "My files", &files)
+        .unwrap();
+    assert_eq!(saved.attachments.len(), 3);
+    for (file, expected) in saved.attachments.iter().zip([
+        json!({"kind":"html", "text":"<h1>Report</h1>"}),
+        json!({"kind":"text", "text":"Example header: %PDF-1.7\n"}),
+        json!({"kind":"pdf"}),
+    ]) {
+        let preview = f.chats.attachment_preview(&id, &file.id).unwrap();
+        assert_eq!(serde_json::to_value(preview).unwrap(), expected);
+        assert!(f.chats.attachment_preview(&other, &file.id).is_err());
+    }
+    let [html, text, report] = saved.attachments.as_slice() else {
+        panic!("expected three saved attachments");
+    };
+    assert_eq!(f.chats.attachment_pdf(&id, &report.id).unwrap(), pdf);
+    assert!(f.chats.attachment_pdf(&id, &html.id).is_err());
+    assert!(f.chats.attachment_pdf(&id, &text.id).is_err());
+    assert!(f.chats.attachment_pdf(&other, &report.id).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn sub_agent_ticket_link_write_is_refused_while_workspace_restore_is_replacing() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let ticket = f.core().create_ticket("Before restore").unwrap();
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    let live = f.dir.path().join("workspace.sqlite3");
+
+    let (started, replacing) = oneshot::channel();
+    let (finish, finishing) = oneshot::channel();
+    let restore = tokio::spawn({
+        let chats = f.chats.clone();
+        let backup = backup.clone();
+        let live = live.clone();
+        async move {
+            chats
+                .restore(backup, move |backup| {
+                    started.send(()).unwrap();
+                    finishing.blocking_recv().unwrap();
+                    ticketd_core::WorkspaceSession::for_file(live)
+                        .and_then(|session| {
+                            session.exclusive(|path| Workspace::restore(path, backup))
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .await
+        }
+    });
+    replacing.await.unwrap();
+
+    let err = f
+        .chats
+        .set_sub_agent_ticket_link(&id, "sa-1", &ticket.id, true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+
+    finish.send(()).unwrap();
+    restore.await.unwrap().unwrap();
+    assert!(f.core().sub_agent_linked_tickets(&id).unwrap().is_empty());
 }

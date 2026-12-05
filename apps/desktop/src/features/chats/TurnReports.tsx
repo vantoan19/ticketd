@@ -25,7 +25,8 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
-import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { TranscriptMarkdown } from "./ChatMarkdown";
+import type { OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { PathText } from "@/features/chats/FileName";
@@ -116,7 +117,7 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
       </button>
       {open && (
         <div className="chat-reasoning" id={id}>
-          <MarkdownDocument source={item.text} />
+          <TranscriptMarkdown source={item.text} />
         </div>
       )}
     </>
@@ -137,7 +138,7 @@ function StepGlyph({
   );
 }
 
-function PlanSteps({
+export function PlanSteps({
   steps,
   open,
 }: {
@@ -280,12 +281,16 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
   );
 }
 
-function FileRow({
+export function FileRow({
   file,
+  reportId,
   onOpen,
+  onPreview,
 }: {
   file: ChangedFile;
+  reportId: string;
   onOpen: (path: string) => Promise<void>;
+  onPreview?: OpenChatFile | undefined;
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
@@ -315,7 +320,7 @@ function FileRow({
   return (
     <li>
       <div className="chat-file">
-        {file.kind === "deleted" ? (
+        {file.kind === "deleted" && !onPreview ? (
           <Tooltip content={file.path}>
             <div className="chat-file-main">{words}</div>
           </Tooltip>
@@ -325,14 +330,26 @@ function FileRow({
             <button
               type="button"
               className="chat-file-main"
-              aria-label={fileLabel(file)}
-              onClick={() =>
+              aria-label={fileLabel(file, !!onPreview)}
+              onClick={(event) => {
+                if (onPreview) {
+                  onPreview(
+                    {
+                      kind: "diff",
+                      path: file.open_path,
+                      title: file.path,
+                      toolId: reportId,
+                    },
+                    event.currentTarget,
+                  );
+                  return;
+                }
                 void onOpen(file.open_path).then(
                   () => setFailure(""),
                   (reason: unknown) =>
-                    setFailure(failureText(reason, `open ${fileLabel(file)}`)),
-                )
-              }
+                    setFailure(failureText(reason, `open ${file.path}`)),
+                );
+              }}
             >
               {words}
             </button>
@@ -359,11 +376,13 @@ export function FilesSummary({
   item,
   commandEdits,
   onOpen,
+  onPreview,
 }: {
   item: ItemOf<"files">;
   /** The turn also ran commands that edited files this list cannot name. */
   commandEdits: boolean;
   onOpen: (path: string) => Promise<void>;
+  onPreview?: OpenChatFile | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
@@ -401,7 +420,13 @@ export function FilesSummary({
         <div id={id}>
           <ul className="chat-file-list" aria-label="Changed files">
             {shown.map((file) => (
-              <FileRow key={file.open_path} file={file} onOpen={onOpen} />
+              <FileRow
+                key={file.open_path}
+                file={file}
+                reportId={item.id}
+                onOpen={onOpen}
+                onPreview={onPreview}
+              />
             ))}
           </ul>
           {more > 0 && (

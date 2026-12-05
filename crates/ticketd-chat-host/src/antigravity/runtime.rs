@@ -440,6 +440,7 @@ impl Prompt {
             run: Some(run_id),
             parent,
             tool,
+            started_by_person: false,
             background: false,
             native,
         }));
@@ -1371,6 +1372,7 @@ fn apply_brain_deltas_into(
                     run: Some(run_id.clone()),
                     parent: parent_id.as_deref().map(NativeSubAgentId::new),
                     tool: tool_id,
+                    started_by_person: false,
                     background: is_swarm,
                     native: Value::Object(native),
                 }));

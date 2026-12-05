@@ -29,7 +29,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 122;
+pub const FORMAT_VERSION: i64 = 126;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -222,6 +222,22 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
     (120, |tx, _| crate::provenance::migrate(tx)),
     (121, |tx, _| crate::provenance::migrate_sync(tx)),
     (122, |tx, _| crate::managed_worktrees::migrate(tx)),
+    (123, |tx, _| {
+        add_column_if_missing(tx, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column_if_missing(tx, "chat_messages", "queue_position", "INTEGER")
+    }),
+    (124, |tx, _| {
+        add_column_if_missing(tx, "chat_messages", "native_sub_agent_run_id", "TEXT")
+    }),
+    (125, |tx, _| {
+        add_column_if_missing(
+            tx,
+            "chat_sub_agent_runs",
+            "terminal_only",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+    }),
+    (126, |tx, _| chats::migrate_autonomous_linking(tx)),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

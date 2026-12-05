@@ -350,7 +350,8 @@ For a worked example using the returned project ID and ticket reference, see
 
 Beyond the examples above, command groups cover tags (`add-tag`), parents
 (`set-parent`), dependencies (`add-dependency`), trash (`trash`, `restore`), `history`,
-projects, Plans, Documents, Activities, and evidence. `list` and `search` combine
+projects, Plans, Documents, Activities, evidence, and hosted Chats (`chat rename`,
+`chat link`, `chat unlink`, `chat links`). `list` and `search` combine
 filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked`,
 `--family`, `--source`) and page with `--limit` and `--offset`.
 
@@ -1034,23 +1035,57 @@ shows its setup and skill status with usage marked “Not reported.”
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to projects, tickets, Documents, and Plans without being
   owned by any. A Chat keeps the harness it was created with and needs an execution
-  folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
-  A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
-  existing Chat.
+  folder (an existing one or a persistent managed one). Ticket detail's unified
+  **Chats** list shows both directly linked Chats and linked sub-agents (naming each
+  sub-agent, its status, and its parent Chat) and opens directly to that Chat or
+  sub-agent view; running linked sub-agents also appear immediately in the Ticket's
+  live working bar.
+  A Plan link opens the Plan from the Chat. Use the Link picker or `ticketd chat link`
+  to attach records to an existing Chat.
   Opening a ticket link from a Chat (a linked-record chip, a mention or a receipt)
-  shows the ticket beside the Chat, which takes the Chats list's place, with
-  Chats still the current view and the ticket's chip highlighted. Escape or the
-  ticket's close button brings the Chats list back with the Chat's draft, scroll
-  and pending request as they were. The same holds for a Chat open beside the
-  Inbox list. In a narrow window the ticket replaces the Chat.
+  shows the ticket beside the conversation and temporarily hides the Chats list
+  and Chat details. The ticket's chip stays highlighted. Escape or the ticket's close button
+  restores the previous layout, including the Chat details state, selected
+  transcript, draft, scroll and open file tabs. The same holds for a Chat open
+  beside the Inbox list. In a narrow window the ticket replaces the conversation.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
-- **List order.** The active Chats list shows Working and Not working. A Chat stays in
-  Working while it waits for approval or an answer, or while its background sub-agents
-  keep working. Each group lists Chats newest-created first, as do Archived Chats and
-  Trash. The row shows the latest activity time and retains its unread and attention
-  indicators.
+- **Autonomous and explicit links.** Qualifying `ticketd` CLI writes inside a hosted
+  Chat (`TICKETD_CHAT_ID`) link touched records automatically when attribution is
+  unambiguous across Claude Code, Codex, Antigravity, and Automation Chats; when
+  concurrent Steps make attribution ambiguous, no automatic link is created.
+  Main-agent writes link Plans (`plan create`,
+  `plan rename`, `plan purpose`, `plan spec`, `plan document`, `plan add`) and
+  standalone tickets (`create` without a Plan, `change`, `activity add`/`edit`,
+  `evidence add`/`edit`, `batch`, `write`) to the Chat, with **Plan-batch restraint**:
+  creating member tickets inside a Plan (`create --plan`, or `batch`/`write` creating
+  tickets with a Plan) links only the Plan so the Chat header is not flooded. Sub-agent
+  writes (`create`, `change`, `activity add`/`edit`, `evidence add`/`edit`, `batch`,
+  `write`) link the touched ticket directly to that sub-agent and stay isolated from
+  the parent Chat's links; sub-agent Ticket links persist across sub-agent resumes and
+  remain visible in a muted `(in Trash)` state when trashed. Read-only commands
+  (`show`, `context`, `list`, `search`, `plan show`, `plan context`, `document *`,
+  `chat links`), `trash`, `restore`, `plan remove`, tag-only, dependency/relationship-only,
+  reminder-only edits, and Document or Project writes never auto-link. Main agents and
+  sub-agents can also run `ticketd chat link`, `ticketd chat unlink`, and `ticketd chat links`
+  intentionally (for example, a read-only review sub-agent attaching a ticket);
+  sub-agent calls route to that sub-agent for tickets only and refuse non-ticket flags.
+  Unlinking a record in the desktop UI or with `ticketd chat unlink` suppresses future
+  automatic re-linking for that record on that scope until it is explicitly
+  linked again: via the Link picker or `ticketd chat link` for a Chat, or via the
+  sub-agent's Undo control or `ticketd chat link` run for that sub-agent for a
+  sub-agent Ticket link. Agent-driven link changes
+  do not trigger redundant mid-session context re-injection on live sessions; manual UI
+  link edits and fresh or resumed sessions continue to build or refresh Chat context.
+- **Chats list.** Search locally by title, linked ticket reference or project, and
+  filter by **All**, **Working** or **Unread**. Pin a Chat from its row menu to keep it
+  in **Pinned Chats** at the top of the active list on this device. The remaining
+  active Chats are grouped into Working and Not working. All groups, Archived Chats
+  and Trash list the newest Chats first. A Chat counts as Working while it waits for
+  approval or an answer, or while its background sub-agents keep working. Rows show
+  status, the latest activity time, and a live step or sub-agent count where available. Collapse the list to a rail to give the conversation
+  more room.
 - **Titles.** A Chat is titled by its first line, cut at a word with "…" when it runs
   past 80 characters. A Chat started from a ticket takes the ticket's title instead of
   repeating "Work on T-12:", and the linked chip then shows the reference alone.
@@ -1113,17 +1148,53 @@ shows its setup and skill status with usage marked “Not reported.”
   Failed; a finished turn is not evidence that the task succeeded. Sending during a
   turn steers it where the harness supports steering. If a permission change is
   pending, the follow-up waits in the queue so it can use the chosen permissions
-  on the next turn. Harnesses without steering also queue follow-ups. ticketd owns
-  the queue. Stop pauses it and requests interruption without claiming every tool
-  stopped.
-- **Chat attachments.** Paste a screenshot or files copied in the system file manager,
-  or choose multiple files with **Attach files**. The composer shows removable filenames
-  and image previews and can send attachments with or without text. Chat captures the
-  bytes when a file is added and supplies native images or readable file copies to the
-  selected harness within its permissions. Queueing, editing, and resending keep the text
+  on the next turn. Harnesses without steering also queue follow-ups. Edit, reorder
+  or remove queued messages before they are sent. Stop pauses the queue and
+  requests interruption without claiming every tool stopped.
+- **Chat attachments.** Drop files onto the Main Chat pane, paste a screenshot or
+  files copied in the system file manager, or choose multiple files with
+  **Attach files**. The composer shows removable file and image previews and can
+  send attachments with or without text. Chat captures the bytes when a file is
+  added and supplies native images or readable file copies to the selected harness
+  within its permissions. Queueing, editing, and resending keep the text
   and files together. While a queued message is being edited, its original text and
   files stay saved in the queue and can be reopened after restarting ticketd. Saving
   the edited message replaces the original. Sent files can be saved from Chat history.
+- **Chat details and sub-agents.** The right sidebar keeps the Agents tree above
+  Files & Attachments, Plan and Context. Open it from the header, or let it open
+  when sub-agents start. In a compact pane it opens as a drawer. The tree follows
+  every reported level of delegation. Filter it by **All**, **Live** or **Attention**,
+  expand a branch, or show earlier finished sub-agents. Use a transcript row, the
+  tree or an ancestor breadcrumb to switch between sub-agent transcripts and
+  Main Chat. An approval marks the asking sub-agent, any collapsed ancestor, the
+  closed sidebar toggle and the Chat row. The selected sub-agent's footer shows
+  its status, any approval and Stop where available. Other sub-agent transcripts
+  offer **Review** to jump to the request. Reported model, usage and file changes
+  appear beside its depth, duration and steps.
+- **Direct sub-agent input.** A Codex child thread can take **Steer** while it is
+  working or **Send** when idle if that thread confirms direct input support. The
+  message appears in the child's transcript and leaves the Main Chat queue alone.
+  The Chat stays Working during the child's turn. A refused send leaves the draft
+  with the error in that view. Claude Code and Antigravity child transcripts have
+  a status footer for inspection. Antigravity reports limited child activity. Its
+  Stop control is in Main Chat and stops the whole Chat.
+- **Files in the conversation.** Supported user images, workspace attachment
+  images and local images in agent replies appear inline. Local Markdown images
+  must resolve to a supported image inside the Chat folder and fit the size limit.
+  Other supported attachments appear as cards. Open images, HTML, PDFs, SVGs, or
+  text in a file tab. Workspace HTML Attachments and ZIPs with browser-ready
+  HTML use the interactive Attachment viewer. External HTTPS and mailto links
+  ask for confirmation. HTML attached directly to a Chat message opens as a
+  static preview. A changed file opens a unified diff from the turn's change
+  summary, edit step or Chat details. **Open externally** is available there.
+  Long command output offers **Wrap** and **Open in tab**. The file tab bar hides
+  when the last tab closes. Each Chat remembers its open tabs across navigation
+  until ticketd restarts.
+- **Find in Chat.** Use Cmd+F (Ctrl+F on Windows and Linux) or the header button to
+  search the loaded messages, progress notes and steps in the selected transcript.
+  Enter and Shift+Enter cycle through highlighted matches. The Main Chat's Turn
+  Outline jumps to turns and sub-agent delegations when there is room and more
+  than one turn is loaded.
 - **Earlier messages.** As you scroll near the top of a Chat, earlier messages
   load automatically and the message you're reading stays in place. If a page
   fails to load, the transcript offers Retry.
@@ -1178,7 +1249,10 @@ flow of steps that can branch.
 - **Steps.** Change ticket (set status, add or remove a tag, post an update), Notify
   me, If, and steps that run an **Automation agent**: a named definition of harness,
   model, instructions, allowed tools, and turn and time limits, run in its own Chat.
-- **Runs.** A run records its event, steps, outcome, and each agent step's Chat. Runs
+- **Runs.** A run records its event, steps, outcome, and each agent step's Chat. Agent
+  steps run with `TICKETD_CHAT_ID` and follow the same autonomous linking rules as
+  interactive Chats, automatically linking qualifying follow-up tickets and Plans
+  created or updated during the run. Runs
   are local to the device that ran them, and an Automation is switched on or off per
   device. Runs go two at once; there is no setting for it. Scheduled Automations run
   only while ticketd is running, so Settings › Automations offers "Start ticketd when

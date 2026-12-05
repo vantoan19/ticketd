@@ -31,11 +31,23 @@ use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange,
 pub enum ChatPlannedWriteKind {
     /// A status move.
     Status,
-    /// An Activity.
+    /// An Activity (`activity add` or `activity edit`).
     Activity,
     /// Explicit work that records an Activity.
     Work,
-    /// A call that may write either (a batch, a script of changes).
+    /// A qualifying non-status Ticket change (`change --title`, `--body`, `--project`, ...).
+    TicketChange,
+    /// Implementation evidence (`evidence add` or `evidence edit`).
+    Evidence,
+    /// A qualifying Plan write (`plan create`, `rename`, `purpose`, `spec`, `document`, `add`).
+    Plan,
+    /// Explicit `ticketd chat link`.
+    ChatLink,
+    /// Explicit `ticketd chat unlink`.
+    ChatUnlink,
+    /// Explicit `ticketd chat links`.
+    ChatLinks,
+    /// A call that may write any qualifying record (`create`, `batch`, `write`).
     Other,
 }
 
@@ -49,7 +61,7 @@ pub struct ChatPlannedWrite {
 }
 
 impl ChatPlannedWrite {
-    fn names(&self, reference: &str) -> bool {
+    pub(super) fn names(&self, reference: &str) -> bool {
         self.references.is_empty()
             || self
                 .references
@@ -118,9 +130,9 @@ pub(super) fn open_window(
     };
     connection.execute(
         &format!(
-            "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, history_end, activities_end, writes)
-             SELECT ?1, ?2, h, a, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, ?4
-             FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a)"
+            "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, link_obs_start, history_end, activities_end, link_obs_end, writes)
+             SELECT ?1, ?2, h, a, l, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, CASE WHEN ?3 THEN NULL ELSE l END, ?4
+             FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a, json_extract({FEED_HEADS}, '$.link_obs') AS l)"
         ),
         params![tool_id, chat_id, running, serde_json::to_string(writes)?],
     )?;
@@ -129,15 +141,19 @@ pub(super) fn open_window(
 
 /// The Step is over: its window closes at the feeds' present heads.
 pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(), Error> {
-    connection.execute(
+    let changed = connection.execute(
         &format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
-                 activities_end = json_extract({FEED_HEADS}, '$.activities')
+                 activities_end = json_extract({FEED_HEADS}, '$.activities'),
+                 link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE tool_id = ?1 AND history_end IS NULL"
         ),
         [tool_id],
     )?;
+    if changed > 0 {
+        super::auto_link::materialize_window(connection, tool_id)?;
+    }
     Ok(())
 }
 
@@ -147,12 +163,21 @@ pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<()
         &format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
-                 activities_end = json_extract({FEED_HEADS}, '$.activities')
+                 activities_end = json_extract({FEED_HEADS}, '$.activities'),
+                 link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE chat_id = ?1 AND history_end IS NULL"
         ),
         [chat_id],
     )?;
+    super::auto_link::materialize_chat(connection, chat_id, true)?;
     Ok(())
+}
+
+pub(super) fn key_matches(id: &str, key: &str) -> bool {
+    id == key
+        || id
+            .strip_suffix(key)
+            .is_some_and(|before| before.ends_with(':'))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,7 +219,13 @@ impl Window {
             ChatPlannedWriteKind::Other => true,
             ChatPlannedWriteKind::Status => feed == Feed::Status,
             ChatPlannedWriteKind::Activity => feed == Feed::Activity,
-            ChatPlannedWriteKind::Work => false,
+            ChatPlannedWriteKind::Work
+            | ChatPlannedWriteKind::TicketChange
+            | ChatPlannedWriteKind::Evidence
+            | ChatPlannedWriteKind::Plan
+            | ChatPlannedWriteKind::ChatLink
+            | ChatPlannedWriteKind::ChatUnlink
+            | ChatPlannedWriteKind::ChatLinks => false,
         })
     }
 
@@ -246,12 +277,7 @@ impl Placing {
     fn by_key(&self, key: &str) -> Option<(Option<String>, i64)> {
         self.steps
             .iter()
-            .find(|(id, _, _)| {
-                id == key
-                    || id
-                        .strip_suffix(key)
-                        .is_some_and(|before| before.ends_with(':'))
-            })
+            .find(|(id, _, _)| key_matches(id, key))
             .map(|(_, owner, position)| (owner.clone(), *position))
     }
 
@@ -550,7 +576,8 @@ pub(super) fn writing_agents(
                     .query_row(
                         "SELECT r.state = 'running' FROM chat_sub_agent_runs r
                          JOIN chat_sub_agents s ON s.id = r.sub_agent_id
-                         WHERE s.chat_id = ?1 AND s.native_id = ?2 ORDER BY r.run DESC LIMIT 1",
+                         WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
+                         ORDER BY r.run DESC LIMIT 1",
                         params![credit.chat_id, native_id],
                         |row| row.get(0),
                     )

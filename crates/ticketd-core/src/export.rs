@@ -128,6 +128,12 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, workflow_guide, title_is_custom",
     ),
     ("chat_links", "chat_id, kind, target_id"),
+    ("chat_sub_agent_links", "chat_id, sub_agent_id, ticket_id"),
+    ("chat_link_suppressions", "chat_id, kind, target_id"),
+    (
+        "chat_sub_agent_link_suppressions",
+        "chat_id, sub_agent_id, ticket_id",
+    ),
     (
         "chat_sessions",
         "id, chat_id, position, native_session_id, origin, started_at",
@@ -138,7 +144,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_messages",
-        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
     ),
     (
         "chat_submission_attempts",
@@ -162,7 +168,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_sub_agent_runs",
-        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id",
+        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
     ),
     ("automations", "id, name, definition, trashed, created_at"),
     (
@@ -239,6 +245,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "chat_changes",
         "a change feed the interface polls, not content",
+    ),
+    (
+        "chat_link_observations",
+        "device-local write-link observation log materialized into Chat and sub-agent links",
     ),
     (
         "chat_record_writes",
@@ -446,9 +456,15 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     (
         "chats",
+        "silent_link_change_seq",
+        "bookkeeping of silent Chat link changes for live session context",
+    ),
+    (
+        "chats",
         "marked_unread",
         "what this device's person has read",
     ),
+    ("chats", "pinned", "this device's Chat list preference"),
     (
         "chats",
         "read_through",

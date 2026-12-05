@@ -2736,3 +2736,51 @@ async fn a_pass_uses_the_workspace_once_and_says_whether_anything_needs_the_runn
     assert!(!runner.tick().unwrap(), "nothing is on, queued or running");
     assert_eq!(uses.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn automation_chat_follows_the_same_autonomous_linking_rules() {
+    let f = Fixture::new();
+    let trigger_ticket = f.agent_working().await;
+    let extra_ticket = f.core().create_ticket("Referenced in automation").unwrap();
+    let chat_id = f.chat();
+
+    let mut cli = f.core();
+    cli.act_for_chat(&chat_id).unwrap();
+    let follow_up = cli.create_ticket("Automation follow-up").unwrap();
+    let plan = cli.create_plan("Automation Plan").unwrap();
+    let member = cli
+        .create_ticket_in_context("Automation Plan member", None, Some(&plan.id))
+        .unwrap();
+    let explicit = cli
+        .cli_chat_link(
+            &chat_id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(extra_ticket.reference.clone()),
+        )
+        .unwrap();
+    assert!(explicit.changed);
+
+    let links = f.core().chat(&chat_id).unwrap().links;
+    assert_eq!(
+        links,
+        vec![
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: trigger_ticket.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: follow_up.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: plan.id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: extra_ticket.id,
+            },
+        ]
+    );
+    assert!(!links.iter().any(|link| link.id == member.id));
+}

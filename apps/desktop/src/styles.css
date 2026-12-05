@@ -1585,7 +1585,7 @@ body:has([data-slot="dialog-overlay"])
 .recovery-screen {
   display: grid;
   min-height: 100vh;
-  padding: 48px 16px;
+  padding: calc(48px + var(--window-bar)) 16px 48px;
   background: var(--background);
   color: var(--foreground);
   place-items: start center;
@@ -3159,19 +3159,20 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: var(--shadow-border);
   border-radius: var(--radius);
 }
-.markdown-code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+:is(.markdown-code-block, .chat-unified-diff)
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
   color: var(--syntax-keyword);
 }
-.markdown-code-block :is(.hljs-title, .hljs-function) {
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-title, .hljs-function) {
   color: var(--syntax-title);
 }
-.markdown-code-block :is(.hljs-string, .hljs-attr) {
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-string, .hljs-attr) {
   color: var(--syntax-string);
 }
-.markdown-code-block .hljs-number {
+:is(.markdown-code-block, .chat-unified-diff) .hljs-number {
   color: var(--syntax-number);
 }
-.markdown-code-block .hljs-comment {
+:is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
   color: var(--syntax-comment);
 }
 .markdown-block-toolbar {
@@ -3534,6 +3535,14 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   *::after {
     transition-duration: var(--dur-instant) !important;
     transition-delay: var(--dur-instant) !important;
+  }
+  /* A sheet already leaving must keep its animation name so Radix Presence
+     can release it. This preference sets the exit duration to zero. */
+  :where(
+    :not(:is(.ui-sheet, [data-slot="sheet-overlay"])[data-state="closed"])
+  ),
+  *::before,
+  *::after {
     animation: none !important;
   }
 }
@@ -5167,4 +5176,32 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+/* Workspace upgrade wait: the recovery screen's column with a steps card. */
+.recovery-screen[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-in);
+}
+.upgrade-steps {
+  margin-top: 24px;
+  align-self: stretch;
+}
+.upgrade-step-trail {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+}
+.upgrade-step-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+.upgrade-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
 }

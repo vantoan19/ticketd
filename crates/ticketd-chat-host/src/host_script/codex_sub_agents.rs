@@ -667,3 +667,458 @@ async fn the_stored_history_of_nested_codex_sub_agents_is_the_file_the_desktop_b
     h.play_all().await;
     h.finish().await;
 }
+
+fn run_codex_ticketd(
+    h: &HostScript,
+    call_key: Option<&str>,
+    arguments: &[&str],
+) -> std::process::Output {
+    let test = std::env::current_exe().expect("the test executable");
+    let binary = test
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("target/debug")
+        .join(if cfg!(windows) {
+            "ticketd.exe"
+        } else {
+            "ticketd"
+        });
+    assert!(
+        binary.exists(),
+        "{} is missing: run `cargo build -p ticketd-cli` first",
+        binary.display()
+    );
+    let path = h.workspace_path();
+    let mut command = std::process::Command::new(binary);
+    command
+        .args(arguments)
+        .env("TICKETD_TEST_WORKSPACE", path)
+        .env("XDG_DATA_HOME", path.parent().expect("a folder"))
+        .env(ticketd_core::CHAT_ID_VARIABLE, h.chat_id())
+        .env_remove("CODEX_TOOL_CALL_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA");
+    if let Some(key) = call_key {
+        command.env("CODEX_TOOL_CALL_ID", key);
+    }
+    command.output().expect("ticketd runs")
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_sub_agent_attributes_explicit_links_writes_and_resumed_runs() {
+    const CHILD_ID: &str = "00000000-0000-4000-8000-000000000003";
+    const RUN_1_CALL: &str = "exec-00000000-0000-4000-8000-000000000005";
+    const RUN_2_CALL: &str = "exec-00000000-0000-4000-8000-000000000007";
+
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "sub_agent_rerun"),
+        ])
+        .start();
+    let mut core = h.core();
+    let t_link = core.create_ticket("Explicit review ticket").unwrap();
+    let t_write = core.create_ticket("Write ticket").unwrap();
+    let t_resumed = core.create_ticket("Resumed write ticket").unwrap();
+    let t_show = core.create_ticket("Read-only show ticket").unwrap();
+    let plan = core.create_plan("Codex Plan").unwrap();
+
+    h.send("Start one sub-agent on the sleep check and wait for it")
+        .await;
+    h.play_to("the sub-agent's turn was interrupted").await;
+
+    // Run 1: explicit link, non-Ticket refusal (exit 2), write, and read-only show.
+    assert_eq!(
+        run_codex_ticketd(&h, Some(RUN_1_CALL), &["chat", "link", "--plan", &plan.id])
+            .status
+            .code(),
+        Some(2)
+    );
+    let link_out = run_codex_ticketd(&h, Some(RUN_1_CALL), &["chat", "link", &t_link.reference]);
+    assert!(link_out.status.success());
+    let link_json: serde_json::Value = serde_json::from_slice(&link_out.stdout).unwrap();
+    assert_eq!(link_json["scope"], "sub_agent");
+    assert_eq!(link_json["sub_agent_id"], CHILD_ID);
+
+    assert!(
+        run_codex_ticketd(
+            &h,
+            Some(RUN_1_CALL),
+            &["change", &t_write.reference, "--title", "Updated in run 1"],
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run_codex_ticketd(&h, Some(RUN_1_CALL), &["show", &t_show.reference])
+            .status
+            .success()
+    );
+
+    // Run 2 (resumed): finishes, retains run 1 links, and accumulates run 2 write.
+    h.play_to("the main agent asked the sub-agent to go on")
+        .await;
+    h.play_all().await;
+    h.finish().await;
+
+    assert!(
+        run_codex_ticketd(
+            &h,
+            Some(RUN_2_CALL),
+            &[
+                "evidence",
+                "add",
+                &t_resumed.reference,
+                "--kind",
+                "verification",
+                "--name",
+                "ci",
+                "--value",
+                "green",
+            ],
+        )
+        .status
+        .success()
+    );
+
+    assert!(core.chat(h.chat_id()).unwrap().links.is_empty());
+    let linked_ids: Vec<String> = core.sub_agent_linked_tickets(h.chat_id()).unwrap()[CHILD_ID]
+        .iter()
+        .map(|ticket| ticket.id.clone())
+        .collect();
+    assert_eq!(linked_ids, vec![t_link.id, t_write.id, t_resumed.id]);
+    assert!(!linked_ids.contains(&t_show.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    h.play_to("the sub-agent is idle").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+
+    let child = only_sub_agent(&h).native_id;
+    let queued = h.queue("Check the main queue").await;
+    let queued_before = h.core().chat_queue(h.chat_id()).unwrap();
+    assert_eq!(queued_before, [queued]);
+    assert!(h.live().await.sub_agent_direct_input.contains(&child));
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let native_id = child.clone();
+    let refused = tokio::spawn(async move { host.send_sub_agent(&chat, &native_id, "Hold").await });
+    h.settle().await;
+    h.play_to("the harness refused the direct message").await;
+    assert!(matches!(
+        refused.await.unwrap(),
+        Err(crate::HostError::SubAgentInputRejected(_))
+    ));
+    assert_eq!(h.core().chat_queue(h.chat_id()).unwrap(), queued_before);
+    assert!(h.sub_agent_transcript(&child).is_empty());
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let native_id = child.clone();
+    h.call("direct message", async move {
+        host.send_sub_agent(&chat, &native_id, "Please check the result")
+            .await
+    })
+    .await;
+    h.play_to("the direct start is awaiting confirmation").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+    assert!(matches!(
+        h.host()
+            .send_sub_agent(h.chat_id(), &child, "A second start")
+            .await,
+        Err(crate::HostError::SubAgentInputRefused(
+            crate::Refusal::StartUnconfirmed
+        ))
+    ));
+    h.play_to("the direct child turn is running").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Running);
+    assert_eq!(h.live().await.activity, crate::Activity::Working);
+    assert_eq!(h.turns().len(), 1);
+    assert_eq!(h.turns()[0].state, ChatTurnState::Active);
+    assert!(only_sub_agent(&h).latest().unwrap().turn_id.is_none());
+    assert_eq!(h.core().chat_queue(h.chat_id()).unwrap(), queued_before);
+    assert_eq!(
+        h.sub_agent_transcript(&child),
+        ["you: Please check the result"]
+    );
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let native_id = child.clone();
+    h.call("direct steer", async move {
+        host.send_sub_agent(&chat, &native_id, "Include the summary")
+            .await
+    })
+    .await;
+    h.play_to("the wrong-run echo was ignored").await;
+    let pending_steer = h
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Include the summary" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert!(pending_steer.native_sub_agent_run_id.is_none());
+    assert!(!pending_steer.attempts[0].received());
+    assert!(matches!(
+        h.host()
+            .send_sub_agent(h.chat_id(), &child, "A second steer")
+            .await,
+        Err(crate::HostError::SubAgentInputRefused(
+            crate::Refusal::StartUnconfirmed
+        ))
+    ));
+    h.play_to("the child was steered").await;
+    assert_eq!(h.core().chat_queue(h.chat_id()).unwrap(), queued_before);
+    assert_eq!(h.turns().len(), 1);
+    h.play_to("the first main turn completed").await;
+    h.play_to("the main queue finished while the child still worked")
+        .await;
+    assert_eq!(h.live().await.activity, crate::Activity::Working);
+    assert_eq!(h.turns().len(), 2);
+    assert!(h.core().chat_queue(h.chat_id()).unwrap().is_empty());
+    h.play_all().await;
+    h.finish().await;
+
+    assert_eq!(latest(&h), ChatSubAgentState::Completed);
+    assert_eq!(
+        h.sub_agent_transcript(&child),
+        [
+            "you: Please check the result",
+            "you: Include the summary",
+            "agent: Checked."
+        ]
+    );
+    let turns = h.turns();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(
+        turns[2].origin.as_ref().map(|origin| origin.by),
+        Some(ChatTurnStarter::Ticketd)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_direct_input_that_ended_during_a_parent_run_keeps_its_outcome_and_the_live_approval() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_while_resumed"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    h.play_to("the sub-agent is idle").await;
+    let child = only_sub_agent(&h).native_id;
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    h.call("direct message", async move {
+        host.send_sub_agent(&chat, &child, "Check again").await
+    })
+    .await;
+    h.play_to("the direct turn ended before it was acknowledged")
+        .await;
+    assert_eq!(only_sub_agent(&h).runs.len(), 2);
+    h.play_to("the accepted input and its terminal run are saved")
+        .await;
+
+    let record = only_sub_agent(&h);
+    let current = record.latest().unwrap();
+    assert_eq!(current.native_run_id.as_deref(), Some("child-parent"));
+    assert_eq!(current.state, ChatSubAgentState::Running);
+    assert_eq!(record.runs.len(), 3);
+    let ended = record
+        .runs
+        .iter()
+        .find(|run| run.native_run_id.as_deref() == Some("child-direct"))
+        .expect("the accepted message's run");
+    assert_eq!(ended.state, ChatSubAgentState::Failed);
+    assert_eq!(ended.detail.as_deref(), Some("The check failed"));
+    assert!(ended.ended_at.is_some());
+    assert!(ended.turn_id.is_none());
+    let history = h.items();
+    assert!(history.iter().any(|item| matches!(
+        item,
+        ChatItem::Message(message) if message.text == "Check again"
+            && message.owner == ChatOwner::SubAgent { native_id: record.native_id.clone() }
+            && message.native_sub_agent_run_id.as_deref() == Some("child-direct")
+    )));
+    assert!(history.iter().any(|item| matches!(
+        item,
+        ChatItem::Interaction(approval) if approval.native_request_id.as_deref() == Some("90")
+            && approval.state == ChatInteractionState::Pending
+    )));
+    assert_eq!(h.live().await.interactions.len(), 1);
+    h.play_to("the Main Chat is idle while the child still runs")
+        .await;
+    assert_eq!(h.turns().len(), 1);
+    assert_eq!(h.live().await.interactions.len(), 1);
+    h.play_to("the current child run ended").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Completed);
+    assert!(h.live().await.interactions.is_empty());
+    h.play_all().await;
+    h.finish().await;
+    let turns = h.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(
+        turns[1].origin.as_ref().map(|origin| origin.by),
+        Some(ChatTurnStarter::Ticketd)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_v2_child_with_failed_or_negative_metadata_stays_read_only() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_v2_read_only"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    for mark in [
+        "the first metadata read failed",
+        "the loaded v2 child explicitly refused direct input",
+    ] {
+        h.play_to(mark).await;
+        let child = only_sub_agent(&h).native_id;
+        assert!(!h.live().await.sub_agent_direct_input.contains(&child));
+        assert!(matches!(
+            h.host()
+                .send_sub_agent(h.chat_id(), &child, "Read this")
+                .await,
+            Err(crate::HostError::SubAgentInputRefused(
+                crate::Refusal::Unsupported
+            ))
+        ));
+        assert!(h.sub_agent_transcript(&child).is_empty());
+        assert!(h.core().chat_queue(h.chat_id()).unwrap().is_empty());
+    }
+    h.play_all().await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_child_can_start_again_after_unloading_an_unconfirmed_start() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_stop"),
+            fixture!("codex", "sub_agent_direct_input_reload"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    h.play_to("the main turn is finished").await;
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let child = only_sub_agent(&h).native_id;
+    let target = child.clone();
+    let sent =
+        tokio::spawn(async move { host.send_sub_agent(&chat, &target, "Check again").await });
+    h.settle().await;
+    h.play_to("the child start is written without a reply")
+        .await;
+    h.pass(std::time::Duration::from_secs(31)).await;
+    assert!(matches!(
+        sent.await.unwrap(),
+        Err(crate::HostError::SubAgentInputUnconfirmed)
+    ));
+    assert!(h.live().await.sub_agent_starting);
+
+    h.play_to("after codex/sub_agent_direct_input_stop.jsonl")
+        .await;
+    h.play_to("the idle child unloaded").await;
+    let live = h.live().await;
+    assert!(!live.sub_agent_starting);
+    assert!(!live.sub_agent_direct_input.contains(&child));
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Check again"
+            && message.attempts[0].delivery == ticketd_core::ChatDelivery::Uncertain
+    )));
+
+    h.play_to("the child reported a fresh grant").await;
+    assert!(h.live().await.sub_agent_direct_input.contains(&child));
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let target = child.clone();
+    h.call("new direct message", async move {
+        host.send_sub_agent(&chat, &target, "Follow up").await
+    })
+    .await;
+    h.play_to("the old request received its reply").await;
+    assert!(h.live().await.sub_agent_starting);
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Check again"
+            && message.native_sub_agent_run_id.as_deref() == Some("old-direct")
+    )));
+
+    h.play_to("the new request received its reply").await;
+    assert!(!h.live().await.sub_agent_starting);
+    assert!(h.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Follow up"
+            && message.native_sub_agent_run_id.as_deref() == Some("new-direct")
+    )));
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_stop"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    // Play the main turn to completion without waiting for the child's later input.
+    h.play_to("the main turn is finished").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+    assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let child = only_sub_agent(&h).native_id;
+    assert!(h.live().await.sub_agent_direct_input.contains(&child));
+    let sent = tokio::spawn(async move { host.send_sub_agent(&chat, &child, "Check again").await });
+    // The fixture binds its submission ID from durable history before reading the frame.
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !h
+            .items()
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(message) if message.text == "Check again"))
+        {
+            assert!(
+                !sent.is_finished(),
+                "the direct start ended before it was staged"
+            );
+            h.settle().await;
+        }
+    })
+    .await
+    .expect("the host staged the direct start");
+    h.play_to("the child start is written without a reply")
+        .await;
+    assert!(!sent.is_finished());
+    let live = h.live().await;
+    assert_eq!(live.activity, crate::Activity::Working);
+    assert!(live.sub_agent_starting);
+
+    h.stop().await;
+    assert!(h.harness_input_closed().await);
+    h.lose_process(0).await;
+    assert!(matches!(
+        sent.await.unwrap(),
+        Err(crate::HostError::SubAgentInputUnconfirmed)
+    ));
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+    assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
+    assert!(!h.live().await.running);
+    h.finish().await;
+}
