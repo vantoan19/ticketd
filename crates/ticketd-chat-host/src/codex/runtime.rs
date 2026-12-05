@@ -16,8 +16,9 @@ use crate::{
     EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse,
     InterruptOutcome, InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime,
     Problem, ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration,
-    SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopSubAgentOutcome,
-    StopSubAgentRequest, Submission, SubmissionKind, UsageState,
+    SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopBackgroundTaskOutcome,
+    StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
+    SubmissionKind, UsageState,
 };
 
 use crate::attachment_input::AttachmentFiles;
@@ -42,6 +43,9 @@ pub(super) struct Options {
     pub close_timeout: Duration,
     /// Ask for the models and permission profiles once the thread is open.
     pub list_settings: bool,
+    /// Ask `thread/backgroundTerminals/list` to reconcile background tasks (see
+    /// `mapping::background`).
+    pub reconcile_terminals: bool,
 }
 
 impl Default for Options {
@@ -51,6 +55,7 @@ impl Default for Options {
             rpc_timeout: Duration::from_secs(30),
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
             list_settings: true,
+            reconcile_terminals: true,
         }
     }
 }
@@ -69,6 +74,10 @@ impl Peer for CodexPeer {
 
     fn replied(&mut self, call: Call, reply: &Reply, late: bool) -> Vec<EventKind> {
         self.session.reply(&call, reply, late)
+    }
+
+    fn follow_ups(&mut self) -> Vec<(String, Value, Call)> {
+        self.session.take_follow_ups()
     }
 
     fn received(&mut self, incoming: Incoming) -> (Vec<EventKind>, Option<Response>) {
@@ -149,7 +158,9 @@ impl AppServer {
                 reply_timeout: options.rpc_timeout,
             },
         );
-        (Arc::new(Self { rpc, options }), events)
+        let this = Arc::new(Self { rpc, options });
+        this.rpc.state().peer.session.background.reconcile = this.options.reconcile_terminals;
+        (this, events)
     }
 
     async fn call(
@@ -760,9 +771,16 @@ impl CodexRuntime {
             .rpc
             .interrupt(generation, "thread/backgroundTerminals/clean", |peer| {
                 peer.session.child_cleanup_asked(thread, turn)?;
-                Ok((params, Call::Plain))
+                Ok((
+                    params,
+                    Call::Clean {
+                        thread: thread.to_owned(),
+                    },
+                ))
             })
             .await;
+        // Cleaning ended the processes: a round settles what Codex still lists.
+        self.connection.rpc.flush_follow_ups().await;
         // Skipped because the child began another turn: cleaning the thread would end the
         // new turn's commands, which the person did not stop.
         let skipped = matches!(
@@ -1021,6 +1039,41 @@ impl HarnessRuntime for CodexRuntime {
             };
         }
         outcome
+    }
+
+    /// Ends one background terminal: `thread/backgroundTerminals/terminate` on the thread it
+    /// runs on (the Chat's, or the owning sub-agent's).
+    async fn stop_background_task(
+        &self,
+        request: StopBackgroundTaskRequest,
+    ) -> StopBackgroundTaskOutcome {
+        let current = self.connection.rpc.generation();
+        if request.generation != current {
+            return StopBackgroundTaskOutcome::NotSent(Refusal::StaleGeneration { current });
+        }
+        let process = request.task.0;
+        let outcome = self
+            .connection
+            .call("thread/backgroundTerminals/terminate", |session| {
+                let thread = session.terminal_thread(request.owner.as_ref())?;
+                Ok((
+                    json!({"threadId": thread, "processId": process}),
+                    Call::Terminate { process },
+                ))
+            })
+            .await;
+        match outcome {
+            CallOutcome::Refused(refusal) => StopBackgroundTaskOutcome::NotSent(refusal),
+            CallOutcome::Reply(result) => match result["terminated"].as_bool() {
+                Some(true) => StopBackgroundTaskOutcome::Asked,
+                Some(false) => StopBackgroundTaskOutcome::NotRunning,
+                None => StopBackgroundTaskOutcome::Unconfirmed,
+            },
+            CallOutcome::Error(error) => StopBackgroundTaskOutcome::Refused {
+                reason: rejection_reason(&error),
+            },
+            CallOutcome::TimedOut | CallOutcome::Lost => StopBackgroundTaskOutcome::Unconfirmed,
+        }
     }
 
     /// Codex takes model and effort as overrides on `turn/start`, so a change is kept
