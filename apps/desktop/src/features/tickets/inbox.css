@@ -126,7 +126,7 @@
 }
 .inbox-snooze-time {
   margin-left: auto;
-  padding-left: 16px;
+  padding-left: 12px;
 }
 
 .inbox-triage-document {
@@ -137,10 +137,18 @@
   padding: 24px 40px 0;
 }
 .inbox-triage-card {
-  padding: 14px 16px 12px;
+  padding: 16px 20px;
 }
-.inbox-triage-context,
-.inbox-triage-actions {
+.inbox-triage-card > p {
+  max-width: 64ch;
+}
+.inbox-triage-document [data-slot="card-footer"] {
+  gap: 8px;
+}
+.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+  padding-inline: 9px;
+}
+.inbox-triage-context {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -150,32 +158,62 @@
   width: 16px;
   height: 16px;
 }
-.inbox-triage-actions {
-  margin-top: 12px;
-}
-.inbox-triage-spacer {
-  flex: 1;
-}
 .inbox-chat-detail {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
 }
+/* A ticket opened from the Chat beside the Inbox sits beside the Chat, both in
+   the detail panel, so the Chat is never moved (its scroll and views stay):
+   the list steps aside, as it does when a ticket is expanded. Where the two
+   panes do not fit, the ticket takes the pane and the Chat waits unseen. */
+.inbox-detail {
+  display: contents;
+}
+.inbox-detail[data-beside] {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.inbox-detail[data-beside] > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.inbox-detail[data-beside] > .inbox-chat-detail {
+  height: auto;
+}
+.inbox-detail[data-beside="split"] > :not(.inbox-chat-detail) {
+  border-inline-start: 1px solid var(--border);
+}
+.inbox-detail[data-beside="stacked"] .return-to-list {
+  display: inline-flex;
+}
+.inbox-detail[data-beside="stacked"] > .inbox-chat-detail {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
 .ticket-detail[hidden] {
   display: none;
 }
 .inbox-triage-evidence {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-top: 8px;
+  gap: 8px 14px;
+  margin-top: 10px;
   overflow: hidden;
 }
-.inbox-triage-evidence > span {
+.inbox-triage-evidence-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 100%;
 }
 .inbox-loading {
   pointer-events: none;

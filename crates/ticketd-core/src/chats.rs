@@ -7,6 +7,7 @@
 //! delivered or completed one. Nothing here dispatches work.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -18,13 +19,41 @@ use uuid::Uuid;
 use crate::{Error, FailureKind, Workspace};
 
 pub(crate) mod attachments;
-pub use attachments::{ChatAttachment, ChatAttachmentContent};
+pub use attachments::{
+    ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
+};
 pub(crate) use credit::migrate as migrate_credit;
 mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
+mod files;
 mod receipt;
+pub use files::{
+    ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
+    ChatPatch,
+};
+
+/// The harness and actual folder of the Chat writing through this connection.
+pub(crate) fn origin_chat(
+    connection: &Connection,
+) -> Result<Option<(String, String, bool)>, Error> {
+    let Some((chat_id, _)) = receipt::writer(connection)? else {
+        return Ok(None);
+    };
+    Ok(connection
+        .query_row(
+            "SELECT harness, execution_folder, folder_managed FROM chats WHERE id = ?1",
+            [chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+pub(crate) mod ticket_work;
+pub use ticket_work::{
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+};
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod sub_agents;
@@ -340,6 +369,9 @@ pub struct Chat {
     pub marked_unread: bool,
     /// The person turned this Chat's notifications off.
     pub muted: bool,
+    /// Kept at the top of the active Chats list on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// The native IDs of the sub-agents that lost contact and that the next message has not
     /// told the harness about yet: ticketd holds a note for it. Empty when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -468,11 +500,13 @@ pub struct ChatMessage {
     /// False for assistant text still streaming or cut short by a crash.
     pub complete: bool,
     pub turn_id: Option<String>,
-    /// The agent that wrote it, for assistant text: a sub-agent's words are not the main
-    /// agent's reply (format 105). User input is always the main agent's.
+    /// The lane this message belongs to, whether the agent replied or the person wrote.
     #[serde(default)]
     pub owner: ChatOwner,
-    /// User input with no submission that may have reached the harness.
+    /// The harness run that received a direct message, independent of the Main Chat turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_sub_agent_run_id: Option<String>,
+    /// Main Chat input with no submission that may have reached the harness.
     pub queued: bool,
     /// Kept for draft recovery and excluded from dispatch while the edit is held.
     #[serde(default)]
@@ -485,6 +519,22 @@ pub struct ChatMessage {
     pub note: Option<ChatMessageNote>,
     pub attempts: Vec<ChatSubmissionAttempt>,
     pub created_at: String,
+}
+
+/// Evidence for a message sent to a sub-agent, which never enters the Main Chat queue.
+pub enum ChatSubAgentInputOutcome {
+    Accepted {
+        native_run_id: String,
+    },
+    /// The harness reported this input's run only after it ended.
+    AcceptedEnded {
+        native_run_id: String,
+        state: ChatSubAgentState,
+        stopped_by: Option<ChatSubAgentStopper>,
+        detail: Option<String>,
+    },
+    NotSent,
+    Uncertain,
 }
 
 /// What ticketd told the harness along with a message, kept as it was said.
@@ -1172,7 +1222,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1197,6 +1247,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default(),
         title_is_custom: row.get(16)?,
+        pinned: row.get(17)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -1216,13 +1267,30 @@ fn list_scope(filter: ChatListFilter) -> &'static str {
 const LIST_ORDER: &str =
     "(SELECT MAX(sequence) FROM chat_changes WHERE chat_id = chats.id) DESC, id";
 
+fn chat_list_order(filter: ChatListFilter) -> String {
+    match filter {
+        ChatListFilter::Active => format!("pinned DESC, {LIST_ORDER}"),
+        ChatListFilter::Archived | ChatListFilter::Trashed => LIST_ORDER.to_owned(),
+    }
+}
+
 /// Saved input that can be queued, including an original held for editing.
-pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user'
+pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user' AND m.sub_agent_id IS NULL
     AND NOT EXISTS (
         SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
              OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
     )";
+
+fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String, i64)>, Error> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, COALESCE(queue_position, position) AS queue_order
+         FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
+         ORDER BY queue_order, position"
+    ))?;
+    let rows = statement.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
     let mut chat = connection
@@ -1253,7 +1321,7 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
     let message = connection
         .query_row(
-            "SELECT id, position, role, text, complete, turn_id, created_at, editing, requires_link_context, sub_agent_id, note FROM chat_messages WHERE id = ?1",
+            "SELECT id, position, role, text, complete, turn_id, created_at, editing, requires_link_context, sub_agent_id, note, native_sub_agent_run_id FROM chat_messages WHERE id = ?1",
             [id],
             |row| {
                 Ok(ChatMessage {
@@ -1269,6 +1337,7 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
                     editing: row.get(7)?,
                     requires_link_context: row.get(8)?,
                     owner: ChatOwner::from_column(row.get(9)?),
+                    native_sub_agent_run_id: row.get(11)?,
                     note: row
                         .get::<_, Option<String>>(10)?
                         .and_then(|text| serde_json::from_str(&text).ok()),
@@ -1302,9 +1371,25 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
             })
         })?
         .collect::<Result<_, _>>()?;
-    message.queued =
-        message.role == ChatRole::User && message.standing() == ChatInputStanding::Queued;
+    message.queued = message.role == ChatRole::User
+        && message.owner == ChatOwner::Main
+        && message.standing() == ChatInputStanding::Queued;
     Ok(Some(message))
+}
+
+fn tool_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTool> {
+    Ok(ChatTool {
+        id: row.get(0)?,
+        position: row.get(1)?,
+        turn_id: row.get(2)?,
+        name: row.get(3)?,
+        input: row.get(4)?,
+        state: named(row, 5)?,
+        output: row.get(6)?,
+        output_truncated: row.get(7)?,
+        started_at: row.get(8)?,
+        owner: ChatOwner::from_column(row.get(9)?),
+    })
 }
 
 fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<ChatItem>, Error> {
@@ -1334,20 +1419,7 @@ fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<Cha
             .query_row(
                 "SELECT id, position, turn_id, name, input, state, output, output_truncated, started_at, sub_agent_id FROM chat_tools WHERE id = ?1",
                 [id],
-                |row| {
-                    Ok(ChatTool {
-                        id: row.get(0)?,
-                        position: row.get(1)?,
-                        turn_id: row.get(2)?,
-                        name: row.get(3)?,
-                        input: row.get(4)?,
-                        state: named(row, 5)?,
-                        output: row.get(6)?,
-                        output_truncated: row.get(7)?,
-                        started_at: row.get(8)?,
-                        owner: ChatOwner::from_column(row.get(9)?),
-                    })
-                },
+                tool_from_row,
             )
             .optional()?
             .map(ChatItem::Tool),
@@ -1885,7 +1957,7 @@ fn save_input_request(
     Ok(request)
 }
 
-fn delete_queued_input(connection: &Connection, message_id: &str) -> Result<(), Error> {
+fn delete_user_input(connection: &Connection, message_id: &str) -> Result<(), Error> {
     connection.execute(
         "DELETE FROM chat_submission_attempts WHERE message_id = ?1",
         [message_id],
@@ -2399,7 +2471,7 @@ fn require_input(
         return Err(not_input());
     }
     read_message(connection, message_id)?
-        .filter(|message| message.role == ChatRole::User)
+        .filter(|message| message.role == ChatRole::User && message.owner == ChatOwner::Main)
         .ok_or_else(not_input)
 }
 
@@ -2679,12 +2751,54 @@ impl Workspace {
         text: &str,
         files: &[ChatAttachmentContent],
     ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(command_id, chat, picks, text, files, None)
+    }
+
+    /// Creates the Chat and attaches the stable checkout ID in the same transaction.
+    pub fn create_chat_for_first_message_in_worktree(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Uuid,
+    ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(
+            command_id,
+            chat,
+            picks,
+            text,
+            files,
+            Some(worktree_id),
+        )
+    }
+
+    fn create_chat_for_first_message_at(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Option<Uuid>,
+    ) -> Result<Chat, Error> {
         let (request, settings_only, legacy) = creation_requests(&chat, picks, text, files);
         self.chat_write(|connection| {
             if let Some(ChatCreationReplay::Exact(chat) | ChatCreationReplay::Legacy(chat)) =
                 replay_chat_creation(connection, command_id, &request, &settings_only, &legacy)?
             {
+                if crate::managed_worktrees::chat_worktree_id(connection, &chat.id)? != worktree_id
+                {
+                    return Err(Error::RequestConflict(command_id.to_owned()));
+                }
                 return Ok(chat);
+            }
+            if worktree_id.is_none() && !chat.folder_managed {
+                crate::managed_worktrees::require_worktree_selection(
+                    connection,
+                    std::path::Path::new(&chat.execution_folder),
+                )?;
             }
             if text.trim().is_empty() && files.is_empty() {
                 return Err(invalid("Chat input must not be empty"));
@@ -2695,8 +2809,20 @@ impl Workspace {
                     file.ensure_fits(limit)?;
                 }
             }
-            create_chat_with_request(connection, Some(command_id), chat, request)
+            let created = create_chat_with_request(connection, Some(command_id), chat, request)?;
+            if let Some(id) = worktree_id {
+                crate::managed_worktrees::attach_chat(connection, &created, id)?;
+            }
+            Ok(created)
         })
+    }
+
+    /// Preflight before allocating an external resource for a first send.
+    pub fn validate_chat_links(&self, links: &[ChatLink]) -> Result<(), Error> {
+        for link in links {
+            ensure_link_target(&self.connection, link)?;
+        }
+        Ok(())
     }
 
     pub fn chat(&self, id: &str) -> Result<Chat, Error> {
@@ -2778,8 +2904,9 @@ impl Workspace {
     // ponytail: unpaged; add a limit when workspaces hold thousands of Chats.
     pub fn list_chats(&self, filter: ChatListFilter) -> Result<Vec<Chat>, Error> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT id FROM chats WHERE {} ORDER BY {LIST_ORDER}",
-            list_scope(filter)
+            "SELECT id FROM chats WHERE {} ORDER BY {}",
+            list_scope(filter),
+            chat_list_order(filter)
         ))?;
         let ids = statement
             .query_map([], |row| row.get::<_, String>(0))?
@@ -2795,8 +2922,9 @@ impl Workspace {
     pub fn chat_summaries(&self, filter: ChatListFilter) -> Result<Vec<ChatSummary>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT {CHAT_COLUMNS} FROM chats WHERE {} ORDER BY {LIST_ORDER}",
-                list_scope(filter)
+                "SELECT {CHAT_COLUMNS} FROM chats WHERE {} ORDER BY {}",
+                list_scope(filter),
+                chat_list_order(filter)
             ))?;
             let mut chats = statement
                 .query_map([], chat_from_row)?
@@ -2914,6 +3042,18 @@ impl Workspace {
         if folder.trim().is_empty() {
             return Err(invalid("a Chat needs an execution folder"));
         }
+        if self.chat_worktree_id(id)?.is_some() {
+            let mut chat = self.chat(id)?;
+            chat.execution_folder = folder.to_owned();
+            if !self.chat_execution_folder_available(&chat)? {
+                return Err(crate::managed_worktrees::error(
+                    "restore the original worktree, or choose another folder",
+                ));
+            }
+        }
+        // Folder recovery can also pick a checkout with no prior Chat link.
+        // Hold the shared claim through the write so removal cannot win in between.
+        let _worktree_use = self.acquire_managed_worktree_use(Path::new(folder))?;
         self.update_chat(id, |connection| {
             connection.execute(
                 "UPDATE chats SET execution_folder = ?2, folder_managed = ?3 WHERE id = ?1",
@@ -3069,6 +3209,23 @@ impl Workspace {
                 params![id, muted],
             )?;
             Ok(())
+        })
+    }
+
+    /// Keeps a Chat at the top of the active list on this device.
+    pub fn set_chat_pinned(&mut self, id: &str, pinned: bool) -> Result<Chat, Error> {
+        self.chat_write(|connection| {
+            let mut chat = read_chat(connection, id)?;
+            if chat.pinned != pinned {
+                connection.execute(
+                    "UPDATE chats SET pinned = ?2 WHERE id = ?1",
+                    params![id, pinned],
+                )?;
+                chat.pinned = pinned;
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(chat)
         })
     }
 
@@ -3340,7 +3497,7 @@ impl Workspace {
                     return Err(invalid("the original message is no longer held for editing"));
                 }
                 requires_link_context |= message.requires_link_context;
-                delete_queued_input(connection, original)?;
+                delete_user_input(connection, original)?;
             }
             let links_changed = !links.is_empty() && add_links(connection, chat_id, links)?;
             let run = if matches!(source, InputSource::AutomationReply) {
@@ -3523,7 +3680,7 @@ impl Workspace {
             let Some(message) = message.filter(|message| message.queued) else {
                 return Err(invalid("this input is not in the queue"));
             };
-            delete_queued_input(connection, message_id)?;
+            delete_user_input(connection, message_id)?;
             let position = log(connection, chat_id, "chat", chat_id)?;
             if message.editing {
                 advance_change_floor(connection, chat_id, position)?;
@@ -3594,7 +3751,7 @@ impl Workspace {
         Ok(self
             .connection
             .query_row(
-                "SELECT text FROM chat_messages WHERE chat_id = ?1 AND role = 'user'
+                "SELECT text FROM chat_messages WHERE chat_id = ?1 AND role = 'user' AND sub_agent_id IS NULL
                  ORDER BY rowid LIMIT 1",
                 [chat_id],
                 |row| row.get(0),
@@ -3602,19 +3759,60 @@ impl Workspace {
             .optional()?)
     }
 
-    /// Queued input in the order it was saved, including originals held for editing.
+    /// Changes the order of visible queued input without moving transcript items.
+    /// `sending` is what the Chat host is already holding for dispatch.
+    pub fn reorder_queued_message(
+        &mut self,
+        chat_id: &str,
+        expected_order: &[String],
+        order: &[String],
+        sending: &[String],
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            if read_chat(connection, chat_id)?.trashed {
+                return Err(Error::ChatTrashed(chat_id.to_owned()));
+            }
+            let positions = queue_positions(connection, chat_id)?;
+            let visible: Vec<_> = positions
+                .iter()
+                .filter(|(id, _)| !sending.contains(id))
+                .collect();
+            let current: Vec<_> = visible.iter().map(|(id, _)| id.as_str()).collect();
+            if current == order {
+                return Ok(());
+            }
+            if current != expected_order {
+                return Err(invalid(
+                    "the Chat queue changed; refresh it before reordering",
+                ));
+            }
+            if order.len() != current.len()
+                || order.iter().collect::<HashSet<_>>() != expected_order.iter().collect()
+            {
+                return Err(invalid(
+                    "the new order must include each queued message once",
+                ));
+            }
+            let mut update = connection
+                .prepare_cached("UPDATE chat_messages SET queue_position = ?2 WHERE id = ?1")?;
+            for (id, (previous, position)) in order.iter().zip(visible) {
+                if id != previous {
+                    update.execute(params![id, position])?;
+                }
+            }
+            log(connection, chat_id, "chat", chat_id)?;
+            trim(connection, chat_id)?;
+            Ok(())
+        })
+    }
+
+    /// Queued input in dispatch order, including originals held for editing.
     pub fn chat_queue(&self, chat_id: &str) -> Result<Vec<ChatMessage>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             read_chat(connection, chat_id)?;
-            let mut statement = connection.prepare(&format!(
-                "SELECT id FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
-                 ORDER BY position"
-            ))?;
-            let ids = statement
-                .query_map([chat_id], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut queue = Vec::with_capacity(ids.len());
-            for id in ids {
+            let positions = queue_positions(connection, chat_id)?;
+            let mut queue = Vec::with_capacity(positions.len());
+            for (id, _) in positions {
                 queue.extend(read_message(connection, &id)?.filter(|message| message.queued));
             }
             Ok(queue)
@@ -3629,6 +3827,121 @@ impl Workspace {
     ) -> Result<bool, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             Ok(require_input(connection, chat_id, message_id)?.requires_link_context)
+        })
+    }
+
+    /// Saves a direct sub-agent message and its possible submission before transport.
+    /// It cannot enter the Main Chat queue, including after a crash.
+    pub fn begin_chat_sub_agent_input(
+        &mut self,
+        chat_id: &str,
+        native_id: &str,
+        attempt_id: &str,
+        text: &str,
+        intent: ChatSubmissionIntent,
+    ) -> Result<(), Error> {
+        if text.trim().is_empty() {
+            return Err(invalid("Chat input must not be empty"));
+        }
+        self.chat_write(|connection| {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
+                return Err(Error::ChatTrashed(chat_id.to_owned()));
+            }
+            let unattended = connection.query_row(
+                "SELECT automation_run_id IS NOT NULL FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if unattended {
+                return Err(invalid("direct sub-agent input is unavailable in Automation Chats"));
+            }
+            let record = sub_agents::record_id(chat_id, native_id);
+            if !owned(connection, "chat_sub_agents", chat_id, &record)? {
+                return Err(invalid("the sub-agent does not belong to this Chat"));
+            }
+            let message_id = Uuid::new_v4().to_string();
+            let position = log(connection, chat_id, "message", &message_id)?;
+            connection.execute(
+                "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, sub_agent_id)
+                 VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
+                params![message_id, chat_id, position, text, native_id],
+            )?;
+            connection.execute(
+                "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
+                 VALUES (?1, ?2, ?3, ?4, 'possible')",
+                params![attempt_id, chat_id, message_id, name(intent)?],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Records evidence only for the named sub-agent's submission. An input echo and
+    /// the reply may arrive in either order. Keep the first acceptance and remove
+    /// messages that definitely did not go out.
+    pub fn settle_chat_sub_agent_input(
+        &mut self,
+        chat_id: &str,
+        native_id: &str,
+        attempt_id: &str,
+        outcome: ChatSubAgentInputOutcome,
+    ) -> Result<bool, Error> {
+        self.chat_write(|connection| {
+            let Some((message_id, delivery, acknowledged_run)) = connection
+                .query_row(
+                    "SELECT m.id, a.delivery, m.native_sub_agent_run_id FROM chat_submission_attempts a
+                     JOIN chat_messages m ON m.id = a.message_id
+                     WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
+                    params![attempt_id, chat_id, native_id],
+                    |row| Ok((
+                        row.get::<_, String>(0)?,
+                        named::<ChatDelivery>(row, 1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    )),
+                )
+                .optional()?
+            else {
+                return Ok(false);
+            };
+            let acknowledged = delivery == ChatDelivery::Acknowledged;
+            let (native_run_id, ending) = match outcome {
+                ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id, None),
+                ChatSubAgentInputOutcome::AcceptedEnded { native_run_id, state, stopped_by, detail } => {
+                    (native_run_id, Some((state, stopped_by, None, detail)))
+                }
+                ChatSubAgentInputOutcome::NotSent | ChatSubAgentInputOutcome::Uncertain
+                    if acknowledged => return Ok(true),
+                ChatSubAgentInputOutcome::NotSent => {
+                    delete_user_input(connection, &message_id)?;
+                    let position = log(connection, chat_id, "message", &message_id)?;
+                    advance_change_floor(connection, chat_id, position)?;
+                    trim(connection, chat_id)?;
+                    return Ok(false);
+                }
+                ChatSubAgentInputOutcome::Uncertain => {
+                    observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Uncertain, None)?;
+                    trim(connection, chat_id)?;
+                    return Ok(false);
+                }
+            };
+            // Preserve the first acceptance if an echo and reply disagree. Save a
+            // matching terminal run before publishing or reprojecting its message.
+            if let Some(ending) = ending
+                && (!acknowledged || acknowledged_run.as_ref() == Some(&native_run_id))
+            {
+                sub_agents::record_terminal_input(connection, chat_id, native_id, &native_run_id, ending)?;
+            }
+            if acknowledged {
+                log(connection, chat_id, "message", &message_id)?;
+            } else {
+                connection.execute(
+                    "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
+                    params![message_id, native_run_id],
+                )?;
+                observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Acknowledged, None)?;
+            }
+            trim(connection, chat_id)?;
+            Ok(true)
         })
     }
 
@@ -4047,7 +4360,7 @@ impl Workspace {
                       OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
                  SELECT DISTINCT t.id, t.reference FROM tickets t WHERE t.id IN (
                      SELECT a.ticket_id FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-                     WHERE w.chat_id IN (SELECT id FROM running)
+                     WHERE w.chat_id IN (SELECT id FROM running) AND w.explicit_work = 0
                      UNION
                      SELECT h.ticket_id FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
                      WHERE h.kind = 'status' AND w.chat_id IN (SELECT id FROM running))
@@ -4235,6 +4548,44 @@ impl Workspace {
             .query_map([after], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         Ok(changed)
+    }
+
+    /// Sub-agent Step evidence before a visible history window, without command output.
+    pub fn chat_sub_agent_tools_before(
+        &self,
+        chat_id: &str,
+        before: i64,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND position < ?2 AND sub_agent_id IS NOT NULL",
+        )?;
+        Ok(statement
+            .query_map(params![chat_id, before], tool_from_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Completed Steps of the agent who reported these files, within the same turn.
+    pub fn chat_steps_for_report(
+        &self,
+        chat_id: &str,
+        report: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        // A report without a turn cannot establish which earlier edit it covers.
+        let Some(turn_id) = &report.turn_id else {
+            return Ok(Vec::new());
+        };
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS ?3
+               AND state = 'completed' AND id <> ?4 ORDER BY position DESC",
+        )?;
+        Ok(statement
+            .query_map(
+                params![chat_id, turn_id, report.owner.column(), report.id],
+                tool_from_row,
+            )?
+            .collect::<Result<_, _>>()?)
     }
 
     /// The whole stored output of one of the Chat's tool calls; `None` when it has none

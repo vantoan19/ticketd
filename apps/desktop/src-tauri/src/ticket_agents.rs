@@ -13,14 +13,15 @@
 //! sub-agents, the oldest start first.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use serde::Serialize;
 use ticketd_chat_host::{Activity, ChatLive};
 use ticketd_core::{
     Chat, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLinkKind, ChatOwner,
-    ChatSubAgent, ChatSubAgentState, ChatToolState, Workspace,
+    ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt, TicketWorkState,
+    TicketWorkWorker, Workspace,
 };
 
 use crate::chat_view::{
@@ -29,11 +30,27 @@ use crate::chat_view::{
 };
 use crate::chats::{Outcome, SUMMARY_ITEMS, live_requests_outside};
 
-/// A request waiting for the person, as the label words it.
+/// A pending request and its summary in compact views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ApprovalView {
-    /// The command (or subject) it asks to run.
+pub struct RequestView {
+    pub id: String,
     pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkView {
+    pub id: String,
+    pub task: String,
+    pub state: TicketWorkState,
+    pub unidentified_sub_agent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ticketd_core::RecordOrigin>,
+}
+
+#[derive(Default)]
+struct PendingRequests {
+    approval: Option<RequestView>,
+    question: Option<RequestView>,
 }
 
 /// One agent at work on a ticket. The field meanings are in the run contract
@@ -56,19 +73,27 @@ pub struct TicketAgentView {
     pub started_at: String,
     /// The main agent's current step in words.
     pub doing: Option<String>,
-    pub approval: Option<ApprovalView>,
+    pub approval: Option<RequestView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<RequestView>,
+    /// The live request still belongs to the ticket of a completed attempt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub request_after_finish: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkView>,
 }
 
 /// What one Chat says, read once for however many tickets ask.
+type Owner = (String, Option<String>);
+
 struct Facts {
     chat: Chat,
     live: ChatLive,
     summary: Summary,
     sub_agents: Vec<ChatSubAgent>,
     items: Vec<ChatItem>,
-    /// The pending approvals a person can answer, by the sub-agent that asked (`None`:
-    /// the main agent).
-    approvals: HashMap<Option<String>, String>,
+    /// The pending requests by the sub-agent that asked (`None` is the main agent).
+    requests: HashMap<Option<String>, PendingRequests>,
 }
 
 impl Facts {
@@ -119,14 +144,73 @@ impl Facts {
             chat_title: self.summary.title.clone(),
             harness_id: chat.harness.clone(),
             harness_name: harness_name(&chat.harness).to_owned(),
-            approval: self.approvals.get(&native).map(|summary| ApprovalView {
-                summary: summary.clone(),
-            }),
+            approval: self
+                .requests
+                .get(&native)
+                .and_then(|asks| asks.approval.clone()),
+            question: self
+                .requests
+                .get(&native)
+                .and_then(|asks| asks.question.clone()),
+            request_after_finish: false,
+            work: None,
             sub_agent: native,
             model,
             title,
             started_at,
             doing,
+        })
+    }
+
+    fn work_view(&self, work: &TicketWorkAttempt) -> Option<TicketAgentView> {
+        let native = work.worker.sub_agent();
+        let sub_agent =
+            native.and_then(|id| self.sub_agents.iter().find(|record| record.native_id == id));
+        if work.state == TicketWorkState::Finished {
+            let owner = match native {
+                Some(_) => Some(sub_agent?),
+                None => None,
+            };
+            let mut view = self.view(owner)?;
+            view.request_after_finish = true;
+            return (view.approval.is_some() || view.question.is_some()).then_some(view);
+        }
+        let unidentified = work.worker == TicketWorkWorker::UnidentifiedSubAgent;
+        let working = work.state == TicketWorkState::Working;
+        if working && native.is_none() && !self.main_runs() {
+            return None;
+        }
+        let asks = (working && !unidentified)
+            .then(|| self.requests.get(&native.map(str::to_owned)))
+            .flatten();
+        Some(TicketAgentView {
+            id: work.id.clone(),
+            chat_id: work.chat_id.clone(),
+            retention: retention(&self.chat),
+            chat_title: self.summary.title.clone(),
+            sub_agent: native.map(str::to_owned),
+            harness_id: self.chat.harness.clone(),
+            harness_name: harness_name(&self.chat.harness).to_owned(),
+            model: if unidentified {
+                None
+            } else if let Some(sub_agent) = sub_agent {
+                sub_agent_model(sub_agent, &self.chat.harness, &self.live)
+            } else {
+                main_agent_model(&self.live)
+            },
+            title: work.task.clone(),
+            started_at: work.started_at.clone(),
+            doing: None,
+            approval: asks.and_then(|asks| asks.approval.clone()),
+            question: asks.and_then(|asks| asks.question.clone()),
+            request_after_finish: false,
+            work: Some(WorkView {
+                id: work.id.clone(),
+                task: work.task.clone(),
+                state: work.state,
+                unidentified_sub_agent: unidentified,
+                origin: work.origin.clone(),
+            }),
         })
     }
 
@@ -162,6 +246,8 @@ pub struct Reader<'a> {
     live: &'a HashMap<String, ChatLive>,
     summarize: &'a Summarize<'a>,
     facts: HashMap<String, Rc<Facts>>,
+    work: Vec<TicketWorkAttempt>,
+    owners: HashSet<Owner>,
 }
 
 impl<'a> Reader<'a> {
@@ -170,14 +256,37 @@ impl<'a> Reader<'a> {
         chats: &'a [Chat],
         live: &'a HashMap<String, ChatLive>,
         summarize: &'a Summarize<'a>,
-    ) -> Self {
-        Self {
+    ) -> Outcome<Self> {
+        let (focus, mut work) = workspace.read(|workspace| {
+            Ok((
+                workspace.active_ticket_work_focus()?,
+                workspace.visible_ticket_work()?,
+            ))
+        })?;
+        let owners = focus
+            .iter()
+            .map(|work| {
+                (
+                    work.chat_id.clone(),
+                    work.worker.sub_agent().map(str::to_owned),
+                )
+            })
+            .collect();
+        work.extend(focus.into_iter().filter(|attempt| {
+            attempt.state == TicketWorkState::Finished
+                && live
+                    .get(&attempt.chat_id)
+                    .is_some_and(|chat| !chat.interactions.is_empty())
+        }));
+        Ok(Self {
             workspace,
             chats,
             live,
             summarize,
             facts: HashMap::new(),
-        }
+            work,
+            owners,
+        })
     }
 
     fn facts(&mut self, chat: &Chat) -> Outcome<Rc<Facts>> {
@@ -197,7 +306,7 @@ impl<'a> Reader<'a> {
             tracker.note(request);
         }
         let facts = Rc::new(Facts {
-            approvals: approvals(
+            requests: requests(
                 &snapshot.chat,
                 &live,
                 snapshot.items.iter().chain(&outside),
@@ -225,7 +334,7 @@ impl<'a> Reader<'a> {
             })
             .map(|chat| (chat.id.clone(), None))
             .collect();
-        // A sub-agent that asks for approval is at work on the ticket its Chat is linked
+        // A sub-agent that asks for input is at work on the ticket its Chat is linked
         // to, before it has written anything: the label names it, not the main agent. A
         // Chat that only a writer's credit brings in is not linked, and its other
         // sub-agents' requests say nothing about this ticket.
@@ -240,16 +349,22 @@ impl<'a> Reader<'a> {
             let facts = self.facts(chat)?;
             wanted.extend(
                 facts
-                    .approvals
-                    .keys()
-                    .flatten()
-                    .map(|native| (chat_id.clone(), Some(native.clone()))),
+                    .requests
+                    .iter()
+                    .filter(|(_, requests)| {
+                        requests.approval.is_some() || requests.question.is_some()
+                    })
+                    .filter_map(|(native, _)| native.clone().map(|id| (chat_id.clone(), Some(id)))),
             );
         }
         wanted.sort();
         wanted.dedup();
         let mut rows = Vec::new();
-        for (chat_id, native) in wanted {
+        for (chat_id, native) in wanted
+            .into_iter()
+            .filter(|owner| !self.owners.contains(owner))
+            .collect::<Vec<_>>()
+        {
             let Some(chat) = self.chats.iter().find(|chat| chat.id == chat_id) else {
                 continue;
             };
@@ -264,6 +379,20 @@ impl<'a> Reader<'a> {
             };
             if let Some(view) = view {
                 rows.push((view, facts.summary.updated_at.clone()));
+            }
+        }
+        let work: Vec<_> = self
+            .work
+            .iter()
+            .filter(|work| work.ticket_id == ticket_id)
+            .cloned()
+            .collect();
+        for attempt in work {
+            if let Some(chat) = self.chats.iter().find(|chat| chat.id == attempt.chat_id) {
+                let facts = self.facts(chat)?;
+                if let Some(view) = facts.work_view(&attempt) {
+                    rows.push((view, facts.summary.updated_at.clone()));
+                }
             }
         }
         order(&mut rows);
@@ -298,6 +427,11 @@ impl<'a> Reader<'a> {
         for (id, reference) in self.workspace.tickets_with_running_writers()? {
             tickets.insert(id, reference);
         }
+        for attempt in &self.work {
+            if let Some(reference) = self.workspace.ticket_reference_of(&attempt.ticket_id)? {
+                tickets.insert(attempt.ticket_id.clone(), reference);
+            }
+        }
         let mut all = Vec::new();
         for (id, reference) in tickets {
             let agents = self.agents(&id, &reference)?;
@@ -317,6 +451,18 @@ pub fn order(rows: &mut [(TicketAgentView, String)]) {
         a.approval
             .is_none()
             .cmp(&b.approval.is_none())
+            .then_with(|| a.question.is_none().cmp(&b.question.is_none()))
+            .then_with(|| {
+                a.work
+                    .as_ref()
+                    .is_none_or(|work| work.state == TicketWorkState::Working)
+                    .cmp(
+                        &b.work
+                            .as_ref()
+                            .is_none_or(|work| work.state == TicketWorkState::Working),
+                    )
+                    .reverse()
+            })
             .then_with(|| b_active.cmp(a_active))
             .then_with(|| a.chat_id.cmp(&b.chat_id))
             .then_with(|| a.sub_agent.is_some().cmp(&b.sub_agent.is_some()))
@@ -324,21 +470,19 @@ pub fn order(rows: &mut [(TicketAgentView, String)]) {
     });
 }
 
-/// The approvals waiting for the person in a Chat, by the agent that asked, each as the
-/// command or subject it asks to run. Only a request the host still holds can be answered.
-fn approvals<'a>(
+/// Only requests the host still holds can be answered.
+fn requests<'a>(
     chat: &Chat,
     live: &ChatLive,
     records: impl IntoIterator<Item = &'a ChatItem>,
     tracker: &Tracker,
-) -> HashMap<Option<String>, String> {
-    let mut found = HashMap::new();
+) -> HashMap<Option<String>, PendingRequests> {
+    let mut found = HashMap::<_, PendingRequests>::new();
     for record in records {
         let ChatItem::Interaction(interaction) = record else {
             continue;
         };
-        if interaction.kind != ChatInteractionKind::Approval
-            || interaction.state != ChatInteractionState::Pending
+        if interaction.state != ChatInteractionState::Pending
             || !live
                 .interactions
                 .iter()
@@ -353,21 +497,23 @@ fn approvals<'a>(
                     state: "pending",
                     command,
                     subject,
+                    title,
                     ..
-                } => Some(
-                    command
-                        .or(subject)
-                        .unwrap_or_else(|| "a command".to_owned()),
-                ),
+                } => Some(command.or(subject).unwrap_or(title)),
                 _ => None,
             });
         let owner = match &interaction.owner {
             ChatOwner::Main => None,
             ChatOwner::SubAgent { native_id } => Some(native_id.clone()),
         };
-        found.entry(owner).or_insert_with(|| {
-            let summary = summary.unwrap_or_else(|| "a command".to_owned());
-            crate::chat_view::cut_at_word(&summary, 120)
+        let pending = found.entry(owner).or_default();
+        let slot = match interaction.kind {
+            ChatInteractionKind::Approval => &mut pending.approval,
+            ChatInteractionKind::Question => &mut pending.question,
+        };
+        slot.get_or_insert_with(|| RequestView {
+            id: interaction.id.clone(),
+            summary: summary.unwrap_or_else(|| interaction.prompt.clone()),
         });
     }
     found
@@ -410,6 +556,7 @@ mod tests {
             read_through: None,
             marked_unread: false,
             muted: false,
+            pinned: false,
             restart_notice: Vec::new(),
             created_at: String::new(),
         }
@@ -461,11 +608,14 @@ mod tests {
         let live = live_asking(&["asked-by-sub"]);
         let tracker = Tracker::from_items(&records);
 
-        let found = approvals(&chat(), &live, &records, &tracker);
+        let found = requests(&chat(), &live, &records, &tracker);
 
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), 1);
         assert_eq!(
-            found.get(&Some("sa-tests".to_owned())).map(String::as_str),
+            found
+                .get(&Some("sa-tests".to_owned()))
+                .and_then(|asks| asks.approval.as_ref())
+                .map(|request| request.summary.as_str()),
             Some("npm test -- rate-limit")
         );
     }
@@ -475,6 +625,6 @@ mod tests {
         let records = vec![ask("gone", ChatOwner::Main, ChatInteractionState::Pending)];
         let tracker = Tracker::from_items(&records);
 
-        assert!(approvals(&chat(), &ChatLive::idle(), &records, &tracker).is_empty());
+        assert!(requests(&chat(), &ChatLive::idle(), &records, &tracker).is_empty());
     }
 }

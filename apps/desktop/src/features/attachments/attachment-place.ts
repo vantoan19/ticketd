@@ -13,3 +13,8 @@ export type PlaceFile = {
  * opens, so the text is free to change until then.
  */
 export const AttachmentPlace = createContext<(() => PlaceFile[]) | null>(null);
+
+/** A host pane can open a Markdown attachment in its own preview surface. */
+export const AttachmentOpenInPane = createContext<
+  ((uri: string, label: string | undefined, opener: HTMLElement) => void) | null
+>(null);

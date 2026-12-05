@@ -49,6 +49,8 @@ pub use instructions::{
     WorkspaceInstructions,
 };
 mod evidence;
+mod provenance;
+pub use provenance::{OriginChannel, RecordOrigin};
 mod pull_requests;
 pub use pull_requests::{
     GithubPullRequest, GithubPullRequestAttention, GithubPullRequestCheck,
@@ -87,6 +89,14 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod managed_worktrees;
+mod worktree_storage;
+pub use managed_worktrees::{
+    ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,
+    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices, WorktreeRemovalBlocker,
+    WorktreeRemovalOutcome, WorktreeRemovalPreview,
+};
+pub use worktree_storage::WorktreeStorageMeasurement;
 mod project_remote;
 mod projects;
 mod relationships;
@@ -166,9 +176,9 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES, PDF_PREVIEW_BYTES, PreviewStatus,
-    PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt,
-    TextScope,
+    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentMedia, AttachmentPreview,
+    HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
+    PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
@@ -179,6 +189,7 @@ pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftReten
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
+    TicketFile,
 };
 mod automation_advance;
 mod automation_agents;
@@ -221,17 +232,20 @@ pub use chats::{
     AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
     CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment, ChatAttachmentContent,
-    ChatCatchUp, ChatChange, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision,
-    ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInteraction,
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkedRecord,
-    ChatListFilter, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
-    ChatOwner, ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun,
+    ChatAttachmentPreview, ChatCatchUp, ChatChange, ChatCreationReplay, ChatDelivery,
+    ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
+    ChatFileDiffKind, ChatFilePatch, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
+    ChatInputStanding, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
+    ChatLink, ChatLinkKind, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatOwner, ChatPatch, ChatPlannedWrite,
+    ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole, ChatSession, ChatSessionOrigin,
+    ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun,
     ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
     ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
     ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit,
     FolderChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    SelectedChatFile, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
+    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -303,6 +317,10 @@ pub enum Error {
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]
     ChatSubmissionUnresolved(String),
+    #[error("worktree: {0}")]
+    Worktree(String),
+    #[error("Select this checkout from Worktrees, or choose another folder.")]
+    WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
     #[error("backup or restore failed: {0}")]
@@ -505,6 +523,8 @@ pub enum Error {
     TicketTagNotFound,
     #[error("a tag description must be one line, up to {max} characters")]
     InvalidTicketTagDescription { max: usize },
+    #[error("a tag glyph name must be 1 to 64 lowercase letters, digits or underscores")]
+    InvalidTicketTagGlyph,
     #[error("the tag image must be a valid static PNG thumbnail up to 96 pixels per side")]
     InvalidTicketTagImage,
     #[error("the name of this group changed to '{0}'; review it before renaming")]
@@ -1061,10 +1081,14 @@ impl Workspace {
                     "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                     [&id],
                 )?;
-                tx.execute(
-                    "INSERT INTO documents (id, body, originating_activity_id) VALUES (?1, ?2, ?3)",
+                let created_at = tx.query_row(
+                    "INSERT INTO documents (id, body, originating_activity_id)
+                     VALUES (?1, ?2, ?3) RETURNING created_at",
                     rusqlite::params![id, body, activity.id],
+                    |row| row.get(0),
                 )?;
+                let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
+                provenance::save(tx, provenance::Kind::Document, &id, None, &origin, None)?;
                 document_links::index_body(tx, &id, body)?;
                 Some(id)
             } else if let Some(id) = existing_document_id {
@@ -1113,6 +1137,14 @@ impl Workspace {
         self.read(|_| {
             let id = relationships::id(&self.connection, reference)?;
             activities::latest(&self.connection, &id)
+        })
+    }
+
+    /// Read the report to inspect for review when ongoing work continues.
+    pub fn latest_review_report(&self, reference: &str) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let id = relationships::id(&self.connection, reference)?;
+            activities::latest_review_report(&self.connection, &id)
         })
     }
 

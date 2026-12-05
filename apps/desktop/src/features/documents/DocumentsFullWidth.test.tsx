@@ -7,10 +7,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadPreferences } from "@/lib/preferences";
 import { TickingChanges } from "@/test/ticking-changes";
 import { Documents } from "./Documents";
+import { DOCUMENTS_PLACE_KEY } from "./documents-place";
 import { documents } from "./api";
 
 window.ResizeObserver ??= class {
@@ -550,4 +552,145 @@ it("lets the Plan crumb's name shorten with an ellipsis, so the bar never draws 
   const text = crumb.querySelector(".document-plan-crumb-name");
   expect(text?.textContent).toBe(name);
   expect(container.querySelector(".document-crumb-sep")).toBeTruthy();
+});
+
+it("an obsolete missing-Document check leaves the Document now open and its place alone", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([row("a"), row("b")]);
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<ComponentProps<typeof Documents>["places"]>;
+  const tree = (active: boolean) => (
+    <TickingChanges>
+      <Documents
+        active={active}
+        capture={false}
+        onCaptureClose={vi.fn()}
+        currentTicket={null}
+        onOpenTicket={vi.fn()}
+        onOpenPlan={vi.fn()}
+        target={null}
+        places={places}
+      />
+    </TickingChanges>
+  );
+  const { rerender } = render(tree(true));
+  await openRow("Doc a");
+  // Coming back to Documents checks that A still exists; the answer is slow.
+  let missing: (reason: unknown) => void = () => {};
+  vi.mocked(documents.version).mockImplementationOnce(
+    () => new Promise((_, reject) => (missing = reject)),
+  );
+  rerender(tree(false));
+  rerender(tree(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Doc b" }));
+  await screen.findByRole("heading", { name: "Doc b" });
+  expect(stored.get(`documents/${DOCUMENTS_PLACE_KEY}`)).toMatchObject({
+    open: "b",
+  });
+
+  missing({ code: "not_found", message: "gone" });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(screen.getByRole("heading", { name: "Doc b" })).toBeTruthy();
+  expect(stored.get(`documents/${DOCUMENTS_PLACE_KEY}`)).toMatchObject({
+    open: "b",
+  });
+});
+
+it("renaming the open Document updates the name its place keeps for Settings' way back", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([row("a")]);
+  vi.mocked(documents.save).mockResolvedValue({
+    ...read("a"),
+    title: "Renamed",
+    updated_at: "u2",
+  });
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<ComponentProps<typeof Documents>["places"]>;
+  render(
+    <TickingChanges>
+      <Documents
+        active
+        capture={false}
+        onCaptureClose={vi.fn()}
+        currentTicket={null}
+        onOpenTicket={vi.fn()}
+        onOpenPlan={vi.fn()}
+        target={null}
+        places={places}
+      />
+    </TickingChanges>,
+  );
+  await openRow("Doc a");
+  fireEvent.click(screen.getByRole("button", { name: /^Edit/ }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+    target: { value: "Renamed" },
+  });
+  await waitFor(
+    () =>
+      expect(stored.get(`documents/${DOCUMENTS_PLACE_KEY}`)).toMatchObject({
+        open: "a",
+        title: "Renamed",
+      }),
+    { timeout: 3000 },
+  );
+});
+
+it("a history recall for a deleted Document closes silently and calls onDropped", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([]);
+  let rejectOpen!: (reason: unknown) => void;
+  vi.mocked(documents.open).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectOpen = reject;
+      }),
+  );
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<ComponentProps<typeof Documents>["places"]>;
+  const onDropped = vi.fn();
+  render(
+    <TickingChanges>
+      <Documents
+        active
+        capture={false}
+        onCaptureClose={vi.fn()}
+        currentTicket={null}
+        onOpenTicket={vi.fn()}
+        onOpenPlan={vi.fn()}
+        target={{ id: "gone", key: 1, recall: true }}
+        places={places}
+        onDropped={onDropped}
+      />
+    </TickingChanges>,
+  );
+  await waitFor(() => expect(documents.open).toHaveBeenCalledWith("gone"));
+  // Seed the Place after mount's layout effect has run so only the not_found rejection can clear it.
+  places.remember("documents", DOCUMENTS_PLACE_KEY, {
+    open: "gone",
+    title: "Gone",
+    scroll: 0,
+  });
+  rejectOpen({ code: "not_found", message: "Document not found" });
+  await waitFor(() => expect(onDropped).toHaveBeenCalledTimes(1));
+  expect(stored.has(`documents/${DOCUMENTS_PLACE_KEY}`)).toBe(false);
+  expect(screen.queryByText(/open the Document/i)).toBeNull();
 });

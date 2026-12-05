@@ -1,20 +1,32 @@
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
+  Archive,
   ArrowLeft,
   BellOff,
   ChevronDown,
   MessagesSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   SquarePen,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
-import { TicketNavigation } from "@/features/tickets/navigation";
+import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
+import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
 import type { ChatStart } from "@/features/chats/ticket-chat";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -30,6 +42,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
+import { SearchInput } from "@/components/ui/search-input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -63,11 +77,33 @@ const EMPTY = {
 } as const;
 /** The list pane's 300px plus the detail pane's 480px: below this one pane shows. */
 const STACK_MIN_WIDTH = 780;
+/** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
+const BESIDE_MIN_WIDTH = 1000;
 const PANEL_STYLE = {
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",
 } as const;
+type ChatFilter = "all" | "working" | "unread";
+const FILTERS: { value: ChatFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "working", label: "Working" },
+  { value: "unread", label: "Unread" },
+];
+
+function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
+  if (
+    (filter === "working" && !isLive(chat)) ||
+    (filter === "unread" && !chat.status.unseen)
+  )
+    return false;
+  return [
+    chat.title,
+    chat.project?.title,
+    chat.first_ticket,
+    ...chat.tickets.map((ticket) => ticket.reference),
+  ].some((text) => text?.toLowerCase().includes(query));
+}
 
 /**
  * Line two's one context item: the first linked ticket's status icon and
@@ -198,7 +234,20 @@ function ChatRow({
             {chatTime(chat.updated_at, now)}
           </span>
           <span className="chat-row-sub">
-            <ChatStatus status={chat.status} activity={chat.activity} spinner />
+            <ChatStatus
+              status={
+                chat.current_step && chat.status.word === "Working"
+                  ? {
+                      ...chat.status,
+                      detail: [chat.status.detail, chat.current_step]
+                        .filter(Boolean)
+                        .join(" · "),
+                    }
+                  : chat.status
+              }
+              activity={chat.activity}
+              spinner
+            />
             <RowContext chat={chat} />
           </span>
           {chat.status.unseen && <span className="sr-only">, unread</span>}
@@ -241,8 +290,13 @@ type Open =
   | null;
 
 /** "← T-KQ12 /": back to the ticket the Chat was opened from. */
-function TicketCrumb({ reference }: { reference: string }) {
-  const openTicket = useContext(TicketNavigation);
+function TicketCrumb({
+  reference,
+  openTicket,
+}: {
+  reference: string;
+  openTicket: ((reference: string) => void) | null;
+}) {
   return (
     <Button
       variant="ghost"
@@ -265,15 +319,62 @@ function TicketCrumb({ reference }: { reference: string }) {
 export function ChatsView({
   newChatRequest = 0,
   projects,
+  plans = [],
+  active = true,
+  beside: besideRecord,
+  besideChat,
+  onBeside,
 }: {
   projects?: readonly Project[];
+  /** For the ticket open beside a Chat. */
+  plans?: Plan[];
+  /** This is the view on screen: a ticket beside a Chat is mounted only then. */
+  active?: boolean;
+  /**
+   * The ticket open beside the Chat, when the window history owns it: Back and
+   * Forward open and close it. Without `onBeside` the view keeps it itself.
+   */
+  beside?: string | null;
+  /** The Chat that `beside` was opened from; it never opens beside another Chat. */
+  besideChat?: string | null;
+  /** A ticket opened beside the Chat ("open"), or the one beside it closed. */
+  onBeside?: (
+    reference: string | null,
+    how: "open" | "close",
+    chatId?: string | null,
+  ) => void;
   /** Rises when New Chat is chosen elsewhere, such as the sidebar's compose menu. */
   newChatRequest?: number;
 }) {
   const [scope, setScope] = useState<Retention>("active");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [listCollapsed, setListCollapsed] = useState(false);
+  const listId = useId();
+  const collapseButton = useRef<HTMLButtonElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<Open>(null);
-  const takenOver = useTakenOverLine(open?.kind === "chat" ? open.id : null);
+  const openChatId = open?.kind === "chat" ? open.id : null;
+  const takenOver = useTakenOverLine(openChatId);
   const [expanded, setExpanded] = useState(false);
+  // A ticket opened from a Chat's chip opens beside it; the Chat takes the
+  // list's place until the ticket closes. The shell's own navigation is still
+  // for the crumb back to a ticket and for Expand, which leave this view.
+  const openInShell = useContext(TicketNavigation);
+  const [ownBeside, setOwnBeside] = useState<string | null>(null);
+  const beside = onBeside
+    ? besideRecord && (!besideChat || openChatId === besideChat)
+      ? besideRecord
+      : null
+    : ownBeside;
+  const setBeside = (
+    reference: string | null,
+    how: "open" | "close" = "open",
+  ) =>
+    onBeside
+      ? onBeside(reference, how, how === "open" ? openChatId : null)
+      : setOwnBeside(reference);
+  const opener = useRef<HTMLElement | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
@@ -286,6 +387,9 @@ export function ChatsView({
   if (openRequest && seenOpen !== openRequest.n) {
     setSeenOpen(openRequest.n);
     setScope(openRequest.request.retention);
+    // The Chat may already be open with a ticket beside it, which would keep
+    // the requested Chat hidden where the two do not fit.
+    if (!onBeside) setOwnBeside(null);
     setOpen({
       kind: "chat",
       id: openRequest.request.chat_id,
@@ -302,11 +406,16 @@ export function ChatsView({
     const request = chatRequest.request;
     if (request.kind === "open") {
       setScope(request.retention);
+      if (!onBeside) setOwnBeside(null);
       setOpen({
         kind: "chat",
         id: request.chatId,
         ...(request.from && { from: request.from }),
-        target: { agent: request.subAgent ?? null, n: chatRequest.n },
+        target: {
+          agent: request.subAgent ?? null,
+          n: chatRequest.n,
+          ...(request.requestId && { requestId: request.requestId }),
+        },
       });
     } else {
       setScope("active");
@@ -324,23 +433,94 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope);
+  const term = query.trim().toLowerCase();
   const placed = (list?.chats ?? [])
-    .map((chat) => ({ chat, working: scope === "active" && isLive(chat) }))
+    .filter((chat) => matchesChat(chat, term, filter))
+    .map((chat) => {
+      const group =
+        chat.pinned && chat.retention === "active" ? 0 : isLive(chat) ? 1 : 2;
+      return { chat, group: scope === "active" ? group : 2 };
+    })
     .sort(
       (a, b) =>
-        Number(b.working) - Number(a.working) ||
+        a.group - b.group ||
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
-  const order = placed
-    .map(({ chat, working }) => `${chat.id}:${working}`)
-    .join();
+  const order = placed.map(({ chat, group }) => `${chat.id}:${group}`).join();
+  const tabId = placed.some(({ chat }) => chat.id === openChatId)
+    ? openChatId
+    : placed[0]?.chat.id;
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const single = narrow || expanded;
+  const rail = !single && !beside && listCollapsed;
+  const restoreToggleFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    (rail ? expandButton : collapseButton).current?.focus();
+  }, [rail]);
+  const toggleList = () => {
+    restoreToggleFocus.current = true;
+    setListCollapsed(!listCollapsed);
+  };
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
+  // The ticket belongs to the Chat it was opened from.
+  const besideFor = useRef(openKey);
+  const clearedRequest = useRef({
+    open: seenOpen,
+    chat: chatRequest?.request.kind === "open" ? seenChat : 0,
+  });
+  useLayoutEffect(() => {
+    const nextChat = chatRequest?.request.kind === "open" ? seenChat : 0;
+    const requested =
+      clearedRequest.current.open !== seenOpen ||
+      clearedRequest.current.chat !== nextChat;
+    if (requested) {
+      clearedRequest.current = { open: seenOpen, chat: nextChat };
+      besideFor.current = openKey;
+      setBeside(null, "close");
+      return;
+    }
+    if (besideFor.current !== openKey) {
+      besideFor.current = openKey;
+      setBeside(null, "close");
+      return;
+    }
+    // Back can land on an earlier Chat's beside-ticket step after another Chat
+    // took the screen: drop that stale reference instead of showing it here.
+    if (
+      active &&
+      onBeside &&
+      besideRecord &&
+      besideChat &&
+      openChatId !== besideChat
+    )
+      onBeside(null, "close", null);
+  });
+  const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
+  const openBeside = (reference: string) => {
+    if (!beside && document.activeElement instanceof HTMLElement)
+      opener.current = document.activeElement;
+    setBeside(reference);
+  };
+  // Opening takes focus to the ticket; closing gives it back to the chip.
+  const closingBeside = useRef(false);
+  const showsBeside = beside !== null;
+  useLayoutEffect(() => {
+    if (showsBeside) {
+      workspaceRef.current
+        ?.querySelector<HTMLElement>("#detail-heading")
+        ?.focus({ preventScroll: true });
+    } else if (closingBeside.current) {
+      closingBeside.current = false;
+      const chip = opener.current?.isConnected ? opener.current : null;
+      (chip ?? document.getElementById("chat-heading"))?.focus();
+    }
+  }, [showsBeside]);
   // Opening a Chat moves focus to its title where the list is no longer beside it.
   const focusDetail = useRef(false);
   const focusedOpen = useRef(seenOpen);
@@ -376,7 +556,11 @@ export function ChatsView({
   }, [open]);
 
   const listPane = (
-    <section className="ticket-list chat-pane" aria-label="Chat list">
+    <section
+      id={listId}
+      className="ticket-list chat-pane"
+      aria-label="Chat list"
+    >
       <PaneHeader
         title={current?.title ?? "Chats"}
         titleControl={(title) => (
@@ -392,14 +576,24 @@ export function ChatsView({
                 value={scope}
                 onValueChange={(next) => {
                   setScope(next as Retention);
+                  setFilter("all");
                   show(null);
                 }}
               >
-                {SCOPES.map((item) => (
-                  <DropdownMenuRadioItem key={item.id} value={item.id}>
-                    {item.title}
-                  </DropdownMenuRadioItem>
-                ))}
+                {SCOPES.map((item) => {
+                  const Icon =
+                    item.id === "archived"
+                      ? Archive
+                      : item.id === "trashed"
+                        ? Trash2
+                        : MessagesSquare;
+                  return (
+                    <DropdownMenuRadioItem key={item.id} value={item.id}>
+                      <Icon aria-hidden="true" />
+                      {item.title}
+                    </DropdownMenuRadioItem>
+                  );
+                })}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -408,17 +602,45 @@ export function ChatsView({
           list?.known && (
             <>
               {/* One child, so the number crossfades; the noun is for readers. */}
-              <Count>{list.chats.length}</Count>
+              <Count>{placed.length}</Count>
               <span className="sr-only"> chats</span>
             </>
           )
         }
         actions={
-          <IconButton label="New Chat" onClick={startNew}>
-            <SquarePen aria-hidden />
-          </IconButton>
+          <>
+            {!single && !beside && (
+              <IconButton
+                ref={collapseButton}
+                label="Collapse Chat list"
+                aria-expanded={!rail}
+                aria-controls={listId}
+                onClick={toggleList}
+              >
+                <PanelLeftClose aria-hidden />
+              </IconButton>
+            )}
+            <IconButton label="New Chat" onClick={startNew}>
+              <SquarePen aria-hidden />
+            </IconButton>
+          </>
         }
       />
+      <div className="flex flex-col items-start gap-2 px-3 pb-2">
+        <SearchInput
+          fill
+          aria-label="Search Chats"
+          placeholder="Search Chats…"
+          value={query}
+          onValueChange={setQuery}
+        />
+        <SegmentedControl
+          aria-label="Filter Chats"
+          options={FILTERS}
+          value={filter}
+          onValueChange={setFilter}
+        />
+      </div>
       {failure && (
         <div className="chat-list-alert">
           <FailureAlert
@@ -468,31 +690,27 @@ export function ChatsView({
       {list && !list.error && list.chats.length === 0 && (
         <ChatListEmpty scope={scope} />
       )}
+      {list && !list.error && list.chats.length > 0 && placed.length === 0 && (
+        <EmptyState size="hint" className="my-12" title="No matching Chats" />
+      )}
       <ul className="chat-rows" aria-label="Chats">
         {list &&
-          placed.map(({ chat, working }, index) => (
+          placed.map(({ chat, group }, index) => (
             <Fragment key={chat.id}>
-              {scope === "active" &&
-                (index === 0 || placed[index - 1]?.working !== working) && (
-                  <li
-                    className="chat-list-group text-xs text-muted-foreground"
-                    role="presentation"
-                  >
-                    {working ? "Working" : "Not working"}
-                  </li>
-                )}
+              {scope === "active" && placed[index - 1]?.group !== group && (
+                <li
+                  className="chat-list-group text-xs text-muted-foreground"
+                  role="presentation"
+                >
+                  {["Pinned Chats", "Working", "Not working"][group]}
+                </li>
+              )}
               <ChatRow
                 chat={chat}
                 now={now}
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
-                tabStop={
-                  list.chats.some(
-                    (one) => open?.kind === "chat" && open.id === one.id,
-                  )
-                    ? open?.kind === "chat" && open.id === chat.id
-                    : index === 0
-                }
+                tabStop={tabId === chat.id}
                 onOpen={() => show({ kind: "chat", id: chat.id })}
                 onResult={setFailure}
               />
@@ -502,7 +720,7 @@ export function ChatsView({
     </section>
   );
   const paneProps = {
-    expanded,
+    expanded: expanded && !beside,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
@@ -518,12 +736,15 @@ export function ChatsView({
         key={open.id}
         id={open.id}
         notice={takenOver}
+        visible={active}
         {...paneProps}
         onClose={() => {
           closed.current = open.id;
           show(null);
         }}
-        {...(open.from && { crumb: <TicketCrumb reference={open.from} /> })}
+        {...(open.from && {
+          crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
+        })}
         {...(open.target && { target: open.target })}
         focusRequest={Boolean(open.notified)}
       />
@@ -539,7 +760,12 @@ export function ChatsView({
         {...(open?.start && { start: open.start })}
         {...(open?.start &&
           "ticket" in open.start && {
-            crumb: <TicketCrumb reference={open.start.ticket.reference} />,
+            crumb: (
+              <TicketCrumb
+                reference={open.start.ticket.reference}
+                openTicket={openInShell}
+              />
+            ),
           })}
         onCreated={(id) => {
           setScope("active");
@@ -554,20 +780,77 @@ export function ChatsView({
     <div ref={workspaceRef} className="plan-workspace">
       <div
         className="ticket-workspace chats-workspace"
-        data-single={single ? (open ? "detail" : "list") : undefined}
+        data-single={
+          beside || rail
+            ? "detail"
+            : single
+              ? open
+                ? "detail"
+                : "list"
+              : undefined
+        }
       >
+        {rail && (
+          <div className="flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+            <IconButton
+              ref={expandButton}
+              label="Expand Chat list"
+              aria-expanded={false}
+              aria-controls={listId}
+              onClick={toggleList}
+            >
+              <PanelLeftOpen aria-hidden />
+            </IconButton>
+            <IconButton label="New Chat" onClick={startNew}>
+              <SquarePen aria-hidden />
+            </IconButton>
+          </div>
+        )}
         <ResizablePanelGroup
           orientation="horizontal"
           // The handle is hidden in single mode; left enabled, the panel
           // library would still claim presses near it.
-          disabled={single}
+          disabled={single || rail}
         >
           <ResizablePanel id="chat-list" minSize={300} defaultSize={300}>
             {listPane}
           </ResizablePanel>
           <ResizableHandle aria-label="Resize Chat list" />
           <ResizablePanel id="chat-detail" minSize={480} style={PANEL_STYLE}>
-            {detailPane}
+            {/* The Chat stays in this one place whether or not a ticket is
+                beside it, so its draft and scroll never move. */}
+            <TicketNavigation.Provider value={openBeside}>
+              <BesideTicket.Provider value={beside}>
+                <div
+                  className="chat-beside"
+                  data-beside={
+                    beside ? (stacked ? "stacked" : "split") : undefined
+                  }
+                >
+                  <div className="chat-beside-chat">{detailPane}</div>
+                  {beside && active && (
+                    <ChatTicketPane
+                      reference={beside}
+                      chatTitle={
+                        list?.chats.find((row) => row.id === openKey)?.title ??
+                        "Chat"
+                      }
+                      projects={projects ?? []}
+                      plans={plans}
+                      onSelect={(reference) => setBeside(reference)}
+                      onExpand={() => {
+                        setBeside(null, "close");
+                        openInShell?.(beside);
+                      }}
+                      onClose={() => {
+                        closingBeside.current = true;
+                        setBeside(null, "close");
+                      }}
+                    />
+                  )}
+                </div>
+              </BesideTicket.Provider>
+            </TicketNavigation.Provider>
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>

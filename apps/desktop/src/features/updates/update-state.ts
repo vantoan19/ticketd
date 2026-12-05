@@ -1,7 +1,11 @@
-import { createContext, createElement, useContext } from "react";
-import { Download } from "lucide-react";
-import { StatusDot } from "@/components/ui/status-dot";
-import type { StatusLineMessage } from "@/components/ui/use-status-line";
+import {
+  createContext,
+  createElement,
+  useContext,
+  type ReactNode,
+} from "react";
+import { Download, RotateCw } from "lucide-react";
+import type { FloatingPromptTone } from "@/components/ui/floating-prompt-card";
 import type { UpdateInfo, UpdateSnapshot } from "./client";
 import { workspaceClient } from "@/lib/api/workspace";
 
@@ -24,7 +28,25 @@ export function useUpdates() {
   return useContext(UpdatesContext);
 }
 
-export function useUpdateNotice(): StatusLineMessage | undefined {
+export type UpdatePromptAction = {
+  label: string;
+  what: string;
+  icon?: ReactNode;
+  run: () => unknown;
+};
+
+export type UpdatePromptModel = {
+  tone: FloatingPromptTone;
+  title: string;
+  reference: string;
+  description: string;
+  details?: string;
+  linkAction?: UpdatePromptAction;
+  primaryAction: UpdatePromptAction;
+  onDismiss: () => void;
+};
+
+export function useUpdateNotice(): UpdatePromptModel | undefined {
   const updates = useUpdates();
   if (!updates || updates.snapshot.dismissed) return;
   const { snapshot } = updates;
@@ -33,37 +55,54 @@ export function useUpdateNotice(): StatusLineMessage | undefined {
   switch (snapshot.status) {
     case "ready":
       return {
-        message: `ticketd ${snapshot.update.version} is ready`,
-        icon: createElement(StatusDot, { tone: "unread", size: 10 }),
-        action: {
-          label: "Restart to update",
-          run: () => updates.openRestart(snapshot.update),
-        },
-        secondaryAction: {
+        tone: "unread",
+        title: "Update ready",
+        reference: `v${snapshot.update.version}`,
+        description: snapshot.update.upgrades_workspace
+          ? "Upgrades your workspace on restart. Your drafts and settings stay as they are."
+          : "Downloaded and checked. Your workspace, drafts, and settings stay as they are.",
+        linkAction: {
           label: "What’s new",
+          what: "open the release notes",
           run: () => workspaceClient.openLink(snapshot.update.release_url),
+        },
+        primaryAction: {
+          label: "Restart",
+          what: "open the restart dialog",
+          icon: createElement(RotateCw, { "aria-hidden": true }),
+          run: () => updates.openRestart(snapshot.update),
         },
         onDismiss: dismiss(snapshot.update.version),
       };
     case "manual_install":
       return {
-        message: `ticketd ${snapshot.update.version} is available`,
-        icon: createElement(Download),
-        action: {
+        tone: "unread",
+        title: "Update available",
+        reference: `v${snapshot.update.version}`,
+        description: "Download the .deb package to update ticketd.",
+        primaryAction: {
           label: "Download .deb",
+          what: "open the download",
+          icon: createElement(Download, { "aria-hidden": true }),
           run: () => workspaceClient.openLink(snapshot.update.release_url),
         },
         onDismiss: dismiss(snapshot.update.version),
       };
     case "download_failed":
       return {
-        tone: "error",
-        message: snapshot.verification_failed
-          ? `Couldn’t verify ticketd ${snapshot.update.version}, so it wasn’t installed.`
-          : `Couldn’t download ticketd ${snapshot.update.version}.`,
+        tone: "attention",
+        title: snapshot.verification_failed
+          ? "Couldn’t verify update"
+          : "Couldn’t download update",
+        reference: `v${snapshot.update.version}`,
+        description: snapshot.verification_failed
+          ? "The update wasn’t installed. You can download it from GitHub."
+          : "Automatic download didn’t finish. You can download it from GitHub.",
         details: snapshot.error,
-        action: {
+        primaryAction: {
           label: "Download",
+          what: "open the download",
+          icon: createElement(Download, { "aria-hidden": true }),
           run: () => workspaceClient.openLink(snapshot.update.release_url),
         },
         onDismiss: dismiss(snapshot.update.version),

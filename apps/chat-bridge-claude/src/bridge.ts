@@ -11,6 +11,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { managedClaudeProcess } from "./managed-process";
 import {
   PROTOCOL_VERSION,
   SDK_CLAUDE_CODE_VERSION,
@@ -168,6 +169,14 @@ function usageText(value: unknown, maxLength: number) {
     : null;
 }
 
+/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("max"). */
+function planKey(plan: string) {
+  return plan
+    .trim()
+    .toLowerCase()
+    .replace(/^claude\s+/, "");
+}
+
 function usageReport(info: unknown, report: unknown): UsageReport {
   const account = isObject(info) ? usageText(info.email, 254) : null;
   const accountPlan = isObject(info)
@@ -179,7 +188,7 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   if (
     accountPlan &&
     reportedPlan &&
-    accountPlan.toLowerCase() !== reportedPlan.toLowerCase()
+    planKey(accountPlan) !== planKey(reportedPlan)
   )
     return { state: "unavailable", account: null, plan: null, windows: [] };
   const plan = reportedPlan ?? accountPlan;
@@ -239,6 +248,52 @@ function patchCounts(hunks: unknown) {
   return { added, removed };
 }
 
+/** Keep a complete small patch. Larger edits can use the worktree diff. */
+function filePatch(hunks: unknown, created: string | null): string | undefined {
+  const maxBytes = 10 * 1024;
+  if (created !== null) {
+    if (created.length === 0 || created.length > maxBytes) return undefined;
+    const lines = created.replace(/\n$/, "").split("\n");
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+      ? patch
+      : undefined;
+  }
+  if (!Array.isArray(hunks) || hunks.length === 0) return undefined;
+  let patch = "";
+  for (const hunk of hunks) {
+    if (!isObject(hunk) || !Array.isArray(hunk.lines)) return undefined;
+    const coordinates = [
+      hunk.oldStart,
+      hunk.oldLines,
+      hunk.newStart,
+      hunk.newLines,
+    ];
+    if (
+      !coordinates.every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          value >= 0,
+      )
+    )
+      return undefined;
+    patch += `@@ -${String(hunk.oldStart)},${String(hunk.oldLines)} +${String(hunk.newStart)},${String(hunk.newLines)} @@\n`;
+    for (const line of hunk.lines) {
+      if (
+        typeof line !== "string" ||
+        line.includes("\n") ||
+        patch.length + line.length > maxBytes
+      )
+        return undefined;
+      patch += `${line}\n`;
+    }
+  }
+  return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+    ? patch
+    : undefined;
+}
+
 /**
  * The part of a tool's structured result the host shows, recognized by shape:
  * Edit/Write/MultiEdit report `filePath` and `structuredPatch`; the task tools
@@ -254,12 +309,17 @@ export function toolOutcome(result: Json): ToolOutcome | null {
       change === "create" && content !== null
         ? { added: lineCount(content), removed: 0 }
         : patchCounts(result.structuredPatch);
+    const patch = filePatch(
+      result.structuredPatch,
+      change === "create" ? content : null,
+    );
     return {
       kind: "file",
       path,
       change,
       added_lines: counts?.added ?? null,
       removed_lines: counts?.removed ?? null,
+      ...(patch === undefined ? {} : { patch }),
     };
   }
   const task = isObject(result.task) ? result.task : null;
@@ -393,6 +453,7 @@ export function createBridge(deps: BridgeDeps) {
       event: "hello",
       id: command.id,
       protocol: PROTOCOL_VERSION,
+      managed_process_markers: 2,
       sdk_version: SDK_VERSION,
       sdk_claude_code_version: SDK_CLAUDE_CODE_VERSION,
     });
@@ -554,8 +615,23 @@ export function createBridge(deps: BridgeDeps) {
       subAgents: new Set(),
       ended: false,
     };
+    const managed = command.managed_process_markers
+      ? managedClaudeProcess(
+          command.claude_executable,
+          command.managed_process_markers,
+          deps.diagnostic,
+        )
+      : undefined;
     const options: Options = {
       cwd: command.cwd,
+      ...(managed && {
+        spawnClaudeCodeProcess: managed,
+        // The SDK skips its automatic native debug file with a custom spawn.
+        // Keep Claude Code's own per-session debug logs enabled on request.
+        debug: ["1", "true", "yes", "on"].includes(
+          (process.env.DEBUG_CLAUDE_AGENT_SDK ?? "").trim().toLowerCase(),
+        ),
+      }),
       // Always the user's installed Claude Code, never a binary bundled with the SDK.
       pathToClaudeCodeExecutable: command.claude_executable,
       // The SDK defaults to an empty system prompt; these keep Claude Code's own
@@ -1085,7 +1161,10 @@ export function createBridge(deps: BridgeDeps) {
         }
         if (message.subtype === "task_started")
           return subAgentStarted(current, message);
-        if (message.subtype === "task_updated")
+        if (
+          message.subtype === "task_updated" ||
+          message.subtype === "task_progress"
+        )
           return subAgentUpdated(current, message);
         if (message.subtype === "task_notification")
           return subAgentEnded(current, message);
@@ -1249,6 +1328,13 @@ export function createBridge(deps: BridgeDeps) {
     });
   }
 
+  function subAgentUsage(value: unknown) {
+    const total = isObject(value) ? number(value.total_tokens) : null;
+    return total !== null && Number.isSafeInteger(total) && total >= 0
+      ? { total_tokens: total }
+      : null;
+  }
+
   function subAgentUpdated(current: Session, message: Json) {
     const taskId = text(message.task_id);
     if (taskId === null || !current.subAgents.has(taskId)) {
@@ -1268,6 +1354,7 @@ export function createBridge(deps: BridgeDeps) {
           ? patch.is_backgrounded
           : null,
       error: text(patch.error),
+      usage: subAgentUsage(message.usage),
     });
   }
 
@@ -1290,6 +1377,7 @@ export function createBridge(deps: BridgeDeps) {
       status,
       reason: text(message.reason),
       summary: text(message.summary) ?? "",
+      usage: subAgentUsage(message.usage),
     });
   }
 

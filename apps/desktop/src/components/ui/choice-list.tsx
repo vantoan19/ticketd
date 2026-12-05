@@ -16,7 +16,7 @@ export type Choice = {
   value: string;
   /** The words; also what the search matches. */
   label: string;
-  /** A 16px icon. Give every row of a list one, or none. */
+  /** A 14px icon. Give every row of a list one, or none. */
   icon?: ReactNode;
   /** A mono reference before the label (T-FV10). */
   reference?: string;
@@ -63,9 +63,9 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
 
 /**
  * The one choice-list anatomy (DESIGN.md section 11, P3) for every searchable
- * list in a popover or a dialog: an optional 32px search row, 32px rows (36px
+ * list in a popover or a dialog: an optional 36px search row, 32px rows (36px
  * with `size="tall"` for ticket and record pickers) of [icon] [reference]
- * label · meta · trailing check, a quiet "No matches" row, and an optional
+ * label · meta · trailing 14px check, a quiet "No matches" row, and an optional
  * "Create “x”" last row.
  *
  * - `selected`: the current value (single choice) or values (multi, such as
@@ -95,6 +95,7 @@ export function ChoiceList({
   size = "default",
   rows,
   autoFocus = true,
+  wrapLabels = false,
 }: {
   /** Names the list for assistive technology ("Project choices"). */
   label: string;
@@ -117,6 +118,8 @@ export function ChoiceList({
   size?: "default" | "tall";
   rows?: number;
   autoFocus?: boolean;
+  /** Keep technical identifiers, such as Git refs, visible on narrow panels. */
+  wrapLabels?: boolean;
 }) {
   const [ownQuery, setOwnQuery] = useState("");
   const query = controlledQuery ?? ownQuery;
@@ -129,18 +132,19 @@ export function ChoiceList({
       ? selected === value
       : (selected?.includes(value) ?? false);
   const marks = selected !== undefined;
+  const multi = selected !== undefined && typeof selected !== "string";
   const typed = query.trim();
+  const needle = typed.toLowerCase();
+  const localQuery = onQueryChange ? "" : needle;
   const exists = sets.some((set) =>
     set.choices.some(
-      (choice) =>
-        !choice.synthetic && choice.label.toLowerCase() === typed.toLowerCase(),
+      (choice) => !choice.synthetic && choice.label.toLowerCase() === needle,
     ),
   );
   const row = (choice: Choice) => (
     <CommandItem
       key={choice.value}
       value={choice.value || choice.label}
-      keywords={[choice.label, choice.reference ?? ""]}
       size={size}
       disabled={choice.disabled ?? false}
       onSelect={() => onSelect(choice.value)}
@@ -149,7 +153,9 @@ export function ChoiceList({
       {choice.icon}
       {choice.reference && <Reference>{choice.reference}</Reference>}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{choice.label}</span>
+        <span className={wrapLabels ? "wrap-anywhere" : "truncate"}>
+          {choice.label}
+        </span>
         {choice.reason && (
           <span className="text-xs text-muted-foreground">{choice.reason}</span>
         )}
@@ -162,24 +168,28 @@ export function ChoiceList({
       {marks && (
         <CheckIcon
           aria-hidden="true"
-          className={chosen(choice.value) ? "text-foreground" : "invisible"}
+          className={
+            chosen(choice.value)
+              ? "size-3.5 text-foreground"
+              : "invisible size-3.5"
+          }
         />
       )}
     </CommandItem>
   );
+  // Filter before drawing dividers so they follow the visible groups.
+  const matches = (choice: Choice) =>
+    !localQuery ||
+    choice.label.toLowerCase().includes(localQuery) ||
+    choice.reference?.toLowerCase().includes(localQuery);
+  const visibleSets = sets
+    .map((set) => ({ ...set, choices: set.choices.filter(matches) }))
+    .filter((set) => set.choices.length > 0);
   const current = typeof selected === "string" ? selected : undefined;
   return (
     <Command
       label={label}
-      // Search matches the words and the reference, never an internal ID.
-      filter={(_value, search, keywords) =>
-        (keywords ?? []).some((word) =>
-          word.toLowerCase().includes(search.trim().toLowerCase()),
-        )
-          ? 1
-          : 0
-      }
-      shouldFilter={!onQueryChange}
+      shouldFilter={false}
       {...(current !== undefined && {
         defaultValue: current || clear?.label || "",
       })}
@@ -197,6 +207,7 @@ export function ChoiceList({
         />
       )}
       <CommandList
+        aria-multiselectable={multi || undefined}
         {...(rows && {
           style: {
             height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? 36 : 32}px) + 8px)`,
@@ -213,19 +224,19 @@ export function ChoiceList({
             {typeof empty === "function" ? empty(typed) : empty}
           </CommandEmpty>
         )}
-        {sets.map((set, index) =>
-          set.choices.length === 0 ? null : (
-            <Fragment key={set.id ?? set.heading ?? index}>
-              {set.separator && index > 0 && <CommandSeparator />}
-              <CommandGroup
-                {...(set.heading && { heading: set.heading })}
-                {...(set.id && { value: set.id })}
-              >
-                {set.choices.map(row)}
-              </CommandGroup>
-            </Fragment>
-          ),
-        )}
+        {visibleSets.map((set, index) => (
+          <Fragment key={set.id ?? set.heading ?? index}>
+            {(set.separator ?? Boolean(set.heading)) && index > 0 && (
+              <CommandSeparator alwaysRender />
+            )}
+            <CommandGroup
+              {...(set.heading && { heading: set.heading })}
+              {...(set.id && { value: set.id })}
+            >
+              {set.choices.map(row)}
+            </CommandGroup>
+          </Fragment>
+        ))}
         {create && typed && !exists && (canCreate?.(typed) ?? true) && (
           <CommandGroup forceMount>
             <CommandItem
@@ -239,9 +250,9 @@ export function ChoiceList({
             </CommandItem>
           </CommandGroup>
         )}
-        {clear && (
+        {clear && matches(clear) && (
           <>
-            <CommandSeparator />
+            {visibleSets.length > 0 && <CommandSeparator alwaysRender />}
             <CommandGroup>{row(clear)}</CommandGroup>
           </>
         )}

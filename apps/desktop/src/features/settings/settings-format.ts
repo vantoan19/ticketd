@@ -84,7 +84,11 @@ export function restorePointDay(savedAt: string): string {
 }
 
 /** A size in bytes as "1.2 GB", for the footer past the gigabyte it is shown from. */
-export function formatBytes(bytes: number, precision?: number): string {
+export function formatBytes(
+  bytes: number,
+  precision?: number,
+  lowerBound = false,
+): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let value = bytes / 1024;
@@ -93,5 +97,8 @@ export function formatBytes(bytes: number, precision?: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toFixed(precision ?? (value < 10 ? 1 : 0))} ${units[unit]}`;
+  const decimals = precision ?? (value < 10 ? 1 : 0);
+  const scale = 10 ** decimals;
+  const display = lowerBound ? Math.floor(value * scale) / scale : value;
+  return `${display.toFixed(decimals)} ${units[unit]}`;
 }

@@ -2,6 +2,7 @@ import type {
   ChatClient,
   HarnessOptions,
   LinkedRecord,
+  PreparedWorktree,
   QueueEditSave,
   QueueEditStatus,
 } from "@/features/chats/client";
@@ -15,6 +16,7 @@ import {
 } from "@/features/chats/composer-attachments";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
 
 type Action = "send" | "queue";
 export type SaveResult = void | "keep_draft";
@@ -37,6 +39,7 @@ export type PendingCreate = {
   pick: HarnessPick;
   submitted: Pick<Snapshot, "text" | "tokens" | "items">;
   failure: FailureDescription | null;
+  preparedWorktree?: PreparedWorktree | undefined;
 };
 
 type QueuedDraft = {
@@ -379,6 +382,7 @@ const drafts = new WeakMap<ChatClient, Map<string, ComposerDraft>>();
 export function discardChatDrafts(client: ChatClient) {
   for (const draft of drafts.get(client)?.values() ?? []) draft.discard();
   drafts.delete(client);
+  discardSubAgentDrafts(client);
   arrivals.clear();
   clearQuoteDrafts();
 }

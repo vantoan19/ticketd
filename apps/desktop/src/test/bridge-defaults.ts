@@ -52,6 +52,7 @@ export function bridgeDefault(
     case "activity_update_count":
       return 0;
     case "latest_update":
+    case "latest_review_report":
     case "get_activity":
     case "classify_github_pull_request":
       return null;
@@ -86,6 +87,7 @@ export function bridgeDefault(
       return null;
     case "chat_list":
     case "chat_harnesses":
+    case "chat_harness_usage_cached":
     case "chat_linked_to":
     case "chat_ticket_agents":
     case "automation_agent_list":

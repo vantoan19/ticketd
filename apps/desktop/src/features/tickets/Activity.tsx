@@ -1,6 +1,7 @@
+import { RecordOriginLine } from "./RecordOriginLine";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { FloatingEditBar } from "@/features/markdown/FloatingEditBar";
 import { onTicketUpdate } from "./activity-composer-request";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -10,6 +11,7 @@ import { SectionHeader } from "@/components/ui/section-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { documents } from "@/features/documents/api";
 import { DocumentPicker } from "./DocumentPicker";
+import { originActor, originContext, updateAuthor } from "./record-origin";
 import { hasVisibleText } from "./brief-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -61,7 +63,10 @@ import {
   Link2,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Plus,
+  Reply,
+  Trash2,
   X,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -281,7 +286,7 @@ function RecoveredActivity({
   const [deleteError, setDeleteError] = useState<FailureDescription | null>(
     null,
   );
-  const targetRef = useRef<HTMLLIElement>(null);
+  const section = useRef<ActivityScrollSection>(null);
   const revealedTarget = useRef<{ id: string; key: number } | null>(null);
   const { changed, record } = useOpenTicket();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
@@ -755,7 +760,7 @@ function RecoveredActivity({
       revealedTarget.current.key === targetKey
     )
       return;
-    const element = targetRef.current;
+    const element = section.current?.selectedUpdate(targetId);
     if (!element) return;
     revealInDetail(element);
     element.focus({ preventScroll: true });
@@ -896,34 +901,37 @@ function RecoveredActivity({
       onKeyDown={submitKey}
     >
       {savedBrief !== edit.original && (
-        <Alert tone="attention" size="compact" role="status">
+        <Alert tone="attention" role="status">
           <AlertDescription>
             The saved update changed while you were editing.
           </AlertDescription>
-          <AlertActions>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setEdit({
-                  ...edit,
-                  original: savedBrief,
-                  content: savedBrief,
-                })
-              }
-            >
-              Use saved version
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEdit({ ...edit, original: savedBrief })}
-            >
-              Keep my draft
-            </Button>
-          </AlertActions>
+          <AlertActions
+            leading={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setEdit({
+                    ...edit,
+                    original: savedBrief,
+                    content: savedBrief,
+                  })
+                }
+              >
+                Use saved version
+              </Button>
+            }
+            trailing={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setEdit({ ...edit, original: savedBrief })}
+              >
+                Keep my draft
+              </Button>
+            }
+          />
         </Alert>
       )}
       <LazyMarkdownEditor
@@ -1019,21 +1027,26 @@ function RecoveredActivity({
             layoutDependency={order}
             transformTemplate={activityRowTransform}
             arriving={shownThrough !== null && item.timestamp > shownThrough}
-            icon={item.note.editing_agent ? Bot : MessageSquare}
+            icon={
+              updateAuthor(item.note) && item.note.origin?.actor !== "Person"
+                ? Bot
+                : MessageSquare
+            }
             mark={
-              editingHarness(item.note.editing_agent) ? (
+              editingHarness(updateAuthor(item.note)) ? (
                 <HarnessMark
-                  harness={editingHarness(item.note.editing_agent)}
-                  name={item.note.editing_agent ?? ""}
+                  harness={editingHarness(updateAuthor(item.note))}
+                  name={updateAuthor(item.note) ?? ""}
                   decorative
                 />
               ) : undefined
             }
-            label={`Update by ${item.note.editing_agent ?? "you"}`}
-            ref={
-              active && item.note.id === targetId && targetNote?.id === targetId
-                ? targetRef
-                : undefined
+            label={
+              updateAuthor(item.note)
+                ? `Update by ${updateAuthor(item.note)}`
+                : wasEdited(item.note) || item.note.origin
+                  ? "Update"
+                  : "Update by you"
             }
             tabIndex={
               active && item.note.id === targetId && targetNote?.id === targetId
@@ -1050,7 +1063,12 @@ function RecoveredActivity({
             header={
               // One line: who · when · edited, then Latest (DB-12, DB-18).
               <span className="activity-author">
-                <strong>{item.note.editing_agent ?? "You"}</strong>
+                <strong>
+                  {updateAuthor(item.note) ??
+                    (wasEdited(item.note) || item.note.origin
+                      ? "Update"
+                      : "You")}
+                </strong>
                 <SubAgentCredit
                   credit={item.note.credited_to}
                   reference={reference}
@@ -1062,7 +1080,13 @@ function RecoveredActivity({
                   <>
                     <span aria-hidden="true">·</span>
                     <Tooltip
-                      content={`Edited ${formatDateTime(item.note.updated_at)}`}
+                      content={[
+                        `Edited ${formatDateTime(item.note.updated_at)}`,
+                        item.note.editing_agent &&
+                          `by ${item.note.editing_agent}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <span tabIndex={0}>edited</span>
                     </Tooltip>
@@ -1087,6 +1111,16 @@ function RecoveredActivity({
               )
             }
           >
+            <RecordOriginLine
+              parts={[
+                originContext(item.note.origin),
+                !item.note.origin &&
+                wasEdited(item.note) &&
+                item.note.editing_agent
+                  ? `Last edited by ${item.note.editing_agent}`
+                  : null,
+              ]}
+            />
             {edit?.id === item.note.id ? (
               // Edit in place: the row's body becomes the editor (DB-08).
               editForm(edit, item.note.brief)
@@ -1133,11 +1167,18 @@ function RecoveredActivity({
             icon={historyIcon(entry.kind, entry.to_value)}
             time={<Time value={entry.timestamp} format="compact" />}
             meta={
-              entry.editing_agent && (
+              (entry.editing_agent || entry.origin) && (
                 <>
-                  <span className="activity-agent">
-                    {attribution(entry.editing_agent, sources)}
-                  </span>
+                  {statusActor(entry) && (
+                    <span className="activity-agent">
+                      {attribution(statusActor(entry), sources)}
+                    </span>
+                  )}
+                  {originContext(entry.origin) && (
+                    <span className="activity-muted">
+                      {originContext(entry.origin)}
+                    </span>
+                  )}
                   <SubAgentCredit
                     credit={entry.credited_to}
                     reference={reference}
@@ -1155,6 +1196,7 @@ function RecoveredActivity({
   );
   return (
     <ActivityScrollSection
+      ref={section}
       active={active}
       reportId={stub?.activity_id}
       view={view}
@@ -1465,6 +1507,14 @@ function RecoveredActivity({
   );
 }
 
+function statusActor(entry: Entry): string {
+  return originActor(entry.origin) ?? entry.editing_agent ?? "";
+}
+
+function wasEdited(note: AuthoredActivity): boolean {
+  return note.updated_at !== note.reported_at;
+}
+
 /**
  * "bot {sub-agent title}" after an author: the sub-agent a change is credited
  * to, which opens its view in its Chat. Only where the host knows the Chat (it
@@ -1536,16 +1586,17 @@ function UpdateActions({
   const remove = () => onDelete(note);
   const requested = useRef(false);
   const [retainingTrigger, setRetainingTrigger] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <span
       className="activity-row-actions"
       data-retained={retainingTrigger || undefined}
     >
-      <Popover open={confirmingId === note.id} onOpenChange={confirm}>
-        <DropdownMenu>
-          <PopoverAnchor asChild>
+      <DropdownMenu>
+        <ConfirmPopover
+          open={confirmingId === note.id}
+          onOpenChange={confirm}
+          anchor={
             <DropdownMenuTrigger asChild>
               <IconButton
                 ref={trigger}
@@ -1557,91 +1608,64 @@ function UpdateActions({
                 <MoreHorizontal />
               </IconButton>
             </DropdownMenuTrigger>
-          </PopoverAnchor>
-          <DropdownMenuContent
-            align="end"
-            onCloseAutoFocus={(event) => {
-              if (requested.current) {
-                requested.current = false;
-                event.preventDefault();
-                confirm(true);
-                return;
-              }
-              // Focus goes to the composer, not back to the menu button.
-              if (focusReplied()) event.preventDefault();
-            }}
-          >
-            <DropdownMenuItem
-              disabled={editing}
-              onSelect={() => onReply(note.brief)}
-            >
-              Reply
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
-              Edit update
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => {
-                requested.current = true;
-              }}
-            >
-              Delete update
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <PopoverContent
-          align="end"
-          role="alertdialog"
-          aria-label="Delete this update?"
-          onCloseAutoFocus={(event) => {
-            if (!preserveNewerFocus(event) && trigger.current?.isConnected) {
-              event.preventDefault();
-              trigger.current.focus({ preventScroll: true });
-            }
-            setRetainingTrigger(false);
-          }}
-          onOpenAutoFocus={(event) => {
+          }
+          returnFocus={trigger}
+          onOpenAutoFocus={() => {
             // Keep the return target exposed until the portalled exit finishes.
             setRetainingTrigger(true);
-            // Cancel takes focus: a destructive answer is never the default.
-            event.preventDefault();
-            cancel.current?.focus();
+          }}
+          onCloseAutoFocus={() => {
+            setRetainingTrigger(false);
+          }}
+          title="Delete this update?"
+          description={
+            note.supporting_document_id
+              ? "Its details stay in Documents."
+              : "This can't be undone."
+          }
+          icon={<Trash2 />}
+          confirmLabel="Delete update"
+          confirmVariant="destructive"
+          busy={disabled}
+          error={failure}
+          onConfirm={remove}
+        />
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (requested.current) {
+              requested.current = false;
+              event.preventDefault();
+              confirm(true);
+              return;
+            }
+            // Focus goes to the composer, not back to the menu button.
+            if (focusReplied()) event.preventDefault();
           }}
         >
-          <p className="activity-confirm-title">Delete this update?</p>
-          <p className="activity-confirm-text">
-            {note.supporting_document_id
-              ? "Its details stay in Documents."
-              : "This can't be undone."}
-          </p>
-          {failure && (
-            <FailureAlert size="compact" failure={failure} onRetry={remove} />
-          )}
-          <div className="activity-confirm-actions">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              ref={cancel}
-              data-cancel
-              onClick={() => confirm(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={disabled}
-              onClick={remove}
-            >
-              Delete update
-            </Button>
-          </div>
-        </PopoverContent>
-      </Popover>
+          <DropdownMenuItem
+            disabled={editing}
+            onSelect={() => onReply(note.brief)}
+          >
+            <Reply aria-hidden="true" />
+            Reply
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
+            <Pencil aria-hidden="true" />
+            Edit update
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              requested.current = true;
+            }}
+          >
+            <Trash2 aria-hidden="true" />
+            Delete update
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </span>
   );
 }

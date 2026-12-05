@@ -2534,3 +2534,600 @@ async fn stop_notifies_antigravity_and_cancels_its_unanswered_permission() {
     )));
     opened.runtime.close().await;
 }
+
+#[tokio::test]
+async fn login_probe_distinguishes_signed_in_signed_out_and_unknown() {
+    use crate::LoginState;
+
+    let init_with_list = json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "sessionCapabilities": { "list": {} }
+        }
+    });
+
+    // Signed in: initialize advertises session/list and session/list succeeds.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            assert_eq!(init["method"], "initialize");
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            assert_eq!(list["method"], "session/list");
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": list["id"], "result": {"sessions": []}}),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::SignedIn);
+    }
+
+    // Signed out: session/list returns ACP -32000 "Authentication required".
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            assert_eq!(list["method"], "session/list");
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": list["id"],
+                    "error": {"code": -32000, "message": "Authentication required"}
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::SignedOut);
+    }
+
+    // Older ACP without session/list capability stays Unknown without sending session/list.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": init["id"],
+                    "result": { "protocolVersion": 1, "agentCapabilities": {} }
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::Unknown);
+    }
+
+    // Non-auth RPC error stays Unknown.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": list["id"],
+                    "error": {"code": -32603, "message": "Internal error"}
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::Unknown);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    use crate::{HarnessAdapter, Inspection, LoginState};
+
+    const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE";
+    const TEST: &str = "antigravity::tests::inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it";
+    if let Some(marker) = std::env::var_os(CHILD) {
+        let marker = PathBuf::from(marker);
+        let inspection = super::Antigravity.inspect().await;
+        assert!(
+            matches!(
+                &inspection,
+                Inspection::Installed {
+                    version: Some(version),
+                    login: LoginState::SignedIn,
+                    ..
+                } if version == "1.5.20"
+            ),
+            "{inspection:?}"
+        );
+        let acp_calls_before_options = fs::read_to_string(&marker).unwrap_or_default();
+        assert_eq!(acp_calls_before_options, "acp\n");
+
+        let options = super::Antigravity.options().await.unwrap();
+        assert_eq!(options.models.len(), 1);
+        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "acp\n");
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join("agy");
+    let marker = directory.path().join("acp-calls");
+    fs::write(
+        &executable,
+        r#"#!/bin/sh
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] || exit 3
+case "$1" in
+  --version)
+    printf '1.5.20\n'
+    ;;
+  models)
+    printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
+    ;;
+  acp)
+    printf 'acp\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
+    while IFS= read -r line; do
+      case "$line" in
+        *'"method":"initialize"'*)
+          printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}}}\n'
+          ;;
+        *'"method":"session/list"'*)
+          printf '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}\n'
+          ;;
+      esac
+    done
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&executable, Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST])
+        .env("PATH", directory.path())
+        .env("SHELL", "/usr/bin/false")
+        .env("HOME", directory.path())
+        .env(CHILD, &marker)
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "0")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
+    use tokio::sync::Notify;
+
+    use crate::ADAPTER_CLOSE_TIMEOUT;
+    use crate::stdio::{ChildProcess, Io};
+
+    struct HangingChild(Arc<Notify>);
+
+    #[async_trait::async_trait]
+    impl ChildProcess for HangingChild {
+        async fn wait(&mut self) -> std::io::Result<Option<i32>> {
+            std::future::pending().await
+        }
+
+        async fn kill(&mut self) {
+            self.0.notify_one();
+        }
+    }
+
+    let killed = Arc::new(Notify::new());
+    let (stdin, from_adapter) = duplex(64 * 1024);
+    let (_keep_stdout_open, stdout) = duplex(64 * 1024);
+    let io = Io {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: None,
+        child: Box::new(HangingChild(Arc::clone(&killed))),
+    };
+
+    let mut from_adapter = BufReader::new(from_adapter);
+    let probe = Box::pin(runtime::probe_login(io));
+    let mut line = String::new();
+    tokio::select! {
+        _ = probe => panic!("probe should wait for initialize reply"),
+        read = from_adapter.read_line(&mut line) => {
+            assert!(read.unwrap() > 0, "initialize frame was sent");
+        }
+    }
+
+    // Dropping the probe future cancels it; stdin closes and the hanging child is killed.
+    line.clear();
+    assert_eq!(from_adapter.read_line(&mut line).await.unwrap(), 0);
+    tokio::time::timeout(
+        ADAPTER_CLOSE_TIMEOUT + Duration::from_secs(1),
+        killed.notified(),
+    )
+    .await
+    .expect("hanging child should be killed after probe cancellation");
+}
+
+#[tokio::test]
+async fn ask_question_keeps_preceding_message_together_and_emits_no_step_across_turns() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    let update = |body| {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": "session-1", "update": body}
+        })
+    };
+
+    // Turn 1: prose explanation followed by ask_question and its formatted options.
+    assert_eq!(
+        opened.runtime.submit(start_turn("grill-1")).await,
+        DispatchOutcome::Written
+    );
+    let first_prompt = peer.written().await;
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "Here are the tradeoffs."),
+    )
+    .await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_q1",
+            "name": "ask_question",
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run ask_question"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_q1",
+            "name": "ask_question",
+            "status": "pending",
+            "kind": "other",
+            "title": "Run ask_question"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &text_update(
+            "agent_message_chunk",
+            "\nWhich option?\n- [1] Alpha\n- [2] Beta\n",
+        ),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": first_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, turn1_events) = prompt_end(&mut opened.events, "grill-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(
+        !turn1_events
+            .iter()
+            .any(|kind| matches!(kind, EventKind::ToolUpdated { .. })),
+        "ask_question should not emit a tool step: {turn1_events:?}"
+    );
+    let turn1_messages: Vec<_> = turn1_events
+        .iter()
+        .filter_map(|kind| match kind {
+            EventKind::MessageCompleted { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        turn1_messages,
+        vec!["Here are the tradeoffs.\n\nWhich option?\n- [1] Alpha\n- [2] Beta\n"]
+    );
+    let streamed: String = turn1_events
+        .iter()
+        .filter_map(|kind| match kind {
+            EventKind::TextDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(streamed, turn1_messages[0]);
+
+    // Turn 2: agy closes Turn 1's ask_question via tool_call_update (with or without `name`).
+    assert_eq!(
+        opened.runtime.submit(start_turn("grill-2")).await,
+        DispatchOutcome::Written
+    );
+    let second_prompt = peer.written().await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_q1",
+            "name": "ask_question",
+            "status": "in_progress"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_q1",
+            "status": "completed"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "Locked in Alpha."),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": second_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, turn2_events) = prompt_end(&mut opened.events, "grill-2").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(
+        !turn2_events
+            .iter()
+            .any(|kind| matches!(kind, EventKind::ToolUpdated { .. })),
+        "follow-up ask_question completion should not emit a tool step: {turn2_events:?}"
+    );
+    let turn2_messages: Vec<_> = turn2_events
+        .iter()
+        .filter_map(|kind| match kind {
+            EventKind::MessageCompleted { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turn2_messages, vec!["Locked in Alpha."]);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn mid_turn_thought_chunks_do_not_split_the_message() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    assert_eq!(
+        opened.runtime.submit(start_turn("thought-split")).await,
+        DispatchOutcome::Written
+    );
+    let outgoing = peer.written().await;
+    send(
+        &mut peer,
+        &text_update("agent_thought_chunk", "Initial thought"),
+    )
+    .await;
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "### Research\n\nFindings."),
+    )
+    .await;
+    send(
+        &mut peer,
+        &text_update("agent_thought_chunk", "\nFollow-up check"),
+    )
+    .await;
+    send(
+        &mut peer,
+        &text_update("agent_message_chunk", "\n\nTypecheck passed."),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": outgoing["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "thought-split").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|kind| match kind {
+            EventKind::MessageCompleted { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        vec!["### Research\n\nFindings.\n\nTypecheck passed."]
+    );
+    assert!(events.iter().any(|kind| matches!(
+        kind,
+        EventKind::ReasoningUpdated { running: false, text: Some(text), .. }
+            if text == "Initial thought\nFollow-up check"
+    )));
+    opened.runtime.close().await;
+}
+
+#[test]
+fn stored_ask_question_tool_reads_as_no_steps() {
+    use ticketd_core::{ChatToolState, harnesses::ANTIGRAVITY};
+
+    use crate::{ToolEvidence, read_tool_steps};
+
+    let input = json!({
+        "toolCallId": "call_q1",
+        "title": "Run ask_question",
+        "name": "ask_question",
+        "status": "completed",
+        "rawInput": {}
+    })
+    .to_string();
+    let steps = read_tool_steps(
+        ANTIGRAVITY.key.as_str(),
+        ToolEvidence {
+            name: "Run ask_question",
+            input: &input,
+            state: ChatToolState::Completed,
+            output: None,
+            working_directory: "/workspace",
+        },
+    );
+    assert!(steps.is_empty(), "expected no steps, got {steps:?}");
+
+    let child_input = json!({
+        "toolCallId": "child-1:call_q1",
+        "title": "Run ask_question",
+        "name": "ask_question",
+        "status": "completed",
+        "rawInput": {}
+    })
+    .to_string();
+    let child_steps = read_tool_steps(
+        ANTIGRAVITY.key.as_str(),
+        ToolEvidence {
+            name: "Run ask_question",
+            input: &child_input,
+            state: ChatToolState::Completed,
+            output: None,
+            working_directory: "/workspace",
+        },
+    );
+    assert!(
+        !child_steps.is_empty(),
+        "child-owned ask_question step should remain visible"
+    );
+}
+
+#[tokio::test]
+async fn ordinary_tool_reusing_a_prior_ask_question_id_keeps_its_completion_updates() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    let update = |update| {
+        json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "session-1", "update": update}
+        })
+    };
+
+    // Turn 1 leaves both IDs tracked as `ask_question` when the turn ends.
+    assert_eq!(
+        opened.runtime.submit(start_turn("reuse-1")).await,
+        DispatchOutcome::Written
+    );
+    let first_prompt = peer.written().await;
+    for id in ["call_reused", "call_perm_reused"] {
+        send(
+            &mut peer,
+            &update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": id,
+                "name": "ask_question",
+                "status": "in_progress",
+                "kind": "other",
+                "title": "Run ask_question"
+            })),
+        )
+        .await;
+    }
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": first_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+    let (outcome, _) = prompt_end(&mut opened.events, "reuse-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    // Turn 2 reuses `call_reused` via `tool_call` and `call_perm_reused` via `request_permission`,
+    // then finishes both with unnamed `tool_call_update` completions.
+    assert_eq!(
+        opened.runtime.submit(start_turn("reuse-2")).await,
+        DispatchOutcome::Written
+    );
+    let second_prompt = peer.written().await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_reused",
+            "name": "run_command",
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "Run cargo test"
+        })),
+    )
+    .await;
+    let mut permission = recorded_permission();
+    permission["id"] = json!("approval-reuse");
+    permission["params"]["sessionId"] = json!("session-1");
+    permission["params"]["toolCall"]["toolCallId"] = json!("call_perm_reused");
+    send(&mut peer, &permission).await;
+    for id in ["call_reused", "call_perm_reused"] {
+        send(
+            &mut peer,
+            &update(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": "completed"
+            })),
+        )
+        .await;
+    }
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": second_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "reuse-2").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    for id in ["call_reused", "call_perm_reused"] {
+        assert!(
+            events.iter().any(|kind| matches!(
+                kind,
+                EventKind::ToolUpdated {
+                    item,
+                    status: crate::ToolStatus::Succeeded,
+                    ..
+                } if item.0 == id
+            )),
+            "ordinary tool `{id}` reusing an ask_question ID lost its completion update: {events:?}"
+        );
+    }
+    opened.runtime.close().await;
+}

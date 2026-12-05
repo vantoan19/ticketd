@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { useState } from "react";
@@ -168,7 +169,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     // Above the groups, with no heading, until it is finished or hidden.
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     ["Preferences", ["Appearance", "Attention"]],
-    ["Workspace", ["Workspace sync", "Files", "Backups & export", "Tags"]],
+    ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
     [
       "AI",
       ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
@@ -196,7 +197,7 @@ test("every page opens with its title and one job line, and no page says changes
   const jobs: [string, string][] = [
     ["Appearance", "How ticketd looks on this computer."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
-    ["Files", "Where files you attach to tickets and Documents are kept."],
+    ["Storage", "Local worktrees and attachment storage."],
     [
       "Backups & export",
       "Where this Workspace lives, copies you can go back to, and how to take it with you.",
@@ -257,8 +258,9 @@ test("choosing a page opens only it and moves focus to its title", async () => {
 
 test("the old page names land on the page that replaced them", async () => {
   const landings: [SettingsPageId | string, string][] = [
-    ["attachments", "Files"],
-    ["google-drive", "Files"],
+    ["files", "Storage"],
+    ["attachments", "Storage"],
+    ["google-drive", "Storage"],
     ["location", "Backups & export"],
     ["backups", "Backups & export"],
     ["export", "Backups & export"],
@@ -567,13 +569,27 @@ test("the arrows choose another result and Enter opens that one", async () => {
 });
 
 test("a connection's result opens Ticket sources and shows its row", async () => {
-  vi.mocked(sourcesClient.list).mockResolvedValue([connected]);
+  let receiveConnections!: (entries: (typeof connected)[]) => void;
+  vi.mocked(sourcesClient.list).mockReturnValue(
+    new Promise((resolve) => {
+      receiveConnections = resolve;
+    }),
+  );
   render(<Settings initial="about" />);
   await act(async () => {});
   fireEvent.change(field(), { target: { value: "github" } });
-  // The connection is read from the Workspace, so its row arrives a moment after the first results.
-  await screen.findByRole("link", { name: /^GitHub/ });
-  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { name: /settings? match/ });
+
+  receiveConnections([connected]);
+  await waitFor(() => {
+    const github = screen.getByRole("link", { name: /^GitHub/ });
+    expect(github.getAttribute("aria-current")).toBe("true");
+    // Press Enter as soon as the asynchronous result becomes selected.
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+
   await screen.findByRole("heading", { level: 1, name: "Ticket sources" });
   await vi.waitFor(() => expect(found()?.tagName).toBe("TR"));
   expect(found()?.textContent).toContain("GitHub");
@@ -620,4 +636,16 @@ test("the search field has no clear button; Escape is the way out", async () => 
   fireEvent.change(field(), { target: { value: "backup" } });
   await screen.findByRole("heading", { name: /settings? match/ });
   expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+});
+
+test("SettingsNav truncates a long Back to origin label on one line", () => {
+  const origin = "CSV export: what to include in every quarterly audit report";
+  render(
+    <SettingsStateProvider active>
+      <SettingsNav origin={origin} onBack={() => {}} />
+    </SettingsStateProvider>,
+  );
+  const back = screen.getByRole("button", { name: `Back to ${origin}` });
+  const label = back.querySelector(".settings-nav-label");
+  expect(label?.textContent).toBe(`Back to ${origin}`);
 });

@@ -15,11 +15,11 @@ use std::time::Duration;
 use ticketd_core::{
     Chat, ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
     ChatInteractionState, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatObservation,
-    ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter,
-    ChatTurnState, Error, FailureKind, Workspace,
+    ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 use tracing::Instrument;
@@ -58,9 +58,10 @@ use crate::{
     InteractionRequest, InteractionResolution, InteractionResponse, InterruptOutcome,
     InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Problem, ProviderDetail, Refusal,
-    RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, StopSubAgentOutcome,
-    StopSubAgentRequest, SubAgentOutcome, SubAgentStopper, Submission, SubmissionId,
-    SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
+    RespondOutcome, RuntimeEvent, RuntimeGeneration, SendSubAgentRequest, SessionStart,
+    StopSubAgentOutcome, StopSubAgentRequest, SubAgentOutcome, SubAgentStopper, Submission,
+    SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
+    TurnStarter,
 };
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
@@ -111,12 +112,22 @@ pub(crate) enum Command {
         native_id: String,
         reply: Reply<()>,
     },
+    SendSubAgent {
+        native_id: String,
+        text: String,
+        reply: Reply<()>,
+    },
     RecoverStorage(Reply<()>),
     ResumeQueue(Reply<()>),
     ScheduleReviewHandoff(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
         message_id: String,
+        reply: Reply<()>,
+    },
+    ReorderQueued {
+        expected_order: Vec<String>,
+        order: Vec<String>,
         reply: Reply<()>,
     },
     PrepareQueueEdit {
@@ -150,6 +161,10 @@ pub(crate) enum Command {
     },
     /// The person's New Chat picks, for the next new session this Chat opens.
     StartWith(StartSettings),
+    PrepareFirstSend {
+        settings: StartSettings,
+        reply: Reply<()>,
+    },
     Changed,
     /// The Chat's links were changed; the session is given the new context.
     LinksChanged,
@@ -163,6 +178,12 @@ enum Done {
     OpenCleanupComplete,
     Dispatched {
         outcome: DispatchOutcome,
+    },
+    SubAgentDispatched {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        outcome: DispatchOutcome,
+        reply: Reply<()>,
     },
     /// The ticketd context read again for the live session after its links changed.
     Context {
@@ -198,6 +219,7 @@ struct FinishedOpen {
 
 struct Runtime {
     generation: RuntimeGeneration,
+    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     /// Unique per process, so record IDs derived from native IDs never collide with
     /// those of an earlier runtime or an earlier run of ticketd.
     run: String,
@@ -207,6 +229,9 @@ struct Runtime {
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
     turns: HashSet<String>,
+    sub_agent_direct_input: HashSet<String>,
+    // Starts reserved before dispatch can reach the harness even before a child turn is known.
+    sub_agent_starts: HashMap<String, SubmissionId>,
     tools: HashSet<String>,
     /// The shell Steps whose write window is open, by tool id.
     shell_windows: HashSet<String>,
@@ -232,6 +257,7 @@ enum QueueStart {
 
 struct Opening {
     generation: RuntimeGeneration,
+    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
     preamble: Option<String>,
@@ -418,6 +444,7 @@ pub(crate) struct Supervisor {
     finished_open: mpsc::UnboundedReceiver<FinishedOpen>,
     generations: u64,
     runtime: Option<Runtime>,
+    retired_cleanup: Option<watch::Receiver<()>>,
     opening: Option<Opening>,
     dispatching: Option<Dispatch>,
     /// A new turn that was written with no acknowledgment or turn seen yet.
@@ -453,10 +480,9 @@ pub(crate) struct Supervisor {
     /// Whether the Chat's queue was paused when `pump` last read it. A paused queue keeps
     /// the wake from being sent, so the results waiting for it are not work in progress.
     queue_paused: bool,
-    /// Sub-agents the person's Stop at rest is ending: how many ran when it began. The
-    /// Chat records them as stopped by the person once the harness is confirmed closed,
-    /// and not before.
-    stopping_at_rest: Option<usize>,
+    /// The person asked to close the harness. At rest the Chat reports how many
+    /// sub-agents were running, once the harness is confirmed closed.
+    stopping_for_person: Option<usize>,
     /// The message that wakes the main agent is on its way; the turn it starts is the
     /// first turn seen next. Names the sub-agent whose finish it follows.
     wake_sent: Option<Option<NativeSubAgentId>>,
@@ -529,6 +555,15 @@ async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
 async fn sleep_until_some(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => sleep_until(deadline).await,
+        None => pending().await,
+    }
+}
+
+async fn wait_for_retired_cleanup(cleanup: &mut Option<watch::Receiver<()>>) {
+    match cleanup {
+        Some(closed) => {
+            let _ = closed.changed().await;
+        }
         None => pending().await,
     }
 }
@@ -610,6 +645,7 @@ impl Supervisor {
             finished_open,
             generations: 0,
             runtime: None,
+            retired_cleanup: None,
             opening: None,
             dispatching: None,
             unconfirmed_start: None,
@@ -644,7 +680,7 @@ impl Supervisor {
             wake_after: None,
             wake_polled: Instant::now(),
             queue_paused: false,
-            stopping_at_rest: None,
+            stopping_for_person: None,
             wake_sent: None,
             wakes: 0,
             shutting_down: false,
@@ -725,6 +761,7 @@ impl Supervisor {
                 event = next_event(&mut self.runtime), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_event(event));
                 }
+                () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_timer());
                 }
@@ -1025,7 +1062,7 @@ impl Supervisor {
             }
             Command::Stop(reply) => {
                 let stopped = match self.request_stop() {
-                    Ok(()) => self.stop_sub_agents_at_rest().await,
+                    Ok(()) => self.stop_sub_agents_or_pending_start().await,
                     Err(error) => Err(error),
                 };
                 let _ = reply.send(stopped);
@@ -1033,6 +1070,29 @@ impl Supervisor {
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
             }
+            Command::SendSubAgent {
+                native_id,
+                text,
+                reply,
+            } => match self.prepare_sub_agent_input(native_id, text) {
+                Ok((handle, request)) => {
+                    let done = self.done.clone();
+                    tokio::spawn(async move {
+                        let sub_agent = request.sub_agent.clone();
+                        let submission = request.submission.clone();
+                        let outcome = handle.send_sub_agent(request).await;
+                        let _ = done.send(Done::SubAgentDispatched {
+                            sub_agent,
+                            submission,
+                            outcome,
+                            reply,
+                        });
+                    });
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
             Command::RecoverStorage(reply) => {
                 if self.storage_failed.is_some() {
                     // A check must not restart a queue that was running before the failure.
@@ -1052,6 +1112,22 @@ impl Supervisor {
             }
             Command::SendQueuedNow { message_id, reply } => {
                 let _ = reply.send(self.send_queued_now(message_id).await);
+            }
+            Command::ReorderQueued {
+                expected_order,
+                order,
+                reply,
+            } => {
+                let chat_id = self.chat_id.clone();
+                let sending: Vec<_> = self
+                    .direct
+                    .iter()
+                    .map(|(input, _)| input.id.clone())
+                    .collect();
+                let result = self.write(|core| {
+                    core.reorder_queued_message(&chat_id, &expected_order, &order, &sending)
+                });
+                let _ = reply.send(result.map_err(Into::into));
             }
             Command::PrepareQueueEdit { message_id, reply } => {
                 let draft = self.prepare_queue_edit(&message_id);
@@ -1092,6 +1168,9 @@ impl Supervisor {
                 let _ = reply.send(Ok(self.change_setting(setting, value)));
             }
             Command::StartWith(settings) => self.start_settings = settings,
+            Command::PrepareFirstSend { settings, reply } => {
+                self.prepare_first_send(settings, reply).await;
+            }
             Command::LinksChanged => self.refresh_context(ContextRefreshScope::NextTurn),
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
@@ -1391,14 +1470,13 @@ impl Supervisor {
         // Views already attached get everything up to here, so the cursor can move to
         // the snapshot; the new view's snapshot then includes all streamed text.
         self.record(Vec::new());
-        self.publish();
+        let live = self.publish();
         let chat = self.chat_id.clone();
         let snapshot =
             self.core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))?;
         self.cursor = snapshot.sequence;
         let (publisher, subscription) = subscription::channel();
         self.subscribers.push(publisher);
-        let live = self.live();
         self.last_live = Some(live.clone());
         Ok((ChatView { snapshot, live }, subscription))
     }
@@ -1750,11 +1828,15 @@ impl Supervisor {
     }
 
     /// Whether Stop finds the Chat working at rest: no turn, no input on its way, no
-    /// session opening and nothing unsent in its queue, only sub-agents running or the main
-    /// agent about to be told of one's finish.
+    /// session opening and nothing unsent in its queue. The remaining work is with
+    /// sub-agents, a wake, or a previous Stop's cleanup.
     fn stop_finds_it_working_at_rest(&self) -> bool {
         let chat = self.chat_id.clone();
-        (!self.sub_agents.is_empty() || self.wake_after.is_some() || self.wake_until.is_some())
+        (!self.sub_agents.is_empty()
+            || self.has_pending_sub_agent_start()
+            || self.lifecycle.has_retired_permission_runtime(&self.chat_id)
+            || self.wake_after.is_some()
+            || self.wake_until.is_some())
             && self.active.is_none()
             && self.unconfirmed_start.is_none()
             && self.dispatching.is_none()
@@ -1785,7 +1867,11 @@ impl Supervisor {
             dispatch.finished.clear();
         }
         self.wake_after = None;
-        if self.active.is_some() {
+        if self.has_pending_sub_agent_start() {
+            // The child turn may still be unknown when we ask the harness to interrupt.
+            // The Stop handler will confirm process exit.
+            self.stop = Some(StopState::Requested);
+        } else if self.active.is_some() {
             self.interrupt();
         } else if self.unconfirmed_start.is_some()
             || self.dispatching.as_ref().is_some_and(|d| d.starts_turn)
@@ -1795,7 +1881,6 @@ impl Supervisor {
             self.stop = Some(StopState::Requested);
             self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
         }
-        // With no turn running, `stop_sub_agents_at_rest` stops what runs on its own.
         Ok(())
     }
 
@@ -2087,8 +2172,8 @@ impl Supervisor {
     /// as contact lost, which is all anyone knows when ticketd goes away. Nor is a storage
     /// failure, after which nothing more can be written.
     fn end_sub_agents_by_ticketd(&mut self, why: StopReason) {
-        if let Some(running) = self.stopping_at_rest.take() {
-            // The person's Stop at rest, with the harness now confirmed gone.
+        if let Some(running) = self.stopping_for_person.take() {
+            // The person stopped the Chat, and the harness is now confirmed gone.
             self.end_sub_agents_stopped(&mut Vec::new(), Some(running));
             return;
         }
@@ -2136,6 +2221,113 @@ impl Supervisor {
         self.record(batch);
     }
 
+    fn refresh_sub_agent_direct_input(&self, sub_agent: NativeSubAgentId) {
+        if self.unattended.is_none()
+            && self
+                .adapter
+                .as_ref()
+                .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
+            && let Some(runtime) = &self.runtime
+        {
+            let handle = runtime.handle.clone();
+            tokio::spawn(async move { handle.refresh_sub_agent_direct_input(sub_agent).await });
+        }
+    }
+
+    /// Saves the input once the current runtime confirms this sub-agent can receive it.
+    fn prepare_sub_agent_input(
+        &mut self,
+        native_id: String,
+        text: String,
+    ) -> Result<(Arc<dyn HarnessRuntime>, SendSubAgentRequest), HostError> {
+        self.recover_storage()?;
+        let unsupported = HostError::SubAgentInputRefused(Refusal::Unsupported);
+        if self.unattended.is_some()
+            || self.closing
+            || self.stop.is_some()
+            || !self
+                .adapter
+                .as_ref()
+                .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
+        {
+            return Err(unsupported);
+        }
+        let Some(runtime) = self
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sub_agent_direct_input.contains(&native_id))
+        else {
+            return Err(unsupported);
+        };
+        let handle = runtime.handle.clone();
+        let generation = runtime.generation;
+        let kind = if self.sub_agents.contains_key(&native_id) {
+            let run = self
+                .sub_agent_runs
+                .get(&native_id)
+                .ok_or(HostError::SubAgentInputRefused(Refusal::StartUnconfirmed))?;
+            SubmissionKind::Steer {
+                expected_turn: NativeTurnId::new(run),
+            }
+        } else if runtime.sub_agent_starts.contains_key(&native_id) {
+            return Err(HostError::SubAgentInputRefused(Refusal::StartUnconfirmed));
+        } else {
+            SubmissionKind::StartTurn
+        };
+        let intent = match kind {
+            SubmissionKind::StartTurn => ChatSubmissionIntent::NewTurn,
+            SubmissionKind::Steer { .. } => ChatSubmissionIntent::Steer,
+        };
+        let submission = SubmissionId(Uuid::new_v4().to_string());
+        let chat = self.chat_id.clone();
+        self.write(|core| {
+            core.begin_chat_sub_agent_input(&chat, &native_id, &submission.0, &text, intent)
+        })?;
+        if matches!(kind, SubmissionKind::StartTurn)
+            && let Some(runtime) = &mut self.runtime
+        {
+            runtime
+                .sub_agent_starts
+                .insert(native_id.clone(), submission.clone());
+        }
+        Ok((
+            handle,
+            SendSubAgentRequest {
+                generation,
+                sub_agent: NativeSubAgentId(native_id),
+                submission,
+                kind,
+                text,
+            },
+        ))
+    }
+
+    fn has_pending_sub_agent_start(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|runtime| !runtime.sub_agent_starts.is_empty())
+    }
+
+    fn clear_sub_agent_start(&mut self, sub_agent: &NativeSubAgentId, submission: &SubmissionId) {
+        if let Some(runtime) = &mut self.runtime
+            && runtime.sub_agent_starts.get(&sub_agent.0) == Some(submission)
+        {
+            runtime.sub_agent_starts.remove(&sub_agent.0);
+        }
+    }
+
+    fn settle_sub_agent_input(
+        &mut self,
+        sub_agent: &NativeSubAgentId,
+        submission: &SubmissionId,
+        outcome: ChatSubAgentInputOutcome,
+    ) -> Result<bool, HostError> {
+        let chat = self.chat_id.clone();
+        Ok(self.write(|core| {
+            core.settle_chat_sub_agent_input(&chat, &sub_agent.0, &submission.0, outcome)
+        })?)
+    }
+
     /// The person stops one sub-agent. Only a background one that runs now can be stopped
     /// alone: a foreground one ends with its turn. The harness is asked, and its report of
     /// the sub-agent's end (the person's, as ticketd asked) is what changes the record, so
@@ -2165,39 +2357,40 @@ impl Supervisor {
         }
     }
 
-    /// Stop with no turn running but sub-agents running: they are stopped, the Chat says
-    /// how many, and the harness process ends, which ends every one of them for certain.
-    async fn stop_sub_agents_at_rest(&mut self) -> Result<(), HostError> {
-        if self.active.is_some()
-            || self.unconfirmed_start.is_some()
-            || self.dispatching.is_some()
-            || self.opening.is_some()
-        {
+    /// Close the harness when only sub-agents are running or a direct start has no
+    /// confirmed turn to interrupt yet.
+    async fn stop_sub_agents_or_pending_start(&mut self) -> Result<(), HostError> {
+        let main_at_rest = self.active.is_none()
+            && self.unconfirmed_start.is_none()
+            && self.dispatching.is_none()
+            && self.opening.is_none();
+        let pending_child = self.has_pending_sub_agent_start();
+        if !main_at_rest && !pending_child {
             return Ok(());
         }
         self.wake_until = None;
         self.unreported.clear();
         self.wake_after = None;
-        if self.sub_agents.is_empty() {
+        if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
+            return self.confirm_permission_restart_cleanup().await;
+        }
+        if self.sub_agents.is_empty() && !pending_child {
             return Ok(());
         }
-        // A harness that keeps sub-agents running by itself (Codex's child threads) is told
-        // to stop each, then every one still running is stopped by the person and the Chat
-        // says how many, and the process ends: nothing runs in it any more.
-        let running = self.sub_agents.len();
-        let Some(runtime) = &self.runtime else {
+        let running = if main_at_rest {
+            self.sub_agents.len()
+        } else {
+            0
+        };
+        if self.runtime.is_none() {
             self.end_sub_agents_stopped(&mut Vec::new(), Some(running));
             return Ok(());
-        };
-        let (handle, generation) = (runtime.handle.clone(), runtime.generation);
-        self.drive(handle.interrupt_sub_agents(generation)).await;
-        // The harness process ends, which ends every one of them for certain, and only
-        // then are the ones it did not report recorded as stopped. The next message opens
-        // the session again. Where the exit is not confirmed, what ran is not known to
-        // have stopped: those stay as they were, and are lost contact with.
-        self.stopping_at_rest = Some(running);
+        }
+        // Confirm process exit even when there is no native turn to interrupt.
+        // The next message opens the session again.
+        self.stopping_for_person = Some(running);
         let unconfirmed = self.stop_runtime(StopReason::Quit).await;
-        self.stopping_at_rest = None;
+        self.stopping_for_person = None;
         match unconfirmed {
             Some(reason) => {
                 self.notice(format!("Stopping the harness was not confirmed: {reason}"));
@@ -2346,6 +2539,47 @@ impl Supervisor {
                 reply,
             });
         });
+    }
+
+    async fn prepare_first_send(&mut self, settings: StartSettings, reply: Reply<()>) {
+        if self.runtime.is_some() {
+            let _ = reply.send(Ok(()));
+            return;
+        }
+        if self.opening.is_some() {
+            let _ = reply.send(Err(HostError::Busy));
+            return;
+        }
+        let ready = async {
+            self.recover_storage()?;
+            self.confirm_permission_restart_cleanup().await?;
+            self.chat_for_resume().map_err(HostError::from)
+        }
+        .await;
+        let chat = match ready {
+            Ok(chat) => chat,
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
+        self.start_settings = settings;
+        // Codex can identify a thread before saving any native history. A
+        // first-send retry can start over if no input or turn was recorded.
+        let (session, origin, preamble) = if chat.native_session_id.is_some()
+            && !self.permission_restart_pending
+            && self
+                .core(|core| {
+                    Ok(core.chat_first_input_text(&chat.id)?.is_none()
+                        && core.chat_latest_turn(&chat.id)?.is_none())
+                })
+                .unwrap_or(false)
+        {
+            (SessionStart::New, ChatSessionOrigin::New, None)
+        } else {
+            native_session(&chat)
+        };
+        self.open(&chat, session, origin, preamble, Some(reply));
     }
 
     async fn resume(&mut self, mode: ResumeMode, reply: Reply<()>) {
@@ -2559,6 +2793,37 @@ impl Supervisor {
             }
             return;
         };
+        let folder = PathBuf::from(&chat.execution_folder);
+        let admission = self.core(|core| {
+            if core.chat_worktree_id(&chat.id)?.is_some()
+                && !core.chat_execution_folder_available(chat)?
+            {
+                return Err(Error::Worktree(
+                    "the Chat's folder is unavailable. Restore it, or pick another folder"
+                        .to_owned(),
+                ));
+            }
+            core.admit_managed_worktree_runtime(&folder)
+        });
+        let (folder, worktree_use) = match admission {
+            Ok(admission) => admission,
+            Err(error) => {
+                let problem = Problem {
+                    kind: crate::ProblemKind::Other,
+                    message: error.to_string(),
+                    detail: None,
+                    resets_at: None,
+                };
+                self.pause(ChatProblem::OpenFailed {
+                    problem: problem.clone(),
+                    native_resume: origin == ChatSessionOrigin::NativeResume,
+                });
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(HostError::Harness(problem)));
+                }
+                return;
+            }
+        };
         // Read for every session. A resumed native session is given it only when it
         // differs from what the Chat's sessions were last given (see `on_opened`).
         let source = self.context.clone();
@@ -2579,7 +2844,7 @@ impl Supervisor {
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
-            working_directory: PathBuf::from(&chat.execution_folder),
+            working_directory: folder,
             // The person's picks for this session, new or resumed; what the Chat ran
             // with before is in `recorded_settings`.
             settings: self.start_settings.clone(),
@@ -2595,6 +2860,7 @@ impl Supervisor {
         let open_done = self.open_done.clone();
         let chat_span = self.span.clone();
         let lifecycle = self.lifecycle.clone();
+        let worker_use = worktree_use.clone();
         let worker = tokio::spawn(
             async move {
                 // Reading the context runs the CLI and can take seconds: off the async threads.
@@ -2612,7 +2878,9 @@ impl Supervisor {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
-                let result = adapter.open(request).await;
+                let result = crate::stdio::OPENING_WORKTREE
+                    .scope(worker_use.clone(), adapter.open(request))
+                    .await;
                 let (accepted, received) = oneshot::channel();
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
@@ -2627,7 +2895,7 @@ impl Supervisor {
                     if let Some(runtime) = runtime
                         && bounded_close(runtime.as_ref()).await.is_some()
                     {
-                        lifecycle.retire_runtime(&chat_id, runtime, true);
+                        lifecycle.retire_runtime(&chat_id, runtime, true, worker_use);
                     }
                     lifecycle.release_pending_open_cleanup(&chat_id);
                     let _ = done.send(Done::OpenCleanupComplete);
@@ -2637,6 +2905,7 @@ impl Supervisor {
         );
         self.opening = Some(Opening {
             generation,
+            worktree_use,
             origin,
             native_session,
             preamble,
@@ -2733,7 +3002,20 @@ impl Supervisor {
             let _ = self.settle_runtime_loss();
             return None;
         };
-        let (handle, generation) = (runtime.handle.clone(), runtime.generation);
+        let (handle, generation, worktree_use) = (
+            runtime.handle.clone(),
+            runtime.generation,
+            runtime.worktree_use.clone(),
+        );
+        if self.stopping_for_person.is_some() {
+            // Keep the handle even if the event stream closes during the interrupts.
+            let _ = self
+                .drive(timeout(
+                    CLOSE_TIMEOUT,
+                    handle.interrupt_sub_agents(generation),
+                ))
+                .await;
+        }
         if let Some(active) = &self.active {
             let request = InterruptRequest {
                 generation,
@@ -2766,21 +3048,36 @@ impl Supervisor {
         // Recorded as stopped only when the harness is known to have exited. Otherwise
         // what still ran is left for the loss below to record as lost contact: nothing
         // says whether it runs.
+        let ending = match (self.stopping_for_person, &unconfirmed) {
+            (Some(_), None) => TurnEnding::StoppedByPerson,
+            (Some(_), Some(reason)) => TurnEnding::ContactLost(Some(reason.clone())),
+            (None, _) => TurnEnding::StoppedByTicketd(why),
+        };
         if unconfirmed.is_none() {
             self.end_sub_agents_by_ticketd(why);
         }
-        self.runtime_gone(TurnEnding::StoppedByTicketd(why), false);
+        self.runtime_gone(ending, false);
         if let Some(reason) = &unconfirmed {
-            if permission_restart || self.unattended.is_some() {
-                self.lifecycle
-                    .retire_runtime(&self.chat_id, handle, self.unattended.is_some());
+            let retired = permission_restart
+                || self.stopping_for_person.is_some()
+                || self.unattended.is_some()
+                || worktree_use.is_some();
+            if retired {
+                self.lifecycle.retire_runtime(
+                    &self.chat_id,
+                    handle,
+                    self.unattended.is_some() || worktree_use.is_some(),
+                    worktree_use,
+                );
             }
             if permission_restart {
                 self.notice(
                     "ticketd could not confirm that the previous harness exited during the permission restart. Tools it started may still be running."
                         .to_owned(),
                 );
-            } else {
+            } else if !retired || self.unattended.is_some() {
+                // A retained runtime is reported from the lifecycle until it exits.
+                // The Automation also needs its own failure to finish its step.
                 self.problem = Some(ChatProblem::CleanupUnconfirmed {
                     reason: reason.clone(),
                 });
@@ -2891,12 +3188,16 @@ impl Supervisor {
         self.keep_unanswered_permission();
         self.record(Vec::new());
         if let Some(runtime) = self.runtime.take()
-            && self.unattended.is_some()
             && !self.closing
+            && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
-            // Shutdown still needs to confirm the agent exited after event loss.
-            self.lifecycle
-                .retire_runtime(&self.chat_id, runtime.handle, true);
+            // Losing the protocol does not prove the process has exited.
+            self.lifecycle.retire_runtime(
+                &self.chat_id,
+                runtime.handle,
+                true,
+                runtime.worktree_use,
+            );
         }
         if self.closing {
             // `stop_runtime` settles what was open, with its own reason.
@@ -3454,6 +3755,46 @@ impl Supervisor {
         match done {
             Done::OpenCleanupComplete => {}
             Done::Dispatched { outcome } => self.on_dispatched(outcome),
+            Done::SubAgentDispatched {
+                sub_agent,
+                submission,
+                outcome,
+                reply,
+            } => {
+                if matches!(
+                    outcome,
+                    DispatchOutcome::NotSent(_) | DispatchOutcome::Rejected { .. }
+                ) {
+                    self.clear_sub_agent_start(&sub_agent, &submission);
+                }
+                let (evidence, error) = match outcome {
+                    DispatchOutcome::Acknowledged { turn } => (
+                        ChatSubAgentInputOutcome::Accepted {
+                            native_run_id: turn.0,
+                        },
+                        Some(HostError::SubAgentInputUnconfirmed),
+                    ),
+                    DispatchOutcome::NotSent(reason) => (
+                        ChatSubAgentInputOutcome::NotSent,
+                        Some(HostError::SubAgentInputRefused(reason)),
+                    ),
+                    DispatchOutcome::Rejected { reason } => (
+                        ChatSubAgentInputOutcome::NotSent,
+                        Some(HostError::SubAgentInputRejected(reason)),
+                    ),
+                    DispatchOutcome::Written | DispatchOutcome::UnknownAfterLoss => (
+                        ChatSubAgentInputOutcome::Uncertain,
+                        Some(HostError::SubAgentInputUnconfirmed),
+                    ),
+                };
+                let result = self
+                    .settle_sub_agent_input(&sub_agent, &submission, evidence)
+                    .and_then(|accepted| match error {
+                        Some(error) if !accepted => Err(error),
+                        _ => Ok(()),
+                    });
+                let _ = reply.send(result);
+            }
             Done::Context {
                 generation,
                 request,
@@ -3604,6 +3945,7 @@ impl Supervisor {
                 };
                 self.runtime = Some(Runtime {
                     generation,
+                    worktree_use: opening.worktree_use,
                     run: Uuid::new_v4().to_string(),
                     handle: opened.runtime,
                     events: opened.events,
@@ -3611,6 +3953,8 @@ impl Supervisor {
                     origin: opening.origin,
                     native_session: opening.native_session,
                     turns: HashSet::new(),
+                    sub_agent_direct_input: HashSet::new(),
+                    sub_agent_starts: HashMap::new(),
                     tools: HashSet::new(),
                     shell_windows: HashSet::new(),
                     said: HashSet::new(),
@@ -4214,8 +4558,78 @@ impl Supervisor {
                     ChatToolState::Completed,
                 );
             }
+            EventKind::SubAgentDirectInput {
+                sub_agent,
+                available,
+            } => {
+                if let Some(runtime) = &mut self.runtime {
+                    if available {
+                        runtime.sub_agent_direct_input.insert(sub_agent.0);
+                    } else {
+                        runtime.sub_agent_direct_input.remove(&sub_agent.0);
+                    }
+                }
+            }
+            EventKind::SubAgentStartInvalidated {
+                sub_agent,
+                submission,
+            } => self.clear_sub_agent_start(&sub_agent, &submission),
+            EventKind::SubAgentInputAccepted {
+                sub_agent,
+                submission,
+                run,
+                launch_confirmed,
+            } => {
+                if launch_confirmed {
+                    self.clear_sub_agent_start(&sub_agent, &submission);
+                }
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::Accepted {
+                        native_run_id: run.0,
+                    },
+                );
+            }
+            EventKind::SubAgentInputEnded {
+                sub_agent,
+                submission,
+                run,
+                outcome,
+                detail,
+            } => {
+                self.clear_sub_agent_start(&sub_agent, &submission);
+                let (state, stopped_by) = sub_agent_ending(outcome);
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::AcceptedEnded {
+                        native_run_id: run.0,
+                        state,
+                        stopped_by,
+                        detail,
+                    },
+                );
+            }
+            EventKind::SubAgentInputRejected {
+                sub_agent,
+                submission,
+            } => {
+                self.clear_sub_agent_start(&sub_agent, &submission);
+                let _ = self.settle_sub_agent_input(
+                    &sub_agent,
+                    &submission,
+                    ChatSubAgentInputOutcome::NotSent,
+                );
+            }
+            EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+                self.refresh_sub_agent_direct_input(sub_agent);
+            }
             EventKind::SubAgentStarted(mut start) => {
                 self.name_the_model(&mut start.native);
+                if start.run.is_some() {
+                    self.refresh_sub_agent_direct_input(start.sub_agent.clone());
+                }
                 self.sub_agents
                     .insert(start.sub_agent.0.clone(), start.background);
                 if let Some(run) = &start.run {
@@ -4240,7 +4654,12 @@ impl Supervisor {
                         spawned_in: None,
                     });
                 note.parent = start.parent.as_ref().map(|parent| parent.0.clone());
-                note.spawned_in = self.active.as_ref().map(|active| active.turn_id.clone());
+                let main_turn = if start.started_by_person {
+                    None
+                } else {
+                    self.active.as_ref().map(|active| active.turn_id.clone())
+                };
+                note.spawned_in.clone_from(&main_turn);
                 if let Some(title) = ticketd_core::sub_agent_title(&start.native) {
                     note.title = title;
                 }
@@ -4248,7 +4667,7 @@ impl Supervisor {
                     native_id: start.sub_agent.0,
                     parent: start.parent.map(|parent| parent.0),
                     tool_id: start.tool.map(|item| format!("{run}:{}", item.0)),
-                    turn_id: self.active.as_ref().map(|active| active.turn_id.clone()),
+                    turn_id: main_turn,
                     native_run_id: start.run,
                     background: start.background,
                     payload: start.native.to_string(),
@@ -4293,17 +4712,7 @@ impl Supervisor {
                 if !late {
                     self.sub_agent_ended(&sub_agent.0, &outcome);
                 }
-                let (state, stopped_by) = match outcome {
-                    SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
-                    SubAgentOutcome::Failed => (ChatSubAgentState::Failed, None),
-                    SubAgentOutcome::Stopped(by) => (
-                        ChatSubAgentState::Stopped,
-                        Some(match by {
-                            SubAgentStopper::Person => ChatSubAgentStopper::Person,
-                            SubAgentStopper::MainAgent => ChatSubAgentStopper::MainAgent,
-                        }),
-                    ),
-                };
+                let (state, stopped_by) = sub_agent_ending(outcome);
                 // An earlier run's late end says nothing of what a resumed run asked.
                 let mut observations = if late {
                     Vec::new()
@@ -4389,6 +4798,9 @@ impl Supervisor {
                 let ending = match outcome {
                     TurnOutcome::Completed if stopped => TurnEnding::StoppedByPerson,
                     TurnOutcome::Completed => TurnEnding::Completed,
+                    TurnOutcome::Interrupted if self.stopping_for_person.is_some() => {
+                        TurnEnding::StoppedByPerson
+                    }
                     TurnOutcome::Interrupted => self
                         .shut_down_for
                         .map_or(TurnEnding::StoppedByPerson, TurnEnding::StoppedByTicketd),
@@ -4874,9 +5286,13 @@ impl Supervisor {
         !self.unreported.is_empty() && !self.queue_paused
     }
 
-    fn live(&self) -> ChatLive {
+    fn live(&mut self) -> ChatLive {
+        self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
+        let can_retry_stop = self.retired_cleanup.is_some();
+        let sub_agent_starting = self.has_pending_sub_agent_start();
         let working = self.active.is_some()
             || !self.sub_agents.is_empty()
+            || sub_agent_starting
             || self.wake_until.is_some()
             || self.wake_waiting()
             || self.wake_sent.is_some()
@@ -4893,6 +5309,10 @@ impl Supervisor {
             },
             running: self.runtime.is_some(),
             sub_agents: self.sub_agents.len(),
+            sub_agent_starting,
+            sub_agent_direct_input: self.runtime.as_ref().map_or_else(HashSet::new, |runtime| {
+                runtime.sub_agent_direct_input.clone()
+            }),
             waking: self.wake_until.is_some() || self.wake_waiting() || self.wake_sent.is_some(),
             // Until the session's first turn starts, whatever the process is doing.
             opening: match (&self.opening, &self.runtime) {
@@ -4920,15 +5340,14 @@ impl Supervisor {
                 })
                 .collect(),
             stop: self.stop,
+            can_retry_stop,
             problem: match &self.storage_failed {
                 Some(detail) => Some(ChatProblem::StorageFailed {
                     detail: detail.clone(),
                 }),
                 // The Automation still reports the reason it lost its own run.
                 // A replacement supervisor reports the pending cleanup instead.
-                None if self.unattended.is_none()
-                    && self.lifecycle.has_retired_permission_runtime(&self.chat_id) =>
-                {
+                None if self.unattended.is_none() && can_retry_stop => {
                     Some(ChatProblem::CleanupUnconfirmed {
                         reason: HostError::PermissionRestartCleanupUnconfirmed.to_string(),
                     })
@@ -4958,15 +5377,15 @@ impl Supervisor {
         }
     }
 
-    /// Publishes committed changes since the last call, then live state if it changed.
-    fn publish(&mut self) {
+    /// Publishes committed changes since the last call, then returns the live state it reported.
+    fn publish(&mut self) -> ChatLive {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
         self.subscribers.retain(Publisher::open);
         if self.subscribers.is_empty() {
-            return;
+            return live;
         }
         let chat = self.chat_id.clone();
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
@@ -4990,7 +5409,7 @@ impl Supervisor {
                     for subscriber in self.subscribers.drain(..) {
                         subscriber.resync();
                     }
-                    return;
+                    return live;
                 }
                 // Storage trouble is reported by the write that hits it.
                 Err(_) => {
@@ -5003,8 +5422,9 @@ impl Supervisor {
             for subscriber in &self.subscribers {
                 subscriber.push(ChatUpdate::Live(Box::new(live.clone())));
             }
-            self.last_live = Some(live);
+            self.last_live = Some(live.clone());
         }
+        live
     }
 }
 
@@ -5037,6 +5457,20 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
+fn sub_agent_ending(outcome: SubAgentOutcome) -> (ChatSubAgentState, Option<ChatSubAgentStopper>) {
+    match outcome {
+        SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
+        SubAgentOutcome::Failed => (ChatSubAgentState::Failed, None),
+        SubAgentOutcome::Stopped(by) => (
+            ChatSubAgentState::Stopped,
+            Some(match by {
+                SubAgentStopper::Person => ChatSubAgentStopper::Person,
+                SubAgentStopper::MainAgent => ChatSubAgentStopper::MainAgent,
+            }),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)] // test setup and assertions
@@ -5058,7 +5492,7 @@ mod tests {
                 NewChat {
                     title: None,
                     harness: fake.harness().key.as_str().to_owned(),
-                    execution_folder: "/work/app".to_owned(),
+                    execution_folder: path.parent().unwrap().to_str().unwrap().to_owned(),
                     folder_managed: false,
                     links: Vec::new(),
                 },
@@ -5173,6 +5607,7 @@ mod tests {
                 run: run.map(str::to_owned),
                 parent: None,
                 tool: None,
+                started_by_person: false,
                 background: true,
                 native: serde_json::json!({"description": "Slow check"}),
             }),
@@ -5339,6 +5774,7 @@ mod tests {
                 run: None,
                 parent: None,
                 tool: None,
+                started_by_person: false,
                 background: true,
                 native: serde_json::json!({"description": "Slow check"}),
             }),
@@ -5613,7 +6049,7 @@ mod tests {
         let runtime = supervisor.runtime.take().unwrap();
         let lifecycle = supervisor.lifecycle.clone();
         lifecycle.hold_pending_open_cleanup(&chat.id);
-        lifecycle.retire_runtime(&chat.id, runtime.handle, true);
+        lifecycle.retire_runtime(&chat.id, runtime.handle, true, None);
         lifecycle.release_pending_open_cleanup(&chat.id);
 
         let (send, mut reply) = oneshot::channel();
@@ -5646,6 +6082,34 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn stop_closes_the_process_when_child_interrupts_do_not_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let interrupt = fake.hold_next_child_interrupts();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        start_child(&mut supervisor, generation, "child", None);
+
+        timeout(
+            CLOSE_TIMEOUT + Duration::from_secs(1),
+            supervisor.stop_sub_agents_or_pending_start(),
+        )
+        .await
+        .expect("child interrupts cannot hold Stop open")
+        .unwrap();
+
+        assert!(interrupt.send(()).is_err());
+        assert_eq!(
+            latest_run(&path, &chat, "child"),
+            (
+                ChatSubAgentState::Stopped,
+                Some(ChatSubAgentStopper::Person)
+            )
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn stop_at_rest_records_the_sub_agents_stopped_only_once_the_exit_is_confirmed() {
         for confirmed in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -5656,11 +6120,11 @@ mod tests {
                     reason: "the process did not exit".to_owned(),
                 });
             }
-            let (mut supervisor, chat) = supervisor_with(path.clone(), fake);
+            let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
             let generation = open(&mut supervisor, &chat).await;
             start_child(&mut supervisor, generation, "child", None);
 
-            let result = supervisor.stop_sub_agents_at_rest().await;
+            let result = supervisor.stop_sub_agents_or_pending_start().await;
 
             if confirmed {
                 assert!(result.is_ok());
@@ -5686,6 +6150,44 @@ mod tests {
                     .unwrap()
                     .queue_paused
             );
+            if confirmed {
+                assert!(!supervisor.lifecycle.has_runtime_cleanup(&chat.id));
+                continue;
+            }
+            let live = supervisor.live();
+            assert_eq!(live.activity, Activity::Idle);
+            assert!(live.can_retry_stop);
+            assert!(matches!(
+                live.problem,
+                Some(ChatProblem::CleanupUnconfirmed { .. })
+            ));
+
+            let (send, mut reply) = oneshot::channel();
+            supervisor.open(
+                &chat,
+                SessionStart::New,
+                ChatSessionOrigin::New,
+                None,
+                Some(send),
+            );
+            assert!(matches!(
+                reply.try_recv(),
+                Ok(Err(HostError::PermissionRestartCleanupUnconfirmed))
+            ));
+
+            let (send, reply) = oneshot::channel();
+            supervisor.on_command(Command::Stop(send)).await;
+            assert!(matches!(
+                reply.await.unwrap(),
+                Err(HostError::PermissionRestartCleanupUnconfirmed)
+            ));
+            fake.set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+            let (send, reply) = oneshot::channel();
+            supervisor.on_command(Command::Stop(send)).await;
+            assert!(reply.await.unwrap().is_ok());
+            let live = supervisor.live();
+            assert!(!live.can_retry_stop);
+            assert_eq!(live.problem, None);
         }
     }
 

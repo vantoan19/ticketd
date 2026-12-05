@@ -19,9 +19,15 @@
   min-height: 24px;
   gap: 4px;
 }
+.ticket-report-review-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: 4px;
+}
 
 .ticket-report-meta {
-  margin-inline-start: -8px;
+  margin-inline-start: auto;
   gap: 2px;
 }
 
@@ -36,6 +42,15 @@
 
 .ticket-report-actions {
   margin-top: 8px;
+}
+
+.ticket-decision-layer > [data-slot="card-footer"] {
+  /* Let the footer hairline reach the card edges across the panel padding. */
+  margin: 8px -20px -16px;
+}
+
+.ticket-review-work {
+  margin: 4px 20px 0;
 }
 
 .ticket-review-handoff {
@@ -136,4 +151,16 @@
 
 .ticket-decision-row.ticket-approval-choices {
   align-items: flex-start;
+}
+
+.ticket-work-byline {
+  justify-content: space-between;
+}
+
+.ticket-work-task {
+  overflow-wrap: anywhere;
+}
+
+.ticket-work-trailing {
+  margin-inline-start: auto;
 }

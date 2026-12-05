@@ -1,0 +1,463 @@
+import {
+  useCallback,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEventHandler,
+  type ReactNode,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { FailureState } from "@/components/ui/failure-alert";
+import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
+import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
+import { ImageStage } from "@/features/attachments/ImageStage";
+import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
+import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { PreviewStage } from "@/features/attachments/PreviewStage";
+import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
+import { SvgStage } from "@/features/attachments/SvgStage";
+import { TextStage } from "@/features/attachments/TextStage";
+import {
+  openBlocked,
+  storedBlocked,
+  exportFile,
+} from "@/features/attachments/preview-actions";
+import { usePreview } from "@/features/attachments/use-attachment-preview";
+import { attachments } from "@/lib/api/attachments";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { InlineDiffView } from "./InlineDiffView";
+import { OutputBox } from "./OutputBox";
+import type { ChatFileTab } from "./chat-file-tabs";
+import {
+  chatImageSource,
+  useChatClient,
+  type ChatAttachmentPreview,
+} from "./client";
+import "@/features/attachments/attachment-preview.css";
+
+type Result<T> = { value: T } | { failure: FailureDescription };
+
+/** Read the selected file only, and never apply a result after its tab leaves. */
+function useStageRead<T>(read: () => Promise<T>, action: string) {
+  const [result, setResult] = useState<Result<T>>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let shown = true;
+    read().then(
+      (value) => {
+        if (shown) setResult({ value });
+      },
+      (error: unknown) => {
+        if (shown) setResult({ failure: describeFailure(error, action) });
+      },
+    );
+    return () => {
+      shown = false;
+    };
+  }, [read, action, attempt]);
+  return {
+    result,
+    attempt,
+    retry: () => {
+      setResult(undefined);
+      setAttempt((a) => a + 1);
+    },
+  };
+}
+
+function FileUnavailable({ children }: { children: ReactNode }) {
+  return <div className="p-4 text-muted-foreground">{children}</div>;
+}
+
+function InsetStage({
+  children,
+  action,
+  onKeyDown,
+}: {
+  children: ReactNode;
+  action?: ReactNode;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+}) {
+  return (
+    <div
+      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed)"
+      onKeyDown={onKeyDown}
+    >
+      {action && (
+        <div className="flex shrink-0 justify-end border-b border-(--group-hairline) bg-(--surface) px-2 py-1">
+          {action}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function FileAction({
+  label,
+  verb,
+  onClick,
+}: {
+  label: string;
+  verb: string;
+  onClick: () => Promise<void>;
+}) {
+  const [failure, setFailure] = useState<FailureDescription>();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="min-w-0">
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setFailure(undefined);
+          void onClick()
+            .catch((error: unknown) => setFailure(describeFailure(error, verb)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {label}
+      </Button>
+      {failure && <FailureState size="inline" failure={failure} />}
+    </div>
+  );
+}
+
+function WorkspaceStage({
+  tab,
+  active,
+}: {
+  tab: Extract<ChatFileTab, { kind: "attachment" }>;
+  active: boolean;
+}) {
+  const preview = usePreview(tab.target);
+  const { file, busy } = preview;
+  const stage = useRef<HTMLDivElement>(null);
+  const htmlCommands = useRef<HtmlStageCommands>(null);
+  return (
+    <InsetStage
+      onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          if (htmlCommands.current?.handleEscape()) event.preventDefault();
+          return;
+        }
+        openHtmlFindShortcut(event, htmlCommands.current);
+      }}
+      action={
+        file && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={busy || openBlocked(preview) !== null}
+              onClick={() =>
+                void preview.action("open the file", () =>
+                  attachments.open(file.id),
+                )
+              }
+            >
+              Open externally
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={busy || storedBlocked(preview) !== null}
+              onClick={() => exportFile(preview, file)}
+            >
+              Export…
+            </Button>
+          </>
+        )
+      }
+    >
+      {preview.error && preview.info && !preview.awaited && (
+        <FailureState failure={preview.error} />
+      )}
+      <PreviewStage
+        stageRef={stage}
+        stageTabIndex={0}
+        preview={preview}
+        htmlStageCommands={htmlCommands}
+        htmlPreviewActive={active}
+        onHtmlEscape={() => {
+          // A verified Escape from the focused frame follows the same Chat layers.
+          stage.current?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }}
+        renaming={false}
+        onReplace={undefined}
+        onRestoreBackup={undefined}
+        onChanged={undefined}
+      />
+    </InsetStage>
+  );
+}
+
+function SnapshotStage({
+  title,
+  preview,
+  attempt,
+  retry,
+}: {
+  title: string;
+  preview: ChatAttachmentPreview;
+  attempt: number;
+  retry: () => void;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (
+      scroller?.closest("[data-chat-file-preview]") === document.activeElement
+    )
+      scroller?.focus({ preventScroll: true });
+  }, []);
+  const keysRef: StageKeys = useRef(null);
+  const [broken, setBroken] = useState(false);
+  const onError = () => setBroken(true);
+  const file = { id: title, original_filename: title, display_name: title };
+  const input = { file, attempt, onRetry: retry, scrollerRef, keysRef };
+  const picture = preview.kind === "image" || preview.kind === "svg";
+  const unusable = (reason: string) => (
+    <FileUnavailable>{reason}</FileUnavailable>
+  );
+  const body = () => {
+    if (broken) return unusable("Couldn’t show this image.");
+    switch (preview.kind) {
+      case "image":
+        return <ImageStage {...input} url={preview.src} onError={onError} />;
+      case "svg":
+        return <SvgStage {...input} content={preview.text} onError={onError} />;
+      case "pdf":
+        return <PdfStage {...input} content={preview.bytes} />;
+      case "html":
+        return (
+          <StaticHtmlStage
+            title={title}
+            content={preview.text}
+            renderUnusable={unusable}
+          />
+        );
+      case "text": {
+        const size = new TextEncoder().encode(preview.text).byteLength;
+        return (
+          <TextStage
+            {...input}
+            content={preview.text}
+            scope={{ total_bytes: size, shown_bytes: size, partial: false }}
+            reachable={false}
+          />
+        );
+      }
+      case "unsupported":
+        return unusable(
+          "ticketd can’t preview this file. Export it to open it in another app.",
+        );
+    }
+  };
+  return (
+    <div
+      ref={scrollerRef}
+      className="attachment-preview-stage"
+      role="region"
+      aria-label={title}
+      tabIndex={0}
+      onKeyDown={(event) => keysRef.current?.(event)}
+      data-picture={picture && !broken ? "" : undefined}
+      data-pdf={preview.kind === "pdf" ? "" : undefined}
+      data-report={preview.kind === "html" ? "" : undefined}
+      data-text={preview.kind === "text" ? "" : undefined}
+    >
+      <div className="attachment-preview-canvas">{body()}</div>
+    </div>
+  );
+}
+
+function SentStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<ChatFileTab, { kind: "sent" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    () => client.attachmentPreview(chatId, tab.file.id),
+    [client, chatId, tab.file.id],
+  );
+  const { result, attempt, retry } = useStageRead(read, "load the preview");
+  return (
+    <InsetStage
+      action={
+        <FileAction
+          label="Export…"
+          verb={`export “${tab.file.name}”`}
+          onClick={() => client.exportAttachment(chatId, tab.file)}
+        />
+      }
+    >
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <SnapshotStage
+          title={tab.title}
+          preview={result.value}
+          attempt={attempt}
+          retry={retry}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
+function DiffStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<ChatFileTab, { kind: "diff" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    () => client.fileDiff(chatId, tab.path, tab.toolId),
+    [client, chatId, tab.path, tab.toolId],
+  );
+  const { result, retry } = useStageRead(read, "show the diff");
+  return (
+    <InsetStage
+      action={
+        <FileAction
+          label="Open externally"
+          verb={`open “${tab.title}”`}
+          onClick={() => client.openFile(chatId, tab.path)}
+        />
+      }
+    >
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <InlineDiffView diff={result.value} />
+      )}
+    </InsetStage>
+  );
+}
+
+function LocalImageStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<ChatFileTab, { kind: "image" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    async () =>
+      chatImageSource.parse(await client.readLocalImage(chatId, tab.path)),
+    [client, chatId, tab.path],
+  );
+  const { result, retry, attempt } = useStageRead(read, "load the image");
+  return (
+    <InsetStage>
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <SnapshotStage
+          title={tab.title}
+          preview={{ kind: "image", src: result.value }}
+          attempt={attempt}
+          retry={retry}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
+function OutputStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<ChatFileTab, { kind: "output" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(async () => {
+    if (tab.toolId === undefined) return tab.output.text;
+    const output = await client.stepOutput(chatId, tab.toolId);
+    if (output === null) throw new Error("The full log is unavailable.");
+    return output;
+  }, [client, chatId, tab.toolId, tab.output.text]);
+  const { result, retry } = useStageRead(read, "read the full command output");
+  return (
+    <InsetStage>
+      {tab.toolId && !result ? (
+        <PreviewLoading />
+      ) : result && "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <OutputBox
+          id={`log-preview-${tab.id}`}
+          command={tab.output.command}
+          output={result?.value ?? tab.output.text}
+          expanded
+          initialWrap={tab.output.wrap}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
+export const ChatFileStage = memo(function ChatFileStage({
+  chatId,
+  tab,
+  active = true,
+}: {
+  chatId: string;
+  tab: ChatFileTab;
+  active?: boolean;
+}) {
+  switch (tab.kind) {
+    case "attachment":
+      return <WorkspaceStage key={tab.key} tab={tab} active={active} />;
+    case "sent":
+      return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
+    case "diff":
+      return <DiffStage key={tab.key} chatId={chatId} tab={tab} />;
+    case "output":
+      return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
+    case "image":
+      return tab.src ? (
+        <InsetStage key={tab.key}>
+          <SnapshotStage
+            title={tab.title}
+            preview={{ kind: "image", src: tab.src }}
+            attempt={0}
+            retry={() => {}}
+          />
+        </InsetStage>
+      ) : (
+        <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
+      );
+  }
+});

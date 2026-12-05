@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice has its own file. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -16,6 +16,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | Ticket tag layout       | `ticket_tag_layouts/`     | `Ticket tag groups.md`                                |
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
+| Record origin           | `record_origins/`         | The record kind and origin GUID                       |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -57,11 +58,11 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. Grouped Ticket selections use format 7. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A ticketd that does not know the format leaves the file alone. Other records use format 1.
+- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A ticketd that does not know the format leaves the file alone. Other records use format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
-- A file written to storage also carries comments for readers: `# synced from:` with the name of the desktop that wrote it, and the Ticket reference beside each ticket GUID. Comments are never read back as data; the GUID alone identifies a record.
+- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The ordinary header fields and file identity are independent of these comments.
 - The text after the header is the record's Markdown followed by one line break.
 - A text line that starts with `<!-- ticketd:` is written with a leading backslash, and one leading backslash is removed when reading, so text can never be mistaken for a section marker.
 - Lines end with a line feed. Line breaks inside the Markdown text are kept as they are.
@@ -121,7 +122,7 @@ The ticket that lost the relationship lists it in `blocked_by_removed` or `paren
 
 The `ticket_tag_layout` record has the fixed ID `93833a4b-73e3-4fb3-833c-7a3363538cab`. Its body is a JSON object with `groups` in display order (each has an `id`, `name` and `look`), a `membership` object mapping stored tag names to group IDs, and `other_look`. A format-1 layout defaults groups to Tickets. A format-8 layout also has a `scopes` object with an entry for every group ID. Each entry lists the collections where a group allows one choice, using `tickets`, `documents` and `files`. An empty list applies the group to no collection. Once the layout uses format 8, it keeps that format when scope returns to Tickets or all groups are removed. Competing layout edits go to Needs review as one field.
 
-A format-1 `ticket_tag_appearance` record has the tag's stable ID in the header and carries `name`, `color`, an optional `description` and an optional `icon`. The ID is UUID v5 using namespace `e8c8aa24-34c4-4e0a-a898-37456ce30366` and the exact stored tag name in UTF-8. The tag name is trimmed and lowercased at creation and kept when moving between groups. The `icon` field is a JSON string containing a built-in glyph or a base64-encoded static PNG thumbnail of at most 96 by 96 pixels and 48 KiB. One file per tag keeps artwork independently bounded. A cleared icon is represented by absence. Files have no original image path and apply regardless of Attachment download settings.
+A `ticket_tag_appearance` record has the tag's stable ID in the header and carries `name`, `color`, an optional `description` and an optional `icon`. The ID is UUID v5 using namespace `e8c8aa24-34c4-4e0a-a898-37456ce30366` and the exact stored tag name in UTF-8. The tag name is trimmed and lowercased at creation and kept when moving between groups. The `icon` field is a JSON string containing a built-in glyph or a base64-encoded static PNG thumbnail of at most 96 by 96 pixels and 48 KiB. One file per tag keeps artwork independently bounded. A built-in glyph name is 1 to 64 characters of `[a-z0-9_]`. A name this version does not know is accepted and drawn as a plain tag, so a newer version can add glyphs; a malformed name rejects the record. The record is written in format 9 when its icon is a built-in glyph beyond the five a released ticketd reads (`bug`, `pen_tool`, `sparkles`, `flask_conical`, `wrench`). Builds up to v0.2.0-rc.5 read format 8 yet know only those five, so they would accept the format, reject the glyph as a mistake and replace the file; they do not read format 9 and leave the file alone until updated. Otherwise the record is format 1, so those versions keep syncing ordinary tags. The format follows the current icon and is not sticky: choosing a legacy glyph, an image or no icon writes format 1 again. This version reads formats 1 to 9 and accepts any well-formed glyph name in a format-1 or format-8 file. A cleared icon is represented by absence. Files have no original image path and apply regardless of Attachment download settings.
 
 Tickets, Documents and managed Attachments write each grouped selection as one `<group GUID> <stored tag name>` item in `group_values`. Each applicable group is one field for merge, so a selection and a concurrent clear can conflict. Ordinary tags combine as sets. Ticket formats 1–6 and Document formats 1–7 represent all selections in the flat `tags` list. Once a record uses a format that carries its grouped choices, it keeps that format through a clear or a move to Other tags. Tickets that require explicit collection scope use format 8. Unaffected Tickets keep their earlier encoding.
 
@@ -207,6 +208,39 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 | `name`, `value`            | Required, not blank.                                              |
 | `created_at`, `updated_at` | Required.                                                         |
 | `agent`                    | The editing agent.                                                |
+
+Worktree values are written as short labels, using the folder name for a path. The
+computer that recorded the Worktree keeps its full local value.
+
+### Record origin
+
+Format 1 `record_origin` files share the creation facts of Activities, status changes,
+Implementation evidence, Documents, managed Attachments, and explicit ticket links to
+Documents or managed Attachments. Each fact has its own stable `id`. A second attach
+action for the same ticket and item has another ID. Repeated delivery keeps the same fact.
+The item and the fact can arrive in either order.
+
+| Field            | Meaning                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `record_kind`    | `activity`, `status`, `evidence`, `attachment`, `attachment_link`, `document`, or `document_link` |
+| `record_id`      | The item GUID. For `status`, this is the same as the origin GUID.                                 |
+| `ticket_id`      | The ticket GUID for a status, Activity, evidence, or explicit ticket link                         |
+| `created_at`     | The time the item or link was recorded                                                            |
+| `actor`          | Short author or agent label when known                                                            |
+| `device_label`   | Short name of the originating desktop when known                                                  |
+| `checkout_label` | Short checkout or worktree folder label when known                                                |
+| `channel`        | `command_line`, `desktop`, or `automation` when known                                             |
+| `source_label`   | Short item source label when known                                                                |
+| `from_status`    | Previous status, required for a status origin                                                     |
+| `to_status`      | New status, required for a status origin                                                          |
+| `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
+
+These files have no body. Labels have at most 80 characters, with no path separators or
+control characters. Older versions skip the separate record kind and ignore the status
+origin comment when reading the ordinary ticket file. Current status comes from the
+ticket's `status` field. A desktop initially shows a status change observed through that
+field and replaces it in the Activity feed when the exact recorded transition arrives.
+An older writer's status changes have no origin comment and remain visible.
 
 ### Document
 

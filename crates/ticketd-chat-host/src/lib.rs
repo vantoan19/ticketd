@@ -37,6 +37,7 @@ pub mod testing;
 mod tool_steps;
 mod turn_ending;
 mod unattended;
+mod usage_cache;
 mod wire;
 mod write_credit;
 
@@ -53,3 +54,4 @@ pub use subscription::{
 pub use tool_steps::*;
 pub use turn_ending::{StopReason, TurnEnding};
 pub use unattended::TurnEnd;
+pub use usage_cache::{HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX};

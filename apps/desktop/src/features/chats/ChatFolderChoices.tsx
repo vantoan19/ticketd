@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Check, Folder, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
 import {
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -7,8 +7,14 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { PathText } from "@/components/ui/path-text";
-import { useChatClient, type ProjectFolder } from "@/features/chats/client";
+import {
+  useChatClient,
+  type ProjectFolder,
+  type WorktreeFolder,
+} from "@/features/chats/client";
+import type { TicketRecord } from "@/features/chats/ticket-chat";
 import { withoutVerbatim } from "@/lib/paths";
+import { worktreeName } from "@/lib/worktree-name";
 
 export const SCRATCH_FOLDER = "Scratch folder";
 
@@ -24,11 +30,52 @@ function FolderOption({
   return (
     <span className="chat-folder-option">
       <span className="chat-folder-option-line">
-        <span>{name}</span>
-        {current && <Check aria-hidden />}
+        <span className="truncate">{name}</span>
+        {current && (
+          <Check className="size-3.5 text-foreground" aria-hidden="true" />
+        )}
       </span>
       {detail}
     </span>
+  );
+}
+
+function WorktreeChoices({
+  label,
+  worktrees,
+  selected,
+  pick,
+}: {
+  label: string;
+  worktrees: readonly WorktreeFolder[];
+  selected: string | null;
+  pick: (worktree: WorktreeFolder) => void;
+}) {
+  if (!worktrees.length) return null;
+  return (
+    <DropdownMenuGroup aria-label={label}>
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      {worktrees.map((worktree) => {
+        const shown = withoutVerbatim(worktree.path);
+        return (
+          <DropdownMenuItem
+            key={worktree.id}
+            className="items-start"
+            aria-label={`${worktree.branch} ${shown}`}
+            aria-current={shown === selected || undefined}
+            textValue={worktree.branch}
+            onSelect={() => pick(worktree)}
+          >
+            <GitBranch aria-hidden="true" className="mt-0.5" />
+            <FolderOption
+              name={worktreeName(worktree.branch)}
+              detail={<PathText path={worktree.path} layout="folder" />}
+              current={shown === selected}
+            />
+          </DropdownMenuItem>
+        );
+      })}
+    </DropdownMenuGroup>
   );
 }
 
@@ -43,6 +90,9 @@ export function ChatFolderChoices({
     folder: string | null;
     recent: string[];
     onScratch: () => void;
+    worktrees: readonly WorktreeFolder[];
+    tickets: readonly TicketRecord[];
+    onWorktree: (worktree: WorktreeFolder) => void;
   };
   unavailableFolder?: string;
   onPick: (path: string) => void;
@@ -68,14 +118,37 @@ export function ChatFolderChoices({
     ? projects.filter(({ path }) => withoutVerbatim(path) !== unavailable)
     : [];
   const selected = draft?.folder ? withoutVerbatim(draft.folder) : null;
+  const worktreePaths = new Set(
+    draft?.worktrees.map(({ path }) => withoutVerbatim(path)),
+  );
   const recentPaths = draft
-    ? [...new Set([...(draft.folder ? [draft.folder] : []), ...draft.recent])]
+    ? [
+        ...new Set([...(draft.folder ? [draft.folder] : []), ...draft.recent]),
+      ].filter((path) => !worktreePaths.has(withoutVerbatim(path)))
     : [];
 
   return (
     <>
       {draft && (
         <>
+          {draft.tickets.map(({ id, reference }) => {
+            const linked = draft.worktrees.filter(
+              ({ ticket_id }) => ticket_id === id,
+            );
+            return (
+              linked.length > 0 && (
+                <Fragment key={id}>
+                  <WorktreeChoices
+                    label={`Linked to ${reference}`}
+                    worktrees={linked}
+                    selected={selected}
+                    pick={draft.onWorktree}
+                  />
+                  <DropdownMenuSeparator />
+                </Fragment>
+              )
+            );
+          })}
           {recentPaths.map((path) => {
             const shown = withoutVerbatim(path);
             const name = shown.split(/[\\/]/).filter(Boolean).at(-1) ?? shown;
@@ -85,9 +158,11 @@ export function ChatFolderChoices({
             return (
               <DropdownMenuItem
                 key={path}
+                className="items-start"
                 aria-current={shown === selected || undefined}
                 onSelect={() => onPick(path)}
               >
+                <Folder aria-hidden="true" className="mt-0.5" />
                 <FolderOption
                   name={name}
                   detail={<small>{parent || shown}</small>}
@@ -97,9 +172,11 @@ export function ChatFolderChoices({
             );
           })}
           <DropdownMenuItem
+            className="items-start"
             aria-current={selected === null || undefined}
             onSelect={draft.onScratch}
           >
+            <FolderPlus aria-hidden="true" className="mt-0.5" />
             <FolderOption
               name={SCRATCH_FOLDER}
               detail={<small>A new empty folder kept by ticketd</small>}
@@ -116,6 +193,7 @@ export function ChatFolderChoices({
             .then((path) => path && onPick(path), onBrowseError)
         }
       >
+        <FolderOpen aria-hidden="true" />
         Choose a folder…
       </DropdownMenuItem>
       {projectFolders.length > 0 ? (
@@ -128,11 +206,13 @@ export function ChatFolderChoices({
               return (
                 <DropdownMenuItem
                   key={JSON.stringify([project.id, path])}
+                  className="items-start"
                   aria-label={`${project.title} ${shown}`}
                   aria-current={shown === selected || undefined}
                   textValue={project.title}
                   onSelect={() => onPick(path)}
                 >
+                  <Folder aria-hidden="true" className="mt-0.5" />
                   <FolderOption
                     name={project.title}
                     detail={<PathText path={path} layout="folder" />}
@@ -150,6 +230,23 @@ export function ChatFolderChoices({
       ) : !draft ? (
         <DropdownMenuLabel>No other project folders</DropdownMenuLabel>
       ) : null}
+      {draft &&
+        draft.worktrees.some(
+          ({ ticket_id }) => !draft.tickets.some(({ id }) => id === ticket_id),
+        ) && (
+          <>
+            <DropdownMenuSeparator />
+            <WorktreeChoices
+              label="Worktrees"
+              worktrees={draft.worktrees.filter(
+                ({ ticket_id }) =>
+                  !draft.tickets.some(({ id }) => id === ticket_id),
+              )}
+              selected={selected}
+              pick={draft.onWorktree}
+            />
+          </>
+        )}
     </>
   );
 }

@@ -49,8 +49,8 @@ fn context(
          It reads and writes the workspace the ticketd app shows.\n\
          Run `ticketd skills get chat` before your first ticketd command. The guide for this \
          version explains how to name the Chat and work with linked records.\n\
-         Read the linked records before starting. As you work, write progress back to ticketd: \
-         ticket status, Activities, Documents and Implementation evidence. Name yourself with \
+         Read the linked records before starting. Follow the Chat's workflow guide and the \
+         current topic instructions for tracking work, reporting and updating tickets. Name yourself with \
          `--agent {harness}` on writes that accept it.\n\n"
     );
     if records.is_empty() {

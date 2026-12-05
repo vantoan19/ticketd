@@ -139,8 +139,16 @@ always-running service are not selected for the initial design.
 The Agents group reads subscription windows through a bounded adapter probe
 independent of the Chat supervisor's running sessions. The response contains
 only the account display name, plan, time of the read, and reported window
-labels, percentages and resets. The desktop holds it in memory and drops stale
-results as the popup rechecks readiness or the account. Usage probes discard
+labels, percentages and resets. `ChatHost` caches each usage-capable harness's
+latest settled reading in memory for one minute and applies per-harness
+exponential backoff (up to 15 minutes) on repeated transient `unavailable`
+reads. While the desktop window is visible and focused, a background scheduler
+(deferred one second past startup) refreshes ready harnesses every minute and
+pushes settled readings to the interface; polling pauses while unfocused or
+hidden and catches up stale harnesses on refocus. An explicit force refresh
+bypasses the cache and backoff, queueing one follow-up probe when an automatic
+probe is already in flight so callers observe post-click state. Readiness or
+binding changes invalidate the affected cache entry. Usage probes discard
 provider stderr and do not write account or usage data to the Workspace or logs.
 
 Claude Code's packaged bridge checks its installed CLI against the pinned Agent
@@ -265,14 +273,27 @@ message said it.
 
 For Codex a sub-agent is a child thread of the Chat's thread, announced by a
 `subAgentActivity` item (multi-agent v2) or a `spawnAgent` call (v1). The adapter routes
-every notification by its `threadId`: a child's `turn/started` starts a run of its record
-(a later one is the next run), its `turn/completed` ends it as completed, failed or
-stopped, and none of it is a turn of the Chat or touches the thread's active turn. Codex
-children run on when their parent's turn ends or is interrupted, so they are background
+every notification by its `threadId`. A child's run opens with `turn/started` and its
+matching `turn/completed` reports the outcome. If the next start arrives first, the
+current run keeps its Steps and approvals through its end. The Main Chat follows its
+own turn lifecycle. Codex children run on when their parent's turn ends or is
+interrupted, so they are background
 sub-agents and Stop interrupts the Chat's turn and then each child's live turn through
-`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. A child's messages are
-owned assistant messages, as a Claude sub-agent's are, so nothing that reads the Chat's
-own messages takes them for the main agent's. Codex reports no brief.
+`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. The sub-agent owns its replies and any input sent directly
+to it. Codex reports no brief.
+
+For a known Codex sub-agent, ticketd reads the loaded thread's metadata with
+`thread/read` and enables direct input only when Codex explicitly reports
+`canAcceptDirectInput: true`. The grant lasts for that loaded thread in the current
+runtime. A message to an idle sub-agent starts a new run; a steer names the active
+child turn. Both use the native child thread and bypass the Main Chat queue. ticketd
+keeps delivery evidence in the child lane and associates accepted input with the run
+that received it. A run started this way has no spawning Main Chat turn. If Codex reports
+that run's end while another run is current, ticketd records the outcome once native
+evidence ties it to the input. The current run still owns the sub-agent's status, Steps,
+and approvals. If the person stops the whole Chat while a direct start is still
+unconfirmed, ticketd checks that the harness process exits, since it has no child turn
+to interrupt yet.
 
 A sub-agent's approval lives as long as the sub-agent that asked, not the turn it arrived
 in. Claude Code names the asker in `canUseTool`'s `agentID` (the task ID the bridge
@@ -783,6 +804,57 @@ The [plug-in design](#harness-registration-and-step-readers) puts Step
 classification in the host's readers, beside the shared shell classifier
 (`step_kind`).
 
+The core keeps managed worktree ownership beside the Workspace's other local
+records. A first-send request reserves the selected local Git repository and
+starting commit before creating its branch and linked checkout. The same
+request ID reconciles a finished checkout after interruption. Git runs the
+registered repository's configured checkout hooks as it creates the checkout.
+Ownership verification checks the linked Git registration and the physical
+identity of the checkout folder, its administration directory, and the shared
+repository directory. The Chat saves its worktree ID alongside the existing execution
+folder. The desktop waits for the harness to open in that folder before
+saving the first prompt. A first-send retry can start a new session in the same
+checkout if the previous session identified itself before any input or turn
+was recorded.
+
+The common Chat host takes a shared worktree claim for the actual execution
+folder before starting a Chat or Automation harness. It matches nested folders
+and filesystem aliases, starts the harness in the resolved folder, and holds
+the claim through confirmed exit. The lock is outside the checkout. Per-child
+markers let a later desktop detect processes that survived the host. The host
+tracks the Claude bridge, which reserves a separate marker just before starting
+native Claude Code. The bridge publishes the native PID and retires its marker
+after the native child exits or a launch is refused. Worktree sessions supervise
+the native Codex app-server directly, including installations found through a
+standard npm launcher. For other Codex installations, select the native
+executable to use managed worktrees. On Linux and macOS, a marker with a boot ID
+can be retired when the same host has rebooted. Unknown process evidence
+continues to block removal. Pending checkout preparation also blocks runtime
+admission until Git and the ownership record agree.
+
+Worktree storage uses the same ownership records, including archived Projects.
+The desktop reads measurements on a background worker. Core measures regular
+file lengths without descending through link or mount boundaries and asks Git
+to classify edit candidates from paths the walk already visited. The desktop
+holds the last completed readings in memory.
+
+Removal reviews check the repository's linked registration, filesystem
+boundaries, Git activity and index, and the files Git reports as ignored. The
+review proves the checkout and current branch at a specific commit. The core
+records removal intent under the exclusive usage claim. It compares a final
+filesystem snapshot, including ignored regular file contents, and rechecks the
+attached branch and commit before running Git's standard worktree removal. The
+removal marker protects the checkout while Git may still be running after the
+desktop exits. Recovery completes the receipt after verifying that the checkout
+path, administration directory, and Git registration are all absent. If Git
+removed the registration but left files, Storage directs the person to review
+and move the remaining folder before checking again. The receipt retains the
+original checkout path and Chat attribution.
+Git's own removal check covers tracked changes and unignored files. ticketd
+sets the untracked-file check explicitly for removal. Programs outside ticketd
+can still change ignored files between the final scan and Git removal, so stop
+those programs before reviewing the checkout.
+
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written
 since the last one or whose live state moved. The desktop starts observing Chat
@@ -944,20 +1016,14 @@ It returns a read handle, never a filesystem path to React. PNG, JPEG, GIF, WebP
 BMP, WAV, MP3, recognized Ogg, MP4 and WebM containers can be attempted; container
 recognition is not a codec guarantee. SVG, office files, playlists and
 unrecognized content retain metadata and explicit export/open fallback actions.
-A `.html` or `.htm` snapshot that is UTF-8 text of at most 8 MiB reports `html` in
-its preview and is read whole through the same checked snapshot by
-`Workspace::attachment_html` (a Tauri command returning the text over IPC); it is
-never added to the media allowlist, so the `attachment-media` route still refuses it.
 A stored file that starts with `%PDF-` (within its first kilobyte, whatever its name)
 and is at most 32 MiB reports `pdf` in its preview and is read whole through the same
 checked snapshot by `Workspace::attachment_pdf`, a Tauri command that answers with one
 raw binary IPC response. It is also never added to the media allowlist. The viewer parses
 it with the bundled pdf.js (the legacy build, loaded lazily) and draws pages onto
-canvases; the worker is a same-origin asset, so no CDN and no network are involved.
-The app CSP is unchanged: workers and scripts come from `'self'`, canvases need no
-grant, and `connect-src` still allows only IPC, so pdf.js is configured not to fetch
-anything (no WASM decoders, no external font or CMap files; fonts are drawn as glyph
-shapes, system fonts stand in for unembedded ones, and scripting and XFA forms are off).
+canvases. The worker is a same-origin asset and `connect-src` allows only IPC.
+The pdf.js configuration uses glyph shapes and system fonts, with WASM decoders,
+external fonts and CMaps, scripting and XFA forms disabled.
 The one cost is that images using JPEG 2000 or JBIG2, and unembedded CJK fonts, may
 not draw. A PDF that cannot be parsed shows the fallback and keeps Open and Export.
 A card's first-page still is drawn from the same read for a PDF of at most 8 MiB.
@@ -986,10 +1052,10 @@ support single byte ranges, capped at 1 MiB per range response; a full GET remai
 a complete representation. Tauri/Wry buffer these responses rather than stream
 them; at most two Rust responses are prepared concurrently. Responses use explicit
 allowlisted MIME types, no-store, nosniff and a restrictive response CSP. The app
-CSP permits this origin only for images/media, with frames and objects disabled.
-Navigation to the media origin is refused: Tauri otherwise treats registered
-custom schemes as local IPC origins. Media responses also reject document,
-frame, object and script fetch destinations when that request evidence is present.
+CSP permits this origin only for images and media. The navigation guard refuses
+the media origin because Tauri treats registered custom schemes as local IPC
+origins. Media responses also reject document, frame, object and script fetch
+destinations when that request evidence is present.
 The dialog loads one selected file, never autoplays, and releases media sources on
 close. A rendering error triggers fresh inspection without asserting a codec or
 storage failure that inspection cannot establish.
@@ -1015,26 +1081,99 @@ and failed protection leave the selected reference unchanged. Preview usage is a
 display projection of `attachment_usage`, with the full count and at most 20 labeled
 entries, including drafts, Undo and Trash; the display subset never decides cleanup.
 
-### HTML reports
+### HTML Attachments
 
-The viewer renders an HTML report read-only in a `<iframe sandbox="">` whose
-`srcdoc` is built from the text that `attachment_html` returns. Isolation has four
-independent layers: the empty sandbox (no scripts, forms, popups or app origin: the
-frame has an opaque origin and no access to IPC or the application); the app CSP
-that a srcdoc frame inherits (no inline script, no network, `connect-src` limited
-to IPC); a leading `<meta>` CSP of `default-src 'none'; style-src 'unsafe-inline';
-img-src data:; font-src data:`, which intersects with the app policy so a report
-cannot read another attachment through `attachment-media:` (the app allows that
-scheme for images); and a parse with `DOMParser` that removes scripts, event
-handlers, links, forms, frames, `<base>` and `<meta http-equiv>` before the document
-is handed to the frame, so links do nothing. `frame-src 'none'` stays: WebKit does
-not apply it to `about:srcdoc` frames (verified in WKWebView; WebView2 and WebKitGTK
-are checked in the platform matrix). Reports keep inline styles and `data:` images;
-`data:` fonts are blocked by the app CSP's `font-src`. Keyboard events inside a
-sandboxed frame do not reach the viewer, so Escape closes the viewer from the stage
-and header, and Shift+Tab leaves the frame. J and K (next and previous file) behave
-the same way: they work from the stage and header, and the Previous and Next buttons
-always work.
+The live viewer accepts UTF-8 `.html` and `.htm` snapshots up to 50 MiB and
+previewable ZIP HTML bundles. `Workspace::attachment_preview` reports the
+default entry and sorted HTML page paths for a bundle.
+`Workspace::attachment_html_entry` authorizes the Workspace and Attachment
+identity and reads the requested entry from the checked managed snapshot. It
+returns bytes with a MIME type from a fixed extension allowlist. Unknown
+extensions are served as binary. The passive `attachment-media` route refuses
+HTML and ZIP snapshots.
+
+Core inspects ZIPs in place through a checked file handle, with limits of 50 MiB
+for the stored archive, 100 MiB total uncompressed and 2,000 entries. It
+normalizes Windows path separators and rejects traversal, absolute paths,
+control characters, symlinks and duplicate normalized paths. It skips macOS
+metadata, strips a single common wrapper directory and excludes `.dc.html`
+source templates from its HTML page list. It bounds encoded entry paths to
+4 KiB to leave room for the capability and headers in an HTTP request. The
+default is a root `index.html` or `index.htm` when present, then the first path
+in sorted order. Reads bound decompression by the declared entry length and
+check the resulting length and HTML encoding. Entries stay inside the archive.
+The HTTP listener supports single byte ranges for bundled audio and video.
+
+`open_html_preview` checks the Attachment and starts an HTTP listener on a new
+ephemeral `127.0.0.1` port. The port gives each preview a distinct browser origin
+and is reserved from reuse by the desktop process. A random 256-bit capability
+in `/p/<token>/<entry>` authorizes reads of one Attachment, and an independent
+nonce identifies bridge messages for that session. The listener requires its
+exact Host and a bodyless HTTP/1.1 GET or HEAD with a valid token and normalized
+entry path. The server bounds registered listeners, open connections, header
+size, request time and concurrent blocking reads. Closing or switching
+Attachments calls `close_html_preview` to revoke the capability and cancel
+in-flight responses.
+Retired listeners briefly answer 404 and can be evicted under pressure. Idle
+sessions expire, and desktop shutdown releases the listeners.
+
+The preview iframe and the HTML response CSP both sandbox the document while
+allowing scripts, same-origin behavior, forms and modals. Top-level navigation,
+popups and downloads are withheld. The resource directives admit the preview's
+origin, HTTPS, data and blob URLs. The policy blocks other HTTP resource origins
+and desktop IPC, file and custom schemes. It allows inline scripts and
+evaluation for authored bundles, restricts workers to blob URLs,
+disables objects and restricts ancestors to the desktop origin and the same
+preview origin for nested frames. Each response sends its explicit MIME type,
+`nosniff`, `no-store` and `no-referrer`. SVG and XML use a passive document
+policy. The HTTPS allowance is scheme-based and can reach private HTTPS hosts.
+Cross-origin HTTPS frames follow their own resource policy.
+
+The desktop CSP permits loopback frames and data fonts while retaining its script
+and IPC connection directives. The existing navigation guard still refuses
+`attachment-media`. WebView2's main-frame navigation hook rejects preview
+origins. A [Wry backport](../vendor/README.md) restricts WebView2's Tauri initialization
+and IPC helper to the main frame before report scripts execute. The macOS native
+message handler rejects WebKit script messages from subframes. WebKitGTK keeps the
+native message handler in an isolated script world and relays fallback IPC from
+the desktop document through a top-frame script. WebKitGTK rejects
+preview origins at the main-frame resource response decision.
+The Linux native Chat clipboard fallback also requires a grant from the trusted
+desktop page. macOS uses the server's early Fetch Metadata check because the
+shared Wry callback can also see legitimate frame requests. An authorized
+request marked `Sec-Fetch-Dest: document` gets HTTP 204 before an Attachment
+read. A native WKWebView probe confirmed that 204 preserves the existing app
+document when the main frame tries to load a preview URL. Subframe requests
+can still load.
+
+Only HTML responses receive the preview bridge. Its window listeners survive
+authored replacement of the document root. The viewer checks the active iframe
+window, exact loopback origin, nonce and message shape. The frame checks the
+parent window, desktop origin and nonce. Messages carry layout dimensions,
+a browser canvas color, a known page location, Find requests and matched
+results, an unhandled Escape, or a request to open an external link. A validated
+canvas color for the active document fills the background behind its iframe.
+Find responses pair with the outstanding request, and page reports refer to a
+path in the authorized preview. The page sees the session nonce for ordinary
+viewer messages. The iframe navigation response supplies a separate link proof
+to the injected bootstrap, which removes its script element before authored
+scripts run. The bridge sends that proof for a trusted link activation. The
+viewer checks the proof, active frame and transient activation before displaying
+the normalized destination in the trusted viewer stage.
+Only the viewer's **Open link** action calls `open_html_preview_link` with the
+displayed destination. The command requires a live token, rate-limits launches,
+and verifies that the destination is a canonical HTTPS or mailto URL before
+passing it to the system opener. Find walks visible text in the report and its
+accessible same-origin frames. The viewer uses validated layout measurements for Fit and
+checks the loaded frame for a fresh page acknowledgement. For a ZIP page that fails
+to load, the viewer keeps the picker available. Retry and Reload open a fresh
+preview session on the selected page.
+
+Cards use `Workspace::attachment_card_preview` and the static
+`Workspace::attachment_html` read with an 8 MiB HTML limit. Sanitized markup
+renders in a `srcdoc` iframe with an empty sandbox and a policy limited to inline
+styles, data images and data fonts. Cards never start a listener or inspect a
+ZIP for live preview. See [ADR 0040](adr/0040-isolate-html-previews-on-loopback.md).
 
 ## Document editing
 

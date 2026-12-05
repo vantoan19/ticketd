@@ -276,7 +276,7 @@ fn two_desktops_can_customize_the_same_ordinary_tag_for_the_first_time() {
     studio.add_tag(&ticket.reference, "bug").unwrap();
     let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
     let icon = TicketTagIcon::Builtin {
-        glyph: TicketTagGlyph::Bug,
+        glyph: TicketTagGlyph::new("satellite_dish").unwrap(),
     };
     devices.sync(0);
     devices.sync(1);
@@ -2074,4 +2074,93 @@ fn moving_a_competing_value_withdraws_only_its_obsolete_group_review() {
         ["design", "large"]
     );
     assert!(laptop.sync_status().unwrap().needs_review.is_empty());
+}
+
+#[test]
+fn a_synced_tag_record_with_a_malformed_glyph_is_rejected_and_an_unknown_one_is_kept() {
+    use ticketd_core::{
+        SyncRecord,
+        sync::remote::{RemoteKey, RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio"]);
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix Settings").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let icon = TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::new("bug").unwrap(),
+    };
+    studio.update_ticket_tag_icon(&tag.id, Some(&icon)).unwrap();
+    devices.sync(0);
+
+    let key = RemoteKey::new(RemoteKind::TicketTagAppearance, &tag.id);
+    let (_, bytes) = devices.desks.file(&key);
+    let file = String::from_utf8(bytes).unwrap();
+    let glyph =
+        |name: &str| file.replace(r#"\"glyph\":\"bug\""#, &format!(r#"\"glyph\":\"{name}\""#));
+    for name in ["Bad-Name", "", &"a".repeat(65)] {
+        assert!(
+            SyncRecord::parse(&glyph(name)).is_err(),
+            "glyph {name:?} must reject the record"
+        );
+    }
+    // A name a newer version added is kept, to be drawn as a plain tag.
+    assert!(SyncRecord::parse(&glyph("satellite_dish")).is_ok());
+}
+
+#[test]
+fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone() {
+    use ticketd_core::{
+        SyncRecord,
+        sync::remote::{RemoteKey, RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix Settings").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let key = RemoteKey::new(RemoteKind::TicketTagAppearance, &tag.id);
+    let icon = |name: &str| TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::new(name).unwrap(),
+    };
+    let published = |devices: &Devices| String::from_utf8(devices.desks.file(&key).1).unwrap();
+
+    for legacy in ["bug", "pen_tool", "sparkles", "flask_conical", "wrench"] {
+        devices.workspaces[0]
+            .update_ticket_tag_icon(&tag.id, Some(&icon(legacy)))
+            .unwrap();
+        devices.sync(0);
+        assert!(published(&devices).contains("format: 1\n"), "{legacy}");
+    }
+
+    devices.workspaces[0]
+        .update_ticket_tag_icon(&tag.id, Some(&icon("satellite_dish")))
+        .unwrap();
+    devices.sync(0);
+    let file = published(&devices);
+    // v0.2.0-rc.5 (the base) reads up to format 8 with only the five glyphs, so a format it
+    // reads would let it reject the glyph and replace the file. 9 is the first it leaves alone.
+    assert!(file.contains("format: 9\n"));
+    devices.sync(1);
+    let applied = devices.workspaces[1]
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .remove(0);
+    assert_eq!(applied.icon, Some(icon("satellite_dish")));
+
+    // A file a pre-release build wrote at format 1 or 8 is still read.
+    for earlier in [1, 8] {
+        let earlier = file.replace("format: 9\n", &format!("format: {earlier}\n"));
+        assert!(SyncRecord::parse(&earlier).is_ok(), "{earlier}");
+    }
+
+    // The format follows the icon, so it is not sticky.
+    devices.workspaces[0]
+        .update_ticket_tag_icon(&tag.id, Some(&icon("bug")))
+        .unwrap();
+    devices.sync(0);
+    assert!(published(&devices).contains("format: 1\n"));
 }

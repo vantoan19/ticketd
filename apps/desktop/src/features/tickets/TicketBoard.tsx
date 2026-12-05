@@ -1,9 +1,14 @@
 import {
+  isBoardColumnUnavailable,
+  readBoardScroll,
+} from "./ticket-board-scroll";
+import {
   createContext,
   memo,
   useContext,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -21,6 +26,16 @@ import {
 } from "lucide-react";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
+import {
+  liveTicketAgents,
+  requestLabel,
+  ticketAgentDetails,
+  ticketAgentRequests,
+  type TicketAgent,
+} from "@/features/chats/ticket-agents";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
+import { TicketAgentSignal } from "./TicketAgentSignal";
+import { linkedTicketSignal } from "./ticket-agent-state";
 import { useInboxAttention } from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
@@ -40,6 +55,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -89,6 +105,7 @@ const BOARD_PAGE = 50;
 /** Terminal statuses fold to a 40px header until someone opens them. */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
+const NO_AGENTS: readonly TicketAgent[] = [];
 
 /**
  * The status board (DESIGN.md section 6, S5). Columns share the width
@@ -103,6 +120,9 @@ export function TicketBoard({
   onOpen,
   onAdd,
   empty,
+  visible = true,
+  reveal: revealTarget,
+  onRevealed,
 }: {
   workspace: TicketWorkspace;
   onOpen: (reference: string) => void;
@@ -111,10 +131,18 @@ export function TicketBoard({
    * of six empty columns (BD-06).
    */
   empty?: React.ReactNode;
+  /** False while another pane covers or hides the board (e.g. narrow detail). */
+  visible?: boolean;
   /** Starts a ticket in a status; absent where nothing can be added. */
   onAdd?: ((status: string, trigger: HTMLButtonElement) => void) | undefined;
+  /** A ticket reference to scroll into view (unfolding its column if folded). */
+  reveal?: string | null;
+  onRevealed?: () => void;
 }) {
   const { statusAction } = workspace;
+  const digest = useTicketAgentDigest();
+  const agentsFor = (ticket: Ticket) =>
+    digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
   const boardTickets = useMemo(
     () => workspace.board.columns.flatMap((column) => column.tickets),
     [workspace.board.columns],
@@ -220,21 +248,21 @@ export function TicketBoard({
   }, []);
   // A folded column opens by revealing from its 40px; folding fades the 40px
   // header in. The mark stays until another column changes.
-  const [reveal, setReveal] = useState<{
+  const [columnReveal, setColumnReveal] = useState<{
     status: string;
     kind: "open" | "fold";
   } | null>(null);
   useEffect(() => {
-    if (reveal?.kind !== "open") return;
+    if (columnReveal?.kind !== "open") return;
     boardRef.current
-      ?.querySelector(`[data-board-status="${reveal.status}"]`)
+      ?.querySelector(`[data-board-status="${columnReveal.status}"]`)
       // The board scrolls when the column opens beyond its edge.
       ?.scrollIntoView?.({
         block: "nearest",
         inline: "nearest",
         behavior: spring("smooth").duration > 0 ? "smooth" : "auto",
       });
-  }, [reveal, boardRef]);
+  }, [columnReveal, boardRef]);
   const { conflicts } = useConflicts();
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
@@ -265,8 +293,71 @@ export function TicketBoard({
     setMoved(new Set([...moved].filter((r) => !arrived.has(r))));
     setUnfolded(new Set([...unfolded, ...landed.map((c) => c.status)]));
     const [first] = landed;
-    if (first) setReveal({ status: first.status, kind: "open" });
+    if (first) setColumnReveal({ status: first.status, kind: "open" });
   }
+  // A palette jump targeting a card inside a folded column unfolds that column
+  // before scrolling the card into view.
+  const revealColumn = revealTarget
+    ? workspace.board.columns.find((column) =>
+        column.tickets.some((ticket) => ticket.reference === revealTarget),
+      )
+    : undefined;
+  if (
+    revealColumn &&
+    FOLDED_BY_DEFAULT.has(revealColumn.status) &&
+    !unfolded.has(revealColumn.status)
+  ) {
+    setUnfolded(new Set([...unfolded, revealColumn.status]));
+    setColumnReveal({ status: revealColumn.status, kind: "open" });
+  }
+  const prevUnfolded = useRef<ReadonlySet<string>>(new Set());
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    const saved = workspace.boardScroll();
+    if (!board || !saved) {
+      prevUnfolded.current = unfolded;
+      return;
+    }
+    const next = new Set(prevUnfolded.current);
+    for (const status of next) if (!unfolded.has(status)) next.delete(status);
+    for (const status of unfolded) {
+      if (next.has(status)) continue;
+      const column = workspace.board.columns.find(
+        (item) => item.status === status,
+      );
+      if (!column || isBoardColumnUnavailable(column, saved.limits?.[status]))
+        continue;
+      const top = saved.columns[status];
+      const body = board.querySelector<HTMLElement>(
+        `[data-board-status="${status}"] .board-column-body`,
+      );
+      if (body && top) body.scrollTop = top;
+      next.add(status);
+    }
+    prevUnfolded.current = next;
+  }, [unfolded, workspace.board.columns, workspace, boardRef]);
+  useEffect(() => {
+    if (!visible || empty || !revealTarget || !revealColumn) return;
+    if (
+      FOLDED_BY_DEFAULT.has(revealColumn.status) &&
+      !unfolded.has(revealColumn.status)
+    )
+      return;
+    const card = boardRef.current?.querySelector<HTMLElement>(
+      `[data-board-reference="${revealTarget}"]`,
+    );
+    if (!card) return;
+    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    onRevealed?.();
+  }, [
+    visible,
+    empty,
+    revealTarget,
+    revealColumn,
+    unfolded,
+    boardRef,
+    onRevealed,
+  ]);
   // "Show 50 more": the next cards land where the button was. For a moment a
   // click there is ignored, and keyboard focus moves to the first new card,
   // so a double click never opens a card that slid under the pointer (BD-09).
@@ -363,6 +454,24 @@ export function TicketBoard({
         role="region"
         aria-label="Ticket status board"
         tabIndex={-1}
+        // The columns scroll inside the board; a scroll does not bubble, but
+        // its capture does, so one place remembers all of them.
+        onScrollCapture={(event) => {
+          const saved = workspace.boardScroll();
+          const unavailable = new Set(
+            workspace.board.columns
+              .filter((column) =>
+                isBoardColumnUnavailable(
+                  column,
+                  saved?.limits?.[column.status],
+                ),
+              )
+              .map((column) => column.status),
+          );
+          workspace.rememberBoard(
+            readBoardScroll(event.currentTarget, saved?.columns, unavailable),
+          );
+        }}
         onKeyDown={(event) => {
           if (!event.key.startsWith("Arrow")) return;
           const board = event.currentTarget;
@@ -416,7 +525,8 @@ export function TicketBoard({
             "data-drop-allowed": allowed,
             "data-drop-target": drag?.target === status || undefined,
             "aria-label": `${status} column`,
-            "data-reveal": reveal?.status === status ? reveal.kind : undefined,
+            "data-reveal":
+              columnReveal?.status === status ? columnReveal.kind : undefined,
           };
           if (folded)
             return (
@@ -439,7 +549,7 @@ export function TicketBoard({
                       disabled={Boolean(drag) || statusAction.pending.size > 0}
                       onClick={() => {
                         setUnfolded((old) => new Set(old).add(status));
-                        setReveal({ status, kind: "open" });
+                        setColumnReveal({ status, kind: "open" });
                       }}
                     >
                       <StatusIcon status={status} decorative />
@@ -477,6 +587,7 @@ export function TicketBoard({
             <BoardCard
               key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
               ticket={ticket}
+              agents={agentsFor(ticket)}
               place={`${status}:${index}`}
               fresh={
                 workspace.board.fresh.has(ticket.id) ||
@@ -563,7 +674,7 @@ export function TicketBoard({
                             next.delete(status);
                             return next;
                           });
-                          setReveal({ status, kind: "fold" });
+                          setColumnReveal({ status, kind: "fold" });
                         }}
                       >
                         <ChevronsLeftRight />
@@ -655,6 +766,7 @@ export function TicketBoard({
             <BoardCard
               copy
               ticket={drag.ticket}
+              agents={agentsFor(drag.ticket)}
               {...scope}
               smooth={smooth}
               selected={false}
@@ -691,6 +803,7 @@ export function TicketBoard({
                 <BoardCard
                   copy
                   ticket={ticket}
+                  agents={agentsFor(ticket)}
                   {...scope}
                   smooth={smooth}
                   selected={false}
@@ -753,6 +866,7 @@ const previewActions: CardActions = {
 
 const BoardCard = memo(function BoardCard({
   ticket,
+  agents,
   showPlan,
   showProject,
   plans,
@@ -772,6 +886,7 @@ const BoardCard = memo(function BoardCard({
   arrival,
 }: Parameters<typeof rowContextItem>[1] & {
   ticket: Ticket;
+  agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
   smooth: ReturnType<typeof spring>;
   selected: boolean;
@@ -803,22 +918,31 @@ const BoardCard = memo(function BoardCard({
   const now = useNow();
   const reminder = attention?.reminders.get(ticket.reference);
   const due = reminder && Date.parse(reminder) <= now;
-  const chats = attention?.chats.filter((chat) =>
-    chat.tickets.some((item) => item.reference === ticket.reference),
-  );
+  const chats =
+    agents === undefined
+      ? attention?.chats.filter((chat) =>
+          chat.tickets.some((item) => item.reference === ticket.reference),
+        )
+      : undefined;
+  const workers = liveTicketAgents(agents);
+  const requests = ticketAgentRequests(workers);
   const chat =
-    chats?.find((item) => item.status.rank === "approval") ??
-    chats?.find((item) => item.status.rank === "working");
+    chats?.find((item) => linkedTicketSignal(item) === "approval") ??
+    chats?.find((item) => linkedTicketSignal(item) === "question") ??
+    chats?.find((item) => linkedTicketSignal(item) === "working");
   const editingHarness = useEditingHarness();
   const harness =
     chat?.harness_id ?? editingHarness(ticket.progress_summary?.editing_agent);
+  const live = linkedTicketSignal(chat);
   const source = externalSource(ticket);
   const pullRequestFlag =
-    !needsReview && !source?.unavailable && !chat ? prAttention : undefined;
+    !needsReview && !source?.unavailable && !live && !workers.length
+      ? prAttention
+      : undefined;
   const agentState =
-    chat?.status.rank === "approval"
-      ? "Approval needed"
-      : chat?.status.rank === "working"
+    live === "approval" || live === "question"
+      ? requestLabel(live)
+      : live === "working" && chat
         ? `${chat.harness_name} is working`
         : !pullRequestFlag && readyForReview(ticket)
           ? "Ready for review"
@@ -869,121 +993,142 @@ const BoardCard = memo(function BoardCard({
         animate={entrance ? entrance.to : {}}
         onAnimationComplete={() => setEntered(true)}
       >
-        <Button
-          variant="card"
-          size="card"
-          data-board-reference={ticket.reference}
-          aria-pressed={selected}
-          aria-description={
-            [tagDescription, pullRequestFlag?.description]
-              .filter(Boolean)
-              .join(" ") || undefined
+        <Tooltip
+          content={
+            copy || !workers.length ? null : (
+              <span className="whitespace-pre-line">
+                {ticketAgentDetails(workers, requests)}
+              </span>
+            )
           }
-          onPointerDown={(event) => actions.pointerDown(event, ticket)}
-          onDragStart={(event) => event.preventDefault()}
-          aria-keyshortcuts={ariaKeyShortcuts("board-move")}
-          onClick={(event) => actions.click(event, ticket.reference)}
+          disabled={dragging}
         >
-          <Arrival {...arrivedAt(arrival, entrance && entered)} />
-          {failure && (
-            <span className="sr-only">
-              {ticket.status} {ticket.reference}
-            </span>
-          )}
-          <span
-            className="board-card-top"
-            data-tag-disclosure={!!describedPrimary || undefined}
+          <Button
+            variant="card"
+            size="card"
+            data-board-reference={ticket.reference}
+            aria-pressed={selected}
+            aria-description={
+              [tagDescription, pullRequestFlag?.description]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            onPointerDown={(event) => actions.pointerDown(event, ticket)}
+            onDragStart={(event) => event.preventDefault()}
+            aria-keyshortcuts={ariaKeyShortcuts("board-move")}
+            onClick={(event) => actions.click(event, ticket.reference)}
           >
-            <Reference>{ticket.reference}</Reference>{" "}
-            <span className="sr-only">{ticket.status}</span>{" "}
-            {primary?.icon || (!primary && primaryHasIcons) ? (
-              <span aria-hidden className="ticket-tag-icon-slot" />
-            ) : (
-              primary && (
-                <TicketTagPill
-                  tag={primary}
-                  disclosure={copy || describedPrimary ? "none" : "hover"}
-                />
-              )
-            )}
-            <SourcePill ticket={ticket} />
-            {saving}
-          </span>{" "}
-          <Tooltip content={ticket.title} overflowOnly>
-            <span className="board-card-title">{ticket.title}</span>
-          </Tooltip>{" "}
-          <span className="board-card-meta">
-            {agentState && (
-              <span className="board-card-state">
-                {harness && (
-                  <HarnessMark
-                    harness={harness}
-                    name={
-                      chat?.harness_name ??
-                      ticket.progress_summary?.editing_agent ??
-                      "Harness"
-                    }
-                  />
-                )}
-                {chat?.status.rank === "working" && (
-                  <Loader2 size={12} className="chat-spin" aria-hidden="true" />
-                )}
-                {agentState}
+            <Arrival {...arrivedAt(arrival, entrance && entered)} />
+            {failure && (
+              <span className="sr-only">
+                {ticket.status} {ticket.reference}
               </span>
             )}
-            {needsReview ? (
-              <span className="board-card-state">
-                <StatusDot tone="attention" size={10} />
-                Needs review
-              </span>
-            ) : source?.unavailable ? (
-              <span className="board-card-state">
-                <StatusDot tone="attention" size={10} />
-                Source unavailable
-              </span>
-            ) : pullRequestFlag ? (
-              <span className="board-card-state">
-                <PullRequestAttentionFlag
-                  attention={pullRequestFlag}
-                  labelClassName="truncate"
-                />
-              </span>
-            ) : (
-              // Ready is the column's norm; only Blocked is news (list R-10).
-              state.kind === "blocked" && (
-                <span className="board-card-state">
-                  <StatusDot tone="blocked" size={10} />
-                  {readinessLabel(state)}
-                </span>
-              )
-            )}
-            {due && !pullRequestFlag && (
-              <span className="board-card-state">
-                <AlarmClock size={12} aria-hidden="true" />
-                Reminder due
-              </span>
-            )}
-          </span>
-          {(hasContext || footerTags.length > 0) && (
             <span
-              className="board-card-footer"
-              data-tags={footerTags.length > 0 || undefined}
+              className="board-card-top"
+              data-tag-disclosure={!!describedPrimary || undefined}
             >
-              {context ? (
-                <span className="board-card-context" ref={footerContext}>
-                  <ContextIcon kind={context.kind} />
-                  <span>{context.label}</span>
-                </span>
+              <Reference>{ticket.reference}</Reference>{" "}
+              <span className="sr-only">{ticket.status}</span>{" "}
+              {primary?.icon || (!primary && primaryHasIcons) ? (
+                <span aria-hidden className="ticket-tag-icon-slot" />
               ) : (
-                !ticket.project_id && (
-                  <span className="board-card-context" ref={footerContext}>
-                    <Folder aria-hidden /> <span>No project</span>
+                primary && (
+                  <TicketTagPill
+                    tag={primary}
+                    disclosure={copy || describedPrimary ? "none" : "hover"}
+                  />
+                )
+              )}
+              <SourcePill ticket={ticket} />
+              {saving}
+            </span>{" "}
+            <Tooltip content={ticket.title} overflowOnly>
+              <span className="board-card-title">{ticket.title}</span>
+            </Tooltip>{" "}
+            <span className="board-card-meta">
+              {workers.length ? (
+                <TicketAgentSignal agents={workers} requests={requests} />
+              ) : (
+                agentState && (
+                  <span className="board-card-state">
+                    {harness && (
+                      <HarnessMark
+                        harness={harness}
+                        name={
+                          chat?.harness_name ??
+                          ticket.progress_summary?.editing_agent ??
+                          "Harness"
+                        }
+                      />
+                    )}
+                    {live === "working" ? (
+                      <Loader2
+                        size={12}
+                        className="chat-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      live && <StatusDot tone="attention" size={6} />
+                    )}
+                    {agentState}
                   </span>
                 )
               )}
+              {needsReview ? (
+                <span className="board-card-state">
+                  <StatusDot tone="attention" size={10} />
+                  Needs review
+                </span>
+              ) : source?.unavailable ? (
+                <span className="board-card-state">
+                  <StatusDot tone="attention" size={10} />
+                  Source unavailable
+                </span>
+              ) : pullRequestFlag ? (
+                <span className="board-card-state">
+                  <PullRequestAttentionFlag
+                    attention={pullRequestFlag}
+                    labelClassName="truncate"
+                  />
+                </span>
+              ) : (
+                // Ready is the column's norm; only Blocked is news (list R-10).
+                state.kind === "blocked" && (
+                  <span className="board-card-state">
+                    <StatusDot tone="blocked" size={10} />
+                    {readinessLabel(state)}
+                  </span>
+                )
+              )}
+              {due && !pullRequestFlag && (
+                <span className="board-card-state">
+                  <AlarmClock size={12} aria-hidden="true" />
+                  Reminder due
+                </span>
+              )}
             </span>
-          )}
-        </Button>
+            {(hasContext || footerTags.length > 0) && (
+              <span
+                className="board-card-footer"
+                data-tags={footerTags.length > 0 || undefined}
+              >
+                {context ? (
+                  <span className="board-card-context" ref={footerContext}>
+                    <ContextIcon kind={context.kind} />
+                    <span>{context.label}</span>
+                  </span>
+                ) : (
+                  !ticket.project_id && (
+                    <span className="board-card-context" ref={footerContext}>
+                      <Folder aria-hidden /> <span>No project</span>
+                    </span>
+                  )
+                )}
+              </span>
+            )}
+          </Button>
+        </Tooltip>
         {describedPrimary && (
           <span className="board-card-top board-card-tag-disclosure">
             <Reference aria-hidden>{ticket.reference}</Reference>
@@ -1052,9 +1197,12 @@ const BoardCard = memo(function BoardCard({
                 ))}
               </DropdownMenuRadioGroup>
               {source && (
-                <p className="status-menu-caption">
-                  Status choices follow {source.provider_name}.
-                </p>
+                <>
+                  <DropdownMenuSeparator />
+                  <p className="status-menu-caption">
+                    Status choices follow {source.provider_name}.
+                  </p>
+                </>
               )}
             </DropdownMenuContent>
           </DropdownMenu>

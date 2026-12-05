@@ -28,3 +28,14 @@ it("applies the dark tokens to the dark root and data-theme-preview=dark", () =>
   const dark = selectorOf("syntax-title", true);
   expect(dark).toBe(':root[data-theme="dark"], [data-theme-preview="dark"]');
 });
+
+it("declares semantic icon ink tokens in both scoped theme blocks", () => {
+  for (const token of ["icon-positive", "icon-caution"]) {
+    expect(selectorOf(token), `${token} light`).toBe(
+      ":root, [data-theme-preview]",
+    );
+    expect(selectorOf(token, true), `${token} dark`).toBe(
+      ':root[data-theme="dark"], [data-theme-preview="dark"]',
+    );
+  }
+});

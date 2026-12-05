@@ -3350,13 +3350,12 @@ fn apply_issue(
                     "UPDATE tickets SET status = ?2 WHERE id = ?1",
                     params![id, next.to_string()],
                 )?;
-                history::record(
+                history::record_source_status(
                     connection,
                     &id,
-                    "status",
                     &status.to_string(),
                     &next.to_string(),
-                    Some(&identity.provider),
+                    &identity.provider,
                 )?;
                 changed = true;
             }
@@ -3553,13 +3552,12 @@ pub(crate) fn map_closure(
         "UPDATE tickets SET status = ?2 WHERE id = ?1",
         params![ticket_id, next.to_string()],
     )?;
-    history::record(
+    history::record_source_status(
         connection,
         ticket_id,
-        "status",
         &current.to_string(),
         &next.to_string(),
-        Some(&issue.reference.identity.provider),
+        &issue.reference.identity.provider,
     )?;
     if next == Status::Duplicate {
         set_duplicate_target(connection, ticket_id, issue)?;

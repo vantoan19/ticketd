@@ -30,7 +30,7 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { canSteer, changeLine } from "@/features/chats/model";
+import { canSteer, changeLine, stepWords } from "@/features/chats/model";
 import {
   ticketAgentsSchema,
   type TicketAgent,
@@ -627,7 +627,15 @@ export function createMockChatClient(
           (row.status.rank === "done" || row.status.rank === "idle"),
       ).length,
       app_icon: rows.filter((row) => row.needs_you && !row.muted).length,
-      working: all.filter((entry) => live(entry.chat)).length,
+      // As the host: a Chat waiting on the person is not also working.
+      working: rows.filter((row) => row.status.rank === "working").length,
+      ...(seed.ticketAgents !== undefined || ticketAgents.size > 0
+        ? {
+            ticket_agents: [...ticketAgents].filter(
+              ([, agents]) => agents.length,
+            ),
+          }
+        : {}),
     };
   };
   const summary = (entry: Stored): ChatSummary => {
@@ -641,6 +649,20 @@ export function createMockChatClient(
         .at(-1);
     const marker = items.at(-1)?.kind === "marker" ? last("marker") : undefined;
     const ticket = chat.links.find((link) => link.kind === "ticket");
+    const active = last("turn");
+    const runningStep =
+      active?.outcome === "active"
+        ? items
+            .flatMap((item) =>
+              item.kind === "steps" &&
+              !item.owner &&
+              item.turn_id === active.turn_id
+                ? item.steps
+                : [],
+            )
+            .filter((step) => step.state === "running")
+            .at(-1)
+        : undefined;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
@@ -666,9 +688,11 @@ export function createMockChatClient(
       first_ticket: ticket?.kind === "ticket" ? ticket.reference : null,
       retention: chat.retention,
       activity: chat.activity,
+      ...(runningStep && { current_step: stepWords(runningStep).label }),
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
       muted: chat.muted,
+      ...(chat.pinned && { pinned: true }),
       problem: chat.problem?.kind ?? null,
       interruption:
         marker?.reason === "stopped"
@@ -1132,7 +1156,12 @@ export function createMockChatClient(
       });
     },
     requestQuit() {
-      const stopping = { chats: overview().working, runs: client.runsGoing };
+      const stopping = {
+        chats: [...chats.values()].filter(
+          (entry) => entry.chat.retention !== "trashed" && live(entry.chat),
+        ).length,
+        runs: client.runsGoing,
+      };
       for (const listener of [...quitListeners]) listener(stopping);
     },
 
@@ -1190,6 +1219,8 @@ export function createMockChatClient(
     pickFolder: async () => client.nextFolder,
     listProjectFolders: async () => client.projectCheckouts,
     folderProject: async (path) => client.folderProjects.get(path) ?? null,
+    worktreeBranchChoices: async () => null,
+    worktreeFolders: async () => [],
     projectFolder: async (id) => client.projectFolders.get(id) ?? null,
     folderUse: async (path) =>
       [...chats.values()].filter((entry) => entry.chat.folder.path === path)
@@ -1310,10 +1341,27 @@ export function createMockChatClient(
     send: (id, text, links = [], files, edit) =>
       saveDraft(send, id, text, links, files, edit),
     captureAttachment: (file) => captureChatAttachment(file, 100 * 1024 * 1024),
+    onDroppedFiles: () => () => {},
+    captureDroppedFile: () =>
+      Promise.reject(
+        new ChatError("failed", "A native file drop is unavailable."),
+      ),
+    attachmentPreview: async () => ({ kind: "unsupported" }),
+    readLocalImage: async () => {
+      throw new ChatError("gone", "The image could not be found.");
+    },
+    fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),
     ticketAgents: async (ticketId) => ticketAgents.get(ticketId) ?? [],
+    async dismissTicketWork(id) {
+      for (const [ticketId, agents] of ticketAgents)
+        ticketAgents.set(
+          ticketId,
+          agents.filter((agent) => agent.work?.id !== id),
+        );
+    },
     linkedTo: async (link) =>
       [...chats.values()]
         .filter(
@@ -1331,6 +1379,35 @@ export function createMockChatClient(
       ),
     async removeQueued(id, queuedId) {
       removeQueued(id, queuedId);
+    },
+    async reorderQueued(id, expectedOrder, order) {
+      const chat = get(id).chat;
+      const queue = new Map(chat.queue.map((message) => [message.id, message]));
+      const current = [...queue.keys()];
+      if (
+        current.length === order.length &&
+        current.every((key, index) => key === order[index])
+      )
+        return;
+      if (
+        chat.retention === "trashed" ||
+        current.length !== expectedOrder.length ||
+        current.some((key, index) => key !== expectedOrder[index])
+      )
+        throw new ChatError(
+          "stale",
+          "The Chat queue changed; refresh it before reordering.",
+        );
+      if (
+        order.length !== queue.size ||
+        new Set(order).size !== queue.size ||
+        order.some((key) => !queue.has(key))
+      )
+        throw new ChatError(
+          "failed",
+          "The new order must include each queued message once.",
+        );
+      patch(id, { queue: order.map((key) => queue.get(key)!) });
     },
     async editQueued(id, queuedId) {
       const entry = get(id);
@@ -1445,6 +1522,9 @@ export function createMockChatClient(
         restIfQuiet(id);
       });
     },
+    async sendSubAgent() {
+      throw new ChatError("failed", "This sub-agent does not accept messages.");
+    },
     async answer(id, requestId, answer) {
       const request = get(id).items.find((item) => item.id === requestId);
       if (request?.kind !== "request" || request.state !== "pending")
@@ -1456,6 +1536,23 @@ export function createMockChatClient(
         "option_id" in answer
           ? request.options.find((item) => item.id === answer.option_id)
           : undefined;
+      for (const [ticket, agents] of ticketAgents) {
+        if (
+          !agents.some(
+            (agent) =>
+              agent.chat_id === id && agent[request.request]?.id === requestId,
+          )
+        )
+          continue;
+        ticketAgents.set(
+          ticket,
+          agents.map((agent) =>
+            agent.chat_id === id && agent[request.request]?.id === requestId
+              ? { ...agent, [request.request]: null }
+              : agent,
+          ),
+        );
+      }
       push(id, {
         ...request,
         state: "answered",
@@ -1658,6 +1755,7 @@ export function createMockChatClient(
       entry.chat = { ...entry.chat, read_through: itemId };
     },
     setMuted: async (id, muted) => patch(id, { muted }),
+    setPinned: async (id, pinned) => patch(id, { pinned }),
     async setNotify(enabled) {
       client.notify = enabled;
     },

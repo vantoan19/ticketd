@@ -64,9 +64,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import {
+  ArrowDownAZ,
   ArrowLeft,
   Clock,
   FileText,
+  History,
   MoreHorizontal,
   Pin,
   Plus,
@@ -91,6 +93,9 @@ import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
 import { documentRowRead } from "./document-row-read";
+import { toFailure } from "@/lib/api/bridge-failure";
+import type { PlaceStore } from "@/app/navigation";
+import { DOCUMENTS_PLACE_KEY } from "./documents-place";
 import { WorkflowGuideReader } from "@/features/instructions/WorkflowGuideDocument";
 
 /**
@@ -127,7 +132,16 @@ export function Documents({
   backLabel = "Back to Documents",
   preferReturnCrumb = false,
   onCommandsChange,
+  places,
+  onOpened,
+  onDropped,
 }: {
+  /** A Document is now open in the reader, however it was reached. */
+  onOpened?: (id: string) => void;
+  /** The remembered Document no longer existed on return and was closed. */
+  onDropped?: () => void;
+  /** Where the open Document and its scroll are kept while Documents is away. */
+  places?: PlaceStore;
   onCommandsChange?: (commands: DocumentCommands | null) => void;
   /** Names where the reader's Back button goes: the list, or the ticket it was opened from. */
   backLabel?: string;
@@ -139,7 +153,7 @@ export function Documents({
   currentTicket: string | null;
   onOpenTicket: (reference: string) => void;
   onOpenPlan: (id: string) => void;
-  target: { id: string; key: number } | null;
+  target: { id: string | null; key: number; recall?: boolean } | null;
   onDocumentClose?: () => void;
   /** Changes when the sidebar asks for the list while a reader is open. */
   listRequest?: number;
@@ -210,6 +224,51 @@ export function Documents({
   const [allOffset, setAllOffset] = useState(0);
   const [allLoaded, setAllLoaded] = useState(false);
   const [selected, setSelected] = useState<Document | null>(null);
+  // Documents stays mounted while hidden, but a hidden reader loses its scroll.
+  // The place says which Document is open and how far it is scrolled.
+  const openNow = useRef(selected);
+  openNow.current = selected;
+  useLayoutEffect(() => {
+    if (!active) return;
+    const open = openNow.current;
+    const place = places?.recall("documents", DOCUMENTS_PLACE_KEY);
+    if (!open) {
+      if (place?.open) places?.forget("documents", DOCUMENTS_PLACE_KEY);
+      return;
+    }
+    if (place?.open !== open.id) {
+      places?.remember("documents", DOCUMENTS_PLACE_KEY, {
+        open: open.id,
+        title: open.title,
+        scroll: 0,
+      });
+      return;
+    }
+    const reader = page.current?.querySelector(".document-main");
+    if (reader) reader.scrollTop = place.scroll;
+  }, [active, selected?.id, places]);
+  // A Document that no longer exists when Documents is shown again closes
+  // without a word.
+  const activation = useRef(0);
+  const onDroppedNow = useRef(onDropped);
+  useEffect(() => {
+    onDroppedNow.current = onDropped;
+  });
+  useEffect(() => {
+    const open = openNow.current;
+    const check = ++activation.current;
+    if (!active || !open) return;
+    void documents.version(open.id).catch((reason: unknown) => {
+      if (toFailure(reason).code !== "not_found") return;
+      // An answer for an earlier activation, or for a Document no longer open,
+      // is not about what is open now: it must not close it or forget its place.
+      if (check !== activation.current || openNow.current?.id !== open.id)
+        return;
+      setSelected((now) => (now?.id === open.id ? null : now));
+      places?.forget("documents", DOCUMENTS_PLACE_KEY);
+      onDroppedNow.current?.();
+    });
+  }, [active, places]);
   const readerRow = useRead(documentRowRead, selected?.id ?? skip, { active });
   const readerPinned = readerRow.value?.pinned ?? false;
   const canToggleReaderPin = readerRow.value?.pinned !== undefined;
@@ -226,29 +285,47 @@ export function Documents({
     failure: FailureDescription | null;
   } | null>(null);
   const openGeneration = useRef(0);
-  const loadReader = useCallback((id: string) => {
-    const request = ++openGeneration.current;
-    setOpening({ id, failure: null });
-    setSelected(null);
-    return documents.open(id).then(
-      (doc) => {
-        setOpenedHere((seen) => new Set(seen).add(id));
-        if (request !== openGeneration.current) return false;
-        setSelected(doc);
-        setOpening(null);
-        setReaderError(null);
-        return true;
-      },
-      (reason: unknown) => {
-        if (request === openGeneration.current)
+  const onOpenedNow = useRef(onOpened);
+  useEffect(() => {
+    onOpenedNow.current = onOpened;
+  });
+  const loadReader = useCallback(
+    (id: string, options?: { silentNotFound?: boolean }) => {
+      const request = ++openGeneration.current;
+      setOpening({ id, failure: null });
+      setSelected(null);
+      return documents.open(id).then(
+        (doc) => {
+          setOpenedHere((seen) => new Set(seen).add(id));
+          if (request !== openGeneration.current) return false;
+          setSelected(doc);
+          setOpening(null);
+          setReaderError(null);
+          onOpenedNow.current?.(doc.id);
+          return true;
+        },
+        (reason: unknown) => {
+          if (request !== openGeneration.current) return false;
+          if (
+            options?.silentNotFound &&
+            toFailure(reason).code === "not_found"
+          ) {
+            setOpening(null);
+            setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
+            onDroppedNow.current?.();
+            return false;
+          }
           setOpening({
             id,
             failure: describeFailure(reason, "open the Document"),
           });
-        return false;
-      },
-    );
-  }, []);
+          return false;
+        },
+      );
+    },
+    [places],
+  );
   useEffect(() => {
     if (!active || (!selected && !opening)) return;
     const onKey = (event: KeyboardEvent) => {
@@ -578,11 +655,21 @@ export function Documents({
   }, [listRequest]);
   useEffect(() => {
     const generation = openGeneration;
-    if (target) void loadReader(target.id);
+    if (!target) return;
+    if (target.id === null) {
+      generation.current++;
+      setOpening(null);
+      setSelected(null);
+      places?.forget("documents", DOCUMENTS_PLACE_KEY);
+      return;
+    }
+    void loadReader(target.id, {
+      ...(target.recall && { silentNotFound: true }),
+    });
     return () => {
       generation.current++;
     };
-  }, [target, loadReader]);
+  }, [target, loadReader, places]);
   useEffect(() => {
     if (!active) return;
     refresh();
@@ -1348,12 +1435,15 @@ export function Documents({
                     onValueChange={chooseSort}
                   >
                     <DropdownMenuRadioItem value="opened">
+                      <Clock aria-hidden="true" />
                       Recently opened
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="updated">
+                      <History aria-hidden="true" />
                       Recently updated
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="title">
+                      <ArrowDownAZ aria-hidden="true" />
                       Title
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -1366,6 +1456,7 @@ export function Documents({
               checked={includeSupport}
               onCheckedChange={chooseSupport}
             >
+              <FileText aria-hidden="true" />
               Show update details
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
@@ -1395,6 +1486,22 @@ export function Documents({
       data-reading={selected !== null || opening !== null || undefined}
       data-expanded={expanded || undefined}
       ref={page}
+      onScrollCapture={(event) => {
+        const reader = event.target;
+        const kept = places?.recall("documents", DOCUMENTS_PLACE_KEY);
+        if (
+          active &&
+          selected &&
+          reader instanceof HTMLElement &&
+          reader.classList.contains("document-main")
+        )
+          places?.remember("documents", DOCUMENTS_PLACE_KEY, {
+            open: selected.id,
+            // A rename saved in the reader is newer than `selected`.
+            title: kept?.open === selected.id ? kept.title : selected.title,
+            scroll: reader.scrollTop,
+          });
+      }}
     >
       <div
         className="documents-list-view"
@@ -1784,16 +1891,27 @@ export function Documents({
             )
           }
           onOpenDocument={open}
+          onSaved={(doc) => {
+            // The place names the Document as saved, for Settings' way back.
+            const kept = places?.recall("documents", DOCUMENTS_PLACE_KEY);
+            if (kept?.open === doc.id)
+              places?.remember("documents", DOCUMENTS_PLACE_KEY, {
+                ...kept,
+                title: doc.title,
+              });
+          }}
           closeRequest={(listRequest ?? 0) + readerCloseRequest}
           backLabel={backLabel}
           preferReturnCrumb={preferReturnCrumb}
           {...(openGraph ? { onOpenGraph: openGraph } : {})}
           onOpenPlan={(id) => {
             setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
             onOpenPlan(id);
           }}
           onOpenTicket={(reference) => {
             setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
             onOpenTicket(reference);
           }}
           onClose={() => {

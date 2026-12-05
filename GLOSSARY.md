@@ -36,11 +36,11 @@ One run of the harness from a message the person sent, from the main agent resum
 One thing the main agent or a sub-agent did, in ticketd's words, whatever the harness called it. A step belongs to the agent that did it, and not necessarily to a turn: a sub-agent can keep working after the turn that started it has ended.
 
 **Main agent**:
-The agent a Chat's harness runs for the person, the one the person's messages go to. Sub-agents work for it. Say "main agent" where a harness name would be ambiguous.
+The agent a Chat's harness runs for the person. Messages sent in Main Chat go to it. Sub-agents work for it. Say "main agent" where a harness name would be ambiguous.
 _Avoid_: Parent, lead
 
 **Sub-agent**:
-An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. It is not a Chat, and the person cannot message it. ticketd shows it, can stop it where the harness allows, and credits ticket writes to it, but never starts one. A sub-agent the main agent resumes is the same sub-agent with a new run. Background commands and monitors are Steps, not sub-agents.
+An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. When the main agent or the person resumes a sub-agent, it begins a new run of the same sub-agent. Background commands and monitors are Steps, not sub-agents.
 _Avoid_: Subagent, helper, child, task, thread, worker
 
 **Steer**:
@@ -142,6 +142,9 @@ A Todo ticket that is not in the trash and has unresolved blocking dependencies.
 **Project**:
 A repository associated with tickets, with an explicit identity preserved across repository moves and renames. Multiple local checkouts of the same repository represent the same project. A Project remote can identify its hosted repository.
 _Avoid_: Work grouping
+
+**Managed worktree**:
+A linked Git checkout created by ticketd for a Project on this device. It has a stable identity tied to its specific local Git repository and can be linked to a ticket.
 
 **Archived Project**:
 A Project set aside from active use that can be restored to Active. It keeps its identity and existing links.
@@ -282,6 +285,18 @@ A ticket a person has explicitly selected to receive changes about in their atte
 
 **Attention inbox**:
 The person's collection of changes on followed tickets, with read and unread state.
+
+**Destination**:
+A sidebar item: Inbox, All tickets, Ready, In progress, a Project, a Plan, Chats, Automations, Documents, Files, Trash or Settings.
+
+**Place**:
+What a Destination shows when the person leaves it: its scope, filters, open record and how it is open, sub-view, search, preview and scroll. Places last for the session and stay on the device.
+
+**Way back**:
+The named control at the top left that returns to the Place a jump or link replaced. It names a Place, never a path.
+
+**Needs you**:
+The one rule, owned by the Chat host's attention rank, that says a Chat is waiting on the person. Today that means approval, question, or failed until seen.
 
 **Ticket backlink**:
 An incoming reference from another ticket's description or authored activity (or a Document), including the passage containing the reference. A ticket's own text is never a backlink to itself.

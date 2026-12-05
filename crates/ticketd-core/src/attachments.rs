@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Error, Status, Ticket, Workspace, WriteRequest, WriteResult, relationships};
+use crate::provenance::{self, Kind};
+use crate::{
+    Error, RecordOrigin, Status, Ticket, Workspace, WriteRequest, WriteResult, relationships,
+};
 
 pub const DEFAULT_ATTACHMENT_LIMIT: u64 = 100 * 1024 * 1024;
 
@@ -98,6 +101,17 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+/// A file shown on a ticket and the independent origins of its registration and link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TicketFile {
+    #[serde(flatten)]
+    pub attachment: Attachment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<RecordOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_origin: Option<RecordOrigin>,
+}
+
 /// A browsing category inferred from the original filename, without reading bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,6 +173,8 @@ struct CompletedUpload {
     request_id: String,
     request: String,
     attachment: Attachment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<RecordOrigin>,
 }
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
@@ -345,7 +361,10 @@ impl Workspace {
         let size_bytes = copy_upload(&mut input, &mut output, limit, total, &mut progress)?;
         output.sync_all()?;
         drop(output);
+        let time = provenance::now(&self.connection)?;
+        let origin = RecordOrigin::capture(&self.connection, time, None, Some("File snapshot"))?;
         let attachment = Attachment {
+            added_at: Some(origin.created_at.clone()),
             locator: format!("{id}/bytes/{original_filename}"),
             id: id.clone(),
             display_name,
@@ -355,16 +374,12 @@ impl Workspace {
             uploaded_copy: false,
             quarantined: false,
             purge_state: AttachmentPurgeState::Retained,
-            added_at: Some(self.connection.query_row(
-                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-                [],
-                |row| row.get(0),
-            )?),
         };
         let completed = CompletedUpload {
             request_id: request_id.into(),
             request: request.into(),
             attachment: attachment.clone(),
+            origin: Some(origin),
         };
         let mut manifest = File::create(staged.path().join(".ticketd-upload.json"))?;
         manifest.write_all(&serde_json::to_vec(&completed)?)?;
@@ -391,8 +406,16 @@ impl Workspace {
                 )
                 .optional()?;
             let file = &completed.attachment;
-            tx.execute("INSERT OR IGNORE INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at) VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
-            params![file.id, file.display_name, file.original_filename, file.size_bytes, file.locator, file.added_at])?;
+            let inserted = tx.execute(
+                "INSERT OR IGNORE INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at)
+                 VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
+                params![file.id, file.display_name, file.original_filename, file.size_bytes, file.locator, file.added_at],
+            )?;
+            if inserted == 1
+                && let Some(origin) = &completed.origin
+            {
+                provenance::save(tx, Kind::Attachment, &file.id, None, origin, None)?;
+            }
             if crate::drive::upload_request_claimed(tx, &completed.request_id)? {
                 // A concurrent Drive allocation may have claimed this ID while the
                 // local copy ran. Preserve its bytes without poisoning later recovery.
@@ -481,11 +504,28 @@ impl Workspace {
 
     /// Direct associations only; files in linked Documents are not flattened here.
     pub fn ticket_attachments(&self, reference: &str) -> Result<Vec<Attachment>, Error> {
+        Ok(self
+            .ticket_files(reference)?
+            .into_iter()
+            .map(|file| file.attachment)
+            .collect())
+    }
+
+    /// The Files on the ticket, including its independent link attribution when known.
+    pub fn ticket_files(&self, reference: &str) -> Result<Vec<TicketFile>, Error> {
         self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
-        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid"))?;
+        let origin = provenance::projection(Kind::Attachment, "a.id", "NULL");
+        let link_origin = provenance::projection(Kind::AttachmentLink, "a.id", "t.ticket_id");
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS}, {origin}, {link_origin} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid"))?;
         Ok(stmt
-            .query_map([ticket_id], attachment_row)?
+            .query_map([ticket_id], |row| {
+                Ok(TicketFile {
+                    attachment: attachment_row(row)?,
+                    origin: provenance::projected(row, 10)?,
+                    link_origin: provenance::projected(row, 11)?,
+                })
+            })?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -550,7 +590,7 @@ impl Workspace {
             if present {
                 crate::attachment_cleanup::restore_reference(tx, id)?;
                 validate_attachment_reference(tx, &attachment)?;
-                tx.execute("INSERT OR IGNORE INTO ticket_attachments(ticket_id, attachment_id) VALUES (?1, ?2)", params![ticket_id, id])?;
+                add_ticket_file(tx, &ticket_id, id)?;
             } else {
                 tx.execute(
                     "DELETE FROM ticket_attachments WHERE ticket_id=?1 AND attachment_id=?2",
@@ -588,10 +628,7 @@ impl Workspace {
             }
             crate::attachment_cleanup::restore_reference(tx, replacement_id)?;
             validate_attachment_reference(tx, &replacement)?;
-            tx.execute(
-            "INSERT OR IGNORE INTO ticket_attachments(ticket_id, attachment_id) VALUES (?1, ?2)",
-            params![ticket_id, replacement_id],
-        )?;
+            add_ticket_file(tx, &ticket_id, replacement_id)?;
             tx.execute(
                 "DELETE FROM ticket_attachments WHERE ticket_id=?1 AND attachment_id=?2",
                 params![ticket_id, previous_id],
@@ -723,6 +760,26 @@ fn copy_upload(
         }
         output.write_all(&buffer[..count])?;
     }
+}
+
+fn add_ticket_file(connection: &Connection, ticket_id: &str, id: &str) -> Result<(), Error> {
+    let inserted = connection.execute(
+        "INSERT OR IGNORE INTO ticket_attachments(ticket_id, attachment_id) VALUES (?1, ?2)",
+        params![ticket_id, id],
+    )?;
+    if inserted == 1 {
+        let time = provenance::now(connection)?;
+        let origin = RecordOrigin::capture(connection, time, None, None)?;
+        provenance::save(
+            connection,
+            Kind::AttachmentLink,
+            id,
+            Some(ticket_id),
+            &origin,
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_attachment(connection: &Connection, id: &str) -> Result<Attachment, Error> {

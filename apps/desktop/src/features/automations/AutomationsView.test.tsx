@@ -437,17 +437,17 @@ test("switching the harness clears a model typed for the other one", async () =>
   );
 });
 
-test("deleting an agent asks first, then removes it from the list", async () => {
+test("deleting an agent uses a direct destructive button, asks first, then removes it from the list", async () => {
   await open(undefined, [
     { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
   ]);
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
-  await screen.findByRole("region", { name: "Triage" });
+  const form = await screen.findByRole("region", { name: "Triage" });
 
-  fireEvent.keyDown(screen.getByRole("button", { name: "Agent actions" }), {
-    key: "Enter",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
+  expect(
+    within(form).queryByRole("button", { name: "Agent actions" }),
+  ).toBeNull();
+  fireEvent.click(within(form).getByRole("button", { name: "Delete…" }));
   expect(stored).toHaveLength(1);
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
@@ -460,24 +460,23 @@ test("deleting an agent asks first, then removes it from the list", async () => 
   expect(screen.getByText("No agents yet")).toBeTruthy();
 });
 
-test("cancelling or dismissing the agent delete dialog returns focus to Agent actions", async () => {
+test("cancelling or dismissing the agent delete dialog returns focus to the Delete button", async () => {
   await open(undefined, [
     { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
   ]);
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
-  await screen.findByRole("region", { name: "Triage" });
-  const actions = screen.getByRole("button", { name: "Agent actions" });
+  const form = await screen.findByRole("region", { name: "Triage" });
+  const del = within(form).getByRole("button", { name: "Delete…" });
 
   for (const close of ["Cancel", "Escape"]) {
-    actions.focus();
-    fireEvent.keyDown(actions, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
+    del.focus();
+    fireEvent.click(del);
     const dialog = await screen.findByRole("dialog");
     if (close === "Cancel")
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     else fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(actions));
+    await waitFor(() => expect(document.activeElement).toBe(del));
   }
   expect(stored).toHaveLength(1);
 });

@@ -95,6 +95,7 @@ function bridge(
     nextRelated?: Item[];
     duplicate_of?: Item;
     duplicates?: Item[];
+    removeDuplicate?: () => Promise<Ticket>;
     fail?: Record<string, string>;
     never?: boolean;
   } = {},
@@ -138,6 +139,8 @@ function bridge(
     }
     if (command === "search_tickets")
       return [other("T-KQ5", "Target"), other("T-KQ1", "Itself")];
+    if (command === "remove_duplicate" && options.removeDuplicate)
+      return options.removeDuplicate();
     if (
       [
         "show_ticket",
@@ -580,25 +583,40 @@ test("removing a duplicate link explains the result before anything changes", as
     duplicate_of: { reference: "T-KQ9", title: "Original", status: "Todo" },
   });
   renderSection({ ...base, duplicate_of: "T-KQ9" });
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Remove T-KQ9 from Duplicate of",
-    }),
-  );
-  const confirm = await screen.findByRole("dialog", {
-    name: "Remove duplicate link",
+  const trigger = await screen.findByRole("button", {
+    name: "Remove T-KQ9 from Duplicate of",
+  });
+  fireEvent.click(trigger);
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Remove the duplicate link?",
   });
   expect(confirm.textContent).toContain(
     "T-KQ1 returns to the status it had before",
   );
   expect(confirm.textContent).toContain("Dependencies moved to T-KQ9 stay");
+  expect(
+    confirm.querySelector('[data-slot="confirm-popover-icon"] svg'),
+  ).not.toBeNull();
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  expect(cancel.querySelector("svg")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
   expect(invoke).not.toHaveBeenCalledWith(
     "remove_duplicate",
     expect.anything(),
   );
-  fireEvent.click(
-    within(confirm).getByRole("button", { name: "Remove duplicate link" }),
-  );
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole("alertdialog", {
+    name: "Remove the duplicate link?",
+  });
+  const confirmButton = within(reopened).getByRole("button", {
+    name: "Remove duplicate link",
+  });
+  expect(confirmButton.querySelector("svg")).not.toBeNull();
+  fireEvent.click(confirmButton);
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
       "remove_duplicate",
@@ -606,6 +624,104 @@ test("removing a duplicate link explains the result before anything changes", as
     ),
   );
   await waitFor(() => expect(relationshipReads()).toBe(2));
+});
+
+test("a duplicate removal stays in its confirmation until an inline retry succeeds", async () => {
+  let rejectRemoval: (reason: Error) => void = () => {};
+  const firstRemoval = new Promise<Ticket>((_, reject) => {
+    rejectRemoval = reject;
+  });
+  bridge({
+    duplicate_of: { reference: "T-KQ9", title: "Original" },
+    removeDuplicate: () => firstRemoval,
+  });
+  renderSection({ ...base, duplicate_of: "T-KQ9" });
+  const trigger = await screen.findByRole("button", {
+    name: "Remove T-KQ9 from Duplicate of",
+  });
+  fireEvent.click(trigger);
+  const confirmation = screen.getByRole("alertdialog", {
+    name: "Remove the duplicate link?",
+  });
+  const confirm = within(confirmation).getByRole("button", {
+    name: "Remove duplicate link",
+  });
+  const cancel = within(confirmation).getByRole("button", { name: "Cancel" });
+  fireEvent.click(confirm);
+  expect(confirm.getAttribute("aria-busy")).toBe("true");
+  expect(cancel).toHaveProperty("disabled", true);
+  fireEvent.keyDown(confirm, { key: "Escape" });
+  expect(screen.getByRole("alertdialog")).toBe(confirmation);
+  expect(screen.getByRole("button", { name: "Original" })).toBeTruthy();
+
+  await act(async () => rejectRemoval(new Error("bridge disconnected")));
+  const failure = within(confirmation).getByRole("alert");
+  expect(screen.getAllByRole("alert")).toEqual([failure]);
+  expect(cancel).toHaveProperty("disabled", false);
+
+  bridge();
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("button", { name: "Review dependencies" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Original" })).toBeNull();
+  const removals = vi
+    .mocked(invoke)
+    .mock.calls.filter(([command]) => command === "remove_duplicate");
+  expect(removals).toHaveLength(2);
+  expect(removals[0]?.[1]).toEqual(removals[1]?.[1]);
+});
+
+test("a duplicate confirmation explains when another removal is settling and lets you retry", async () => {
+  const original = { reference: "T-KQ9", title: "Original" };
+  bridge({
+    duplicate_of: original,
+    related: [{ reference: "T-KQ4", title: "Related ticket" }],
+  });
+  renderSection({ ...base, duplicate_of: original.reference });
+  const removeRelated = await screen.findByRole("button", {
+    name: "Remove T-KQ4 from Related to",
+  });
+  bridge({ duplicate_of: original });
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => fireEvent.click(removeRelated));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove T-KQ9 from Duplicate of" }),
+    );
+    const confirmation = screen.getByRole("alertdialog");
+    await act(async () => {
+      fireEvent.click(
+        within(confirmation).getByRole("button", {
+          name: "Remove duplicate link",
+        }),
+      );
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "remove_duplicate",
+      expect.anything(),
+    );
+    const failure = within(confirmation).getByRole("alert");
+    expect(failure.textContent).toContain("previous removal");
+
+    act(() => vi.advanceTimersByTime(400));
+    bridge();
+    await act(async () =>
+      fireEvent.click(within(failure).getByRole("button", { name: "Retry" })),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "remove_duplicate",
+      expect.objectContaining({ source: "T-KQ1" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Review dependencies" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a double-click removes one relationship, not the next row's too", async () => {
@@ -616,27 +732,32 @@ test("a double-click removes one relationship, not the next row's too", async ()
     ],
   });
   renderSection(base);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Remove T-KQ4 from Related to" }),
-  );
-  // The row collapses at once, and the next row's × arrives under the pointer.
-  expect(screen.queryByText("First")).toBeNull();
-  // Once the first removal is done, its × is enabled again under the pointer.
-  const next = screen.getByRole("button", {
-    name: "Remove T-KQ5 from Related to",
+  const first = await screen.findByRole("button", {
+    name: "Remove T-KQ4 from Related to",
   });
-  await waitFor(() => expect(next).toHaveProperty("disabled", false));
-  fireEvent.click(next);
-  await waitFor(() =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      fireEvent.click(first);
+    });
+    // The next row moves under the pointer before a double-click can settle.
+    expect(screen.queryByText("First")).toBeNull();
+    const next = screen.getByRole("button", {
+      name: "Remove T-KQ5 from Related to",
+    });
+    expect(next).toHaveProperty("disabled", false);
+    fireEvent.click(next);
     expect(
       vi
         .mocked(invoke)
         .mock.calls.filter(
           ([command]) => command === "change_contextual_relationship",
         ),
-    ).toHaveLength(1),
-  );
-  expect(screen.getByText("Second")).toBeTruthy();
+    ).toHaveLength(1);
+    expect(screen.getByText("Second")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 async function chooseTarget() {

@@ -194,6 +194,8 @@ export type ViewStep = Step & {
   explored?: { files: StepTarget[]; searches: StepTarget[] };
   /** Identities of the stored steps contributing to this transcript row. */
   sourceKeys?: string[];
+  /** The stored tool item that owns this Step’s captured diff. */
+  toolId?: string;
 };
 
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
@@ -733,6 +735,35 @@ type DraftResponse = {
   kept?: false;
 };
 
+/** Joins two response fragments with a paragraph break when they do not already have one. */
+function joinResponseText(first: string, next: string): string {
+  if (!first) return next;
+  if (!next) return first;
+  const trailing = first.endsWith("\n\n") ? 2 : first.endsWith("\n") ? 1 : 0;
+  const leading = next.startsWith("\n\n") ? 2 : next.startsWith("\n") ? 1 : 0;
+  const gap =
+    trailing + leading >= 2 ? "" : trailing + leading === 1 ? "\n" : "\n\n";
+  return `${first}${gap}${next}`;
+}
+
+/** Merges consecutive response items with no steps between them into one response. */
+function mergeResponses(
+  first: ItemOf<"response">,
+  next: ItemOf<"response">,
+): ItemOf<"response"> {
+  const state =
+    first.state === "streaming" || next.state === "streaming"
+      ? "streaming"
+      : first.state === "partial" || next.state === "partial"
+        ? "partial"
+        : "complete";
+  return {
+    ...first,
+    text: joinResponseText(first.text, next.text),
+    state,
+  };
+}
+
 /**
  * A turn's rows in order, and every step as it now reads. Steps merge across the
  * items they arrived in. `running` is what a step still running reads as: running,
@@ -764,7 +795,7 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
             : original;
         all.push(step);
         const key = `${item.id}:${index}`;
-        const view = { ...step, sourceKeys: [key] };
+        const view = { ...step, sourceKeys: [key], toolId: item.id };
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
@@ -778,9 +809,12 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
     if (item.kind === "request" && item.folded) continue;
     if (item.kind === "sub_agent")
       rows.push({ kind: "sub_agent", key: item.id, item, kept: true });
-    else if (item.kind === "response")
-      rows.push({ kind: "response", key: item.id, item });
-    else if (item.kind === "reasoning") {
+    else if (item.kind === "response") {
+      const previous = rows.at(-1);
+      if (previous?.kind === "response")
+        previous.item = mergeResponses(previous.item, item);
+      else rows.push({ kind: "response", key: item.id, item });
+    } else if (item.kind === "reasoning") {
       if (reasoningShown(item))
         rows.push({ kind: "reasoning", key: item.id, item });
     } else if (item.kind === "plan") {
@@ -1337,6 +1371,30 @@ export function composerControls(
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
 /**
+ * Harnesses do not emit a semantic kind enum on request options (and providers
+ * like Antigravity use opaque IDs such as `provider-option-9` for "Deny always").
+ * Classify destructive/deny options by ID or label so they stay isolated on the
+ * bottom-left edge while original 1–9 keyboard indices stay untouched.
+ */
+export function isDenyOption(
+  option: PendingRequest["options"][number],
+): boolean {
+  return (
+    option.id === "deny" ||
+    /^(deny|reject|decline|cancel)\b/i.test(option.label.trim())
+  );
+}
+
+/** A named request takes the tray's first spot while it is still pending. */
+export function prioritizeRequest(requests: PendingRequest[], id?: string) {
+  if (!id || requests[0]?.id === id) return requests;
+  const selected = requests.find((request) => request.id === id);
+  return selected
+    ? [selected, ...requests.filter((request) => request.id !== id)]
+    : requests;
+}
+
+/**
  * What a pending request is called: the host's title with what would run, or
  * the question itself. It names the request group and is what arrives in the
  * live announcement.
@@ -1572,7 +1630,7 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "stop_unconfirmed":
-      // Stop stays enabled as the retry, so the notice offers nothing else.
+      // A retry, when available, is the composer's Stop.
       return {
         tone: "attention",
         title: problem.title,

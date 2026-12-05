@@ -1468,3 +1468,71 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger ticket_tag_sync_known_group_insert
 + trigger ticket_tag_sync_known_group_scope
 - trigger ticket_tag_sync_known_group
+
+## 119
++ table ticket_work_attempts
++ column chat_record_writes.explicit_work
++ column ticket_work_attempts.chat_id
++ column ticket_work_attempts.id
++ column ticket_work_attempts.result_activity_id
++ column ticket_work_attempts.started_at
++ column ticket_work_attempts.state
++ column ticket_work_attempts.sub_agent_run_id
++ column ticket_work_attempts.task
++ column ticket_work_attempts.ticket_id
++ column ticket_work_attempts.turn_id
++ column ticket_work_attempts.worker
++ column ticket_work_attempts.worker_key
++ trigger workspace_change_ticket_work_attempts_DELETE
++ trigger workspace_change_ticket_work_attempts_INSERT
++ trigger workspace_change_ticket_work_attempts_UPDATE
++ unique index ticket_work_attempts_active
+
+## 120
++ table record_origins
++ column record_origins.actor
++ column record_origins.channel
++ column record_origins.checkout_label
++ column record_origins.created_at
++ column record_origins.device_label
++ column record_origins.from_status
++ column record_origins.id
++ column record_origins.kind
++ column record_origins.record_id
++ column record_origins.source_label
++ column record_origins.ticket_id
++ column record_origins.to_status
++ column record_origins.work_action
++ column ticket_history.origin_id
++ trigger workspace_change_record_origins_DELETE
++ trigger workspace_change_record_origins_INSERT
++ trigger workspace_change_record_origins_UPDATE
+
+## 121
++ column ticket_history.sync_snapshot
++ trigger sync_capture_record_origins_insert
++ view portable_record_origins
++ view visible_ticket_history
+
+## 122
++ table chat_worktrees
++ table managed_worktrees
++ column chat_worktrees.chat_id
++ column chat_worktrees.worktree_id
++ column managed_worktrees.branch
++ column managed_worktrees.creation
++ column managed_worktrees.id
++ column managed_worktrees.path
++ column managed_worktrees.project_id
++ column managed_worktrees.ready
++ column managed_worktrees.ticket_id
+
+## 123
++ column chat_messages.queue_position
++ column chats.pinned
+
+## 124
++ column chat_messages.native_sub_agent_run_id
+
+## 125
++ column chat_sub_agent_runs.terminal_only

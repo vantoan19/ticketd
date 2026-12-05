@@ -2,10 +2,17 @@
 //! and the S3 adapter, each on its controlled transport, must behave alike.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test helpers fail the test.
 use std::io::Cursor;
+use std::sync::Mutex;
 
 use ticketd_core::drive::DriveRemote;
-use ticketd_core::s3::S3Remote;
+use ticketd_core::s3::{S3Remote, S3Target};
 use ticketd_core::sync::remote::*;
+use ticketd_core::sync::{AttachmentDownload, S3Binding};
+use ticketd_core::{
+    ActivityFeedEntry, ChatInteractionKind, ChatObservation, ChatOwner, ChatSubmissionIntent,
+    ChatToolState, EvidenceInput, EvidenceKind, NewChat, Status, TicketPatch, TicketWorkAction,
+    Workspace,
+};
 
 #[path = "support/drive_sim.rs"]
 mod drive_sim;
@@ -15,6 +22,9 @@ mod s3_sim;
 use s3_sim::{FakeCredentials, S3Sim};
 #[path = "support/s3_live.rs"]
 mod s3_live;
+
+// Both live cases share the test bucket and its loopback service.
+static LIVE_S3: Mutex<()> = Mutex::new(());
 
 /// What a storage calls a file it was given the readable name `name` for. Drive and the fake
 /// keep it; S3's listings cannot return it, so S3 names a file after its key.
@@ -312,6 +322,9 @@ fn the_s3_adapter_meets_the_contract() {
 /// `support/s3_live.rs`). What the simulator assumes about S3 is tested here against S3.
 #[test]
 fn live_the_s3_adapter_meets_the_contract() {
+    let _exclusive = LIVE_S3
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(live) = s3_live::live() else { return };
     let (a, b) = (live.remote(), live.remote());
     let conditional = RemoteCapabilities {
@@ -319,6 +332,344 @@ fn live_the_s3_adapter_meets_the_contract() {
         keeps_revisions: true,
     };
     contract(&a, &b, conditional, from_key);
+}
+
+fn recorded_work_reaches_an_independent_workspace(
+    origin_remote: &dyn RemoteStorage,
+    reader_remote: &dyn RemoteStorage,
+    connect: impl Fn(&mut Workspace),
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let desk = |name: &str| {
+        let mut workspace = Workspace::open(directory.path().join(name)).unwrap();
+        workspace
+            .set_sync_settings(name, 60, AttachmentDownload::Automatic)
+            .unwrap();
+        connect(&mut workspace);
+        workspace
+    };
+    let sync = |workspace: &mut Workspace, remote: &dyn RemoteStorage| {
+        let status = workspace.sync_now(remote).unwrap();
+        assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
+    };
+    let mut origin = desk("Studio desktop");
+    let ticket = origin.create_ticket("Fix sign-in").unwrap();
+    let reference = &ticket.reference;
+    origin
+        .sync_upload_workspace(origin_remote, "Work review")
+        .unwrap();
+    sync(&mut origin, origin_remote);
+    let folder = reader_remote.folders().unwrap().remove(0).id;
+    let (mut reader, _) = desk("Reader desktop")
+        .sync_download_workspace(reader_remote, &folder)
+        .unwrap();
+    sync(&mut reader, reader_remote);
+
+    let independent = reader
+        .add_activity_with_details(
+            reference,
+            "Reviewed the previous sign-in behavior",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let checkout = directory.path().join("sign-in-fix");
+    let checkout = checkout.to_str().unwrap();
+    let chat = origin
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: checkout.into(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap();
+    let input = origin
+        .save_chat_input(None, &chat.id, "private Chat input")
+        .unwrap();
+    origin
+        .record_chat_submission(&chat.id, &input.id, "seed", ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    origin
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::SubmissionAcknowledged {
+                    attempt_id: "seed".into(),
+                },
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "seed".into(),
+                    turn_id: "turn".into(),
+                },
+                ChatObservation::Tool {
+                    tool_id: "private-tool".into(),
+                    turn_id: Some("turn".into()),
+                    owner: ChatOwner::Main,
+                    name: "Shell".into(),
+                    input: checkout.into(),
+                    state: ChatToolState::Completed,
+                    output: Some("private tool output".into()),
+                },
+                ChatObservation::InteractionRequested {
+                    interaction_id: "approval".into(),
+                    turn_id: Some("turn".into()),
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::Approval,
+                    native_request_id: Some("private approval ID".into()),
+                    prompt: "private tool approval".into(),
+                    reason: None,
+                    tool_id: Some("private-tool".into()),
+                },
+            ],
+        )
+        .unwrap();
+    origin.act_for_chat(&chat.id).unwrap();
+    let started = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Start,
+            "Reproduce sign-in",
+            Some("start"),
+        )
+        .unwrap();
+    let finished = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Finish,
+            "Fixed sign-in and ran the checks",
+            Some("finish"),
+        )
+        .unwrap();
+    let later_start = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Start,
+            "Compare the next candidate",
+            Some("next-start"),
+        )
+        .unwrap();
+    let later_progress = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Comparing another candidate",
+            Some("next-progress"),
+        )
+        .unwrap();
+    origin
+        .change_ticket(
+            reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                editing_agent: Some("codex".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let status = origin
+        .ticket_history(reference)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.kind == "status")
+        .unwrap();
+    let evidence = origin
+        .add_evidence(
+            reference,
+            EvidenceInput {
+                kind: EvidenceKind::Worktree,
+                name: "Sign-in worktree".into(),
+                value: checkout.into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let document = origin
+        .create_document(Some("Test results"), "Three checks passed")
+        .unwrap();
+    origin
+        .set_ticket_document(reference, &document.id, true)
+        .unwrap();
+    let attachment = origin
+        .import_attachment_bytes("proof", "test-result.txt", b"test passed", |_, _| true)
+        .unwrap();
+    origin
+        .set_ticket_attachment(reference, &attachment.id, true)
+        .unwrap();
+    let original_file = origin.ticket_files(reference).unwrap().remove(0);
+    let original_doc = origin.context_links(reference, 10, 0).unwrap().remove(0);
+    origin
+        .set_sync_settings("Renamed desktop", 60, AttachmentDownload::Automatic)
+        .unwrap();
+
+    sync(&mut origin, origin_remote);
+    sync(&mut reader, reader_remote);
+    sync(&mut origin, origin_remote);
+    sync(&mut reader, reader_remote);
+
+    for workspace in [&origin, &reader] {
+        let feed = workspace.activity_feed(reference, 20, 0).unwrap();
+        let activities: Vec<_> = feed
+            .iter()
+            .filter_map(|entry| match entry {
+                ActivityFeedEntry::Authored { activity } => Some(activity.clone()),
+                ActivityFeedEntry::Automatic { .. } => None,
+            })
+            .collect();
+        assert_eq!(activities.len(), 5);
+        assert_eq!(
+            workspace
+                .latest_review_report(reference)
+                .unwrap()
+                .unwrap()
+                .activity_id,
+            finished.activity.id,
+            "later progress stays out of review on each desktop"
+        );
+        for activity in [
+            &started.activity,
+            &finished.activity,
+            &later_start.activity,
+            &later_progress.activity,
+            &independent,
+        ] {
+            assert!(
+                activities.contains(activity),
+                "missing Activity {}",
+                activity.brief
+            );
+        }
+        let recorded: Vec<_> = feed
+            .into_iter()
+            .filter_map(|entry| match entry {
+                ActivityFeedEntry::Automatic { event, .. } if event.kind == "status" => Some(event),
+                _ => None,
+            })
+            .collect();
+        let [recorded] = recorded.as_slice() else {
+            panic!("expected one recorded status change, got {recorded:?}");
+        };
+        assert_eq!(recorded.origin, status.origin);
+        assert_eq!(recorded.timestamp, status.timestamp);
+        assert_eq!(recorded.from_value, status.from_value);
+        assert_eq!(recorded.to_value, status.to_value);
+    }
+    assert_eq!(
+        origin.evidence(reference, 10, 0).unwrap()[0].value,
+        checkout
+    );
+    let received_evidence = reader.evidence(reference, 10, 0).unwrap().remove(0);
+    assert_eq!(received_evidence.id, evidence.id);
+    assert_eq!(received_evidence.value, "sign-in-fix");
+    assert!(evidence.origin.is_some());
+    assert_eq!(received_evidence.origin, evidence.origin);
+    let received_file = reader.ticket_files(reference).unwrap().remove(0);
+    assert!(original_file.origin.is_some());
+    assert!(original_file.link_origin.is_some());
+    assert_eq!(received_file.origin, original_file.origin);
+    assert_eq!(received_file.link_origin, original_file.link_origin);
+    let received_doc = reader.context_links(reference, 10, 0).unwrap().remove(0);
+    assert!(original_doc.origin.is_some());
+    assert!(original_doc.link_origin.is_some());
+    assert_eq!(received_doc.origin, original_doc.origin);
+    assert_eq!(received_doc.link_origin, original_doc.link_origin);
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&attachment.id).unwrap()).unwrap(),
+        b"test passed"
+    );
+    assert_eq!(
+        reader.show_document(&document.id).unwrap().body,
+        "Three checks passed"
+    );
+    assert_eq!(origin.chat_pending_interactions(&chat.id).unwrap().len(), 1);
+    assert!(reader.chat(&chat.id).is_err());
+    assert!(reader.ticket_work_attempts(reference).unwrap().is_empty());
+
+    let escaped_checkout = checkout.replace('\\', "\\\\");
+    for file in reader_remote.list(&folder).unwrap() {
+        if file.key.kind == RemoteKind::Attachment {
+            continue;
+        }
+        let file =
+            String::from_utf8(get(reader_remote, &folder, &file.key, &file.version)).unwrap();
+        for local in [
+            checkout,
+            escaped_checkout.as_str(),
+            &chat.id,
+            "private Chat input",
+            "private tool output",
+            "private tool approval",
+            "private approval ID",
+        ] {
+            assert!(
+                !file.contains(local),
+                "a sync file contains private host data"
+            );
+        }
+    }
+}
+
+#[test]
+fn recorded_work_syncs_between_two_workspaces_through_drive() {
+    let sim = DriveSim::default();
+    let connection = uuid::Uuid::new_v4().to_string();
+    let a = DriveRemote::new(&connection, &Vault, &sim);
+    let b = DriveRemote::new(&connection, &Vault, &sim);
+    recorded_work_reaches_an_independent_workspace(&a, &b, |workspace| {
+        workspace
+            .sync_connect(&connection, "test@example.com")
+            .unwrap();
+    });
+}
+
+fn s3_connection(target: S3Target, prefix: &str) -> impl Fn(&mut Workspace) {
+    let binding = S3Binding {
+        bucket: target.bucket().into(),
+        prefix: prefix.into(),
+        profile: "test".into(),
+        aws_cli_path: None,
+        endpoint: Some(target.endpoint().unwrap_or_default().to_owned()),
+    };
+    move |workspace| {
+        workspace
+            .sync_connect_s3(&binding, "arn:aws:iam::123456789012:user/ticketd")
+            .unwrap();
+    }
+}
+
+#[test]
+fn recorded_work_syncs_between_two_workspaces_through_s3() {
+    let sim = S3Sim::default();
+    let credentials = FakeCredentials::default();
+    let a = S3Remote::new(s3_sim::target(), "ticketd/", &credentials, &sim).unwrap();
+    let b = S3Remote::new(s3_sim::target(), "ticketd/", &credentials, &sim).unwrap();
+    recorded_work_reaches_an_independent_workspace(
+        &a,
+        &b,
+        s3_connection(s3_sim::target(), "ticketd/"),
+    );
+}
+
+#[test]
+fn live_recorded_work_syncs_between_two_workspaces_through_s3() {
+    let _exclusive = LIVE_S3
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(live) = s3_live::live() else { return };
+    let (a, b) = (live.remote(), live.remote());
+    recorded_work_reaches_an_independent_workspace(
+        &a,
+        &b,
+        s3_connection(live.target(), &live.prefix),
+    );
 }
 
 #[test]

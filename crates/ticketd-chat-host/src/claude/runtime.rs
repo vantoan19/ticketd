@@ -20,8 +20,8 @@ use tokio::time::timeout;
 use crate::attachment_input::AttachmentFiles;
 use crate::install::parse_version;
 use crate::stdio::{
-    ChildProcess, Io, Line, Reader, StderrTail, Writer, close_outcome, read_line, runtime_lost,
-    write_bounded,
+    ChildProcess, Io, Line, Reader, StderrTail, Writer, close_outcome, opening_worktree_use,
+    read_line, runtime_lost, write_bounded,
 };
 use crate::{ADAPTER_CLOSE_TIMEOUT, WRITE_TIMEOUT};
 use crate::{
@@ -361,7 +361,16 @@ impl Connection {
     async fn handshake(&self, claude: &Path) -> Result<Value, Problem> {
         let hello = json!({"cmd": "hello", "protocol": PROTOCOL});
         match self.call(|_| Ok((hello, Kind::Plain))).await {
-            CallOutcome::Event(hello) if hello["protocol"] == PROTOCOL => {}
+            CallOutcome::Event(hello) if hello["protocol"] == PROTOCOL => {
+                if opening_worktree_use().is_some() && hello["managed_process_markers"] != 2 {
+                    return Err(Problem {
+                        kind: ProblemKind::IncompatibleVersion,
+                        message: "Update ticketd and its Claude bridge to start Claude Code in a managed worktree.".to_owned(),
+                        detail: None,
+                        resets_at: None,
+                    });
+                }
+            }
             failure => return Err(self.startup_problem("hello", failure)),
         }
         let key = std::fs::metadata(claude)
@@ -488,7 +497,24 @@ impl Connection {
                 true
             }
         };
-        match self.call(|_| Ok((open, Kind::Open))).await {
+        // The bridge already has its own supervised process marker. It
+        // reserves separate native evidence before invoking the OS launch.
+        if let Some(usage) = opening_worktree_use() {
+            let markers = usage.plan_supervised_child_markers();
+            let paths = markers
+                .iter()
+                .map(|path| path.to_str())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| Problem {
+                    kind: ProblemKind::Other,
+                    message: "Choose a Workspace storage path Claude Code can read.".to_owned(),
+                    detail: None,
+                    resets_at: None,
+                })?;
+            open["managed_process_markers"] = json!(paths);
+        }
+        let outcome = self.call(|_| Ok((open, Kind::Open))).await;
+        match outcome {
             CallOutcome::Event(event) if event["event"] == "session_initialized" => {
                 Ok(capabilities)
             }
@@ -968,9 +994,10 @@ async fn ask_options(
     }
 }
 
-/// Sign-in as Claude Code describes its account (`AccountInfo`): a subscription is
-/// signed in; an API key or another provider bills elsewhere. Anything else is not
-/// a verdict.
+/// Sign-in as Claude Code describes its account (`AccountInfo`): a subscription or
+/// OAuth token is signed in; an API key or another provider bills elsewhere;
+/// `token_source: "none"` with neither subscription nor API key is signed out.
+/// Anything else is not a verdict.
 pub(super) fn account_login(account: &Value) -> LoginState {
     let field = |name: &str| account[name].as_str().filter(|value| !value.is_empty());
     if field("api_provider").is_some_and(|provider| provider != "firstParty") {
@@ -981,6 +1008,13 @@ pub(super) fn account_login(account: &Value) -> LoginState {
     }
     if field("api_key_source").is_some_and(|source| source != "none") {
         return LoginState::NonSubscription;
+    }
+    if let Some(source) = field("token_source") {
+        return if source == "none" {
+            LoginState::SignedOut
+        } else {
+            LoginState::SignedIn
+        };
     }
     LoginState::Unknown
 }

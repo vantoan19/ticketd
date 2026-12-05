@@ -77,15 +77,15 @@ fn the_objects_of_a_version_are_the_same_every_time_they_are_asked_for() {
 
 #[test]
 fn migrating_an_existing_workspace_continues_the_ladder() {
-    let mut connection = Connection::open_in_memory().unwrap();
-    document_links::register_heading_function(&connection).unwrap();
-    migrate_to(&mut connection, 0, 40, |_, _| Ok(())).unwrap();
-    migrate(&mut connection, 40).unwrap();
-    assert_eq!(user_version(&connection).unwrap(), FORMAT_VERSION);
-    assert_eq!(
-        Objects::read(&connection).unwrap(),
-        Objects::read(&scratch(FORMAT_VERSION).unwrap()).unwrap()
-    );
+    for version in [40, 124] {
+        let mut connection = scratch(version).unwrap();
+        migrate(&mut connection, version).unwrap();
+        assert_eq!(user_version(&connection).unwrap(), FORMAT_VERSION);
+        assert_eq!(
+            Objects::read(&connection).unwrap(),
+            Objects::read(&scratch(FORMAT_VERSION).unwrap()).unwrap()
+        );
+    }
 }
 
 /// The Ticket upload mark skips an update that leaves the row as it was by comparing the
@@ -142,6 +142,7 @@ fn ledger() -> String {
                 ("table", &from.tables, &to.tables),
                 ("column", &from.columns, &to.columns),
                 ("trigger", &from.triggers, &to.triggers),
+                ("view", &from.views, &to.views),
                 ("unique index", &from.unique_indexes, &to.unique_indexes),
             ] {
                 for name in after.difference(before) {

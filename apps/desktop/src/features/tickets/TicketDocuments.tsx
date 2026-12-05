@@ -1,9 +1,12 @@
+import { RecordOriginLine } from "./RecordOriginLine";
 import { useContext } from "react";
 import { FileText, MessageSquareText, Pencil, X } from "lucide-react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { IconButton } from "@/components/ui/icon-button";
 import { FileCard } from "@/features/attachments/FileCard";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
+import { relativeDateTime } from "@/lib/format";
+import { actorAction } from "./record-origin";
 import { DocumentPage } from "./DocumentPage";
 import type { DocumentLink } from "@/features/documents/api";
 
@@ -88,6 +91,16 @@ export function DocumentRow({
         onOpen={() => openDocument?.(link.target_id)}
         action={action}
         width={cardWidth}
+      />
+      <RecordOriginLine
+        parts={[
+          link.origin?.source_label,
+          actorAction("Authored", link.origin) ??
+            (link.target_created_at
+              ? `Created ${relativeDateTime(link.target_created_at)}`
+              : null),
+          actorAction("Linked", link.link_origin),
+        ]}
       />
     </li>
   );

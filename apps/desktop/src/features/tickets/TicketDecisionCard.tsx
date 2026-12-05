@@ -10,7 +10,6 @@ import {
   type RefObject,
 } from "react";
 import { ArrowRight, Check, ListChecks, Undo2 } from "lucide-react";
-import { Kbd } from "@/components/ui/kbd";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -34,8 +33,8 @@ import type {
   TicketReviewDecision,
 } from "./use-ticket-review-decision";
 import { SourceLink } from "./SourceLink";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Clamp } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
@@ -43,14 +42,16 @@ import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
-import { acceptanceSection } from "./acceptance-section";
+import { acceptanceSection, reviewCheckSummary } from "./acceptance-section";
 import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
-import { agentCardName } from "./ticket-agent-state";
+import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
+import { RecordOriginLine } from "./RecordOriginLine";
+import { updateAuthor } from "./record-origin";
 import { isNewUpdate } from "./ticket-seen-time";
 import "./ticket-decision-card.css";
 
@@ -87,10 +88,13 @@ export function TicketDecisionCard({
   const agent = useContext(AgentContext);
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;
   const latestUpdate = useOpenTicket("latestUpdate");
-  const update =
+  const latestReport =
     latestUpdate.value === undefined
       ? (ticket.progress_summary ?? null)
       : latestUpdate.value;
+  const review = !ticket.trashed && ticket.status === "In review";
+  const reviewReport = useOpenTicket("reviewReport", active && review);
+  const update = reviewReport.value ?? latestReport;
   const {
     canMove,
     canSend,
@@ -111,13 +115,40 @@ export function TicketDecisionCard({
   const sendButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const restoreSendFocus = useRef(false);
+  const restoreWorkFocus = useRef(false);
   const next = useRef<HTMLAnchorElement>(null);
   const queueMessage = useRef<HTMLParagraphElement>(null);
   const reference = ticket.reference;
   const owner = externalSource(ticket);
+  const acceptance = useMemo(
+    () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
+    [review, ticket.body],
+  );
+  const criteria = ((acceptance?.total ?? 0) > 0 || blockers) && (
+    <div className="ticket-decision-row ticket-report-meta">
+      {acceptance && acceptance.total > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={() => onAcceptance(acceptance.start)}
+        >
+          <ListChecks aria-hidden="true" data-icon="inline-start" />
+          Acceptance {acceptance.done} of {acceptance.total}
+        </Button>
+      )}
+      {acceptance && acceptance.total > 0 && blockers && (
+        <span aria-hidden="true">·</span>
+      )}
+      {blockers}
+    </div>
+  );
   const agentState =
-    agent?.reference === reference && agent.openedWithCard ? agent.state : null;
-  const review = !ticket.trashed && ticket.status === "In review";
+    agent?.reference === reference &&
+    (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)))
+      ? agent.state
+      : null;
+  const alongsideReview = review && agentState?.kind !== "request";
   const decided =
     !ticket.trashed &&
     ((ticket.status === "Done" && decision?.kind === "done") ||
@@ -204,14 +235,35 @@ export function TicketDecisionCard({
 
   const latest =
     !ticket.trashed &&
-    ticket.status === "In progress" &&
+    !review &&
+    (ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready);
+  useLayoutEffect(() => {
+    if (restoreWorkFocus.current && active && card.current) {
+      restoreWorkFocus.current = false;
+      card.current.focus({ preventScroll: true });
+    }
+  }, [active, agentState, latest]);
   let panel: ReactNode = null;
   const representedUpdate =
-    !decided && !agentState && (review || latest) ? update : null;
+    !decided && (alongsideReview || (latest && !agentState)) ? update : null;
   useLayoutEffect(() => {
     onRepresentedUpdate(representedUpdate);
   }, [onRepresentedUpdate, representedUpdate]);
+  const agentContent = agentState && (
+    <TicketAgentCard
+      state={agentState}
+      reference={reference}
+      active={active}
+      compact={alongsideReview}
+      report={review || agentState.kind === "interrupted" ? update : null}
+      onOpenUpdate={onOpenUpdate}
+      onDismiss={async (id) => {
+        restoreWorkFocus.current = true;
+        if (!(await agent?.dismissWork?.(id))) restoreWorkFocus.current = false;
+      }}
+    />
+  );
   if (resultShown && decision) {
     panel = (
       <DecisionPanel state={decision.kind === "done" ? "Done" : "Sent back"}>
@@ -241,109 +293,144 @@ export function TicketDecisionCard({
         />
       </DecisionPanel>
     );
-  } else if (agentState) {
+  } else if (agentState && !alongsideReview) {
     panel = (
       <DecisionPanel
         state={agentCardName(agentState)}
         stateKey={agentState.kind}
         cardRef={card}
       >
-        <TicketAgentCard
-          state={agentState}
-          reference={reference}
-          active={active}
-          report={review ? (agent?.update ?? null) : null}
-          onOpenUpdate={onOpenUpdate}
-        />
+        {agentContent}
       </DecisionPanel>
     );
   } else if (review || latest) {
     panel = (
       <DecisionPanel
         state={review ? "Ready for review" : "Latest update"}
+        variant={review ? "summary" : "well"}
         cardRef={card}
       >
         <TicketReport
           review={review}
-          onAcceptance={onAcceptance}
           select={select}
-          blockers={blockers}
           update={update}
           loading={latestUpdate.value === undefined && !latestUpdate.failure}
-          failure={latestUpdate.failure}
-          retry={latestUpdate.retry}
+          failure={
+            reviewReport.failure ??
+            (reviewReport.value ? null : latestUpdate.failure)
+          }
+          retry={reviewReport.failure ? reviewReport.retry : latestUpdate.retry}
           newUpdate={update !== null && isNewUpdate(update, seenTime)}
+          onEvidence={onEvidence}
         />
-        <TicketReviewProof onEvidence={onEvidence} review={review} />
         {latest && (
           <DraftRecoveryGate>
             <TicketReply active={active} disabled={opening || blocked} />
           </DraftRecoveryGate>
         )}
         {review && draft && (
-          <TicketSendBackForm
-            field={field}
-            brief={draft.brief}
-            sourceName={owner?.provider_name}
-            pending={pending}
-            disabled={!canSend}
-            onChange={updateDraft}
-            onSubmit={startSendBack}
-            onCancel={() => {
-              restoreSendFocus.current = true;
-              cancelSendBack();
-            }}
-          />
+          <>
+            {criteria}
+            <TicketSendBackForm
+              field={field}
+              brief={draft.brief}
+              sourceName={owner?.provider_name}
+              pending={pending}
+              disabled={!canSend}
+              onChange={updateDraft}
+              onSubmit={startSendBack}
+              onCancel={() => {
+                restoreSendFocus.current = true;
+                cancelSendBack();
+              }}
+            />
+          </>
         )}
         {review && !draft && (
-          <div className="ticket-decision-row ticket-report-actions">
-            {owner ? (
-              <Button asChild variant="outline" size="sm">
-                <SourceLink url={owner.url}>
-                  Open on {owner.provider_name}
-                </SourceLink>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant={blockerCount ? "outline" : "default"}
-                disabled={!canMove}
-                busy={pending}
-                onClick={startMove}
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
-              >
-                <Check aria-hidden="true" data-icon="inline-start" />
-                Move to Done
-                <Kbd aria-hidden="true">
-                  {shortcutLabel("ticket-review-done")}
-                </Kbd>
-              </Button>
-            )}
-            <Button
-              ref={sendButton}
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!canSend || pending}
-              onClick={openSendBack}
-              aria-keyshortcuts={ariaKeyShortcuts("ticket-review-send-back")}
-            >
-              <Undo2 aria-hidden="true" data-icon="inline-start" />
-              Send back
-              <Kbd aria-hidden="true">
-                {shortcutLabel("ticket-review-send-back")}
-              </Kbd>
-            </Button>
-          </div>
+          <CardFooter
+            size="wide"
+            leading={
+              owner ? (
+                <>
+                  <Button asChild variant="ghost" size="compact">
+                    <SourceLink url={owner.url}>
+                      Open on {owner.provider_name}
+                    </SourceLink>
+                  </Button>
+                  {criteria}
+                </>
+              ) : (
+                criteria
+              )
+            }
+            trailing={
+              <>
+                <Button
+                  ref={sendButton}
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  disabled={!canSend || pending}
+                  onClick={openSendBack}
+                  aria-keyshortcuts={ariaKeyShortcuts(
+                    "ticket-review-send-back",
+                  )}
+                >
+                  <Undo2 aria-hidden="true" data-icon="inline-start" />
+                  Send back
+                  <ButtonKeyHint>
+                    {shortcutLabel("ticket-review-send-back")}
+                  </ButtonKeyHint>
+                </Button>
+                {!owner && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant={blockerCount ? "outline" : "default"}
+                    disabled={!canMove}
+                    busy={pending}
+                    onClick={startMove}
+                    aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
+                  >
+                    <Check aria-hidden="true" data-icon="inline-start" />
+                    Move to Done
+                    <ButtonKeyHint>
+                      {shortcutLabel("ticket-review-done")}
+                    </ButtonKeyHint>
+                  </Button>
+                )}
+              </>
+            }
+          />
         )}
       </DecisionPanel>
     );
   }
+  const reportOrigin = representedUpdate?.origin;
+  const reportHost = reportOrigin?.device_label;
   return (
     <>
       {ticket.status === "Done" && !decided && !ticket.trashed && doneFallback}
       {panel}
+      {reportHost && (
+        <RecordOriginLine
+          parts={[
+            reportOrigin.checkout_label
+              ? `Chat on ${reportHost}`
+              : `Recorded on ${reportHost}`,
+            reportOrigin.checkout_label,
+          ]}
+        />
+      )}
+      {alongsideReview && agentState && (
+        <div
+          className="ticket-review-work"
+          role="region"
+          aria-label={agentCardName(agentState)}
+        >
+          {agentContent}
+        </div>
+      )}
     </>
   );
 }
@@ -568,19 +655,22 @@ function ReviewHandoffNote({
 export function DecisionPanel({
   state,
   stateKey = state,
+  variant = "well",
   cardRef,
   children,
 }: {
   state: string;
   stateKey?: string;
+  variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
 }) {
   return (
-    <Card asChild variant="well">
+    <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
         ref={cardRef}
+        tabIndex={-1}
         aria-label={state}
       >
         <DecisionCardContent state={stateKey}>{children}</DecisionCardContent>
@@ -590,106 +680,110 @@ export function DecisionPanel({
 }
 
 function TicketReport({
-  blockers,
   review,
-  onAcceptance,
   select,
   update,
   loading,
   failure,
   retry,
   newUpdate,
+  onEvidence,
 }: {
   review: boolean;
-  blockers: ReactNode;
-  onAcceptance: (offset: number) => void;
   select: (reference: string) => void;
   update: LatestUpdate | null;
   loading: boolean;
   failure: FailureDescription | null;
   retry: () => void;
   newUpdate: boolean;
+  onEvidence: () => void;
 }) {
-  const { record: ticket } = useOpenTicket();
   const full = useOpenTicket(
     "activityNote",
     update?.brief.truncated ? update.activity_id : undefined,
   );
-  const editingHarness = useEditingHarness();
-  const name = update?.editing_agent ?? "You";
-  const acceptance = useMemo(
-    () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
-    [review, ticket.body],
+  const completeBrief =
+    full.value?.brief ??
+    (update?.brief.truncated ? undefined : update?.brief.text);
+  const reviewChecks = useMemo(
+    () =>
+      review && completeBrief ? reviewCheckSummary(completeBrief) : undefined,
+    [review, completeBrief],
   );
+  const source = reviewChecks?.summary ?? completeBrief ?? update?.brief.text;
+  const editingHarness = useEditingHarness();
+  const name =
+    (update && updateAuthor(update)) ??
+    (update?.origin || update?.updated_at !== update?.reported_at
+      ? "Update"
+      : "You");
   const state = review ? "Ready for review" : "Latest update";
+  const reviewWithoutReport = review && !update;
+  const reportNotice = loading
+    ? "Loading update…"
+    : review
+      ? "No report yet"
+      : "No update yet";
   return (
     <>
-      <h3 className="sr-only">{state}</h3>
-      {failure && (
-        <FailureState size="inline" failure={failure} onRetry={retry} />
-      )}
-      {update ? (
-        <>
-          <div className="ticket-decision-byline ticket-report-byline">
+      <div className="ticket-decision-byline ticket-report-byline">
+        {update && (
+          <>
             <HarnessMark
               harness={editingHarness(name)}
               name={name}
               decorative
             />
-            <strong>{name}</strong>
+            <span className="text-foreground">{name}</span>
             <span aria-hidden="true">·</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}
-          </div>
-          <div className="ticket-decision-report">
+          </>
+        )}
+        <h3
+          className={
+            reviewWithoutReport
+              ? "ticket-report-review-heading"
+              : "ticket-report-state ms-auto"
+          }
+        >
+          {reviewWithoutReport && <StatusDot tone="attention" />}
+          {state}
+        </h3>
+        {reviewWithoutReport && !failure && (
+          <span className="ticket-report-state">{reportNotice}</span>
+        )}
+      </div>
+      {failure && (
+        <FailureState size="inline" failure={failure} onRetry={retry} />
+      )}
+      {update ? (
+        <div className="ticket-decision-report">
+          {source?.trim() && (
             <Clamp key={update.activity_id} lines={4}>
-              <MarkdownDocument
-                source={full.value?.brief ?? update.brief.text}
-                select={select}
-              />
+              <MarkdownDocument source={source} select={select} />
             </Clamp>
-            {full.failure && (
-              <FailureState
-                size="inline"
-                failure={{
-                  ...full.failure,
-                  title: "Couldn't load the full report",
-                }}
-                onRetry={full.retry}
-              />
-            )}
-          </div>
-        </>
-      ) : (
-        !failure && (
-          <p className="ticket-decision-byline">
-            {loading
-              ? "Loading update…"
-              : review
-                ? "No report yet"
-                : "No update yet"}
-          </p>
-        )
-      )}
-      {review && ((acceptance?.total ?? 0) > 0 || blockers) && (
-        <div className="ticket-decision-row ticket-report-meta">
-          {acceptance && acceptance.total > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={() => onAcceptance(acceptance.start)}
-            >
-              <ListChecks aria-hidden="true" data-icon="inline-start" />
-              Acceptance {acceptance.done} of {acceptance.total}
-            </Button>
           )}
-          {acceptance && acceptance.total > 0 && blockers && (
-            <span aria-hidden="true">·</span>
+          {full.failure && (
+            <FailureState
+              size="inline"
+              failure={{
+                ...full.failure,
+                title: "Couldn't load the full report",
+              }}
+              onRetry={full.retry}
+            />
           )}
-          {blockers}
         </div>
+      ) : (
+        !reviewWithoutReport &&
+        !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
+      <TicketReviewProof
+        onEvidence={onEvidence}
+        review={review}
+        openChecks={reviewChecks?.checks ?? []}
+      />
     </>
   );
 }

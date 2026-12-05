@@ -247,18 +247,26 @@ test("up to date says so, when it last checked, and what the automatic check sen
     status: "up_to_date",
     checked_at: Math.floor(Date.now() / 1000) - 3600,
   });
+  const status = await screen.findByText(
+    `ticketd ${APP_VERSION} is up to date`,
+  );
+  const footer = status.closest<HTMLElement>(
+    '[data-slot="settings-list-footer"]',
+  )!;
+  expect(within(footer).getByText(/^Checked /)).toBeTruthy();
   expect(
-    await screen.findByText(`ticketd ${APP_VERSION} is up to date`),
+    within(footer).getByRole("button", { name: "Check for updates" }),
   ).toBeTruthy();
-  expect(screen.getByText(/^Checked /)).toBeTruthy();
   expect(
     screen.getByText(
       "Once a day, from GitHub. Nothing about you or your Workspace is sent.",
     ),
   ).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: "Check for updates" }),
-  ).toBeTruthy();
+    within(footer).queryByRole("switch", {
+      name: "Check for updates automatically",
+    }),
+  ).toBeNull();
 });
 
 test("an ordinary update installs when ticketd restarts and has no warning", async () => {

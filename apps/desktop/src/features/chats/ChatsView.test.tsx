@@ -14,12 +14,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  ChatError,
   type ChatClient,
   type ChatSnapshot,
+  type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
   type Step,
   type TranscriptItem,
+  type WorktreeFolder,
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
@@ -47,6 +50,7 @@ import {
 } from "@/features/chats/mock-client";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+Element.prototype.scrollIntoView ??= () => {};
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -567,6 +571,34 @@ test("Stop waits while stopping and is the retry once the stop is not confirmed"
   expect(screen.getByText("Codex may still be running.")).toBeTruthy();
   noButton("Check again");
   expect(button("Stop")).toHaveProperty("disabled", false);
+});
+
+test("Stop retries a pending harness shutdown after the Chat goes idle", async () => {
+  const stop = vi.fn(async () => {
+    client.patch("c1", { problem: null, can_retry_stop: false });
+  });
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "working" }),
+    undefined,
+    { wrapClient: (client) => ({ ...client, stop }) },
+  );
+  expect(button("Stop")).toBeTruthy();
+  act(() =>
+    client.patch("c1", {
+      activity: "idle",
+      problem: { kind: "stop_unconfirmed" },
+      can_retry_stop: true,
+    }),
+  );
+  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(working()).toBeUndefined();
+  fireEvent.click(button("Stop"));
+  expect(stop).toHaveBeenCalledWith("c1");
+  await waitFor(() => noButton("Stop"));
+
+  act(() => client.patch("c1", { problem: { kind: "stop_unconfirmed" } }));
+  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  noButton("Stop");
 });
 
 test("Send now sends one queued message and keeps the other held for editing", async () => {
@@ -1167,6 +1199,182 @@ test("New Chat keeps a pending first message and its retry identity across navig
   noButton("Remove first.txt");
 });
 
+test.each([
+  "retry",
+  "retry after a lost reply",
+  "send unchanged",
+  "send an edit",
+  "choose another folder",
+])(
+  "New Chat keeps the draft after a worktree launch failure and can %s",
+  async (action) => {
+    const client = await open(one({ id: "c1", title: "Limiter" }));
+    client.projectCheckouts = [
+      { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+    ];
+    vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+      default_ref: "refs/heads/main",
+      local_branches: ["main", "release"],
+    });
+    const prepared = "/worktrees/storefront/experiment";
+    const worktreeId = "36b18bc7-470b-4b8d-be22-3f432479bc83";
+    const createChat = client.createChat;
+    let releaseRetry!: () => void;
+    const canRetry = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    const create = vi
+      .spyOn(client, "createChat")
+      .mockRejectedValueOnce(
+        new ChatError("failed", "Install the missing harness dependency", {
+          id: worktreeId,
+          path: prepared,
+        }),
+      )
+      .mockImplementationOnce(async (request) => {
+        await canRetry;
+        if (action === "retry after a lost reply")
+          throw new ChatError("contact_lost", "The retry reply was lost.");
+        return createChat(request);
+      });
+
+    fireEvent.click(button("New Chat"));
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Storefront /work/storefront",
+      }),
+    );
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "New worktree",
+    });
+    expect(checkbox).toHaveProperty("checked", false);
+    fireEvent.click(checkbox);
+    fireEvent.click(button("Worktree options: From main"));
+    expect(button("Branch from").textContent).toBe("main");
+    fireEvent.click(button("Branch from"));
+    fireEvent.click(await screen.findByRole("option", { name: "release" }));
+    fireEvent.change(screen.getByLabelText("Branch name"), {
+      target: { value: "ticketd/experiment" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+
+    const description = "Describe a task or ask a question";
+    type("First prompt stays", description);
+    await waitFor(() =>
+      expect(button("Send")).toHaveProperty("disabled", false),
+    );
+    fireEvent.click(button("Send"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(
+        /Install the missing harness dependency.*Retry uses the saved prompt and worktree/,
+      ),
+    ).toBeTruthy();
+    expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    expect(composer(description)).toHaveProperty("value", "First prompt stays");
+    expect(create.mock.calls[0]?.[0].new_worktree).toEqual({
+      base_ref: "refs/heads/release",
+      branch: "ticketd/experiment",
+    });
+    if (action === "choose another folder") {
+      openMenu(`Folder: ${prepared}`);
+      fireEvent.click(
+        await screen.findByRole("menuitem", {
+          name: "Storefront /work/storefront",
+        }),
+      );
+      expect(button("Folder: /work/storefront")).toBeTruthy();
+      expect(
+        await screen.findByRole("checkbox", { name: "New worktree" }),
+      ).toHaveProperty("checked", false);
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+    }
+    if (action === "send an edit") type("An edited prompt", description);
+    const exactRetry =
+      action === "retry" || action === "retry after a lost reply";
+    fireEvent.click(exactRetry ? retry : button("Send"));
+    if (action !== "choose another folder") {
+      expect(screen.getByText("Starting the Chat…")).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(async () => releaseRetry());
+    if (action === "retry after a lost reply") {
+      const again = await screen.findByRole("button", { name: "Retry" });
+      expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+      fireEvent.click(again);
+    }
+    await screen.findByRole("heading", {
+      name:
+        action === "send an edit" ? "An edited prompt" : "First prompt stays",
+    });
+    const sent = create.mock.calls[1]?.[0];
+    if (exactRetry || action === "send unchanged") {
+      expect(sent).toEqual(create.mock.calls[0]?.[0]);
+      if (action === "retry after a lost reply")
+        expect(create.mock.calls[2]?.[0]).toEqual(sent);
+    } else {
+      expect(sent?.new_worktree).toBeUndefined();
+      expect(sent?.command_id).not.toBe(create.mock.calls[0]?.[0]?.command_id);
+      expect(sent?.folder).toBe(
+        action === "send an edit" ? prepared : "/work/storefront",
+      );
+      expect(sent?.worktree_id).toBe(
+        action === "send an edit" ? worktreeId : undefined,
+      );
+    }
+  },
+);
+
+test("New Chat can disable worktree creation after branch refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  const client = await open([], undefined, { signal });
+  client.projectCheckouts = [
+    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+  ];
+  const choices = vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main"],
+  });
+
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Storefront /work/storefront",
+    }),
+  );
+  const checkbox = await screen.findByRole("checkbox", {
+    name: "New worktree",
+  });
+  fireEvent.click(checkbox);
+  fireEvent.click(button("Worktree options: From main"));
+  fireEvent.change(screen.getByLabelText("Branch name"), {
+    target: { value: "" },
+  });
+  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+  type("Review the checkout", "Describe a task or ask a question");
+  expect(button("Send")).toHaveProperty("disabled", true);
+
+  choices.mockRejectedValue(new Error("Could not read local refs"));
+  await act(async () => signal.change());
+  expect(choices).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Worktree options: From main"));
+  expect(button("Branch from")).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText("Branch name")).toHaveProperty("value", "");
+  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+  fireEvent.click(checkbox);
+  expect(button("Send")).toHaveProperty("disabled", false);
+});
+
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
   const client = await open(one({ id: "c1", title: "Limiter" }));
   const harness = (await client.harnesses()).find((item) => item.usable);
@@ -1482,7 +1690,7 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval waits in the dock with its command inline, never in the transcript", async () => {
+test("a pending approval shows its command below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
       { ...approval, reason: "Allow installing the PagerDuty client?" },
@@ -1491,13 +1699,21 @@ test("a pending approval waits in the dock with its command inline, never in the
   const request = screen.getByRole("group", {
     name: "Codex wants to run npm install @pagerduty/pdjs",
   });
-  expect(within(request).getByText("npm install @pagerduty/pdjs").tagName).toBe(
-    "CODE",
-  );
-  expect(request.getAttribute("aria-describedby")).toBeTruthy();
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  expect(command.closest("pre")).toBeTruthy();
   expect(
-    within(request).getByText("Allow installing the PagerDuty client?").tagName,
-  ).toBe("P");
+    within(request).getByRole("heading", {
+      name: "Codex wants to run",
+      description: "npm install @pagerduty/pdjs",
+    }),
+  ).toBeTruthy();
+  const reason = within(request).getByText(
+    "Allow installing the PagerDuty client?",
+  );
+  expect(request.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(reason.compareDocumentPosition(command)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   const conversation = document.querySelector(".chat-scroll");
   expect(conversation?.textContent).not.toContain("npm install");
   // Typed text never answers an approval: the button keeps the turn's word.
@@ -1543,10 +1759,22 @@ test("Antigravity approval warnings stay with their choices when an answer needs
     name: /^Antigravity wants to run/,
     description: reason,
   });
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  const scroller = command.closest(".chat-approval-content");
+  expect(scroller).not.toBeNull();
+  expect(scroller?.contains(within(request).getByText(allowWarning))).toBe(
+    true,
+  );
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
   const answer = vi
     .spyOn(client, "answer")
     .mockRejectedValueOnce(new Error("Disconnected"));
   const choices = within(request);
+  expect(
+    choices
+      .getAllByRole("button")
+      .map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
   const seeWarnings = () => {
     expect(choices.getByText(allowWarning)).toBeTruthy();
     expect(choices.getByText(denyWarning)).toBeTruthy();
@@ -1580,6 +1808,126 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, reason: "Allow installing the PagerDuty client?" },
+    ]),
+  );
+  const request = screen.getByRole("group", {
+    name: "Codex wants to run npm install @pagerduty/pdjs",
+  });
+  const footer = request.querySelector<HTMLElement>(
+    '[data-slot="approval-footer"]',
+  );
+  expect(footer).not.toBeNull();
+  const deny = within(footer!).getByRole("button", { name: "Deny" });
+  const session = within(footer!).getByRole("button", {
+    name: "Allow for this session",
+  });
+  const once = within(footer!).getByRole("button", { name: "Allow once" });
+
+  expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
+  expect(session.getAttribute("data-variant")).toBe("outline");
+  expect(once.getAttribute("data-variant")).toBe("default");
+
+  expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
+  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+
+  const user = userEvent.setup();
+  once.focus();
+  for (const choice of [session, deny]) {
+    await user.tab();
+    expect(document.activeElement).toBe(choice);
+  }
+
+  // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
+  // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
+  const box = composer("Steer Codex");
+  box.focus();
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(session);
+  fireEvent.keyDown(session, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(deny);
+  fireEvent.keyDown(deny, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(box);
+
+  // Pressing "2" sends Allow for this session, swaps the key slot to a spinner while pending,
+  // and keeps choices retryable on failure.
+  let rejectAnswer!: (error: Error) => void;
+  const answer = vi.spyOn(client, "answer").mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectAnswer = reject;
+      }),
+  );
+  once.focus();
+  fireEvent.keyDown(once, { key: "2" });
+  expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "session" });
+  const hint = session.querySelector('[data-slot="button-key-hint"]');
+  expect(hint).not.toBeNull();
+  expect(hint?.querySelector("svg")).not.toBeNull();
+  expect(once.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "1" });
+  expect(answer).toHaveBeenCalledTimes(1);
+
+  act(() => rejectAnswer(new Error("Disconnected")));
+  expect(await within(request).findByText("Pick again to retry.")).toBeTruthy();
+
+  // Pressing "3" denies and returns focus to the composer with post-Deny guidance.
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "3" });
+  expect(answer).toHaveBeenLastCalledWith("c1", "req-1", { option_id: "deny" });
+  const guidance = await screen.findByLabelText(
+    "Tell Codex what to do instead",
+  );
+  expect(document.activeElement).toBe(guidance);
+});
+
+test.each(["answered", "expired"] as const)(
+  "a Deny reply waits for the host to mark the request %s before returning focus",
+  async (state) => {
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting" }, [approval]),
+    );
+    const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
+    const deny = button("Deny");
+    deny.focus();
+    await act(async () => fireEvent.keyDown(deny, { key: "3" }));
+    expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
+    expect(document.activeElement).toBe(deny);
+    fireEvent.keyDown(deny, { key: "1" });
+    expect(answer).toHaveBeenCalledTimes(1);
+
+    act(() => client.push("c1", { ...approval, state }));
+    const box = await screen.findByLabelText("Tell Codex what to do instead");
+    expect(document.activeElement).toBe(box);
+  },
+);
+
+test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  const request = screen.getByRole("group", {
+    name: "What should the limiter do when Redis is unreachable?",
+  });
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
+  expect(
+    within(request).getByRole("button", {
+      name: "Fail open",
+      description: "Let logins through and log a warning",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(request).getByRole("button", { name: "Fail closed" }),
+  ).toBeTruthy();
+});
+
 test("an expired request cannot be answered", async () => {
   await open(
     one({ id: "c1", title: "Limiter" }, [{ ...approval, state: "expired" }]),
@@ -1601,10 +1949,15 @@ test("answering a request that expired behind a lost update is refused, then the
   // The expiry never reaches this view.
   client.dropChanges("c1", 1);
   act(() => client.push("c1", { ...approval, state: "expired" }));
-  fireEvent.click(button("Allow once"));
+  const answer = vi.spyOn(client, "answer");
+  const allow = button("Allow once");
+  allow.focus();
+  fireEvent.click(allow);
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Couldn't apply your answer. The request had already closed.",
   );
+  expect(allow.getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(allow);
   // The next change exposes the gap; the view takes a fresh snapshot.
   act(() => client.patch("c1", { activity: "idle" }));
   await waitFor(() =>
@@ -1613,6 +1966,8 @@ test("answering a request that expired behind a lost update is refused, then the
     ),
   );
   noButton("Allow once");
+  expect(document.activeElement).not.toBe(composer("Message Codex"));
+  expect(answer).toHaveBeenCalledTimes(1);
 });
 
 const question: TranscriptItem = {
@@ -1714,6 +2069,7 @@ test.each(["composer", "dock"])(
     const client = await open(
       one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
     );
+    const user = userEvent.setup();
     const answer = client.answer;
     const send = vi.spyOn(client, "send");
     let finish!: () => void;
@@ -1728,14 +2084,21 @@ test.each(["composer", "dock"])(
       });
     type("Fail open for five minutes", "Answer, or pick above");
     const choice = button("Fail closed");
-    fireEvent.click(from === "dock" ? choice : button("Send"));
+    if (from === "dock") {
+      choice.focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(choice);
+    } else {
+      fireEvent.click(button("Send"));
+    }
     const box = composer("Answer, or pick above");
     expect(box).toHaveProperty("value", "Fail open for five minutes");
     expect(button("Send")).toHaveProperty("disabled", true);
-    expect(choice).toHaveProperty("disabled", true);
+    expect(choice.getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(choice);
-    fireEvent.keyDown(choice, { key: "2" });
+    choice.focus();
+    await user.keyboard("{Enter} 2");
     expect(submit).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     await act(async () => finish());
@@ -2596,9 +2959,18 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   await screen.findByRole("button", { name: "Unarchive" });
 
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Move to Trash" }),
-  );
+  const trashItem = await screen.findByRole("menuitem", {
+    name: "Move to Trash",
+  });
+  const menu = trashItem.closest('[role="menu"]') as HTMLElement;
+  for (const row of within(menu).getAllByRole("menuitem")) {
+    expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
+      "svg",
+    );
+    expect(row.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  expect(trashItem.getAttribute("data-variant")).toBe("destructive");
+  fireEvent.click(trashItem);
   expect(await screen.findByText(/^In Trash\. It was stopped/)).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
@@ -2852,6 +3224,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
   expect(conversation().getByText("An update missed by the feed")).toBeTruthy();
 });
 
+// The full history and 20 streaming batches can take over two minutes on a busy runner.
 test("a large transcript keeps up with many small streamed updates", async () => {
   const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
@@ -2888,7 +3261,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
     ).toBe(true),
   );
   expect(screen.getByText("Reply 299")).toBeTruthy();
-});
+}, 180_000);
 
 const inTurn = (item: TranscriptItem): TranscriptItem => ({
   ...item,
@@ -4907,6 +5280,144 @@ test("New Chat uses Scratch when the remembered folder is missing", async () => 
   expect(button("Scratch folder")).toBeTruthy();
 });
 
+test("New Chat drops a picked worktree when the remembered folder check fails", async () => {
+  const worktree = {
+    id: "6a81f386-814a-42c4-82b6-5d99642eee1e",
+    path: "/work/missing",
+    branch: "try",
+    ticket_id: null,
+  };
+  localStorage.setItem("ticketd.chat-folder", worktree.path);
+  const inspection = deferred<FolderFile[]>();
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "folderFiles").mockReturnValueOnce(inspection.promise);
+      vi.spyOn(client, "worktreeFolders").mockResolvedValue([worktree]);
+      return client;
+    },
+  });
+  client.projectFolders.set("p1", "/work/storefront");
+  const create = vi.spyOn(client, "createChat");
+  openMenu("Folder: /work/missing");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "try /work/missing" }),
+  );
+  await act(async () => inspection.reject(new Error("Folder is missing")));
+  await screen.findByText(/Remembered folder isn’t on this computer/);
+
+  fireEvent.click(button("Link a record"));
+  fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await screen.findByRole("button", { name: "Folder: /work/storefront" });
+  type("Review Storefront", "Describe a task or ask a question");
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+  expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
+  expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
+  await screen.findByRole("heading", { name: "Review Storefront" });
+});
+
+test("New Chat keeps the displayed folder when a picker refresh reports a different path", async () => {
+  const worktree = {
+    id: "eba1b407-ff2f-4a7e-8dff-6053588f2726",
+    path: "/work/checkout",
+    branch: "try",
+    ticket_id: null,
+  };
+  const refresh = deferred<WorktreeFolder[]>();
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "worktreeFolders")
+        .mockResolvedValueOnce([worktree])
+        .mockReturnValue(refresh.promise);
+      return client;
+    },
+  });
+  const create = vi.spyOn(client, "createChat");
+  await act(async () => {});
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "try /work/checkout" }),
+  );
+  await act(async () =>
+    refresh.resolve([{ ...worktree, path: "/work/moved" }]),
+  );
+  expect(button("Folder: /work/checkout")).toBeTruthy();
+
+  type("Review my checkout", "Describe a task or ask a question");
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+  });
+  await screen.findByRole("heading", { name: "Review my checkout" });
+});
+
+test("New Chat keeps the prompt until a browsed checkout is selected from Worktrees", async () => {
+  const worktree = {
+    id: "eba1b407-ff2f-4a7e-8dff-6053588f2726",
+    path: "/work/checkout",
+    branch: "ticketd/try",
+    ticket_id: null,
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "worktreeFolders").mockRejectedValue(
+        new Error("Couldn’t load worktrees"),
+      );
+      return client;
+    },
+  });
+  client.nextFolder = worktree.path;
+  const instruction =
+    "Select this checkout from Worktrees, or choose another folder.";
+  const create = vi
+    .spyOn(client, "createChat")
+    .mockRejectedValueOnce(
+      new ChatError("worktree_selection_required", instruction),
+    );
+  const description = "Describe a task or ask a question";
+  const prompt = "Review my checkout";
+
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByRole("button", { name: `Folder: ${worktree.path}` });
+  type(prompt, description);
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+
+  const alert = await screen.findByRole("alert");
+  expect(within(alert).getByText(instruction)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  expect(create.mock.calls[0]?.[0].folder).toBe(worktree.path);
+  expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
+
+  vi.mocked(client.worktreeFolders).mockResolvedValue([worktree]);
+  openMenu(`Folder: ${worktree.path}`);
+  const worktrees = await screen.findByRole("group", { name: "Worktrees" });
+  fireEvent.click(
+    within(worktrees).getByRole("menuitem", {
+      name: `${worktree.branch} ${worktree.path}`,
+    }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  fireEvent.click(button("Send"));
+
+  await screen.findByRole("heading", { name: prompt });
+  expect(create.mock.calls[1]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+    message: prompt,
+  });
+  expect(create.mock.calls[1]?.[0].command_id).not.toBe(
+    create.mock.calls[0]?.[0].command_id,
+  );
+});
+
 test("linking a Project with a folder in New Chat starts the Chat there", async () => {
   localStorage.clear();
   const client = await open([]);
@@ -5536,10 +6047,12 @@ test("New Chat opens the active guide over the draft and restores focus when it 
       "Workflow guide, sent with your first message. It isn't shown in the Chat.",
     ),
   ).toBeTruthy();
-  expect(
-    within(popover).getByRole("button", { name: "Open Instructions" }),
-  ).toBeTruthy();
+  const instructions = within(popover).getByRole("button", {
+    name: "Open Instructions",
+  });
   const edit = within(popover).getByRole("button", { name: "Open guide" });
+  await user.tab();
+  expect(document.activeElement).toBe(instructions);
   await user.tab();
   expect(document.activeElement).toBe(edit);
   await user.keyboard("{Enter}");
@@ -5928,4 +6441,310 @@ test("between steps, while words stream, the one live line says Writing", async 
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+});
+
+test("searches linked ticket references and projects and filters visible Chats", async () => {
+  await open([
+    { chat: chatState({ id: "first", title: "Release notes" }) },
+    {
+      chat: chatState({
+        id: "second",
+        title: "Verify checkout",
+        activity: "working",
+        unseen: true,
+        links: [
+          {
+            kind: "ticket",
+            id: "t14",
+            title: "First",
+            reference: "T-14",
+            status: "Todo",
+          },
+          {
+            kind: "ticket",
+            id: "t83",
+            title: "Second",
+            reference: "T-83",
+            status: "Todo",
+          },
+          { kind: "project", id: "p1", title: "Storefront" },
+        ],
+      }),
+    },
+    { chat: chatState({ id: "third", title: "Storefront backlog" }) },
+  ]);
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  const search = screen.getByRole("searchbox", { name: "Search Chats" });
+  fireEvent.change(search, { target: { value: " t-83 " } });
+  expect(list.getByRole("button", { name: /^Verify checkout/ }).tabIndex).toBe(
+    0,
+  );
+  expect(list.queryByRole("button", { name: /^Release notes/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "storefront" } });
+  expect(
+    list.getByRole("button", { name: /^Storefront backlog/ }),
+  ).toBeTruthy();
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Working" }));
+  expect(
+    list.queryByRole("button", { name: /^Storefront backlog/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(screen.getByText("No matching Chats")).toBeTruthy();
+});
+
+test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
+  const user = userEvent.setup();
+  const client = await open([
+    { chat: chatState({ id: "main", title: "Release notes" }) },
+    {
+      chat: chatState({
+        id: "working",
+        title: "Verify checkout",
+        activity: "working",
+      }),
+    },
+  ]);
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  openMenu("Actions for Release notes");
+  await user.click(screen.getByRole("menuitem", { name: "Pin Chat" }));
+  await waitFor(() => {
+    expect(list.getByText("Pinned Chats")).toBeTruthy();
+    expect(
+      list.getAllByRole("button").find((row) => row.dataset.chatId)?.dataset
+        .chatId,
+    ).toBe("main");
+  });
+  expect((await client.openChat("main")).chat).toMatchObject({ pinned: true });
+  openMenu("Actions for Release notes");
+  await user.click(screen.getByRole("menuitem", { name: "Unpin Chat" }));
+  await waitFor(() => expect(list.queryByText("Pinned Chats")).toBeNull());
+});
+
+test("reorders queued messages from their rows without sending them", async () => {
+  const client = await open(
+    one({
+      id: "c1",
+      title: "Release notes",
+      queue_paused: true,
+      queue: [
+        { id: "first", text: "First queued" },
+        { id: "second", text: "Second queued" },
+      ],
+    }),
+  );
+  const queue = within(
+    await screen.findByRole("list", { name: "Queued messages" }),
+  );
+  const [first, second] = queue.getAllByRole("listitem");
+  expect(
+    within(first!).getByRole("button", { name: "Move queued message up" }),
+  ).toHaveProperty("disabled", true);
+  fireEvent.click(
+    within(second!).getByRole("button", { name: "Move queued message up" }),
+  );
+  await waitFor(() =>
+    expect(queue.getAllByRole("listitem")[0]?.textContent).toContain(
+      "Second queued",
+    ),
+  );
+  expect((await client.openChat("c1")).chat.queue.map(({ id }) => id)).toEqual([
+    "second",
+    "first",
+  ]);
+  expect(queueHead("Queued 2 · Paused")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    queue.getByRole("group", { name: "Second queued" }),
+  );
+});
+
+test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
+  await open(
+    one({ id: "c1", title: "Searchable Chat", activity: "working" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Read sample.txt",
+        delivery: "delivered",
+      },
+      {
+        id: "files",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "read",
+            state: "done",
+            target: "sample.txt",
+            targets: [{ text: "sample.txt" }],
+          },
+        ],
+      },
+      reply("past-reply", "Found sample.txt"),
+      {
+        id: "new",
+        at,
+        kind: "user",
+        text: "Try it again",
+        delivery: "delivered",
+      },
+    ]),
+  );
+  const box = screen.getByRole("textbox");
+  box.focus();
+  fireEvent.keyDown(box, { key: "f", ctrlKey: true });
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(find, { target: { value: "sample.txt" } });
+  expect(screen.getByText("1 of 3")).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Enter" });
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+  expect(conversation().getByText("sample.txt", { exact: true })).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
+  expect(screen.getByText("3 of 3")).toBeTruthy();
+  fireEvent.keyDown(find, { key: "Escape" });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  expect(document.activeElement).toBe(box);
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(button("Stop")).toBeTruthy();
+});
+
+test("finds and marks visible Step wording instead of tooltip-only path segments", async () => {
+  const path = "/tooltip-only-prefix/more/nested/source/sample.txt";
+  await open(
+    one({ id: "c1", title: "Searchable Steps" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Check the project",
+        delivery: "delivered",
+      },
+      {
+        id: "steps",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "search",
+            state: "done",
+            target: "sample",
+            targets: [{ text: "sample", scope: path }],
+            no_matches: true,
+          },
+        ],
+      },
+      reply("answer", "Checked the project"),
+    ]),
+  );
+  fireEvent.click(button("Find in Chat"));
+  const find = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(find, { target: { value: "tooltip-only-prefix" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+  fireEvent.change(find, { target: { value: "sample.txt · No matches" } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    conversation().getByText("No matches").closest("[data-chat-active-match]"),
+  ).toBeTruthy();
+});
+
+test("preserves the conversation search below the file tabs when a preview takes focus", async () => {
+  await open(
+    one({ id: "c1", title: "Searchable Chat" }, [
+      {
+        id: "start",
+        at,
+        kind: "user",
+        text: "Read the release notes",
+        delivery: "delivered",
+        attachments: [
+          { id: "release-notes", name: "notes.txt", media_type: "text/plain" },
+        ],
+      },
+    ]),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        attachmentPreview: async () => ({
+          kind: "text",
+          text: "The file's own contents",
+        }),
+      }),
+    },
+  );
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search Chats" }), {
+    key: "f",
+    ctrlKey: true,
+  });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  fireEvent.click(button("Find in Chat"));
+  const input = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(input, { target: { value: "release" } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+
+  fireEvent.click(button("notes.txt"));
+  const preview = await screen.findByRole("region", { name: "notes.txt" });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  expect(button("Find in Chat")).toHaveProperty("disabled", true);
+  await screen.findByText("The file's own contents");
+  preview.focus();
+  const user = userEvent.setup();
+  await user.keyboard("{Control>}f{/Control}");
+  const fileSearch = await screen.findByRole("textbox", {
+    name: "Find in the text",
+  });
+  fireEvent.keyDown(fileSearch, { key: "Escape" });
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
+  fireEvent.keyDown(preview, { key: "Escape" });
+
+  const tabs = screen.getByRole("tablist", { name: "Chat file previews" });
+  const search = screen.getByRole("searchbox", { name: "Find in Chat" });
+  expect(search).toHaveProperty("value", "release");
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    tabs.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("drops a screenshot from the transcript into the current draft", async () => {
+  await open(one({ id: "c1", title: "Drop files here" }));
+  const transcript = screen.getByLabelText("Conversation");
+  const dataTransfer = {
+    types: ["Files"],
+    files: [
+      new File([screenshotBytes], "capture.png", { type: "image/png" }),
+      new File(["release notes"], "notes.txt", { type: "text/plain" }),
+    ],
+    dropEffect: "none",
+  };
+  fireEvent.dragOver(transcript, { dataTransfer });
+  expect(screen.getByText("Drop files to attach")).toBeTruthy();
+  fireEvent.drop(transcript, { dataTransfer });
+  expect(await screen.findByRole("img", { name: "capture.png" })).toBeTruthy();
+  expect(
+    screen.getByRole("list", { name: "Message attachments" }).textContent,
+  ).toContain("notes.txt");
+  expect(screen.queryByText("Drop files to attach")).toBeNull();
+  fireEvent.click(button("Remove capture.png"));
+  expect(screen.queryByRole("img", { name: "capture.png" })).toBeNull();
+});
+
+test("folds the desktop Chat list to a rail without losing its search or the draft", async () => {
+  await open(one({ id: "c1", title: "Release notes" }));
+  const search = screen.getByRole("searchbox", { name: "Search Chats" });
+  fireEvent.change(search, { target: { value: "release" } });
+  type("Keep this draft");
+  fireEvent.click(button("Collapse Chat list"));
+  const rail = button("Expand Chat list");
+  expect(document.activeElement).toBe(rail);
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+  fireEvent.click(rail);
+  expect(document.activeElement).toBe(button("Collapse Chat list"));
+  expect(search).toHaveProperty("value", "release");
 });

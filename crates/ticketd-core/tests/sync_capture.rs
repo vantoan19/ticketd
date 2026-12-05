@@ -53,8 +53,14 @@ fn a_write_to_synced_content_marks_the_record_that_owns_it() {
         .unwrap();
     assert_eq!(take(&mut workspace), BTreeSet::from([owner.clone()]));
 
-    workspace.add_activity(reference, "Progress", None).unwrap();
-    assert_eq!(take(&mut workspace), BTreeSet::from([owner.clone()]));
+    let activity = workspace.add_activity(reference, "Progress", None).unwrap();
+    assert_eq!(
+        take(&mut workspace),
+        BTreeSet::from([
+            (RecordKind::RecordOrigin, activity.origin.unwrap().id),
+            owner.clone()
+        ])
+    );
 
     workspace.add_tag(reference, "ui").unwrap();
     assert_eq!(take(&mut workspace), BTreeSet::from([owner.clone()]));
@@ -81,10 +87,14 @@ fn a_write_to_synced_content_marks_the_record_that_owns_it() {
 
     let document = workspace.create_document(Some("Doc"), "Body").unwrap();
     let document_owner = (RecordKind::Document, document.id.clone());
-    assert_eq!(
-        take(&mut workspace),
-        BTreeSet::from([document_owner.clone()])
+    let marks = take(&mut workspace);
+    assert!(marks.contains(&document_owner));
+    assert!(
+        marks
+            .iter()
+            .any(|(kind, _)| *kind == RecordKind::RecordOrigin)
     );
+    assert_eq!(marks.len(), 2);
     workspace
         .set_document_tag(&document.id, "spec", true)
         .unwrap();
@@ -206,9 +216,14 @@ fn a_write_from_another_process_is_captured() {
     drop(cli);
 
     let dirty = take(&mut desktop);
-    assert_eq!(dirty.len(), 2);
+    assert_eq!(dirty.len(), 3);
     assert!(dirty.contains(&(RecordKind::Ticket, ticket.id)));
     assert!(dirty.iter().any(|(kind, _)| *kind == RecordKind::Document));
+    assert!(
+        dirty
+            .iter()
+            .any(|(kind, _)| *kind == RecordKind::RecordOrigin)
+    );
 }
 
 #[test]

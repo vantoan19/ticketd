@@ -549,7 +549,9 @@ A paragraph without a checklist.`,
   const card = within(
     await screen.findByRole("region", { name: "Ready for review" }),
   );
-  expect(await card.findByText("No report yet")).toBeTruthy();
+  const notice = await card.findByText("No report yet");
+  const state = card.getByRole("heading", { name: "Ready for review" });
+  expect(state.parentElement?.contains(notice)).toBe(true);
   expect(card.queryByRole("button", { name: /Acceptance/ })).toBeNull();
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
 });
@@ -587,72 +589,252 @@ Fifth line.`);
   }
 });
 
-test.each([
-  ["In review", "Review evidence"],
-  ["In progress", "Update evidence"],
-] as const)(
-  "%s proof leads with the pull request, then verification, then more evidence",
-  async (status, label) => {
-    ticket = { ...review, status };
-    const proof = (
-      kind: Evidence["kind"],
-      name: string,
-      value: string,
-    ): Evidence => ({
-      id: name,
-      kind,
-      name,
-      value,
-      created_at: "2026-11-28T03:00:00Z",
-      updated_at: "2026-11-28T03:00:00Z",
-      editing_agent: null,
-    });
-    const pr = proof(
-      "pull_request",
-      "PR #23",
-      "https://github.com/example/project/pull/23",
-    );
-    const checked = proof(
-      "verification",
-      "Regression suite",
-      "23 tests passed.",
-    );
-    const branch = proof("branch", "Implementation branch", "feature/review");
-    const commit = proof("commit", "Merge commit", "c0ffee");
-    evidence = {
-      items: [branch, commit, checked, pr],
-      total: 4,
-      proof: [pr, checked],
-    };
-    open();
-    const group = within(await screen.findByRole("group", { name: label }));
-    expect(
-      group
-        .getByRole("link", { name: "PR #23" })
-        .compareDocumentPosition(
-          group.getByRole("button", { name: "Regression suite" }),
-        ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
-    expect(
-      within(
-        await screen.findByRole("dialog", { name: "Regression suite" }),
-      ).getByText("23 tests passed."),
-    ).toBeTruthy();
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "Escape",
-    });
-    fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
+test("a reviewer can inspect the linked artifact, exact revision and reported checks", async () => {
+  const user = userEvent.setup();
+  latest = update(`Implemented the rail.
+
+## Open checks
+
+- [ ] Windows smoke check
+
+## Follow-up
+
+Notify the team.`);
+  const commitHash = "719c0a3dde3f569193da2429e1a9d6148e1b2079";
+  const pullRequest = "https://github.com/example/project/pull/23";
+  const pr = evidenceRecord("pull_request", "PR #23", pullRequest);
+  const checked = evidenceRecord(
+    "verification",
+    "Regression suite",
+    "23 tests passed.",
+  );
+  const commit = evidenceRecord("commit", "Reviewed revision", commitHash);
+  const branch = evidenceRecord(
+    "branch",
+    "Implementation branch",
+    "feature/review",
+  );
+  evidence = {
+    items: [branch, commit, checked, pr],
+    total: 4,
+    proof: [pr, checked],
+  };
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const openChecks = await card.findByRole("list", { name: "Open checks" });
+  expect(within(openChecks).getByText("Windows smoke check")).toBeTruthy();
+  expect(card.getAllByText("Windows smoke check")).toHaveLength(1);
+  expect(card.queryByRole("heading", { name: "Open checks" })).toBeNull();
+  expect(card.getByText("Notify the team.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
+  expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
+  expect(card.getByRole("button", { name: "Acceptance 1 of 2" })).toBeTruthy();
+
+  const trigger = await card.findByRole("button", { name: "Evidence 4" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Review evidence" }),
+  );
+  expect(picker.getByRole("link", { name: "PR #23" })).toHaveProperty(
+    "href",
+    pullRequest,
+  );
+  expect(picker.getByText("23 tests passed.")).toBeTruthy();
+  expect(picker.getByText(commitHash)).toBeTruthy();
+  await user.click(
+    picker.getByRole("button", { name: "Copy Reviewed revision" }),
+  );
+  expect(await navigator.clipboard.readText()).toBe(commitHash);
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(trigger);
+
+  await user.keyboard("{Enter}");
+  const all = await screen.findByRole("button", { name: "All evidence" });
+  all.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: "Evidence 4" }),
+    ),
+  );
+});
+
+test("an explicit open check remains visible without evidence", async () => {
+  latest = update(`Implemented the rail.
+
+## Open checks
+
+- [x] Chromium smoke check
+- [ ] Run on [Windows](https://example.com/windows-test)
+
+## Follow-up
+
+- [ ] Notify the team`);
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const list = within(await card.findByRole("list", { name: "Open checks" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(1);
+  expect(list.getByText("Run on Windows")).toBeTruthy();
+  expect(card.getByText("Chromium smoke check")).toBeTruthy();
+  expect(card.getByRole("link", { name: "Windows" })).toHaveProperty(
+    "href",
+    "https://example.com/windows-test",
+  );
+  expect(card.queryByRole("button", { name: /^Evidence/ })).toBeNull();
+  expect(card.getByText("Implemented the rail.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
+});
+
+test("ordinary report prose and checklist items do not become open checks", async () => {
+  latest = update("Windows verification is pending.\n\n- [ ] Run again");
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  expect(
+    await card.findByText("Windows verification is pending."),
+  ).toBeTruthy();
+  expect(card.queryByRole("list", { name: "Open checks" })).toBeNull();
+});
+
+test.each([
+  ["working", true],
+  ["interrupted", false],
+] as const)(
+  "the review stays actionable when a separate worker is %s",
+  async (state, unidentified) => {
+    latest = update("Started the Windows smoke check.");
+    const result = {
+      ...update("The sign-in result passed in Chromium."),
+      activity_id: "completed-outcome",
+    };
+    const invoke = bridge.invoke.getMockImplementation()!;
+    bridge.invoke.mockImplementation((command, args) =>
+      command === "latest_review_report" ? result : invoke(command, args),
+    );
+    render(
+      ticketView(vi.fn(), [ticket], undefined, {
+        kind: state,
+        agents: [
+          {
+            id: "trace-worker",
+            chat_id: "trace-chat",
+            chat_title: "Trace comparison",
+            retention: "active",
+            harness_name: "Codex",
+            title: "Compare traces",
+            started_at: result.reported_at,
+            work: {
+              id: "check-traces",
+              task: "Compare traces",
+              state,
+              unidentified_sub_agent: unidentified,
+            },
+          },
+        ],
+      }),
+    );
+    const card = within(
+      await screen.findByRole("region", { name: "Ready for review" }),
     );
     expect(
-      screen
-        .getByRole("button", { name: /1 more/ })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
+      await card.findByText("The sign-in result passed in Chromium."),
+    ).toBeTruthy();
+    expect(card.queryByText("Started the Windows smoke check.")).toBeNull();
+    expect(card.getByRole("button", { name: "Move to Done" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(card.getByRole("button", { name: "Send back" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    const worker = screen.getByRole("region", {
+      name: state === "working" ? "Working" : "Interrupted",
+    });
+    expect(worker.textContent).toContain("Compare traces");
+    if (unidentified)
+      expect(worker.textContent).toContain("Sub-agent unidentified");
   },
 );
+
+function evidenceRecord(
+  kind: Evidence["kind"],
+  name: string,
+  value: string,
+): Evidence {
+  return {
+    id: name,
+    kind,
+    name,
+    value,
+    created_at: "2026-11-28T03:00:00Z",
+    updated_at: "2026-11-28T03:00:00Z",
+    editing_agent: null,
+  };
+}
+
+test("update proof leads with the pull request, then verification, then more evidence", async () => {
+  ticket = { ...review, status: "In progress" };
+  const pr = evidenceRecord(
+    "pull_request",
+    "PR #23",
+    "https://github.com/example/project/pull/23",
+  );
+  const checked = evidenceRecord(
+    "verification",
+    "Regression suite",
+    "23 tests passed.",
+  );
+  const branch = evidenceRecord(
+    "branch",
+    "Implementation branch",
+    "feature/review",
+  );
+  const commit = evidenceRecord("commit", "Merge commit", "c0ffee");
+  evidence = {
+    items: [branch, commit, checked, pr],
+    total: 4,
+    proof: [pr, checked],
+  };
+  open();
+  const group = within(
+    await screen.findByRole("group", { name: "Update evidence" }),
+  );
+  expect(
+    group
+      .getByRole("link", { name: "PR #23" })
+      .compareDocumentPosition(
+        group.getByRole("button", { name: "Regression suite" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
+  expect(
+    within(
+      await screen.findByRole("dialog", { name: "Regression suite" }),
+    ).getByText("23 tests passed."),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Evidence 4" }),
+  );
+  expect(
+    screen
+      .getByRole("button", { name: /1 more/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+});
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {
   const select = vi.fn();
@@ -852,6 +1034,72 @@ test("decision focus hands off after a request that hid the result clears", asyn
   view.rerender(page());
   const next = await screen.findByRole("link", { name: "Next to review" });
   expect(document.activeElement).toBe(next);
+});
+
+test("the pending approval keeps the exact command and opens the recorded outcome in Activity", async () => {
+  const command = "npm run test:desktop -- --project=windows";
+  const outcome = "Kept the form open after a rejected retry.";
+  const report = update(outcome);
+  latest = report;
+  const invoke = bridge.invoke.getMockImplementation()!;
+  const readReport = vi.fn(() => ({
+    id: report.activity_id,
+    ticket_id: ticket.id,
+    brief: outcome,
+    reported_at: report.reported_at,
+    updated_at: report.updated_at,
+    editing_agent: report.editing_agent,
+    supporting_document_id: null,
+  }));
+  bridge.invoke.mockImplementation((name: string, args?: object) =>
+    name === "get_activity" ? readReport() : invoke(name, args),
+  );
+  const chat = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "review-chat", title: "Review question" }),
+        items: [
+          {
+            id: "approval",
+            at: report.reported_at,
+            kind: "request",
+            request: "approval",
+            title: "Codex wants to run",
+            command,
+            options: [{ id: "once", label: "Allow once" }],
+            free_text: false,
+            state: "pending",
+          },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={chat}>
+      {ticketView(vi.fn(), [ticket], undefined, {
+        kind: "request",
+        request: "approval",
+        target: { chatId: "review-chat", retention: "active" },
+      })}
+    </ChatClientContext>,
+  );
+  const card = within(
+    await screen.findByRole("region", { name: "Request from an agent" }),
+  );
+  expect(await card.findByText(command)).toBeTruthy();
+  expect(card.getByRole("button", { name: "Allow once" })).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Move to Done" })).toBeNull();
+  fireEvent.click(
+    await card.findByRole("button", { name: "View recorded outcome" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.textContent).toContain(outcome),
+  );
+  expect(bridge.invoke).toHaveBeenCalledWith("get_activity", {
+    reference: ticket.reference,
+    id: report.activity_id,
+  });
+  expect(card.getByText(command)).toBeTruthy();
 });
 
 test("a failed queue read leaves the review decision available and reports the failure", async () => {

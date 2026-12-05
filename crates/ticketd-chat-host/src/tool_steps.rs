@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use ticketd_core::ChatToolState;
+use ticketd_core::{ChatFilePatch, ChatTool, ChatToolState};
 
 use crate::step_kind::{self, Kind, Variant};
 
@@ -164,6 +164,16 @@ pub fn read_tool_steps(harness: &str, evidence: ToolEvidence<'_>) -> Vec<ToolSte
             .into(),
         ]
     }
+}
+
+/// Reads a complete patch from a saved Step, when its harness kept one.
+pub fn read_tool_patches(harness: &str, tool: &ChatTool) -> Vec<ChatFilePatch> {
+    if tool.state != ChatToolState::Completed {
+        return Vec::new();
+    }
+    crate::registration(harness)
+        .and_then(|entry| entry.read_patches)
+        .map_or_else(Vec::new, |read| read(&tool.input))
 }
 
 #[derive(Default)]

@@ -25,6 +25,7 @@ export const failureCodes = [
   "project_archived",
   "project_source_host_mismatch",
   "project_checkout_required",
+  "worktree_selection_required",
   "source_repository_not_listed",
   "too_large",
   "not_signed_in",

@@ -20,9 +20,15 @@
   line-height: var(--text-ui-line);
 }
 
-.ticket-report-byline strong {
+.ticket-report-state {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ticket-report-review-heading {
   color: var(--foreground);
-  font-weight: 600;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
 }
 
 .ticket-report-meta .ui-button,

@@ -124,6 +124,24 @@ test("a run that needs attention puts a notice on the ticket, and opening the ru
     name: "Triage new tickets needs attention",
   });
   expect(notice.textContent).toContain(LIMIT);
+  const actions = notice.querySelector('[data-slot="alert-actions"]');
+  expect(actions?.getAttribute("data-layout")).toBe("footer");
+  expect(
+    within(
+      actions!.querySelector<HTMLElement>(
+        '[data-slot="alert-actions-leading"]',
+      )!,
+    ).getByRole("button", { name: "Dismiss" }),
+  ).toBeTruthy();
+  expect(
+    within(
+      actions!.querySelector<HTMLElement>(
+        '[data-slot="alert-actions-trailing"]',
+      )!,
+    )
+      .getAllByRole("button")
+      .map((btn) => btn.textContent),
+  ).toEqual(["Open run", "Run again"]);
   fireEvent.click(within(notice).getByRole("button", { name: "Open run" }));
   expect(openRun).toHaveBeenCalledWith("run-1");
   expect(

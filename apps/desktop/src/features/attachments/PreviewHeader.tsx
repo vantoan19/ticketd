@@ -21,6 +21,8 @@ import {
   Ellipsis,
   Link,
   Maximize2,
+  Minimize2,
+  PanelsTopLeft,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -246,7 +248,7 @@ export type PaneWidth = {
 
 /**
  * The header row: the file's glyph and name, then Open (the one primary),
- * Export, Copy link, Details, "…" and Close. Rename edits the name in place.
+ * Export, Copy link, Details, file actions and Close. Rename edits the name in place.
  */
 export function PreviewHeader({
   preview,
@@ -268,11 +270,15 @@ export function PreviewHeader({
   onOpenPlan,
   initialHome,
   paneWidth,
+  onOpenViewer,
+  viewerSize,
 }: {
   preview: Preview;
   /** The place in a set, in the viewer or at full width. */
   position?: Position | undefined;
   paneWidth?: PaneWidth | undefined;
+  onOpenViewer?: ((opener: HTMLButtonElement) => void) | undefined;
+  viewerSize?: { expanded: boolean; toggle: () => void };
   initialHome?: AttachmentHome | null | undefined;
   onOpenPlan?: ((id: string) => void) | undefined;
   /** Whether the Details panel is open, and the switch. */
@@ -319,8 +325,15 @@ export function PreviewHeader({
   const exportBlocked = storedBlocked(preview);
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
+  const exportInMenu = compact && !external;
+  const replace = preview.missing && !pane ? undefined : onReplace;
+  const hasMoreActions =
+    exportInMenu ||
+    Boolean(replace) ||
+    (pane && (notDownloaded || canRestore)) ||
+    Boolean(menuItems);
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
   const wasRenaming = useRef(renaming);
   useLayoutEffect(() => {
     if (
@@ -328,7 +341,7 @@ export function PreviewHeader({
       !renaming &&
       document.activeElement === document.body
     )
-      moreTrigger.current?.focus({ preventScroll: true });
+      actionsTrigger.current?.focus({ preventScroll: true });
     wasRenaming.current = renaming;
   }, [renaming]);
   const open = useCallback(() => {
@@ -339,18 +352,36 @@ export function PreviewHeader({
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+  const rename = useCallback(() => onRenamingChange(true), [onRenamingChange]);
   const canOpen = Boolean(file) && !busy && blocked === null;
   const callbacks = useMemo<AttachmentPreviewCommands>(
     () => ({
       open: canOpen ? () => openRef.current() : null,
-      more: file && !busy ? () => setMoreOpen(true) : null,
+      more:
+        file && !busy && !renaming
+          ? hasMoreActions
+            ? () => setMoreOpen(true)
+            : rename
+          : null,
     }),
-    [canOpen, file, busy],
+    [canOpen, file, busy, renaming, hasMoreActions, rename],
   );
   useEffect(() => {
     onCommandsChange?.(callbacks);
     return () => onCommandsChange?.(null);
   }, [callbacks, onCommandsChange]);
+  const restoreSize = !compact && viewerSize?.expanded;
+  const sizeLabel = restoreSize ? "Restore size" : "Full-window";
+  const sizeButton = viewerSize && (
+    <IconButton
+      label={sizeLabel}
+      size="icon-compact"
+      disabled={compact}
+      onClick={viewerSize.toggle}
+    >
+      {restoreSize ? <Minimize2 /> : <Maximize2 />}
+    </IconButton>
+  );
   const openLabel = external ? "Open in Drive" : "Open file";
   const openButton = file && (
     <Button
@@ -514,11 +545,26 @@ export function PreviewHeader({
                 <PanelRight />
               </IconButton>
             )}
-            {file && (
+            {file && onOpenViewer && (
+              <Tooltip content="Open viewer">
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  data-open-viewer=""
+                  aria-label="Open viewer"
+                  aria-haspopup="dialog"
+                  onClick={(event) => onOpenViewer(event.currentTarget)}
+                >
+                  <PanelsTopLeft aria-hidden="true" data-icon="inline-start" />
+                  <span>Open viewer</span>
+                </Button>
+              </Tooltip>
+            )}
+            {file && hasMoreActions && (
               <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
                 <DropdownMenuTrigger asChild>
                   <IconButton
-                    ref={moreTrigger}
+                    ref={actionsTrigger}
                     label="More actions"
                     size="icon-compact"
                     shortcut={shortcutLabel("attachments-more")}
@@ -529,22 +575,23 @@ export function PreviewHeader({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {compact && file && !external && (
+                  {exportInMenu && (
                     <DropdownMenuItem
                       disabled={busy || exportBlocked !== null}
+                      reason={exportBlocked}
                       onSelect={() => exportFile(preview, file)}
                     >
                       <Download aria-hidden="true" />
                       Export file
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onSelect={() => onRenamingChange(true)}>
+                  <DropdownMenuItem onSelect={rename}>
                     <Pencil aria-hidden="true" />
                     Rename…
                   </DropdownMenuItem>
                   {/* While the file is missing the stage offers Replace itself. */}
-                  {onReplace && !(preview.missing && !pane) && (
-                    <DropdownMenuItem onSelect={onReplace}>
+                  {replace && (
+                    <DropdownMenuItem onSelect={replace}>
                       <RefreshCw aria-hidden="true" />
                       Replace…
                     </DropdownMenuItem>
@@ -585,6 +632,30 @@ export function PreviewHeader({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {file && !hasMoreActions && (
+              <IconButton
+                ref={actionsTrigger}
+                label="Rename…"
+                size="icon-compact"
+                shortcut={shortcutLabel("attachments-more")}
+                aria-keyshortcuts={ariaKeyShortcuts("attachments-more")}
+                disabled={busy}
+                onClick={rename}
+              >
+                <Pencil aria-hidden="true" />
+              </IconButton>
+            )}
+            {sizeButton &&
+              (compact ? (
+                <BlockedControl
+                  label={sizeLabel}
+                  reason="The viewer already fills this window."
+                >
+                  {sizeButton}
+                </BlockedControl>
+              ) : (
+                sizeButton
+              ))}
             {!pane &&
               close(
                 <IconButton label="Close" size="icon-compact" onClick={onClose}>

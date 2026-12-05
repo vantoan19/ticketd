@@ -60,11 +60,15 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "ticket_history",
-        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent",
+        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, sync_snapshot",
     ),
     (
         "evidence",
         "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent",
+    ),
+    (
+        "record_origins",
+        "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action",
     ),
     ("ticket_follows", "person, ticket_id"),
     ("ticket_reminders", "person, ticket_id, due_at, delivered"),
@@ -134,7 +138,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_messages",
-        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
     ),
     (
         "chat_submission_attempts",
@@ -158,7 +162,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_sub_agent_runs",
-        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id",
+        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
     ),
     ("automations", "id, name, definition, trashed, created_at"),
     (
@@ -244,6 +248,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "chat_step_windows",
         "bookkeeping for crediting CLI writes to the sub-agent whose shell Step was running",
     ),
+    (
+        "chat_worktrees",
+        "Chat associations with checkouts owned by this device",
+    ),
     ("device", "this installation's device code and counter"),
     ("document_fts", "a search index derived from Documents"),
     (
@@ -307,6 +315,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "ticket_tag_move_guards",
         "device-local records of tag moves that are still eligible for Undo",
+    ),
+    (
+        "ticket_work_attempts",
+        "device-local worker lifecycle; its ordinary Activities are exported with tickets",
     ),
     (
         "source_connections",
@@ -377,6 +389,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "workspace_events",
         "the device-local event log Automations read; kept 90 days",
     ),
+    (
+        "managed_worktrees",
+        "device-local Git checkout paths and ownership evidence",
+    ),
 ];
 
 /// Columns of exported tables the export leaves out on purpose, each with the reason.
@@ -433,6 +449,7 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
         "marked_unread",
         "what this device's person has read",
     ),
+    ("chats", "pinned", "this device's Chat list preference"),
     (
         "chats",
         "read_through",
@@ -466,7 +483,7 @@ impl Workspace {
                     .iter()
                     .map(|s| (*s).into())
                     .collect();
-                let rows = statement
+                let mut rows = statement
                     .query_map([], |row| {
                         let mut object = Map::new();
                         for (index, name) in names.iter().enumerate() {
@@ -498,6 +515,9 @@ impl Workspace {
                         Ok(Value::Object(object))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
+                if table == "chats" {
+                    hide_managed_worktree_folders(tx, &mut rows)?;
+                }
                 result.insert(table.into(), Value::Array(rows));
             }
             Ok(Value::Object(result))
@@ -524,6 +544,22 @@ impl Workspace {
             })?;
         Ok(())
     }
+}
+
+fn hide_managed_worktree_folders(
+    connection: &rusqlite::Connection,
+    chats: &mut [Value],
+) -> Result<(), Error> {
+    let is_worktree_folder = crate::managed_worktrees::local_worktree_folder_filter(connection)?;
+    for chat in chats {
+        if chat["execution_folder"]
+            .as_str()
+            .is_some_and(|folder| is_worktree_folder(Path::new(folder)))
+        {
+            chat["execution_folder"] = Value::Null;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

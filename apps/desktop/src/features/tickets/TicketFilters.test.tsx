@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
@@ -191,4 +192,40 @@ test("a tag group applies its staged choices as one filter on dismissal", async 
   await dismiss();
   expect(screen.getByRole("button", { name: "Filters" })).toBeTruthy();
   expect(screen.queryByLabelText("Active filters")).toBeNull();
+});
+
+test("tag group submenu gives every option and clearing row a leading icon separated by a hairline", async () => {
+  render(
+    <TicketFilters
+      part="controls"
+      {...props()}
+      tagVocabulary={{
+        groups: [{ id: "priority", name: "Priority" }],
+        tags: [
+          { id: "p0", name: "urgent", group_id: "priority" },
+          { id: "p1", name: "high", group_id: "priority" },
+        ],
+      }}
+    />,
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "Filters" }), {
+    key: "Enter",
+  });
+  await act(async () => {});
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Priority/ }), {
+    key: "ArrowRight",
+  });
+  await act(async () => {});
+
+  const sub = screen.getByRole("menu", { name: "Priority" });
+  const items = within(sub).getAllByRole("menuitemcheckbox");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "urgent",
+    "high",
+    "No priority",
+  ]);
+  for (const item of items) {
+    expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  }
+  expect(within(sub).getAllByRole("separator")).toHaveLength(1);
 });

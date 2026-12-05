@@ -4,31 +4,6 @@
   align-items: flex-start;
   gap: 4px;
 }
-.publication-dialog {
-  max-width: min(600px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
-  /* The sticky header and footer bleed to the padding edge with negative
-     margins; the scroller still reports 24px of horizontal overflow for
-     them, which drew a scrollbar under the footer. */
-  overflow-x: hidden;
-}
-/* The heading stays in view while a long review scrolls beneath it. */
-.publication-dialog [data-slot="dialog-header"] {
-  position: sticky;
-  top: -24px;
-  margin-top: -24px;
-  margin-inline: -24px;
-  padding-top: 24px;
-  padding-bottom: 8px;
-  padding-inline: 24px 64px;
-  background: var(--surface);
-  z-index: 2;
-}
-.publication-dialog .ui-dialog-header-close {
-  top: 12px;
-  right: 12px;
-}
 .publication-preview {
   display: flex;
   flex-direction: column;
@@ -136,12 +111,6 @@
   gap: 8px;
 }
 
-.publication-dialog [data-slot="dialog-title"] {
-  font-size: var(--text-title);
-  line-height: var(--text-title-line);
-  font-weight: 600;
-  letter-spacing: -0.6px;
-}
 .publication-field [data-publication-destination] {
   font-family: var(--font-mono);
   font-size: var(--text-code);

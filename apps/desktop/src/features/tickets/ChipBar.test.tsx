@@ -134,7 +134,7 @@ test("below a 560px pane the menu carries Copy and the position, and navigation 
   ).toBeNull();
   expect(within(header).queryByText("2 of 11 in progress")).toBeNull();
   for (const name of [
-    "Return to ticket list",
+    "Back to All tickets",
     "Previous ticket",
     "Next ticket",
     "Close ticket details",

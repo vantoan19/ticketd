@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEventHandler, type ReactNode } from "react";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -83,7 +83,7 @@ export function AttachmentCard({
    * storage is not taken for a lost or undrawable one.
    */
   storageKnown?: boolean;
-  onOpen: () => void;
+  onOpen: MouseEventHandler<HTMLButtonElement>;
   action?: ReactNode;
   width?: number | undefined;
 }) {
@@ -138,7 +138,7 @@ export function AttachmentCard({
             aria-hidden="true"
             tabIndex={-1}
             inert
-            // The same isolation as the viewer's report: no scripts, no network.
+            // Static stills keep scripts and network off.
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={still.srcdoc}

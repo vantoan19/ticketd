@@ -19,6 +19,7 @@ import {
   type Notice,
 } from "@/lib/sync-review-api";
 import { Inbox } from "@/features/tickets/Inbox";
+import { chatSummarySchema } from "@/features/chats/client";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
 import {
   triageId,
@@ -202,6 +203,20 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
       ticket_reference: "T-MW21",
     },
   ]);
+  const now = new Date().toISOString();
+  const waitingChat = chatSummarySchema.parse({
+    id: "chat-1",
+    title: "Run checks",
+    harness_id: "codex",
+    harness_name: "codex",
+    retention: "active",
+    activity: "waiting",
+    needs_you: true,
+    created_at: now,
+    updated_at: now,
+    status: { rank: "approval", unseen: true, word: "Approval needed" },
+    muted: false,
+  });
   // The triage card and the Chat beside the Inbox are drawn from these.
   function Triage() {
     const triage = useInboxTriage();
@@ -211,7 +226,10 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
           {triage?.selection ? triageId(triage.selection) : "none"}
         </output>
         <output aria-label="Triage Chat">{triage?.chatId ?? "none"}</output>
-        <button type="button" onClick={() => triage?.openChat("chat-1")}>
+        <button
+          type="button"
+          onClick={() => triage?.choose({ kind: "chat", chat: waitingChat })}
+        >
           Open its Chat
         </button>
       </>
@@ -224,8 +242,11 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
     </InboxTriageProvider>,
   );
   fireEvent.click(await screen.findByText("Ordinary"));
-  fireEvent.click(screen.getByRole("button", { name: "Open its Chat" }));
   expect(screen.getByLabelText("Triage selection").textContent).toBe("entry:1");
+  fireEvent.click(screen.getByRole("button", { name: "Open its Chat" }));
+  expect(screen.getByLabelText("Triage selection").textContent).toBe(
+    "chat:chat-1",
+  );
   expect(screen.getByLabelText("Triage Chat").textContent).toBe("chat-1");
   fireEvent.click(await screen.findByText(/was skipped/));
   expect(select).toHaveBeenLastCalledWith("T-MW21");

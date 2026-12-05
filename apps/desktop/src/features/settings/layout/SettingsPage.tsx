@@ -107,6 +107,17 @@ export function SettingsPage({
     const repair = () => {
       const active = document.activeElement;
       if (!inside.current || (active && active !== document.body)) return;
+      // A popover or menu that just closed stays mounted, inert, while it
+      // leaves, and the browser has already dropped its focus on the body.
+      // Radix returns that focus to the opener when the exit ends, and moves
+      // it nowhere if the page took it first. The portals observer below
+      // repairs what is still on the body after the overlay is gone.
+      if (
+        document.querySelector(
+          '[data-slot$="content"][data-state="closed"][inert]',
+        )
+      )
+        return;
       const target =
         root.querySelector<HTMLElement>("[data-focus-target]") ??
         heading.current;

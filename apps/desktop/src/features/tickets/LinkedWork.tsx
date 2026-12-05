@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, X } from "lucide-react";
+import { MoreHorizontal, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -26,19 +26,18 @@ import { Reference } from "@/components/ui/reference";
 import { SectionHeader } from "@/components/ui/section-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SourceLink } from "@/features/tickets/SourceLink";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { LinkTicketDialog } from "@/features/tickets/LinkTicketDialog";
 import type { DuplicateTarget } from "@/lib/api/client";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import { ofTotal } from "@/lib/format";
-import { linkLabel, type LinkKind, type LinkRow } from "./linked-work";
+import {
+  isDuplicateKind,
+  linkLabel,
+  type LinkKind,
+  type LinkRow,
+} from "./linked-work";
 import { useLinkedGroup } from "./linked-group";
 import { Backlinks, type MentionTarget } from "./Backlinks";
 import { useOpenTicket } from "./open-ticket";
@@ -52,9 +51,6 @@ import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import "./linked-work.css";
-
-const isDuplicateKind = (kind: LinkRow["kind"]) =>
-  kind === "duplicate_of" || kind === "duplicates";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
 export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
@@ -123,13 +119,20 @@ function BlockingSubticketActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuGroup>
-          <DropdownMenuItem disabled={disabled} onSelect={() => onRemove(row)}>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={disabled}
+            onSelect={() => onRemove(row)}
+          >
+            <Unlink aria-hidden="true" />
             Remove subticket
           </DropdownMenuItem>
           <DropdownMenuItem
+            variant="destructive"
             disabled={disabled}
             onSelect={() => onRemove(blocker)}
           >
+            <Unlink aria-hidden="true" />
             Remove blocker
           </DropdownMenuItem>
         </DropdownMenuGroup>
@@ -351,7 +354,7 @@ export function LinkedWork({
                 row={row}
                 ticket={reference}
                 disabled={pending}
-                onRemove={() => void work.remove(row)}
+                onRemove={() => work.remove(row)}
               />
             )
           ) : blocker ? (
@@ -746,14 +749,20 @@ function RemoveDuplicate({
   row: LinkRow;
   ticket: string;
   disabled: boolean;
-  onRemove: () => void;
+  onRemove: () => Promise<FailureDescription | null | undefined>;
 }) {
   const [open, setOpen] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
   const duplicate = row.kind === "duplicate_of" ? ticket : row.reference;
   const canonical = row.kind === "duplicate_of" ? row.reference : ticket;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <ConfirmPopover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setFailure(null);
+        setOpen(next);
+      }}
+      trigger={
         <IconButton
           label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
           size="icon-xs"
@@ -762,39 +771,31 @@ function RemoveDuplicate({
         >
           <X aria-hidden="true" />
         </IconButton>
-      </PopoverTrigger>
-      <PopoverContent align="end" aria-label="Remove duplicate link">
-        <div className="linked-work-confirm">
-          <PopoverHeader>
-            <PopoverTitle>Remove the duplicate link?</PopoverTitle>
-            <PopoverDescription>
-              {duplicate} returns to the status it had before. Dependencies
-              moved to {canonical} stay there.
-            </PopoverDescription>
-          </PopoverHeader>
-          <div className="linked-work-confirm-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              autoFocus
-              onClick={() => setOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                setOpen(false);
-                onRemove();
-              }}
-            >
-              Remove duplicate link
-            </Button>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
+      }
+      title="Remove the duplicate link?"
+      description={`${duplicate} returns to the status it had before. Dependencies moved to ${canonical} stay there.`}
+      icon={<Unlink />}
+      confirmLabel="Remove duplicate link"
+      confirmVariant="destructive"
+      busy={disabled}
+      error={failure}
+      onConfirm={() => {
+        void onRemove().then((result) => {
+          if (result === null) setOpen(false);
+          else {
+            setFailure(
+              result ?? {
+                code: "failed",
+                title: "Couldn't remove the duplicate link",
+                sentence: "Give the previous removal a moment, then try again.",
+                action: "retry",
+                details: "",
+              },
+            );
+          }
+        });
+      }}
+    />
   );
 }
 

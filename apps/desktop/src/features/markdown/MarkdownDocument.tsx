@@ -16,6 +16,7 @@ import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
   type ExtraProps,
+  type UrlTransform,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Position } from "unist";
@@ -66,6 +67,8 @@ const TaskControl = createContext<{ name: string; toggle: () => void } | null>(
 );
 /** Saved updates show an attachment link alone on its line as a card. */
 const AttachmentCards = createContext(false);
+type RenderImage = (source: string, alt: string) => ReactNode;
+const UnattachedImage = createContext<RenderImage | undefined>(undefined);
 const AttachmentReplacement = createContext<
   (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
 >(() => undefined);
@@ -104,6 +107,19 @@ function htmlAsText() {
 const remarkPlugins = [remarkGfm, references, htmlAsText, boldOnly];
 const urlTransform = (url: string) =>
   url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
+
+/** Keep paths as data for the Chat's resolver, away from the browser's image loader. */
+const scopedImageUrl: UrlTransform = (url, key, node) => {
+  if (
+    node.tagName === "img" &&
+    key === "src" &&
+    !url.startsWith("ticketd://attachment/")
+  ) {
+    node.properties.dataOriginalSource = url;
+    return "";
+  }
+  return urlTransform(url);
+};
 /** The passage to mark, and the element that describes it to assistive technology. */
 type MentionMark = MentionSpan & { describedBy: string };
 const MentionTarget = createContext<MentionMark | null>(null);
@@ -558,6 +574,10 @@ function AttachmentImage({
   node,
 }: { src?: string | undefined; alt?: string | undefined } & ExtraProps) {
   const replacement = useContext(AttachmentReplacement);
+  const render = useContext(UnattachedImage);
+  const original = node?.properties.dataOriginalSource;
+  if (render && typeof original === "string")
+    return render(original, alt ?? "");
   return src?.startsWith("ticketd://attachment/") ? (
     <InlineAttachmentImage
       uri={src}
@@ -706,6 +726,7 @@ export function MarkdownDocument({
   onChange,
   chunkStarts,
   attachmentCards = false,
+  renderUnattachedImage,
   headings,
   folding,
   ranges,
@@ -722,6 +743,8 @@ export function MarkdownDocument({
   chunkStarts?: readonly number[] | undefined;
   /** Show an attachment link that stands alone on its line as a card. */
   attachmentCards?: boolean | undefined;
+  /** Resolve Markdown image paths before any non-attachment image draws. */
+  renderUnattachedImage?: RenderImage | undefined;
   /** The Document's outline: each of these headings is rendered with its anchor as its `id`. */
   headings?: readonly OutlineHeading[] | undefined;
   /** Folds hide the sections named here and give each foldable heading its chevron. */
@@ -801,6 +824,7 @@ export function MarkdownDocument({
     }));
   // Parsing is the cost (about 70 ms at 50 kB): cache the text and fade marks.
   // What a block needs besides its text reaches it through the providers below.
+  const scopedImages = renderUnattachedImage !== undefined;
   const rendered = useMemo(
     () => (
       <ReactMarkdown
@@ -814,13 +838,13 @@ export function MarkdownDocument({
           ...(attachmentCards ? [cardGaps] : []),
           ...(ranges ? [[blockRanges, ranges] satisfies Pluggable] : []),
         ]}
-        urlTransform={urlTransform}
+        urlTransform={scopedImages ? scopedImageUrl : urlTransform}
         components={components}
       >
         {source}
       </ReactMarkdown>
     ),
-    [source, chunkStarts, mentions, attachmentCards, ranges],
+    [source, chunkStarts, mentions, attachmentCards, ranges, scopedImages],
   );
   const anchors = useMemo(
     () => headings && new Map(headings.map((h) => [h.offset, h])),
@@ -845,7 +869,9 @@ export function MarkdownDocument({
                         <ChangeTaskMarker.Provider
                           value={onChange ? changeTaskMarker : null}
                         >
-                          {rendered}
+                          <UnattachedImage value={renderUnattachedImage}>
+                            {rendered}
+                          </UnattachedImage>
                         </ChangeTaskMarker.Provider>
                       </BlockRangeRenderer.Provider>
                     </AttachmentPlace.Provider>

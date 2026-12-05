@@ -79,7 +79,7 @@ pub fn restore_attachment(id: String, request_id: String) -> Result<Attachment, 
     }
 }
 
-/// The whole text of a stored HTML report, for the viewer's isolated frame.
+/// The markup for a static file-card still.
 #[tauri::command]
 pub async fn attachment_html(workspace: String, id: String) -> Result<String, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -146,10 +146,17 @@ pub async fn attachment_pdf(
 pub async fn attachment_preview(
     workspace: String,
     id: String,
+    static_only: Option<bool>,
 ) -> Result<ticketd_core::AttachmentPreview, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         open_workspace()
-            .and_then(|w| w.attachment_preview(&workspace, &id))
+            .and_then(|w| {
+                if static_only.unwrap_or(false) {
+                    w.attachment_card_preview(&workspace, &id)
+                } else {
+                    w.attachment_preview(&workspace, &id)
+                }
+            })
             .map_err(BridgeFailure::from)
     })
     .await
@@ -640,9 +647,11 @@ pub fn inspect_attachment(id: String) -> Result<Attachment, BridgeFailure> {
 }
 
 #[tauri::command(async)]
-pub fn ticket_attachments(reference: String) -> Result<Vec<Attachment>, BridgeFailure> {
+pub fn ticket_attachments(
+    reference: String,
+) -> Result<Vec<ticketd_core::TicketFile>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.ticket_attachments(&reference))
+        .and_then(|w| w.ticket_files(&reference))
         .map_err(BridgeFailure::from)
 }
 

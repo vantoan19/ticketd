@@ -31,38 +31,20 @@
 
 /* An unfinished plan's card. */
 /* STATIC-10: the card keeps the transcript's 14/20 scale. */
-.chat-plan {
-  padding: 6px 8px 8px 16px;
+.chat-plan-body {
+  padding: 10px 16px 12px;
 }
 .chat-plan-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 28px;
 }
 .chat-plan-title {
   flex: 1;
 }
-.chat-plan-save-narrow {
-  display: none;
-}
-/* In a pane header (a query container) or a measured pane (data-width). */
-@container (max-width: 420px) {
-  .chat-plan-save-wide {
-    display: none;
-  }
-  .chat-plan-save-narrow {
-    display: inline-flex;
-  }
-}
-:where([data-width~="max-420"]) .chat-plan-save-wide {
-  display: none;
-}
-:where([data-width~="max-420"]) .chat-plan-save-narrow {
-  display: inline-flex;
-}
 .chat-plan-note {
-  margin: 0 8px 2px 0;
+  margin: 2px 0 4px;
 }
 .chat-plan-steps {
   display: flex;

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState, type MouseEventHandler } from "react";
 import { File } from "lucide-react";
 import { AttachmentCard } from "@/features/attachments/AttachmentCard";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
+import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { FileCard } from "@/features/attachments/FileCard";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -31,7 +32,12 @@ export function AttachmentCardLink({
     uri: string;
     replace: typeof onReplace;
   } | null>(null);
-  const open = () => setOpened({ uri, replace: onReplace });
+  const openInPane = useContext(AttachmentOpenInPane);
+  const open: MouseEventHandler<HTMLButtonElement> = (event) => {
+    if (openInPane)
+      openInPane(uri, label ?? found?.file?.display_name, event.currentTarget);
+    else setOpened({ uri, replace: onReplace });
+  };
   useEffect(() => {
     let current = true;
     attachments.resolve(uri).then(

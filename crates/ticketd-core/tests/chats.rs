@@ -3,8 +3,9 @@ use ticketd_core::{
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatCatchUp, ChatDelivery, ChatDeliveryDecision, ChatInputChange,
     ChatInputStanding, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
     ChatListFilter, ChatMessage, ChatObservation, ChatOwner, ChatQueueEdit, ChatRecord,
-    ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Workspace,
+    ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat,
+    Status, TicketPatch, TicketWorkAction, TicketWorkState, Workspace,
 };
 
 /// A Workspace file as format `version` left it, holding one Chat (`chat-1`) with one
@@ -86,6 +87,169 @@ fn message(workspace: &Workspace, chat: &Chat, id: &str) -> ChatMessage {
             _ => None,
         })
         .unwrap()
+}
+
+#[test]
+fn review_keeps_the_recorded_result_during_concurrent_progress_in_the_same_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, implementer) = workspace_with_chat(&dir);
+    let checker = host.create_chat(None, new_chat()).unwrap();
+    let ticket = host.create_ticket("Keep the sign-in form open").unwrap();
+    start_turn(&mut host, &implementer, "Fix sign-in", "implement");
+    start_turn(&mut host, &checker, "Check sign-in", "check");
+
+    let path = dir.path().join("workspace.sqlite3");
+    let mut implementation = Workspace::open(&path).unwrap();
+    implementation.act_for_chat(&implementer.id).unwrap();
+    let mut verification = Workspace::open(&path).unwrap();
+    verification.act_for_chat(&checker.id).unwrap();
+    let reference = &ticket.reference;
+    implementation
+        .record_ticket_work(reference, TicketWorkAction::Start, "Fix the retry", None)
+        .unwrap();
+    verification
+        .record_ticket_work(reference, TicketWorkAction::Start, "Run tests", None)
+        .unwrap();
+    let outcome = implementation
+        .record_ticket_work(reference, TicketWorkAction::Finish, "Fixed retry", None)
+        .unwrap();
+    let update = verification
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Running Windows",
+            None,
+        )
+        .unwrap();
+    let patch = |status| TicketPatch {
+        status: Some(status),
+        ..Default::default()
+    };
+    host.change_ticket(reference, patch(Status::InReview))
+        .unwrap();
+    assert_eq!(
+        host.latest_update(reference).unwrap().unwrap().activity_id,
+        update.activity.id
+    );
+    let review_report = host.latest_review_report(reference).unwrap().unwrap();
+    assert_eq!(review_report.activity_id, outcome.activity.id);
+    assert_eq!(review_report.origin, outcome.activity.origin);
+
+    host.change_ticket(reference, patch(Status::InProgress))
+        .unwrap();
+    let followup = verification
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Checking the new scenario",
+            None,
+        )
+        .unwrap();
+    host.change_ticket(reference, patch(Status::InReview))
+        .unwrap();
+    assert_eq!(
+        host.latest_review_report(reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        followup.activity.id
+    );
+
+    let manual = host
+        .add_activity(reference, "Verified the new scenario manually", None)
+        .unwrap();
+    assert_eq!(
+        host.latest_review_report(reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        manual.id
+    );
+}
+
+#[test]
+fn work_can_finish_during_an_archived_chats_active_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let ticket = workspace.create_ticket("Check the changes").unwrap();
+    start_turn(&mut workspace, &chat, "Run checks", "turn-1");
+    workspace.act_for_chat(&chat.id).unwrap();
+    workspace
+        .record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Start,
+            "Run checks",
+            None,
+        )
+        .unwrap();
+    workspace.set_chat_archived(&chat.id, true).unwrap();
+    workspace
+        .record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Progress,
+            "Running",
+            None,
+        )
+        .unwrap();
+    workspace
+        .record_ticket_work(&ticket.reference, TicketWorkAction::Finish, "Passed", None)
+        .unwrap();
+    assert_eq!(
+        workspace.ticket_work_attempts(&ticket.reference).unwrap()[0].state,
+        TicketWorkState::Finished
+    );
+}
+
+#[test]
+fn pickup_on_another_ticket_keeps_the_old_interruption_dismissible() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first = workspace.create_ticket("Check sign-in").unwrap();
+    let second = workspace.create_ticket("Check sign-out").unwrap();
+    start_turn(&mut workspace, &chat, "Check sign-in", "turn-1");
+    workspace.act_for_chat(&chat.id).unwrap();
+    let attempt = workspace
+        .record_ticket_work(
+            &first.reference,
+            TicketWorkAction::Start,
+            "Check sign-in",
+            None,
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "turn-1".into(),
+                state: ChatTurnState::Failed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    start_turn(&mut workspace, &chat, "Check sign-out", "turn-2");
+    workspace
+        .record_ticket_work(
+            &second.reference,
+            TicketWorkAction::Start,
+            "Check sign-out",
+            None,
+        )
+        .unwrap();
+    assert!(workspace.visible_ticket_work().unwrap().iter().any(|work| {
+        work.id == attempt.attempt_id && work.state == TicketWorkState::Interrupted
+    }));
+    workspace.dismiss_ticket_work(&attempt.attempt_id).unwrap();
+    assert_eq!(
+        workspace.visible_ticket_work().unwrap()[0].ticket_id,
+        second.id
+    );
+    assert_eq!(
+        workspace.ticket_work_attempts(&first.reference).unwrap()[0].state,
+        TicketWorkState::Dismissed
+    );
 }
 
 #[test]
@@ -2071,6 +2235,57 @@ fn withdrawing_held_input_requests_a_fresh_snapshot() {
 }
 
 #[test]
+fn a_queue_reorder_survives_reopening_and_rejects_concurrent_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first = workspace.save_chat_input(None, &chat.id, "First").unwrap();
+    let second = workspace.save_chat_input(None, &chat.id, "Second").unwrap();
+    let old_order = [first.id.clone(), second.id.clone()];
+    let new_order = [second.id.clone(), first.id.clone()];
+    let mut another = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    assert!(
+        workspace
+            .reorder_queued_message(&chat.id, &old_order, std::slice::from_ref(&first.id), &[])
+            .is_err()
+    );
+    workspace
+        .reorder_queued_message(&chat.id, &old_order, &new_order, &[])
+        .unwrap();
+    assert_eq!(
+        another
+            .chat_queue(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.id)
+            .collect::<Vec<_>>(),
+        new_order
+    );
+
+    let third = another.save_chat_input(None, &chat.id, "Third").unwrap();
+    assert!(
+        workspace
+            .reorder_queued_message(&chat.id, &new_order, &old_order, &[])
+            .is_err()
+    );
+    assert_eq!(
+        workspace
+            .chat_queue(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.id)
+            .collect::<Vec<_>>(),
+        [second.id, first.id, third.id]
+    );
+    assert_eq!(
+        workspace
+            .chat_first_input_text(&chat.id)
+            .unwrap()
+            .as_deref(),
+        Some("First")
+    );
+}
+
+#[test]
 fn queued_input_can_be_withdrawn_until_a_submission_may_have_reached_the_harness() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
@@ -2874,6 +3089,33 @@ fn a_turn_that_ends_after_the_chat_was_seen_is_unseen_until_seen_again() {
 }
 
 #[test]
+fn a_pin_survives_reopening_and_keeps_a_chat_first_in_active_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, older) = workspace_with_chat(&dir);
+    let newer = workspace.create_chat(None, new_chat()).unwrap();
+    assert!(!older.pinned);
+    workspace.set_chat_pinned(&older.id, true).unwrap();
+    workspace
+        .save_chat_input(None, &newer.id, "New activity")
+        .unwrap();
+    drop(workspace);
+
+    let mut reopened = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let list = reopened.chat_summaries(ChatListFilter::Active).unwrap();
+    assert_eq!(list[0].chat.id, older.id);
+    assert!(list[0].chat.pinned);
+    assert!(!list[1].chat.pinned);
+    reopened.set_chat_pinned(&older.id, false).unwrap();
+    reopened
+        .save_chat_input(None, &newer.id, "More activity")
+        .unwrap();
+    assert_eq!(
+        reopened.list_chats(ChatListFilter::Active).unwrap()[0].id,
+        newer.id
+    );
+}
+
+#[test]
 fn mute_is_kept_with_the_chat() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
@@ -3475,11 +3717,18 @@ fn a_sub_agent_is_one_record_per_chat_and_native_id_with_its_parent_and_starting
 fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first_run_usage = || ChatObservation::SubAgentUpdated {
+        native_id: "agent-1".to_owned(),
+        native_run_id: Some("run-a".to_owned()),
+        background: None,
+        payload: Some(r#"{"usage":{"total_tokens":250}}"#.to_owned()),
+    };
     workspace
         .record_chat_observations(
             &chat.id,
             vec![
                 start_sub_agent("agent-1", Some("run-a"), None),
+                first_run_usage(),
                 end_sub_agent("agent-1", Some("run-a"), ChatSubAgentState::Completed),
                 start_sub_agent("agent-1", Some("run-b"), None),
             ],
@@ -3501,11 +3750,10 @@ fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped
     workspace
         .record_chat_observations(
             &chat.id,
-            vec![end_sub_agent(
-                "agent-1",
-                Some("run-a"),
-                ChatSubAgentState::Failed,
-            )],
+            vec![
+                first_run_usage(),
+                end_sub_agent("agent-1", Some("run-a"), ChatSubAgentState::Failed),
+            ],
         )
         .unwrap();
     let record = &sub_agents(&workspace, &chat)[0];
@@ -3514,6 +3762,12 @@ fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped
         Some(ChatSubAgentState::Running)
     );
     assert_eq!(record.runs[0].state, ChatSubAgentState::Completed);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&record.payload)
+            .unwrap()
+            .get("usage")
+            .is_none()
+    );
     assert_eq!(run_rows(&workspace, &chat).len(), 2);
 }
 
@@ -4142,6 +4396,143 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
 }
 
 #[test]
+fn a_refused_direct_input_resyncs_a_reader_that_saw_it_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![start_sub_agent("child", Some("run-1"), None)],
+        )
+        .unwrap();
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            "Check again",
+            ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+    let pending = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    let is_input = |item: &ChatItem| matches!(item, ChatItem::Message(message) if message.text == "Check again");
+    assert!(pending.items.iter().any(is_input));
+
+    assert!(
+        !workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::NotSent,
+            )
+            .unwrap()
+    );
+
+    assert!(matches!(
+        workspace
+            .chat_changes(&chat.id, pending.sequence, 10)
+            .unwrap(),
+        ChatCatchUp::Resync
+    ));
+    let current = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    assert!(!current.items.iter().any(is_input));
+}
+
+#[test]
+fn uncertain_direct_input_does_not_join_the_main_chat_queue_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![start_sub_agent("child", Some("run-1"), None)],
+        )
+        .unwrap();
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            "Check again",
+            ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+    drop(workspace);
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .settle_chat_sub_agent_input(
+            &chat.id,
+            "child",
+            "direct-attempt",
+            ChatSubAgentInputOutcome::Uncertain,
+        )
+        .unwrap();
+
+    let snapshot = workspace.chat_snapshot(&chat.id, 10).unwrap();
+    let input = snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Check again" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        input.owner,
+        ChatOwner::SubAgent {
+            native_id: "child".to_owned()
+        }
+    );
+    assert_eq!(input.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert!(!input.queued);
+    assert!(workspace.chat_queue(&chat.id).unwrap().is_empty());
+    assert!(workspace.chat_first_input_text(&chat.id).unwrap().is_none());
+    assert!(
+        workspace
+            .record_chat_resubmission(&chat.id, &input.id, "main-attempt")
+            .is_err()
+    );
+    assert!(
+        !workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "sibling",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "wrong".to_owned()
+                }
+            )
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct-attempt",
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "run-1".to_owned()
+                }
+            )
+            .unwrap()
+    );
+    let accepted = message(&workspace, &chat, &input.id);
+    assert_eq!(accepted.native_sub_agent_run_id.as_deref(), Some("run-1"));
+    assert_eq!(accepted.turn_id, None);
+    assert_eq!(accepted.attempts[0].delivery, ChatDelivery::Acknowledged);
+    let export = workspace.export().unwrap();
+    let exported = export["chat_messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == input.id)
+        .unwrap();
+    assert_eq!(exported["sub_agent_id"], "child");
+    assert_eq!(exported["native_sub_agent_run_id"], "run-1");
+}
+
+#[test]
 fn a_sub_agents_message_has_its_owner_and_may_have_no_turn_and_is_exported_and_backed_up() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
@@ -4280,6 +4671,29 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
         )
         .unwrap();
 
+    workspace
+        .begin_chat_sub_agent_input(
+            &chat.id,
+            "agent-1",
+            "direct-1",
+            "Check again",
+            ticketd_core::ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    workspace
+        .settle_chat_sub_agent_input(
+            &chat.id,
+            "agent-1",
+            "direct-1",
+            ticketd_core::ChatSubAgentInputOutcome::AcceptedEnded {
+                native_run_id: "run-1c".into(),
+                state: ChatSubAgentState::Failed,
+                stopped_by: None,
+                detail: Some("The check failed".into()),
+            },
+        )
+        .unwrap();
+
     // What a person would see of them, before anything is copied.
     let saved = workspace.chat_snapshot(&chat.id, 500).unwrap();
     let find = |native_id: &str| {
@@ -4291,9 +4705,11 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
             .clone()
     };
     let first = find("agent-1");
-    assert_eq!(first.runs.len(), 2);
+    assert_eq!(first.runs.len(), 3);
     assert_eq!(first.runs[0].state, ChatSubAgentState::Completed);
-    assert_eq!(first.runs[1].state, ChatSubAgentState::Running);
+    assert_eq!(first.latest().unwrap().state, ChatSubAgentState::Running);
+    assert_eq!(first.runs[2].state, ChatSubAgentState::Failed);
+    assert!(first.runs[2].terminal_only);
     assert_eq!(first.said("model").as_deref(), Some("claude-haiku-5-5"));
     let second = find("agent-2");
     assert_eq!(second.parent.as_deref(), Some("agent-1"));
@@ -4311,7 +4727,15 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
     let export = workspace.export().unwrap();
     let rows = |table: &str| export[table].as_array().unwrap().clone();
     assert_eq!(rows("chat_sub_agents").len(), 2);
-    assert_eq!(rows("chat_sub_agent_runs").len(), 3);
+    assert_eq!(rows("chat_sub_agent_runs").len(), 4);
+    assert!(rows("chat_sub_agent_runs").iter().any(|row| {
+        row["native_run_id"] == "run-1c" && row["state"] == "failed" && row["terminal_only"] == 1
+    }));
+    assert!(
+        rows("chat_messages").iter().any(|row| {
+            row["text"] == "Check again" && row["native_sub_agent_run_id"] == "run-1c"
+        })
+    );
     assert!(
         rows("chat_sub_agents")
             .iter()
@@ -4331,4 +4755,118 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
     let after = restored.chat_snapshot(&chat.id, 500).unwrap();
     assert_eq!(after.sub_agents, saved.sub_agents);
     assert_eq!(after, saved);
+}
+
+#[test]
+fn a_chat_previews_only_svg_documents_as_images() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    for (source, svg) in [
+        ("notes from the design session", false),
+        ("<div><svg/></div>", false),
+        ("<svg><path/></svg>", true),
+        (
+            "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            true,
+        ),
+    ] {
+        let url = format!("data:image/svg+xml;base64,{}", STANDARD.encode(source));
+        let file = ChatAttachmentContent::from_data_url("diagram.svg", &url, 1024).unwrap();
+        let sent = workspace
+            .save_chat_input_with_attachments(None, &chat.id, "files", &[file])
+            .unwrap();
+        let preview = workspace
+            .chat_attachment_preview(&chat.id, &sent.attachments[0].id)
+            .unwrap();
+        assert_eq!(
+            preview,
+            if svg {
+                ChatAttachmentPreview::Svg {
+                    text: source.into(),
+                }
+            } else {
+                ChatAttachmentPreview::Text {
+                    text: source.into(),
+                }
+            }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_diff_refuses_a_symlink_and_never_shows_the_targets_patch() {
+    use std::{fs, os::unix::fs::symlink, path::Path};
+    use ticketd_core::{ChatFilePatch, ChatPatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, _) = workspace_with_chat(&dir);
+    let mut config = new_chat();
+    config.execution_folder = dir.path().to_string_lossy().into_owned();
+    let chat = workspace.create_chat(None, config).unwrap();
+    fs::write(dir.path().join("target.txt"), "target\n").unwrap();
+    symlink("target.txt", dir.path().join("requested.txt")).unwrap();
+    let saved = [ChatFilePatch {
+        path: "target.txt".into(),
+        change: ChatPatch::Added("the target's patch\n".into()),
+    }];
+    assert!(
+        workspace
+            .chat_file_diff(&chat.id, Path::new("requested.txt"), &saved)
+            .is_err()
+    );
+    let target = workspace
+        .chat_file_diff(&chat.id, Path::new("target.txt"), &saved)
+        .unwrap();
+    assert_eq!(target.path, "target.txt");
+    assert_eq!(target.hunks[0].lines[0].text, "the target's patch");
+}
+
+#[test]
+fn a_chat_diff_reports_changes_in_non_utf8_text_as_binary() {
+    use std::{fs, path::Path, process::Command};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init"]);
+    fs::write(repo.join("legacy.txt"), b"value \xff\n").unwrap();
+    git(&["add", "legacy.txt"]);
+    git(&[
+        "-c",
+        "user.name=Preview Test",
+        "-c",
+        "user.email=preview@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-m",
+        "Before",
+    ]);
+    fs::write(repo.join("legacy.txt"), b"value \xfe\n").unwrap();
+
+    let (mut workspace, _) = workspace_with_chat(&dir);
+    let mut config = new_chat();
+    config.execution_folder = repo.to_string_lossy().into_owned();
+    let chat = workspace.create_chat(None, config).unwrap();
+    let diff = workspace
+        .chat_file_diff(&chat.id, Path::new("legacy.txt"), &[])
+        .unwrap();
+    assert!(diff.binary);
+    assert!(diff.hunks.is_empty());
 }

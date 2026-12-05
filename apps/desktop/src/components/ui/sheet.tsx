@@ -45,6 +45,7 @@ function SheetContent({
   className,
   ref,
   children,
+  container,
   side = "right",
   size = "default",
   showCloseButton = true,
@@ -55,6 +56,8 @@ function SheetContent({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left";
+  /** Scope the sheet and its scrim to a positioned pane. */
+  container?: HTMLElement;
   /**
    * `nav`: a navigation sheet (DESIGN section 5), at most 280px or the window
    * less 32px, with no inset: the nav inside sets its own.
@@ -77,8 +80,8 @@ function SheetContent({
     resolveReturnFocus,
   );
   return (
-    <SheetPortal>
-      <SheetOverlay />
+    <SheetPortal {...(container && { container })}>
+      <SheetOverlay className={container ? "absolute" : undefined} />
       <SheetPrimitive.Content
         ref={contentRef}
         data-slot="sheet-content"
@@ -86,6 +89,7 @@ function SheetContent({
         data-size={size}
         className={cn(
           "ui-sheet fixed z-50 flex flex-col",
+          container && "absolute",
           size === "default" && "gap-4",
           side === "right" && "inset-y-0 right-0 h-full",
           side === "left" && "inset-y-0 left-0 h-full",
@@ -121,13 +125,62 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
+function hasSlotContent(node: React.ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * Transparent Edge-to-Edge Hairline footer strip (`1px --group-hairline`,
+ * `11px 20px`) for editor sheets. Pass `leading` (bottom-left, e.g. destructive
+ * `Delete`) and/or `trailing` (bottom-right, `[Cancel] [Save]`) for the shared
+ * F2 layout, or plain `children` for custom sheet footers.
+ */
+function SheetFooter({
+  className,
+  leading,
+  trailing,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & {
+  leading?: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
+  const hasSlotProp = leading !== undefined || trailing !== undefined;
+  const hasLeading = hasSlotContent(leading);
+  const trailingContent = trailing !== undefined ? trailing : children;
+  const hasTrailing = hasSlotContent(trailingContent);
+
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex flex-col gap-2 p-4", className)}
+      className={cn(
+        hasSlotProp
+          ? "ui-sheet-footer mt-auto"
+          : "mt-auto flex flex-col gap-2 p-4",
+        className,
+      )}
       {...props}
-    />
+    >
+      {hasSlotProp ? (
+        <>
+          {hasLeading && (
+            <div data-slot="sheet-footer-leading" className="ui-footer-leading">
+              {leading}
+            </div>
+          )}
+          {hasTrailing && (
+            <div
+              data-slot="sheet-footer-trailing"
+              className="ui-footer-trailing"
+            >
+              {trailingContent}
+            </div>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </div>
   );
 }
 

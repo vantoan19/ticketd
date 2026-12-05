@@ -361,8 +361,13 @@ impl Workspace {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
+            let origin = crate::provenance::projection(
+                crate::provenance::Kind::Status,
+                "h.origin_id",
+                "h.ticket_id",
+            );
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent
+                "SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin}
                    FROM tickets t LEFT JOIN ticket_history h ON h.number = {latest}
                   WHERE t.id IN (SELECT i.ticket_id FROM inbox_entries i WHERE i.person = ?1 AND {AGENT_REVIEW})
                   ORDER BY t.number DESC"
@@ -371,6 +376,7 @@ impl Workspace {
                 .query_map([LOCAL_PERSON], |row| {
                     let latest_status_change = match row.get::<_, Option<String>>(2)? {
                         Some(kind) => Some(crate::HistoryEntry {
+                            origin: crate::provenance::projected(row, 7)?,
                             kind,
                             from_value: row.get(3)?,
                             to_value: row.get(4)?,

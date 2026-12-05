@@ -149,6 +149,7 @@ beforeEach(() => {
         };
       }
       if (command === "chat_answer") return answer;
+      if (command === "chat_dismiss_ticket_work") return null;
       if (command === "is_following") return false;
       if (command === "chat_close" || command === "reminder") return null;
       if (command === "latest_update")
@@ -215,7 +216,7 @@ function open(
         <InboxAttentionContext
           value={{
             entries: [],
-            approvals: [],
+            waitingChats: [],
             chats: projected,
             statuses: new Map(),
             reminders: new Map(),
@@ -752,4 +753,54 @@ test("an approval arriving after a review decision takes the card while Undo rem
   linked = [summary("done")];
   reopen(2);
   expect(await screen.findByText("Done · just now · by you")).toBeTruthy();
+});
+
+test("tracked work opens the exact worker and a dismissed interruption returns focus to the report", async () => {
+  const tracked = {
+    ...main,
+    sub_agent: "sub-verification",
+    work: {
+      id: "attempt-a",
+      task: "Reproduce the timeout",
+      state: "working" as const,
+      unidentified_sub_agent: false,
+    },
+  };
+  agents = [tracked];
+  linked = [summary("working", { tracked_main_turn: true })];
+  const rerender = open({ ...ticket, status: "In progress" });
+  const working = within(
+    await screen.findByRole("region", { name: "Working" }),
+  );
+  expect(working.getByText("Reproduce the timeout")).toBeTruthy();
+  fireEvent.click(working.getByRole("button", { name: "Open Chat" }));
+  expect(requestChat).toHaveBeenLastCalledWith({
+    kind: "open",
+    chatId: main.chat_id,
+    retention: "active",
+    from: ticket.reference,
+    subAgent: "sub-verification",
+  });
+
+  agents = [{ ...tracked, work: { ...tracked.work, state: "interrupted" } }];
+  linked = [
+    summary("failed", { tracked_main_turn: true, interruption: "quit" }),
+  ];
+  rerender(1);
+  const interruption = within(
+    await screen.findByRole("region", { name: "Interrupted" }),
+  );
+  expect(
+    interruption.getByRole("button", { name: "View Activity" }),
+  ).toBeTruthy();
+  const dismiss = interruption.getByRole("button", { name: "Dismiss" });
+  dismiss.focus();
+  fireEvent.click(dismiss);
+
+  const report = await screen.findByRole("region", { name: "Latest update" });
+  expect(within(report).getByText("Reviewed the rate limiter.")).toBeTruthy();
+  expect(document.activeElement).toBe(report);
+  expect(bridge.invoke).toHaveBeenCalledWith("chat_dismiss_ticket_work", {
+    id: "attempt-a",
+  });
 });

@@ -3,6 +3,8 @@ package-lock.json
 target/
 **/dist/
 **/gen/
+# The locally patched Wry release keeps upstream formatting.
+vendor/wry-0.57.1/
 # Written by ESLint (--suppress-rule, --prune-suppressions).
 apps/desktop/eslint-suppressions.json
 

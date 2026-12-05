@@ -2,7 +2,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SettingsRow } from "@/features/settings/layout/SettingsList";
+import {
+  SettingsList,
+  SettingsListFooter,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
 
 test("a row's title and description can hold a block, such as a loading skeleton", () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -43,4 +47,21 @@ test("operating a control inside an openable row does not open the row, but the 
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Claude Code"));
   expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("SettingsListFooter renders status copy and trailing actions under the list", () => {
+  render(
+    <SettingsList>
+      <SettingsRow title="Updates" description="Automatic checks" />
+      <SettingsListFooter actions={<button type="button">Check now</button>}>
+        Up to date
+      </SettingsListFooter>
+    </SettingsList>,
+  );
+  const footer = document.querySelector('[data-slot="settings-list-footer"]');
+  expect(footer).not.toBeNull();
+  expect(footer?.textContent).toContain("Up to date");
+  expect(
+    footer?.contains(screen.getByRole("button", { name: "Check now" })),
+  ).toBe(true);
 });

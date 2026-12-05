@@ -1,6 +1,15 @@
-import { readFileSync } from "node:fs";
+import { ChildProcess, spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import type {
   CanUseTool,
   Options,
@@ -15,6 +24,11 @@ import {
   SDK_VERSION,
   type BridgeEvent,
 } from "./protocol";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  return { ...original, spawn: vi.fn(original.spawn) };
+});
 
 const CWD = process.platform === "win32" ? "C:\\work" : "/work";
 const CLAUDE =
@@ -149,6 +163,7 @@ function harness(
 ) {
   const events: BridgeEvent[] = [];
   const queries: FakeQuery[] = [];
+  const diagnostics: string[] = [];
   const query: QueryFn = ({ prompt, options }) => {
     const fake = configureQuery(new FakeQuery(prompt, options));
     queries.push(fake);
@@ -157,7 +172,7 @@ function harness(
   const bridge = createBridge({
     query,
     emit: (event) => events.push(event),
-    diagnostic: () => {},
+    diagnostic: (text) => diagnostics.push(text),
     readClaudeVersion: async () => "2.1.322 (Claude Code)",
     writable,
   });
@@ -183,7 +198,7 @@ function harness(
       (event): event is Extract<BridgeEvent, { event: E }> =>
         event.event === name,
     );
-  return { bridge, events, queries, send, open, named };
+  return { bridge, diagnostics, events, queries, send, open, named };
 }
 
 const submit = (
@@ -232,6 +247,7 @@ describe("hello and inspect", () => {
         event: "hello",
         id: "c1",
         protocol: 1,
+        managed_process_markers: 2,
         sdk_version: "0.3.322",
         sdk_claude_code_version: "2.1.322",
       },
@@ -450,6 +466,73 @@ describe("usage", () => {
     ]);
     expect(h.queries[0]?.closed).toBe(true);
   });
+
+  it("matches display subscription labels from accountInfo against short usage plan names", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Max",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: {
+                utilization: 42,
+                resets_at: "2026-11-29T09:00:00Z",
+              },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        id: "c1",
+        event: "usage",
+        state: "reported",
+        account: "sample@example.com",
+        plan: "Max",
+        windows: [
+          { label: "Session", used_percent: 42, resets_at: 1795942800 },
+        ],
+      },
+    ]);
+  });
+
+  it("marks usage unavailable when accountInfo and usage report different plans", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Pro",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: { utilization: 10, resets_at: null },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        id: "c1",
+        event: "usage",
+        state: "unavailable",
+        account: null,
+        plan: null,
+        windows: [],
+      },
+    ]);
+  });
 });
 
 describe("open", () => {
@@ -493,6 +576,7 @@ describe("open", () => {
     // Left to Claude Code's own configuration, never overridden by the bridge.
     for (const untouched of [
       "permissionMode",
+      "spawnClaudeCodeProcess",
       "mcpServers",
       "strictMcpConfig",
       "hooks",
@@ -515,6 +599,170 @@ describe("open", () => {
       generation: 1,
       claude_code_version: "2.1.322",
     });
+  });
+
+  it("publishes the managed native PID before the SDK takes the child", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(
+      directory,
+      `child-429c8548-b66a-48b4-975f-42fdb685e1d5.${"a".repeat(64)}.${"b".repeat(32)}`,
+    );
+    try {
+      const h = harness();
+      const fake = await h.open(1, {
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      const spawn = fake.options.spawnClaudeCodeProcess;
+      expect(spawn).toBeTypeOf("function");
+      if (!spawn) throw new Error("missing managed spawn hook");
+      expect(existsSync(marker)).toBe(false);
+      const child = spawn({
+        command: process.execPath,
+        args: [
+          "-e",
+          "console.error('native diagnostic'); process.stdin.resume();",
+        ],
+        cwd: directory,
+        env: process.env,
+        signal: new AbortController().signal,
+      });
+      try {
+        expect(readFileSync(marker).readUInt32LE()).toBe(
+          "pid" in child ? child.pid : undefined,
+        );
+        await vi.waitFor(() =>
+          expect(h.diagnostics.join("")).toContain("native diagnostic"),
+        );
+      } finally {
+        const exited = new Promise<void>((resolve) =>
+          child.once("exit", () => resolve()),
+        );
+        child.kill("SIGKILL");
+        await exited;
+      }
+      expect(() => readFileSync(marker)).toThrow(/ENOENT/);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an indirect managed launch before reserving a marker", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(
+      directory,
+      "child-83e98cc5-7cc8-478c-aad9-3f55c9ffbcd1",
+    );
+    const executable = join(directory, "claude.js");
+    try {
+      const h = harness(undefined, (fake) => {
+        fake.options.spawnClaudeCodeProcess?.({
+          command: process.execPath,
+          args: [executable],
+          cwd: directory,
+          env: process.env,
+          signal: new AbortController().signal,
+        });
+        return fake;
+      });
+      await h.send({
+        cmd: "open",
+        generation: 1,
+        cwd: directory,
+        claude_executable: executable,
+        managed_process_markers: [marker],
+      });
+      expect(h.named("command_rejected")[0]).toMatchObject({
+        message: expect.stringContaining(
+          "Install Claude Code with the native installer",
+        ),
+      });
+      expect(h.named("session_opened")).toHaveLength(0);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("retires the reservation when the OS refuses native spawn with EAGAIN", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(
+      directory,
+      "child-9875a8a2-ee84-4ccb-9ed2-54ed99b72b04",
+    );
+    const child = Object.assign(new ChildProcess(), {
+      stderr: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    try {
+      const fake = await harness().open(1, {
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      expect(() =>
+        fake.options.spawnClaudeCodeProcess?.({
+          command: process.execPath,
+          args: [],
+          cwd: directory,
+          env: process.env,
+          signal: new AbortController().signal,
+        }),
+      ).toThrow(/did not report a process ID/);
+      expect(readFileSync(marker)).toHaveLength(0);
+      child.emit(
+        "error",
+        Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" }),
+      );
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      vi.mocked(spawn).mockReset();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the reservation when PID publication fails until native exit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const filename = "child-7d033adf-ae1c-4923-a354-2998478447ce";
+    const marker = join(directory, filename);
+    // A pre-existing temporary file prevents atomic publication of the PID.
+    writeFileSync(join(directory, `.${filename}.pid`), "");
+    try {
+      let reservedAtFailure: boolean | undefined;
+      const h = harness(undefined, (fake) => {
+        try {
+          fake.options.spawnClaudeCodeProcess?.({
+            command: process.execPath,
+            args: ["-e", "process.stdin.resume();"],
+            cwd: directory,
+            env: process.env,
+            signal: new AbortController().signal,
+          });
+        } catch (cause) {
+          reservedAtFailure = readFileSync(marker).length === 0;
+          throw cause;
+        }
+        return fake;
+      });
+      await h.send({
+        cmd: "open",
+        generation: 1,
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      expect(reservedAtFailure).toBe(true);
+      expect(h.named("command_rejected")[0]).toMatchObject({
+        message: expect.stringContaining(
+          "Could not record Claude Code worktree usage",
+        ),
+      });
+      expect(h.named("session_opened")).toHaveLength(0);
+      await vi.waitFor(() => expect(existsSync(marker)).toBe(false));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("keeps the person's own CLAUDE_CODE_ARTIFACT", async () => {
@@ -1565,6 +1813,7 @@ describe("reasoning, files, context and settings", () => {
         change: null,
         added_lines: 2,
         removed_lines: 1,
+        patch: "@@ -1,2 +1,3 @@\n-a\n+b\n+c\n d\n",
       },
       {
         kind: "file",
@@ -1572,6 +1821,7 @@ describe("reasoning, files, context and settings", () => {
         change: "create",
         added_lines: 2,
         removed_lines: 0,
+        patch: "@@ -0,0 +1,2 @@\n+one\n+two\n",
       },
       { kind: "task_created", task_id: "1", subject: "Write tests" },
       null,
@@ -1770,6 +2020,34 @@ describe("sub-agents", () => {
         reason: null,
         summary: 'Agent "Find limiter bypasses" finished',
       },
+    ]);
+  });
+
+  it("only forwards reported token totals for registered sub-agent tasks", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(started());
+    const progress = {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "agent-1",
+      run_id: "run-a",
+      usage: { total_tokens: 250, tool_uses: 2, duration_ms: 500 },
+    };
+    fake.push({ ...progress, task_id: "shell-1" });
+    fake.push(progress);
+    fake.push({
+      ...progress,
+      subtype: "task_notification",
+      status: "completed",
+      usage: { total_tokens: 420, tool_uses: 3, duration_ms: 1000 },
+    });
+    await settle();
+    expect(h.named("sub_agent_updated")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 250 } },
+    ]);
+    expect(h.named("sub_agent_ended")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 420 } },
     ]);
   });
 

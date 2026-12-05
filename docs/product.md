@@ -165,7 +165,7 @@ tickets. Marking a ticket Duplicate follows [Duplicates](#duplicates).
 
 ### Reviewing from a ticket
 
-The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
+The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. An update can put unchecked Markdown checklist items under an `## Open checks` heading to show those checks beside Evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
 
 When the status change that opened the review is credited to an active, person-driven Chat, the desktop queues a ticketd prompt that points to the saved update. An idle Chat can resume its existing session. A busy Chat takes the prompt in queue order, and a paused queue waits for the person to resume it. The card shows the handoff or recovery action separately from the saved review decision. A Chat in Archive or Trash, a Chat still owned by an Automation, or a Chat without resumable history cannot pick up the feedback automatically.
 
@@ -209,17 +209,71 @@ opens the graph to understand dependency chains.
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
   manual rank, swimlane, or custom column. List is the default, and the choice is
-  remembered locally.
+  remembered locally; a Plan also keeps its own List or Board choice for the
+  session. Board and List show live work reported by the local Chat
+  host. Hover or focus reveals the task. The List also opens the worker's Chat
+  or sub-agent view from its state lane.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
+- **Places.** All tickets, Ready, In progress, each Project and Trash keep their
+  place while you visit another view: their filters, their open ticket (beside the
+  list or at full width), the list's or Board's scroll and how far that ticket is read. Coming back, including from the
+  Inbox, shows the view as you left it. A Project's place is its own, apart from All
+  tickets and from other Projects. Choosing the view you are already in starts it
+  afresh. Places last for the session on this computer only: a new launch starts
+  clean, and nothing is synced. A ticket that was deleted, trashed or restored
+  meanwhile drops out of its place quietly.
+- **Plans, Chats and Inbox keep their place.** A Plan comes back on the view you left
+  (Overview, List, Board or Flow) with its selection, open ticket and scroll. Each Plan
+  keeps its own List or Board choice, so choosing Board in one Plan and List in
+  another does not change either; a Plan not yet chosen for opens on the choice
+  remembered on this computer. Chats keeps
+  the open Chat with its unsent draft and scroll, and the ticket open beside it.
+  The Inbox keeps its selected entry, if it is still listed. Like every place,
+  these last for the session on this computer only.
+- **Files and Documents keep their place.** Files keeps Current work or Recent,
+  its search, and the open file preview with the list's scroll. Documents keeps
+  the open Document and its scroll. Coming back from another view shows them as
+  you left them; choosing Documents while you are in it returns to its list. Like
+  the ticket views, these last for the session on this computer only. A file or
+  Document that was deleted meanwhile drops out of its place quietly.
+- **Back and Forward.** The window keeps one history for the session, on this computer
+  only. Alt+← and Alt+→ (⌘[ and ⌘] on macOS) and the mouse's Back and Forward buttons
+  retrace it. A sidebar move, a link, a chip, a palette jump, Settings and a record
+  opened beside where it came from (a ticket beside a Chat) each add a step. Walking
+  a list with J and K, or clicking rows in the same list, replaces the current step
+  instead, so Back never replays every row. A new step after Back drops Forward.
+  Back first closes a record open beside its origin, or a sub-agent's view, then
+  returns to the previous place with its filters, open item and scroll as far as
+  the place remembers them. The keys leave a text field or editor that has focus
+  alone.
+- **Settings returns to where you were.** Opening Settings adds a step, and the way
+  back at the top left names the place you came from: the open ticket, file or
+  Document if one was open ("Back to T-KQ1", "Back to login-form.html"), otherwise
+  the sidebar name of the place ("Back to Trash", "Back to Ready", the Project's or
+  Plan's own name, or "Back to Files"). Clicking it does what Back does and brings
+  that place back as you left it.
+- **Palette jumps open a ticket where it lives.** Choosing a ticket in the
+  command palette opens it in All tickets, on its row, selected and scrolled into
+  view, or in Trash if the ticket is trashed, so the list beside it is truthful.
+  Only the filters and search of All tickets that would hide the ticket are
+  cleared, and only for that visit: the others stay on, and every remembered filter
+  is back when the ticket closes or you leave. If the ticket is on a page of the list
+  not yet loaded, the list loads pages until its row appears. The jump is a history step. The top left of the list's header then names the
+  place the jump replaced, such as "← Trash", with no path after it, and its
+  accessible name is "Back to Trash". Clicking it does what Back does and returns
+  to that place as you left it. The next step clears it. A link to a ticket that was
+  deleted meanwhile shows its error beside the same way back.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
   and shows status counts above 60 counted tickets. Start chat opens an editable
   draft with the Plan preselected as a linked record. Work appears under Needs you,
   In progress, Ready, Blocked, Held by source and Done. Tickets held by their source
-  still count toward progress. Reviews and active work
-  show the first sentence of their latest update. A paperclip opens attached
+  still count toward progress. Needs you lists tickets with pending Chat requests
+  before reviews, and each request opens on its originating Chat or sub-agent.
+  Rows show current local AI work when available. Reviews and active tickets
+  otherwise show the first sentence of their latest update. A paperclip opens attached
   files. Ready favors tickets that unblock more Plan work and offers Start in
   Chat while Chats are on. Blocked
   names what each ticket waits on and folds above three tickets. Done starts
@@ -228,11 +282,20 @@ opens the graph to understand dependency chains.
   the Plan appear as boundary nodes. A Plan can be archived and reactivated.
   List folds Done by default and remembers the choice per Plan on this computer.
   Shared parent or project labels are hidden when every displayed row has the same one.
-- **Plans.** Two-line rows show progress, current status words, and the latest
+- **A ticket opens beside its Plan.** With a ticket open beside a Plan's Overview,
+  List or Flow, the Plan's header becomes that pane's own first row, level with the
+  ticket's header: the Plan's name and count, its view as a menu ("Overview ⌄",
+  "List ⌄" or "Flow ⌄"), Start chat and Add tickets as icons, and Plan actions. The
+  List's pane starts at 400 px. Opening a card in the Flow opens its ticket beside the
+  Flow, which stays on Flow with the card selected, and its lanes share the narrower
+  pane; Escape or × returns to the full Flow. The Board keeps its peek over the board.
+  Where the panes stack, the ticket replaces the pane and names the way back, as
+  "← Flow".
+- **Plans.** Cards show progress, current status words, and the latest
   member change. Plans with reviews come first, then newest changes, with the
   order held while the page is open. An orange dot marks reviews or a Plan
   ready to wrap up. Otherwise a blue dot marks Plans that moved since the last
-  look on this computer. The sidebar also marks Plans with reviews. Archived rows
+  look on this computer. The sidebar also marks Plans with reviews. Archived cards
   show how much work is left and offer Reactivate with Undo.
 - **Editor.** Descriptions, Activities, and Documents edit in place with Markdown
   shortcuts, slash commands, checklists, fenced code, simple GFM tables, and offline
@@ -406,6 +469,10 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - Activity details stay out of ordinary Document browsing and search until the person
   chooses Keep in Documents or sets one as a Plan spec; neither changes its identity.
   Deleting an Activity keeps its details and makes them discoverable.
+- Ticket detail shows the original author and known device and short checkout
+  labels on recorded work. File and Document links can name who linked them
+  separately from their source. Edits preserve the original details and older
+  records show the parts their Workspace already knew.
 - Automatic events cannot be edited individually. External source conversations are
   separate, read-only provenance.
 
@@ -468,6 +535,14 @@ changes, and relationship changes, with read and unread state and navigation to 
 change. Following and read state are personal, local preferences. Sync conflicts and
 due reminders also arrive here. CLI: `ticketd inbox`.
 
+The desktop Inbox also holds everything AI needs from the person under "Needs you":
+agent reviews, due reminders, and every Chat that is waiting, meaning an approval, a
+question, or a failure not yet seen. Chats count by the same rule as the Chats overview
+(active and archived Chats, never Trash), so the Inbox count and the Chat list never
+disagree. A Chat entry opens that Chat beside the list at its decision; a ticket entry
+opens its triage card. The sidebar's orange Inbox count equals the Needs you entries, and
+Chats shows only what is working and finished Chats not yet seen.
+
 ### References and contextual relationships
 
 References in descriptions and Activities are clickable, and each ticket lists incoming
@@ -529,8 +604,35 @@ display name. The per-file limit is 100 MiB.
   belongs to an Active Plan or is linked to an open ticket. Finished work and
   Unused are folded below. Unused shows its total size and offers Clean up. Recent
   lists files newest first. Search shows matches by display name, original filename,
-  and file ID first, then the files of matching tickets and Plans. Images, video,
-  and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+  and file ID first, then the files of matching tickets and Plans.
+- Images, video, and audio preview locally. Drag an image or PDF to pan when it
+  extends past the preview. A PDF opens as pages with a page number, zoom and Fit.
+  A log or text file opens with line numbers, Find, Wrap lines and copy (the whole
+  file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+- The Attachment viewer runs local UTF-8 HTML files up to 50 MiB in an isolated
+  preview. JavaScript, embedded fonts and images, and online HTTPS resources work
+  by default. The page keeps its authored appearance and supports its own
+  controls and navigation. Transparent pages use the browser's default canvas
+  for their color scheme. Following an external HTTPS or mailto link shows its
+  destination. Choose **Open link** to open it in the system's default handler.
+  Details describes the interactive, online sandbox. For a report larger than
+  50 MiB, the viewer explains the file is too large and offers **Export**.
+- Local ZIP Attachments with browser-ready HTML pages can preview with their
+  bundled styles, scripts, fonts and images. The viewer opens a root
+  `index.html` or `index.htm` when present, including inside a single wrapper
+  folder. Otherwise it starts on the first page by path. The Page control shows
+  the active page and lets you search and switch pages in a multi-page bundle.
+  Relative links between pages stay in the preview and update the picker.
+  Details shows the page count. ZIPs without browser-ready HTML can be exported.
+- In Files, **Open viewer** expands the selected Attachment into the dialog
+  while keeping your place in the list. **Full-window** expands the dialog
+  within the ticketd window. HTML previews offer zoom, **Fit**, **Actual size**,
+  **Find in page** and **Reload preview**. Use Cmd+F or Ctrl+F to find text, see
+  the match count and step through matches. Reload restarts the active page
+  while keeping the zoom and Find query.
+- HTML Attachment cards show a static, offline still with embedded data fonts
+  when usable markup fits within 8 MiB. Larger files and pages without usable
+  static content fall back to a file tile.
 - File tags belong to the Attachment identity and appear wherever the same file
   is used. They can be assigned to unused snapshots and Google Drive references
   and survive quarantine and restore. A new snapshot starts untagged.
@@ -559,8 +661,9 @@ system's secure store.
   Last-known metadata survives offline and provider failures, and each access failure
   has its own recovery. Removing a reference never deletes the Drive file or changes
   sharing. CLI: `attachment drive-add`, `drive-resolve`, `drive-authorize`.
-- **Uploads.** Settings › Files says where new files go: this computer (works offline,
-  included in backups) or Google Drive (not in backups). Files already attached stay
+- **Uploads.** Settings › Storage lets you choose where new attachments go
+  on this computer (works offline, included in backups) or in Google Drive
+  (not in backups). Files already attached stay
   where they are. Each upload keeps its destination through retry and restart, and a
   provider failure never silently falls back to local storage. Uploads are durable
   operations whose retry verifies provenance, size, and digest. An uploaded copy is not
@@ -746,6 +849,11 @@ below applies to both unless it names one.
   unencrypted, and the live SQLite
   database is never synchronized. Inbox read state, checkout paths, credentials, source
   settings, window layout, drafts, and upload queues stay local.
+- **Recorded work.** Other desktops can read saved Activities, status history and
+  available evidence. Origin details include known actors and short device and checkout
+  labels from the time of the work. A Worktree's full local path stays on the computer
+  that recorded it. Chats, tool output, live work indicators, and controls for approvals,
+  replies, and stops stay on the Chat's host.
 - **Setup.** Settings › Workspace sync takes four steps. First the person says whether
   this computer starts a Workspace or joins one; Start is the default when this computer
   holds tickets or Documents, Join when it is empty, and Join says what it would replace.
@@ -911,11 +1019,13 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
 
 The Agents group in the sidebar Sync status popup shows agent readiness and
 the ticketd skill on this computer. Codex and Claude Code read available
-subscription usage from their installed harness before any Chat starts. The
-row shows the most consumed current window and flags 80% or more. The details
-card shows the reported windows, including model-specific limits where the
-harness supplies them, their resets, and when usage was read. Use the row action
-to check usage again. When the harness has no windows to share, the row reads
+subscription usage from their installed harness before any Chat starts, cache
+the reading in memory on this computer, and refresh it automatically every
+minute while the ticketd window is active. The row shows the most consumed
+current window and flags 80% or more. The details card shows the reported
+windows, including model-specific limits where the harness supplies them, their
+resets, and when usage was read. Use the row action to force a fresh usage
+check immediately. When the harness has no windows to share, the row reads
 “Not reported.” Claude Code's `/usage` command also shows the limits available
 to that account. Account and usage details stay on this computer. A failed read
 keeps prior usage only when the harness confirms the same account. Antigravity
@@ -927,15 +1037,23 @@ shows its setup and skill status with usage marked “Not reported.”
   folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
   A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
   existing Chat.
-  Opening a ticket link from the Chats view shows the ticket at full width.
+  Opening a ticket link from a Chat (a linked-record chip, a mention or a receipt)
+  shows the ticket beside the conversation and temporarily hides the Chats list
+  and Chat details. The ticket's chip stays highlighted. Escape or the ticket's close button
+  restores the previous layout, including the Chat details state, selected
+  transcript, draft, scroll and open file tabs. The same holds for a Chat open
+  beside the Inbox list. In a narrow window the ticket replaces the conversation.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
-- **List order.** The active Chats list shows Working and Not working. A Chat stays in
-  Working while it waits for approval or an answer, or while its background sub-agents
-  keep working. Each group lists Chats newest-created first, as do Archived Chats and
-  Trash. The row shows the latest activity time and retains its unread and attention
-  indicators.
+- **Chats list.** Search locally by title, linked ticket reference or project, and
+  filter by **All**, **Working** or **Unread**. Pin a Chat from its row menu to keep it
+  in **Pinned Chats** at the top of the active list on this device. The remaining
+  active Chats are grouped into Working and Not working. All groups, Archived Chats
+  and Trash list the newest Chats first. A Chat counts as Working while it waits for
+  approval or an answer, or while its background sub-agents keep working. Rows show
+  status, the latest activity time, and a live step or sub-agent count where available. Collapse the list to a rail to give the conversation
+  more room.
 - **Titles.** A Chat is titled by its first line, cut at a word with "…" when it runs
   past 80 characters. A Chat started from a ticket takes the ticket's title instead of
   repeating "Work on T-12:", and the linked chip then shows the reference alone.
@@ -953,6 +1071,26 @@ shows its setup and skill status with usage marked “Not reported.”
   folder is missing, New Chat opens on Scratch. If an existing Chat's folder
   goes missing, it can continue in another Project checkout or a folder chosen
   through the system chooser.
+- **New worktree.** In New Chat, opt in beside a registered Git folder to
+  create a linked checkout from the Project's default branch or another local
+  branch or commit. The branch name is editable. First Send creates the checkout
+  and starts the agent there. If creation or launch fails, the prompt stays in
+  the draft. Retry uses the checkout already created for that send.
+- **Reuse a worktree.** New Chat lists available worktrees in Folder, with
+  worktrees linked to the ticket first. A Chat resumes in its selected
+  checkout. If the folder becomes unavailable, the Chat keeps its history and
+  offers folder recovery. A worktree is in use from the start of a Chat or
+  Automation session until its process exits, including while it waits for work.
+- **Worktree storage.** Settings › Storage lists the worktrees ticketd created on
+  this computer, including archived Projects. Sort by Size or Last file edit,
+  refresh the measurements or open a checkout folder. Size counts regular files
+  including ignored output. Last file edit uses tracked files and unignored
+  new files.
+- **Review worktree removal.** The Storage row menu opens a fresh review of the
+  exact folder, size, current branch, Git state, and any ignored paths. Confirm
+  deletion of ignored files before removing the checkout. Active use, local
+  changes, or unverified ownership block removal. Review again if the checkout
+  changes. Removing the checkout retains the branch, ticket, and Chat history.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the
@@ -975,17 +1113,53 @@ shows its setup and skill status with usage marked “Not reported.”
   Failed; a finished turn is not evidence that the task succeeded. Sending during a
   turn steers it where the harness supports steering. If a permission change is
   pending, the follow-up waits in the queue so it can use the chosen permissions
-  on the next turn. Harnesses without steering also queue follow-ups. ticketd owns
-  the queue. Stop pauses it and requests interruption without claiming every tool
-  stopped.
-- **Chat attachments.** Paste a screenshot or files copied in the system file manager,
-  or choose multiple files with **Attach files**. The composer shows removable filenames
-  and image previews and can send attachments with or without text. Chat captures the
-  bytes when a file is added and supplies native images or readable file copies to the
-  selected harness within its permissions. Queueing, editing, and resending keep the text
+  on the next turn. Harnesses without steering also queue follow-ups. Edit, reorder
+  or remove queued messages before they are sent. Stop pauses the queue and
+  requests interruption without claiming every tool stopped.
+- **Chat attachments.** Drop files onto the Main Chat pane, paste a screenshot or
+  files copied in the system file manager, or choose multiple files with
+  **Attach files**. The composer shows removable file and image previews and can
+  send attachments with or without text. Chat captures the bytes when a file is
+  added and supplies native images or readable file copies to the selected harness
+  within its permissions. Queueing, editing, and resending keep the text
   and files together. While a queued message is being edited, its original text and
   files stay saved in the queue and can be reopened after restarting ticketd. Saving
   the edited message replaces the original. Sent files can be saved from Chat history.
+- **Chat details and sub-agents.** The right sidebar keeps the Agents tree above
+  Files & Attachments, Plan and Context. Open it from the header, or let it open
+  when sub-agents start. In a compact pane it opens as a drawer. The tree follows
+  every reported level of delegation. Filter it by **All**, **Live** or **Attention**,
+  expand a branch, or show earlier finished sub-agents. Use a transcript row, the
+  tree or an ancestor breadcrumb to switch between sub-agent transcripts and
+  Main Chat. An approval marks the asking sub-agent, any collapsed ancestor, the
+  closed sidebar toggle and the Chat row. The selected sub-agent's footer shows
+  its status, any approval and Stop where available. Other sub-agent transcripts
+  offer **Review** to jump to the request. Reported model, usage and file changes
+  appear beside its depth, duration and steps.
+- **Direct sub-agent input.** A Codex child thread can take **Steer** while it is
+  working or **Send** when idle if that thread confirms direct input support. The
+  message appears in the child's transcript and leaves the Main Chat queue alone.
+  The Chat stays Working during the child's turn. A refused send leaves the draft
+  with the error in that view. Claude Code and Antigravity child transcripts have
+  a status footer for inspection. Antigravity reports limited child activity. Its
+  Stop control is in Main Chat and stops the whole Chat.
+- **Files in the conversation.** Supported user images, workspace attachment
+  images and local images in agent replies appear inline. Local Markdown images
+  must resolve to a supported image inside the Chat folder and fit the size limit.
+  Other supported attachments appear as cards. Open images, HTML, PDFs, SVGs, or
+  text in a file tab. Workspace HTML Attachments and ZIPs with browser-ready
+  HTML use the interactive Attachment viewer. External HTTPS and mailto links
+  ask for confirmation. HTML attached directly to a Chat message opens as a
+  static preview. A changed file opens a unified diff from the turn's change
+  summary, edit step or Chat details. **Open externally** is available there.
+  Long command output offers **Wrap** and **Open in tab**. The file tab bar hides
+  when the last tab closes. Each Chat remembers its open tabs across navigation
+  until ticketd restarts.
+- **Find in Chat.** Use Cmd+F (Ctrl+F on Windows and Linux) or the header button to
+  search the loaded messages, progress notes and steps in the selected transcript.
+  Enter and Shift+Enter cycle through highlighted matches. The Main Chat's Turn
+  Outline jumps to turns and sub-agent delegations when there is room and more
+  than one turn is loaded.
 - **Earlier messages.** As you scroll near the top of a Chat, earlier messages
   load automatically and the message you're reading stays in place. If a page
   fails to load, the transcript offers Retry.

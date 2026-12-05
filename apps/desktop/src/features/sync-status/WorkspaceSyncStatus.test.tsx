@@ -150,6 +150,57 @@ test("shows Workspace facts, uploads from the row and opens the existing storage
   expect(api.syncNow).toHaveBeenCalledTimes(1);
 });
 
+test("runs a Workspace sync directly from its detail card", async () => {
+  const status = syncStatus();
+  api.syncNow.mockResolvedValue(status);
+  const card = await details(
+    await mount(status, "Everything is synced"),
+    "Google Drive",
+  );
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "Sync now" }));
+  });
+  expect(api.syncNow).toHaveBeenCalledTimes(1);
+  expect(card.getByRole("button", { name: "Sync now" })).toBeTruthy();
+});
+
+test("Review keeps Settings and the guarded Sync now action in reach", async () => {
+  const status = syncStatus({
+    state: "needs_attention",
+    needs_review: [change],
+  });
+  const sync = deferred<SyncStatus>();
+  api.syncNow.mockReturnValue(sync.promise);
+  const card = await details(
+    await mount(status, "1 thing needs you"),
+    "Google Drive",
+  );
+  const settings = card.getByRole("button", { name: "Settings" });
+  expect(settings.textContent).toBe("");
+  const syncNow = card.getByRole("button", { name: "Sync now" });
+  expect(syncNow.textContent).toBe("");
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "Open in Google Drive" }));
+  });
+  expect(api.openFolder).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(syncNow);
+  expect(syncNow.getAttribute("aria-busy")).toBe("true");
+  expect(
+    screen.queryByRole("button", { name: "Sync Google Drive now" }),
+  ).toBeNull();
+  fireEvent.click(syncNow);
+  expect(api.syncNow).toHaveBeenCalledTimes(1);
+
+  await act(async () => sync.resolve(status));
+  expect(syncNow.getAttribute("aria-busy")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Sync Google Drive now" }),
+  ).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Review" }));
+  expect(openReview).toHaveBeenCalledTimes(1);
+});
+
 test("only the latest folder-opening attempt can show its failure", async () => {
   const trigger = await mount(syncStatus(), "Everything is synced");
   const card = await details(trigger, "Google Drive");
@@ -316,6 +367,7 @@ test.each([
     expect(description.textContent?.match(/changes are saved/gi)).toHaveLength(
       1,
     );
+    expect(card.queryByRole("button", { name: "Sync now" })).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Review" }));
     expect(openReview).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();

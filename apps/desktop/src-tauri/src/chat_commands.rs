@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
@@ -30,7 +31,7 @@ use crate::chats::{
 use crate::ticket_agents::TicketAgentView;
 use ticketd_chat_host::attention::{Alert, Notifier, Row, badge_text};
 
-/// Fired when any Chat's list row or the counts may have changed. Payload: `Overview`.
+/// Fired when a Chat row, count or ticket's agents may have changed.
 const OVERVIEW_EVENT: &str = "chat-overview";
 /// Fired when Quit was asked for. Payload: `Stopping`.
 const QUIT_EVENT: &str = "chat-quit-requested";
@@ -229,20 +230,26 @@ pub fn watch_overview(app: &AppHandle) {
         let (mut seen, mut shown) = (None, None);
         // The ticket labels as last announced: a label appears, changes and goes with
         // the overview event, which lists and labels fetch again on.
-        let mut labels = LabelWatch::new(read_labels(&chats));
-        let mut label_retry: Option<Instant> = None;
+        let mut labels = LabelWatch::new(None);
         let mut notifier = Notifier::default();
         let mut project_retry = chats
             .refresh_projects()
             .err()
             .map(|_| Instant::now() + OVERVIEW_INTERVAL);
         // The first reading sets what is already there; nothing in it is announced.
-        if let Ok((overview, rows, trashed)) = chats.overview_digest() {
+        let current = read_labels(&chats);
+        let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
             set_badge(&app, overview.app_icon);
-            let _ = app.emit(OVERVIEW_EVENT, overview);
-        }
+            Some(emit_overview(&app, overview, current.as_ref()))
+        } else {
+            None
+        };
+        labels.after_overview(current, sent);
+        let mut label_retry = labels
+            .retry_due()
+            .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
@@ -275,7 +282,7 @@ pub fn watch_overview(app: &AppHandle) {
                 labels.announce(
                     read_labels(&chats),
                     || chats.overview().ok(),
-                    |overview| app.emit(OVERVIEW_EVENT, overview).is_ok(),
+                    |counts, current| emit_overview(&app, counts, Some(current)),
                 );
                 label_retry = labels
                     .retry_due()
@@ -313,7 +320,7 @@ pub fn watch_overview(app: &AppHandle) {
                 shown = Some(digest);
                 update_tray(&app, &overview);
                 set_badge(&app, overview.app_icon);
-                sent = Some(app.emit(OVERVIEW_EVENT, overview).is_ok());
+                sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
             labels.after_overview(current, sent);
             label_retry = labels
@@ -324,6 +331,25 @@ pub fn watch_overview(app: &AppHandle) {
 }
 
 type LabelDigest = Vec<(String, Vec<TicketAgentView>)>;
+
+/// Counts and the local ticket agents, with one digest shared by the renderer.
+#[derive(Clone, Serialize)]
+pub struct ChatOverview<T> {
+    #[serde(flatten)]
+    counts: Overview,
+    ticket_agents: Option<T>,
+}
+
+fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&LabelDigest>) -> bool {
+    app.emit(
+        OVERVIEW_EVENT,
+        ChatOverview {
+            counts,
+            ticket_agents,
+        },
+    )
+    .is_ok()
+}
 
 /// What one look at the ticket labels came to.
 #[derive(Debug, PartialEq, Eq)]
@@ -402,17 +428,17 @@ impl LabelWatch {
         &mut self,
         current: Option<LabelDigest>,
         overview: impl FnOnce() -> Option<T>,
-        emit: impl FnOnce(T) -> bool,
+        emit: impl FnOnce(T, &LabelDigest) -> bool,
     ) -> Announced {
-        if current.is_none() {
+        let Some(current_labels) = current.as_ref() else {
             self.failed();
             return Announced::Retry;
-        }
+        };
         if !self.changed(&current) {
             self.settled();
             return Announced::Quiet;
         }
-        if overview().is_some_and(emit) {
+        if overview().is_some_and(|overview| emit(overview, current_labels)) {
             self.sent(current);
             Announced::Sent
         } else {
@@ -484,8 +510,24 @@ pub async fn chat_set_muted(
 }
 
 #[tauri::command]
-pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<Overview> {
-    bridge.chats.overview()
+pub async fn chat_set_pinned(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    pinned: bool,
+) -> Outcome<()> {
+    bridge.chats.set_pinned(&chat_id, pinned).await
+}
+
+#[tauri::command]
+pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<LabelDigest>> {
+    overview_for_window(&bridge.chats)
+}
+
+fn overview_for_window(chats: &Chats) -> Outcome<ChatOverview<LabelDigest>> {
+    Ok(ChatOverview {
+        counts: chats.overview()?,
+        ticket_agents: read_labels(chats),
+    })
 }
 
 #[tauri::command]
@@ -505,8 +547,20 @@ pub async fn chat_harnesses(bridge: State<'_, ChatBridge>) -> Outcome<Vec<Harnes
 pub async fn chat_harness_usage(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    force: Option<bool>,
 ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-    bridge.chats.read_usage(&harness_id).await
+    bridge
+        .chats
+        .read_usage(&harness_id, force.unwrap_or(false))
+        .await
+}
+
+/// Currently cached device-local harness usage readings without spawning probes.
+#[tauri::command]
+pub fn chat_harness_usage_cached(
+    bridge: State<'_, ChatBridge>,
+) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
+    bridge.chats.cached_usages()
 }
 
 /// The compiled-in harnesses and their declared policies, without probing installations.
@@ -545,6 +599,21 @@ pub fn chat_folder_project(
     path: String,
 ) -> Outcome<Option<crate::chat_view::ProjectRef>> {
     bridge.chats.folder_project(&path)
+}
+
+#[tauri::command(async)]
+pub fn chat_worktree_branch_choices(
+    bridge: State<'_, ChatBridge>,
+    path: String,
+) -> Outcome<Option<ticketd_core::WorktreeBranchChoices>> {
+    bridge.chats.worktree_branch_choices(&path)
+}
+
+#[tauri::command(async)]
+pub fn chat_worktree_folders(
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Vec<ticketd_core::ManagedWorktree>> {
+    bridge.chats.worktree_folders()
 }
 
 #[tauri::command]
@@ -613,6 +682,35 @@ pub fn chat_capture_attachment(
 }
 
 #[tauri::command(async)]
+pub fn chat_attachment_preview(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+    bridge.chats.attachment_preview(&chat_id, &attachment_id)
+}
+
+#[tauri::command]
+pub async fn chat_attachment_pdf(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<tauri::ipc::Response> {
+    let chats = Arc::clone(&bridge.chats);
+    tauri::async_runtime::spawn_blocking(move || {
+        chats
+            .attachment_pdf(&chat_id, &attachment_id)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| ChatFailure {
+        code: "failed",
+        message: error.to_string(),
+        prepared_worktree: None,
+    })?
+}
+
+#[tauri::command(async)]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -647,6 +745,11 @@ pub async fn chat_ticket_agents(
     bridge.chats.ticket_agents(&ticket_id)
 }
 
+#[tauri::command]
+pub async fn chat_dismiss_ticket_work(bridge: State<'_, ChatBridge>, id: String) -> Outcome<()> {
+    bridge.chats.dismiss_ticket_work(&id)
+}
+
 /// The whole output of one step, which views carry only the last lines of until its
 /// row opens.
 #[tauri::command(async)]
@@ -675,6 +778,19 @@ pub async fn chat_remove_queued(
         bridge.chats.remove_queued(&chat_id, &queued_id).await?;
         Ok(None)
     }
+}
+
+#[tauri::command]
+pub async fn chat_reorder_queued(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    expected_order: Vec<String>,
+    order: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .reorder_queued(&chat_id, expected_order, order)
+        .await
 }
 
 #[tauri::command(async)]
@@ -725,6 +841,25 @@ pub async fn chat_change_setting(
     bridge.chats.change_setting(&chat_id, setting, &value).await
 }
 
+#[tauri::command(async)]
+pub fn chat_file_diff(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    tool_id: Option<String>,
+) -> Outcome<ticketd_core::ChatFileDiff> {
+    bridge.chats.file_diff(&chat_id, &path, tool_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn chat_read_local_image(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<String> {
+    bridge.chats.read_local_image(&chat_id, &path)
+}
+
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
 /// system's default app for its type, as attachments open. A program or script is
 /// shown in the file manager instead of being run. Fails as `gone` when the
@@ -761,6 +896,7 @@ pub fn chat_open_folder(
         .map_err(|error| ChatFailure {
             code: "failed",
             message: format!("Couldn't open the folder: {error}"),
+            prepared_worktree: None,
         })
 }
 
@@ -783,12 +919,27 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: format!("Couldn't open {name}. {reason}"),
+        prepared_worktree: None,
     }
 }
 
 #[tauri::command]
 pub async fn chat_stop(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
     bridge.chats.stop(&chat_id).await
+}
+
+/// Sends text directly to a sub-agent that accepts input.
+#[tauri::command]
+pub async fn chat_send_sub_agent(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent: String,
+    text: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .await
 }
 
 /// Stops one sub-agent of a Chat and nothing else. Stale when it no longer runs.
@@ -931,7 +1082,7 @@ pub async fn restore_workspace(
         .await;
     // Everything the background loops follow was replaced.
     crate::wake::CHANGED.notify();
-    if let Ok(overview) = chats.overview() {
+    if let Ok(overview) = overview_for_window(&chats) {
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }
     restored
@@ -957,6 +1108,9 @@ pub fn show_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.chats.notify_usage_activity();
     }
     app.remove_tray_by_id(TRAY_ID);
 }
@@ -1088,6 +1242,7 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
+                bridge.chats.notify_usage_activity();
                 // Without a tray icon, starting ticketd again brings the window back.
                 let overview = bridge.chats.overview().unwrap_or(Overview {
                     working: bridge.chats.working(),
@@ -1143,26 +1298,26 @@ mod tests {
 
         // The overview cannot be read: nothing is announced and the change is kept.
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || None::<u8>, |_| true),
+            watch.announce(Some(labels("T-2")), || None::<u8>, |_, _| true),
             Announced::Retry
         );
         assert!(watch.changed(&Some(labels("T-2"))));
 
         // The event cannot be sent: kept too.
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || Some(1), |_| false),
+            watch.announce(Some(labels("T-2")), || Some(1), |_, _| false),
             Announced::Retry
         );
         assert!(watch.changed(&Some(labels("T-2"))));
 
         // Sent: the change is announced once.
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || Some(1), |_| true),
+            watch.announce(Some(labels("T-2")), || Some(1), |_, _| true),
             Announced::Sent
         );
         assert!(!watch.changed(&Some(labels("T-2"))));
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || Some(1), |_| true),
+            watch.announce(Some(labels("T-2")), || Some(1), |_, _| true),
             Announced::Quiet
         );
     }
@@ -1173,13 +1328,13 @@ mod tests {
         assert!(!watch.retry_due(), "nothing failed yet");
         let mut attempts = 1;
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || None::<u8>, |_| true),
+            watch.announce(Some(labels("T-2")), || None::<u8>, |_, _| true),
             Announced::Retry
         );
         while watch.retry_due() {
             attempts += 1;
             assert_eq!(
-                watch.announce(Some(labels("T-2")), || None::<u8>, |_| true),
+                watch.announce(Some(labels("T-2")), || None::<u8>, |_, _| true),
                 Announced::Retry
             );
             assert!(attempts <= 100, "the retry never ends");
@@ -1188,7 +1343,7 @@ mod tests {
 
         // The next ordinary wake still finds the change, and a send settles the watch.
         assert_eq!(
-            watch.announce(Some(labels("T-2")), || Some(1), |_| true),
+            watch.announce(Some(labels("T-2")), || Some(1), |_, _| true),
             Announced::Sent
         );
         assert!(!watch.retry_due());

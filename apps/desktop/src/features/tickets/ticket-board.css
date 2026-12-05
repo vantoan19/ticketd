@@ -122,10 +122,20 @@
 .board-card-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   min-width: 0;
-  height: 20px;
+  min-height: 20px;
   padding-inline-start: var(--board-reference-inset);
+}
+.board-card-top .ui-badge-source {
+  flex: none;
+  max-width: 100%;
+}
+.board-card-top .ui-badge-source > span[aria-hidden] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .board-card-top .ui-badge-ticket-tag {
   min-width: 0;

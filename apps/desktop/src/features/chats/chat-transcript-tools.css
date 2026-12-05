@@ -1,0 +1,14 @@
+.chat-pane ::highlight(chat-search-match) {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.chat-pane ::highlight(chat-search-current) {
+  background-color: var(--foreground);
+  color: var(--background);
+}
+
+.chat-pane [data-chat-active-match] {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
+}

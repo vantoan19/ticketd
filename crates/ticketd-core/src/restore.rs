@@ -28,7 +28,7 @@ fn sibling(workspace: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn reported_path(path: PathBuf) -> PathBuf {
+pub(crate) fn reported_path(path: PathBuf) -> PathBuf {
     // canonicalize supplies Windows' internal verbatim prefix; keep the public
     // safety-path contract usable with ordinary paths and CLI consumers.
     #[cfg(windows)]
@@ -48,15 +48,30 @@ pub(crate) fn pending(workspace: &Path) -> bool {
     sibling(workspace, ".restore.json").exists()
 }
 
+// Restore can stage a backup before migration. Keep the predicate for formats
+// where every user message belonged to Main Chat.
+const LEGACY_QUEUED_CHAT_INPUT: &str = "m.role = 'user'
+    AND NOT EXISTS (
+        SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
+        AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
+             OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
+    )";
+
 fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     if !backup::table_exists(staged, "chats")? {
         return Ok(());
     }
-    let has_held_edits: bool = staged.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'editing')",
+    let (has_held_edits, has_sub_agent_input): (bool, bool) = staged.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'editing'),
+                EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'sub_agent_id')",
         [],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let queued = if has_sub_agent_input {
+        QUEUED_CHAT_INPUT
+    } else {
+        LEGACY_QUEUED_CHAT_INPUT
+    };
     let unheld = if has_held_edits {
         "AND m.editing = 0"
     } else {
@@ -66,7 +81,7 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
         &format!(
             "UPDATE chats SET queue_paused = 1 WHERE queue_paused = 0 AND EXISTS (
                 SELECT 1 FROM chat_messages m
-                WHERE m.chat_id = chats.id AND {QUEUED_CHAT_INPUT} {unheld}
+                WHERE m.chat_id = chats.id AND {queued} {unheld}
             )"
         ),
         [],

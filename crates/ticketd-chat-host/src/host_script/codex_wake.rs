@@ -358,10 +358,7 @@ async fn each_finish_wakes_the_main_agent_once_while_the_other_sub_agent_still_r
         Some(ChatTurnStarter::Ticketd)
     );
 
-    let snapshot = h
-        .core()
-        .chat_snapshot(h.chat_id(), 5_000)
-        .expect("the Chat's history");
+    let snapshot = h.snapshot_for_fixture();
     // The change log's sequence counts every write, which varies with how the host's
     // tasks interleave under load: it is not what the view is built from.
     let stored = super::sub_agents::made_stable(

@@ -1,0 +1,35 @@
+/* The built-in icon picker (Settings > Tags > a tag > Icon): 9 columns of
+   32px cells with 2px gaps under sticky headings. */
+
+/* A fixed height, so typing never moves the footer. A short window shrinks it. */
+.tag-icon-body [data-slot="command-list"] {
+  height: min(
+    320px,
+    calc(var(--radix-popover-content-available-height) - 120px)
+  );
+  max-height: none;
+  padding-bottom: 4px;
+  /* A cell scrolled into view stops below the sticky heading (12px/16px text, 6px padding). */
+  scroll-padding-top: 28px;
+}
+/* Shared CommandGroup clips; clipped, it would be the sticky headings' container. */
+.tag-icon-body [data-slot="command-group"] {
+  overflow: visible;
+}
+.tag-icon-body [cmdk-group-heading] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--popover);
+}
+.tag-icon-body [cmdk-group-items] {
+  display: grid;
+  grid-template-columns: repeat(9, 32px);
+  gap: 2px;
+}
+.tag-icon-glyph {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 100%;
+}

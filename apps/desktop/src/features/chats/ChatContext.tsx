@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
-  PopoverBody,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -80,7 +79,7 @@ function FolderLead({ chat }: { chat: ChatState }) {
   return <Folder aria-hidden />;
 }
 
-function FolderGroup({ chat }: { chat: ChatState }) {
+export function FolderGroup({ chat }: { chat: ChatState }) {
   const { copied, copy } = useCopy();
   const { folder } = chat;
   const branch = folder.branch;
@@ -214,7 +213,7 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
   );
 }
 
-function ContextGroup({
+export function ContextGroup({
   context,
   asOf,
   groupRef,
@@ -488,20 +487,18 @@ function ContextPopover({
             }
           }}
         >
-          <PopoverBody>
-            <div className="chat-pop">
-              <FolderGroup chat={chat} />
-              <HarnessGroup chat={chat} />
-              <WorkflowGuideGroup guide={guide} />
-              {chat.context && (
-                <ContextGroup
-                  context={chat.context}
-                  asOf={asOf}
-                  groupRef={group}
-                />
-              )}
-            </div>
-          </PopoverBody>
+          <div className="chat-pop">
+            <FolderGroup chat={chat} />
+            <HarnessGroup chat={chat} />
+            <WorkflowGuideGroup guide={guide} />
+            {chat.context && (
+              <ContextGroup
+                context={chat.context}
+                asOf={asOf}
+                groupRef={group}
+              />
+            )}
+          </div>
           <PlacesGroup
             chat={chat}
             guideAction={

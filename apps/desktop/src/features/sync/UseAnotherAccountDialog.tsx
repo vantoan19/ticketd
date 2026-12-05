@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { UserRound } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { attachments } from "@/lib/api/attachments";
 import "./sync.css";
@@ -51,6 +52,7 @@ export function UseAnotherAccountDialog({
       title="Use another Google account?"
       description={`Files and Workspace sync use one Google account${account ? `, ${account}` : ""}. Switching changes both.`}
       primaryLabel="Use another account"
+      primaryIcon={<UserRound />}
       blockedReason={null}
       size="sm"
       onSubmit={onConfirm}

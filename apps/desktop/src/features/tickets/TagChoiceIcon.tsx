@@ -1,25 +1,10 @@
-import {
-  Bug,
-  FlaskConical,
-  PenTool,
-  Sparkles,
-  Tag,
-  Wrench,
-} from "lucide-react";
+import { Tag } from "lucide-react";
+import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
 import type {
   TicketTagColor,
-  TicketTagGlyph,
   TicketTagIcon,
 } from "@/lib/api/ticket-tag-groups";
 import "./ticket-tag-appearance.css";
-
-const glyphs = {
-  bug: Bug,
-  pen_tool: PenTool,
-  sparkles: Sparkles,
-  flask_conical: FlaskConical,
-  wrench: Wrench,
-} satisfies Record<TicketTagGlyph, typeof Tag>;
 
 /** The shared tag marker. Space for a glyph is aligned with ordinary dots. */
 export function TagChoiceIcon({
@@ -40,7 +25,8 @@ export function TagChoiceIcon({
       </span>
     );
   }
-  const Glyph = icon?.kind === "builtin" ? glyphs[icon.glyph] : Tag;
+  const Glyph =
+    icon?.kind === "builtin" ? (tagGlyph(icon.glyph)?.icon ?? Tag) : Tag;
   return (
     <span
       aria-hidden

@@ -6,6 +6,7 @@ import {
   Folder,
   Layers,
   Paperclip,
+  Power,
   Ticket,
   Workflow,
   Tags,
@@ -32,6 +33,7 @@ const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   automation: Workflow,
   attachment: Paperclip,
   attachment_tags: Tags,
+  record_origin: FileText,
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */
@@ -117,6 +119,7 @@ export function ExitDialog() {
             : "They are saved on this computer and upload the next time ticketd is open."
       }
       primaryLabel={finishing ? "Quit now" : "Quit"}
+      primaryIcon={<Power />}
       primaryVariant="destructive"
       cancelLabel="Keep open"
       showClose={false}

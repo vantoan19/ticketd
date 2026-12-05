@@ -116,7 +116,7 @@ pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool,
 }
 
 /// The schema objects a Workspace of this format version has but `connection` lacks:
-/// tables, `table.column`s, triggers and unique indexes, by name. The Workspace format
+/// tables, `table.column`s, triggers, views and unique indexes, by name. The Workspace format
 /// module builds the version in memory, so no list here can drift from the migrations.
 ///
 /// Context identities, derived indexes and capture triggers are all part of that check:

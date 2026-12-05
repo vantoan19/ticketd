@@ -3,13 +3,37 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use serde_json::{Value, json};
-use ticketd_core::ChatToolState;
+use ticketd_core::{ChatFilePatch, ChatPatch, ChatToolState};
 
 use crate::tool_steps::{
     CommandFacts, FileTargets, LineCounts, OmittedFiles, ReadAction, ReadTarget, StepAction,
     StepOutcomeOverride, ToolEvidence, ToolStep, shell_step,
 };
 use crate::{FileChangeKind, MAX_PROVIDER_DETAIL_BYTES, ProviderDetail, WebAction, diffstat};
+
+pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
+    let Ok(input) = serde_json::from_str::<Value>(input) else {
+        return Vec::new();
+    };
+    if input["type"] != "fileChange" {
+        return Vec::new();
+    }
+    input["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|change| {
+            let path = change["path"].as_str()?.to_owned();
+            let diff = change["diff"].as_str()?.to_owned();
+            let change = match file_kind(change) {
+                FileChangeKind::Added => ChatPatch::Added(diff),
+                FileChangeKind::Deleted => ChatPatch::Deleted(diff),
+                _ => ChatPatch::Unified(diff),
+            };
+            Some(ChatFilePatch { path, change })
+        })
+        .collect()
+}
 
 pub(crate) fn read_codex_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
     let input = serde_json::from_str::<Value>(evidence.input).ok();

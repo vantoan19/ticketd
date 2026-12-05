@@ -1,7 +1,7 @@
 // The stdio protocol between the Rust Chat host and this bridge: one JSON object
 // per line, commands on stdin and events on stdout.
 
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { z } from "zod";
 
 export const PROTOCOL_VERSION = 1;
@@ -14,6 +14,19 @@ export const SDK_CLAUDE_CODE_VERSION = "2.1.322";
 const id = z.string().min(1).max(200);
 const generation = z.number().int().nonnegative();
 const absolutePath = z.string().refine(isAbsolute, "must be an absolute path");
+const managedProcessMarker = absolutePath.refine((path) => {
+  const [name, machine, boot, ...unexpected] = basename(path).split(".");
+  return (
+    name?.startsWith("child-") &&
+    z.uuid().safeParse(name.slice("child-".length)).success &&
+    unexpected.length === 0 &&
+    ((machine === undefined && boot === undefined) ||
+      (machine !== undefined &&
+        boot !== undefined &&
+        /^[0-9a-f]{64}$/.test(machine) &&
+        /^[0-9a-f]{32}$/.test(boot)))
+  );
+}, "must be a worktree process marker path");
 const attachment = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("image"),
@@ -68,6 +81,7 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     generation,
     cwd: absolutePath,
     claude_executable: absolutePath,
+    managed_process_markers: z.array(managedProcessMarker).min(1).optional(),
     resume_session_id: z.string().min(1).optional(),
     // New Chat's picks; without one Claude Code's own setting applies.
     model: z.string().min(1).optional(),
@@ -194,6 +208,8 @@ export type ToolOutcome =
       /** Counted from the patch Claude Code reported, or a new file's content. */
       added_lines: number | null;
       removed_lines: number | null;
+      /** A complete unified patch when it fits the Step's storage budget. */
+      patch?: string;
     }
   | { kind: "task_created"; task_id: string; subject: string }
   | { kind: "task_updated"; task_id: string; success: boolean }
@@ -228,6 +244,7 @@ type EventBody =
       event: "hello";
       id: string;
       protocol: number;
+      managed_process_markers: 2;
       sdk_version: string;
       sdk_claude_code_version: string;
     }
@@ -456,6 +473,7 @@ type EventBody =
       /** Set when the task moved to (or out of) the background. */
       background: boolean | null;
       error: string | null;
+      usage: { total_tokens: number } | null;
     }
   | {
       /** A sub-agent run ended, as the SDK's task notification says. */
@@ -468,6 +486,7 @@ type EventBody =
       /** Set when it did not end in an ordinary way: `worker_restart`. */
       reason: string | null;
       summary: string;
+      usage: { total_tokens: number } | null;
     }
   | {
       event: "sdk_message_unmapped";

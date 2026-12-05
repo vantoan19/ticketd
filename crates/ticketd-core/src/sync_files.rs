@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
+use crate::provenance::{self, OriginChannel};
 use crate::{
-    DocumentRole, Error, Status, Workspace, document_links, history,
+    DocumentRole, Error, Status, TicketTagIcon, Workspace, document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source,
     sync::{RecordKind, mark_dirty, ticket_tags},
@@ -37,10 +38,11 @@ pub enum SyncKind {
     /// Before Automations, whose steps name agents.
     AutomationAgent,
     Automation,
+    RecordOrigin,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -51,6 +53,7 @@ impl SyncKind {
         Self::Ticket,
         Self::AutomationAgent,
         Self::Automation,
+        Self::RecordOrigin,
     ];
 
     /// The kind as a file's `kind` field and the sync tables spell it.
@@ -66,6 +69,7 @@ impl SyncKind {
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
+            Self::RecordOrigin => "record_origin",
         }
     }
 
@@ -86,6 +90,14 @@ impl SyncKind {
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
+            Self::RecordOrigin => "record_origins",
+        }
+    }
+
+    pub(crate) fn scan_table(self) -> &'static str {
+        match self {
+            Self::RecordOrigin => "portable_record_origins",
+            _ => self.table(),
         }
     }
 }
@@ -104,10 +116,14 @@ const FILE_FORMAT_WITH_PROJECT_ARCHIVE: i64 = 4;
 const FILE_FORMAT_WITH_DOCUMENT_SUMMARY: i64 = 5;
 const FILE_FORMAT_WITH_DOCUMENT_ROLE: i64 = 6;
 const FILE_FORMAT_WITH_GROUP_VALUES: i64 = 7;
+const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
+/// A tag appearance whose icon is a built-in glyph beyond the first five. The release this
+/// builds on (v0.2.0-rc.5) already reads format 8 with only those five, so these need a number
+/// it does not read.
+const FILE_FORMAT_WITH_TAG_GLYPHS: i64 = 9;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_SCOPED_TAGS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TAG_GLYPHS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -179,6 +195,8 @@ pub struct MissingTarget {
 #[derive(Clone, Copy)]
 enum Type {
     Text,
+    OriginLabel,
+    OriginKind,
     /// Text that must not be blank.
     Name,
     Flag,
@@ -207,6 +225,25 @@ enum Type {
 
 /// Name, type, and whether the field is required.
 type Field = (&'static str, Type, bool);
+
+const RECORD_ORIGIN: &[Field] = &[
+    ("record_kind", Type::OriginKind, true),
+    ("record_id", Type::Id, true),
+    ("ticket_id", Type::Id, false),
+    ("created_at", Type::Time, true),
+    ("actor", Type::OriginLabel, false),
+    ("device_label", Type::OriginLabel, false),
+    ("checkout_label", Type::OriginLabel, false),
+    ("channel", Type::Choice(OriginChannel::KEYS), false),
+    ("source_label", Type::OriginLabel, false),
+    ("from_status", Type::Status, false),
+    ("to_status", Type::Status, false),
+    (
+        "work_action",
+        Type::Choice(crate::TicketWorkAction::KEYS),
+        false,
+    ),
+];
 
 const TICKET: &[Field] = &[
     ("ref", Type::Reference, true),
@@ -443,6 +480,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
+        Block::Record(SyncKind::RecordOrigin) => (RECORD_ORIGIN, false),
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
     };
@@ -672,6 +710,8 @@ fn removal_number(item: &str) -> bool {
 fn expected(kind: Type) -> String {
     match kind {
         Type::Text => "text; put the value in quotes".into(),
+        Type::OriginLabel => "a short origin label with no path separators".into(),
+        Type::OriginKind => "an attributable record kind".into(),
         Type::Name => "text that is not blank".into(),
         Type::Flag => "true or false".into(),
         Type::Time => "a time such as \"2026-11-11T09:30:00Z\"".into(),
@@ -730,6 +770,10 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         | (_, SyncValue::Flag(_) | SyncValue::Set(_)) => false,
         (Type::Count, SyncValue::Text(text)) => text.parse::<u32>().is_ok_and(|count| count > 0),
         (Type::Text, SyncValue::Text(_)) => true,
+        (Type::OriginLabel, SyncValue::Text(text)) => {
+            provenance::label(text).as_deref() == Some(text)
+        }
+        (Type::OriginKind, SyncValue::Text(text)) => provenance::Kind::parse(text).is_some(),
         (Type::Name, SyncValue::Text(text)) => !text.trim().is_empty(),
         (Type::Time, SyncValue::Text(text)) => chrono::DateTime::parse_from_rfc3339(text).is_ok(),
         (Type::Id, SyncValue::Text(text)) => is_guid(text),
@@ -794,6 +838,12 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
     }
 }
 
+fn has_new_glyph(fields: &Fields) -> bool {
+    text(fields, "icon")
+        .and_then(|icon| serde_json::from_str::<TicketTagIcon>(icon).ok())
+        .is_some_and(|icon| matches!(icon, TicketTagIcon::Builtin { glyph } if !glyph.is_legacy()))
+}
+
 /// A line of text that would read as file structure and is therefore written escaped.
 fn structural(line: &str) -> bool {
     line.trim_start_matches('\\').starts_with("<!-- ticketd:")
@@ -832,6 +882,13 @@ fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels
         }
         Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        // A released ticketd rejects a glyph outside its five as a mistake and replaces the file,
+        // even one that reads format 8; only a number it does not read makes it leave the file
+        // alone. The format follows the icon, so a legacy glyph, an image or no icon returns to
+        // format 1.
+        Block::Record(SyncKind::TicketTagAppearance) if has_new_glyph(fields) => {
+            FILE_FORMAT_WITH_TAG_GLYPHS
+        }
         Block::Record(SyncKind::Ticket) if fields.contains_key(ticket_tags::SCOPED_TICKET) => {
             FILE_FORMAT_WITH_SCOPED_TAGS
         }
@@ -1231,6 +1288,7 @@ impl SyncRecord {
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
+            SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
             | SyncKind::Project
@@ -1334,6 +1392,7 @@ impl SyncRecord {
             record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
         record.parts.sort_by(|a, b| a.order().cmp(&b.order()));
         record.validate()?;
+        redact_worktree_paths(&mut record.parts);
         if record.kind == SyncKind::TicketTagLayout {
             ticket_tags::canonicalize_layout(&mut record, format >= FILE_FORMAT_WITH_SCOPED_TAGS)?;
         }
@@ -1392,6 +1451,9 @@ impl SyncRecord {
         }
         if ticket_tags::is_vocabulary(self.kind) {
             ticket_tags::validate(self)?;
+        }
+        if self.kind == SyncKind::RecordOrigin {
+            provenance::validate_sync_record(self)?;
         }
         if self.kind == SyncKind::Automation {
             crate::automations::from_file_body(text(&self.fields, "body").unwrap_or(""))?;
@@ -1588,6 +1650,7 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
+        redact_worktree_paths(&mut record.parts);
         if ticket_tags::collection(record.kind).is_some() {
             ticket_tags::read_assignments(c, record)?;
         }
@@ -1603,6 +1666,22 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
         }
     }
     Ok(record)
+}
+
+fn worktree_label(part: &SyncPart) -> Option<String> {
+    if part.kind == SyncPartKind::Evidence && text(&part.fields, "kind") == Some("worktree") {
+        text(&part.fields, "value").map(crate::evidence::worktree_label)
+    } else {
+        None
+    }
+}
+
+fn redact_worktree_paths(parts: &mut [SyncPart]) {
+    for part in parts {
+        if let Some(label) = worktree_label(part) {
+            part.fields.insert("value".into(), SyncValue::Text(label));
+        }
+    }
 }
 
 /// Format 92 reads tickets without the later source presentation fields.
@@ -1631,6 +1710,14 @@ fn read_record_before_source_presentation(
         SyncKind::Project => &[(
             "SELECT name, archived FROM projects WHERE id = ?1",
             &["name", "archived"],
+        )],
+        SyncKind::RecordOrigin => &[(
+            "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
+                    channel, source_label, from_status, to_status, work_action FROM record_origins WHERE id = ?1",
+            &[
+                "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
+                "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
+            ],
         )],
         SyncKind::Document => &[(
             "SELECT title, summary, body, created_at, originating_activity_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role FROM documents d WHERE id = ?1",
@@ -1738,7 +1825,8 @@ fn read_record_before_source_presentation(
         | SyncKind::Ticket
         | SyncKind::TicketTagLayout
         | SyncKind::TicketTagAppearance
-        | SyncKind::AttachmentTags => {}
+        | SyncKind::AttachmentTags
+        | SyncKind::RecordOrigin => {}
     }
     let mut parts = Vec::new();
     if kind == SyncKind::Ticket {
@@ -1867,6 +1955,7 @@ fn github_identity_update(before: &Fields, after: &Fields) -> Option<GithubIdent
 struct Apply<'a> {
     c: &'a Connection,
     record: &'a SyncRecord,
+    status_origin: Option<&'a str>,
     missing: Vec<MissingTarget>,
 }
 
@@ -1999,8 +2088,9 @@ impl Apply<'_> {
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
-            | SyncKind::AttachmentTags => {
-                return Err(bad("a vocabulary record must be applied as a whole"));
+            | SyncKind::AttachmentTags
+            | SyncKind::RecordOrigin => {
+                return Err(bad("this record kind must be applied as a whole"));
             }
         }
         Ok(())
@@ -2265,8 +2355,26 @@ impl Apply<'_> {
                 document_links::index_external_activity(c, &part.id, brief)?;
             }
             SyncPartKind::Evidence => {
+                let label = worktree_label(part);
+                let value = label.as_deref().or_else(|| field("value"));
+                // A remote edit to the name or other fields need not replace this
+                // computer's path when the chosen Worktree is the same.
+                let local_value = current
+                    .filter(|part| {
+                        field("kind") == Some("worktree")
+                            && text(&part.fields, "kind") == Some("worktree")
+                            && text(&part.fields, "value") == value
+                    })
+                    .map(|_| {
+                        c.query_row(
+                            "SELECT value FROM evidence WHERE id = ?1",
+                            [&part.id],
+                            |row| row.get::<_, String>(0),
+                        )
+                    })
+                    .transpose()?;
                 c.execute("INSERT INTO evidence (id, ticket_id, kind, name, value, created_at, updated_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent",
-                    params![part.id, ticket, field("kind"), field("name"), field("value"), field("created_at"), field("updated_at"), field("agent")])?;
+                    params![part.id, ticket, field("kind"), field("name"), local_value.as_deref().or(value), field("created_at"), field("updated_at"), field("agent")])?;
             }
         }
         Ok(())
@@ -2336,13 +2444,13 @@ impl Apply<'_> {
                 if let (
                     SyncKind::Ticket,
                     "status",
-                    false,
                     Some(SyncValue::Text(from)),
                     Some(SyncValue::Text(to)),
-                ) = (record.kind, name, created, before, after)
+                ) = (record.kind, name, before, after)
+                    && (!created || self.status_origin.is_some())
                 {
                     // A review decision on this device is tied to one status history row.
-                    history::insert(c, &record.id, "status", from, to, None)?;
+                    history::insert_sync_snapshot(c, &record.id, from, to, self.status_origin)?;
                 }
             }
         }
@@ -2421,7 +2529,8 @@ impl Apply<'_> {
                 | SyncKind::Automation
                 | SyncKind::TicketTagLayout
                 | SyncKind::TicketTagAppearance
-                | SyncKind::AttachmentTags => {}
+                | SyncKind::AttachmentTags
+                | SyncKind::RecordOrigin => {}
             }
         }
         if matches!(
@@ -2479,7 +2588,7 @@ impl Workspace {
         }
         let mut statement = self
             .connection
-            .prepare(&format!("SELECT id FROM {} ORDER BY id", kind.table()))?;
+            .prepare(&format!("SELECT id FROM {} ORDER BY id", kind.scan_table()))?;
         Ok(statement
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?)
@@ -2501,7 +2610,8 @@ impl Workspace {
             SyncKind::Ticket
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
-            | SyncKind::AttachmentTags => Error::NotFound(id.to_owned()),
+            | SyncKind::AttachmentTags
+            | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
         })
@@ -2540,9 +2650,21 @@ impl Workspace {
     /// the record as it is, bypassing Inbox delivery and the rules for edits made on this
     /// device (Trash, archived Plans and Projects, external ownership, dependency loops).
     pub fn apply_sync_record(&mut self, record: &SyncRecord) -> Result<Vec<MissingTarget>, Error> {
+        self.apply_sync_record_with_status_origin(record, None)
+    }
+
+    pub(crate) fn apply_sync_record_with_status_origin(
+        &mut self,
+        record: &SyncRecord,
+        status_origin: Option<&str>,
+    ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
         crate::write_scope::run(&self.connection, |transaction| {
+            if record.kind == SyncKind::RecordOrigin {
+                provenance::apply_sync_record(transaction, record)?;
+                return Ok(Vec::new());
+            }
             if record.kind == SyncKind::TicketTagLayout {
                 return crate::ticket_tag_moves::track_layout_write(transaction, || {
                     ticket_tags::apply(transaction, record)
@@ -2573,6 +2695,7 @@ impl Workspace {
             let mut apply = Apply {
                 c: transaction,
                 record,
+                status_origin,
                 missing: Vec::new(),
             };
             apply.run()?;
@@ -2635,6 +2758,7 @@ plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
 automation: name trashed
+record_origin: record_kind record_id ticket_id created_at actor device_label checkout_label channel source_label from_status to_status work_action
 <!-- ticketd:activity -->: reported_at updated_at agent document
 <!-- ticketd:evidence -->: kind name value created_at updated_at agent
 ";
@@ -2668,7 +2792,9 @@ automation: name trashed
             "source_provider_name source_provider_icon_svg group_values\n",
         );
         let format_8 = format_7.replace("pinned role\n", "pinned role group_values\n");
-        assert_eq!(LATEST_FILE_FORMAT, 8);
+        // Format 9 adds a value form (a built-in glyph in a tag appearance's icon), not a field.
+        let format_9 = format_8.clone();
+        assert_eq!(LATEST_FILE_FORMAT, 9);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -2678,6 +2804,7 @@ automation: name trashed
             (6, format_6.as_str()),
             (7, format_7.as_str()),
             (8, format_8.as_str()),
+            (9, format_9.as_str()),
         ] {
             let parts = [SyncPartKind::Activity, SyncPartKind::Evidence];
             let blocks = SyncKind::ALL

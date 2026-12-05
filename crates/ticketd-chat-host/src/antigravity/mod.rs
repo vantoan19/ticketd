@@ -9,6 +9,7 @@ pub(crate) mod tests;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -26,6 +27,9 @@ pub(crate) use steps::read_steps;
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
 const REQUIREMENT: &str = "Antigravity CLI 1.5.2 or newer";
+/// Antigravity's native question tool. Over ACP, agy writes the question straight into
+/// `agent_message_chunk` instead of requesting an interactive reply, so it has no step row.
+pub(super) const QUESTION_TOOL: &str = "ask_question";
 
 pub(crate) fn make_adapter(_: &crate::HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem> {
     Ok(Arc::new(Antigravity))
@@ -90,6 +94,57 @@ fn problem(kind: ProblemKind, message: impl Into<String>) -> Problem {
     }
 }
 
+enum Installation {
+    Compatible {
+        executable: PathBuf,
+        version: String,
+    },
+    NotInstalled,
+    Incompatible {
+        executable: PathBuf,
+        version: String,
+        requirement: String,
+    },
+    ProbeFailed {
+        reason: String,
+    },
+}
+
+impl Antigravity {
+    /// Locates `agy` and verifies its version without probing sign-in.
+    async fn inspect_installation(&self) -> Installation {
+        // The first lookup can wait for the login shell.
+        let executable = match tokio::task::spawn_blocking(executable).await {
+            Ok(Some(executable)) => executable,
+            Ok(None) => return Installation::NotInstalled,
+            Err(error) => {
+                return Installation::ProbeFailed {
+                    reason: format!("Could not search for Antigravity: {error}"),
+                };
+            }
+        };
+        let version =
+            match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]).await {
+                Ok(version) => version.trim().to_owned(),
+                Err(reason) => return Installation::ProbeFailed { reason },
+            };
+        match parse_version(&version) {
+            Some(found) if found >= MINIMUM_VERSION => Installation::Compatible {
+                executable,
+                version,
+            },
+            Some(_) => Installation::Incompatible {
+                executable,
+                version,
+                requirement: REQUIREMENT.to_owned(),
+            },
+            None => Installation::ProbeFailed {
+                reason: "Antigravity did not report a readable version".to_owned(),
+            },
+        }
+    }
+}
+
 #[async_trait]
 impl HarnessAdapter for Antigravity {
     fn harness(&self) -> Harness {
@@ -102,48 +157,56 @@ impl HarnessAdapter for Antigravity {
     }
 
     async fn inspect(&self) -> Inspection {
-        // The first lookup can wait for the login shell.
-        let executable = match tokio::task::spawn_blocking(executable).await {
-            Ok(Some(executable)) => executable,
-            Ok(None) => return Inspection::NotInstalled,
-            Err(error) => {
-                return Inspection::ProbeFailed {
-                    reason: format!("Could not search for Antigravity: {error}"),
+        let (executable, version) = match self.inspect_installation().await {
+            Installation::Compatible {
+                executable,
+                version,
+            } => (executable, version),
+            Installation::NotInstalled => return Inspection::NotInstalled,
+            Installation::Incompatible {
+                executable,
+                version,
+                requirement,
+            } => {
+                return Inspection::Incompatible {
+                    executable,
+                    version: Some(version),
+                    requirement,
                 };
             }
+            Installation::ProbeFailed { reason } => return Inspection::ProbeFailed { reason },
         };
-        let version =
-            match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]).await {
-                Ok(version) => version.trim().to_owned(),
-                Err(reason) => return Inspection::ProbeFailed { reason },
-            };
-        match parse_version(&version) {
-            Some(found) if found >= MINIMUM_VERSION => Inspection::Installed {
-                executable,
-                version: Some(version),
-                // Only a session result establishes sign-in. Inspection starts no session.
-                login: LoginState::Unknown,
-                capabilities: capabilities(),
+        let login = match spawn_configured(
+            &executable,
+            &["acp"],
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                command
+                    .stderr(Stdio::null())
+                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
             },
-            Some(_) => Inspection::Incompatible {
-                executable,
-                version: Some(version),
-                requirement: REQUIREMENT.to_owned(),
-            },
-            None => Inspection::ProbeFailed {
-                reason: "Antigravity did not report a readable version".to_owned(),
-            },
+        ) {
+            Ok(io) => runtime::probe_login(io).await,
+            Err(_) => LoginState::Unknown,
+        };
+        Inspection::Installed {
+            executable,
+            version: Some(version),
+            login,
+            capabilities: capabilities(),
         }
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
-        let listed = match self.inspect().await {
-            Inspection::Installed { executable, .. } => models::listed(&executable).await,
-            Inspection::NotInstalled => Err("Antigravity CLI (agy) was not found".to_owned()),
-            Inspection::Incompatible { requirement, .. } => {
+        let listed = match self.inspect_installation().await {
+            Installation::Compatible { executable, .. } => models::listed(&executable).await,
+            Installation::NotInstalled => Err("Antigravity CLI (agy) was not found".to_owned()),
+            Installation::Incompatible { requirement, .. } => {
                 Err(format!("Install {requirement} to list models"))
             }
-            Inspection::ProbeFailed { reason } => Err(reason),
+            Installation::ProbeFailed { reason } => Err(reason),
         };
         let (models, model_list_error) = match listed {
             Ok(models) => (models, None),
@@ -183,18 +246,20 @@ impl HarnessAdapter for Antigravity {
                 "Antigravity is available only for Chats you drive.",
             ));
         }
-        let executable = match self.inspect().await {
-            Inspection::Installed { executable, .. } => executable,
-            Inspection::NotInstalled => {
+        let executable = match self.inspect_installation().await {
+            Installation::Compatible { executable, .. } => executable,
+            Installation::NotInstalled => {
                 return Err(problem(
                     ProblemKind::NotInstalled,
                     "Antigravity CLI (agy) was not found",
                 ));
             }
-            Inspection::Incompatible { requirement, .. } => {
+            Installation::Incompatible { requirement, .. } => {
                 return Err(problem(ProblemKind::IncompatibleVersion, requirement));
             }
-            Inspection::ProbeFailed { reason } => return Err(problem(ProblemKind::Other, reason)),
+            Installation::ProbeFailed { reason } => {
+                return Err(problem(ProblemKind::Other, reason));
+            }
         };
         let folder = &request.working_directory;
         let permission = opening_permission(&request);

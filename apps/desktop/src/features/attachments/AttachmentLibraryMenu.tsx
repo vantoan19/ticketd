@@ -1,6 +1,23 @@
 import { useId, type ComponentProps } from "react";
 import { LibraryTagDisplayOptions } from "@/features/tags/LibraryTagControls";
-import { Archive, Ellipsis, Settings } from "lucide-react";
+import {
+  Archive,
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  CalendarPlus,
+  Clock,
+  Ellipsis,
+  Eraser,
+  FileArchive,
+  FileCode,
+  Files,
+  FileText,
+  FileType,
+  Film,
+  Image,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
 import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
@@ -21,11 +38,23 @@ import type {
 import { FILE_TYPE_LABELS } from "./file-words";
 
 const SORTS = [
-  ["added", "Recently added"],
-  ["opened", "Recently opened"],
-  ["name", "Name"],
-  ["largest", "Largest first"],
-] as const satisfies ReadonlyArray<readonly [AttachmentBrowseSort, string]>;
+  ["added", "Recently added", CalendarPlus],
+  ["opened", "Recently opened", Clock],
+  ["name", "Name", ArrowDownAZ],
+  ["largest", "Largest first", ArrowDownWideNarrow],
+] as const satisfies ReadonlyArray<
+  readonly [AttachmentBrowseSort, string, LucideIcon]
+>;
+
+const TYPE_ICONS: Record<AttachmentBrowseType, LucideIcon> = {
+  all: Files,
+  pictures: Image,
+  pdfs: FileText,
+  reports: FileCode,
+  text: FileType,
+  archives: FileArchive,
+  video: Film,
+};
 
 const fileTypes = Object.keys(FILE_TYPE_LABELS) as AttachmentBrowseType[];
 
@@ -85,8 +114,9 @@ export function AttachmentLibraryMenu({
               <DropdownMenuLabel id={sortLabel} size="compact">
                 Sort by
               </DropdownMenuLabel>
-              {SORTS.map(([key, label]) => (
+              {SORTS.map(([key, label, Icon]) => (
                 <DropdownMenuRadioItem key={key} value={key} fillSelected>
+                  <Icon aria-hidden="true" />
                   {label}
                 </DropdownMenuRadioItem>
               ))}
@@ -103,19 +133,24 @@ export function AttachmentLibraryMenu({
               <DropdownMenuLabel id={typeLabel} size="compact">
                 Type
               </DropdownMenuLabel>
-              {fileTypes.map((key) => (
-                <DropdownMenuRadioItem
-                  key={key}
-                  value={key}
-                  count={counts?.[key]}
-                >
-                  {FILE_TYPE_LABELS[key]}
-                </DropdownMenuRadioItem>
-              ))}
+              {fileTypes.map((key) => {
+                const Icon = TYPE_ICONS[key];
+                return (
+                  <DropdownMenuRadioItem
+                    key={key}
+                    value={key}
+                    count={counts?.[key]}
+                  >
+                    <Icon aria-hidden="true" />
+                    {FILE_TYPE_LABELS[key]}
+                  </DropdownMenuRadioItem>
+                );
+              })}
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator variant="group" />
             {onCleanup && (
               <DropdownMenuItem onSelect={onCleanup}>
+                <Eraser aria-hidden="true" />
                 Clean up unused files…
                 {unusedCount !== undefined && (
                   <Count className="ml-auto">{unusedCount}</Count>
@@ -132,7 +167,7 @@ export function AttachmentLibraryMenu({
             {onSettings && (
               <DropdownMenuItem onSelect={onSettings}>
                 <Settings aria-hidden="true" />
-                Files settings
+                Storage settings
               </DropdownMenuItem>
             )}
           </>

@@ -4,6 +4,7 @@ import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -72,6 +73,91 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("reads attachment previews through their scoped metadata and binary paths", async () => {
+    const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
+    const pdf = stubBridge({
+      chat_attachment_preview: { kind: "pdf" },
+      chat_attachment_pdf: bytes.buffer,
+    });
+    expect(
+      await createHostChatClient(pdf.bridge).attachmentPreview("c1", "pdf1"),
+    ).toEqual({ kind: "pdf", bytes });
+    expect(pdf.invoke.mock.calls).toEqual([
+      ["chat_attachment_preview", { chatId: "c1", attachmentId: "pdf1" }],
+      ["chat_attachment_pdf", { chatId: "c1", attachmentId: "pdf1" }],
+    ]);
+
+    const text = stubBridge({
+      chat_attachment_preview: { kind: "text", text: "Saved notes" },
+    });
+    expect(
+      await createHostChatClient(text.bridge).attachmentPreview("c1", "text1"),
+    ).toEqual({ kind: "text", text: "Saved notes" });
+    expect(text.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a local image and a Step diff through the Chat's scoped commands", async () => {
+    const image = "data:image/png;base64,aW1hZ2U=";
+    const diff = {
+      path: "src/app.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: "remove", text: "old" },
+            { kind: "add", text: "new" },
+          ],
+        },
+      ],
+    };
+    const stub = stubBridge({
+      chat_read_local_image: image,
+      chat_file_diff: diff,
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.readLocalImage("c1", "diagram.png")).toBe(image);
+    expect(await client.fileDiff("c1", "src/app.ts", "step-1")).toEqual(diff);
+    expect(stub.invoke.mock.calls).toEqual([
+      ["chat_read_local_image", { chatId: "c1", path: "diagram.png" }],
+      [
+        "chat_file_diff",
+        { chatId: "c1", path: "src/app.ts", toolId: "step-1" },
+      ],
+    ]);
+  });
+
+  it("rejects an unrecognized image URL or malformed diff from the host", async () => {
+    const stub = stubBridge({
+      chat_read_local_image: "https://example.test/diagram.png",
+      chat_file_diff: { path: "src/app.ts", binary: false, hunks: ["bad"] },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await expect(client.readLocalImage("c1", "diagram.png")).rejects.toThrow();
+    await expect(client.fileDiff("c1", "src/app.ts")).rejects.toThrow();
+  });
+
+  it("reads ticket work from the initial Chat overview and its updates", async () => {
+    const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
+    const agents = ticketAgentFixtures().subAgent;
+    const overview = { ...counts, ticket_agents: [["ticket-a", agents]] };
+    const stub = stubBridge({ chat_overview: overview });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.overview()).toEqual(overview);
+
+    const seen = vi.fn();
+    const stop = client.subscribeOverview(seen);
+    await Promise.resolve();
+    const moved = { ...counts, ticket_agents: [["ticket-b", agents]] };
+    stub.events.get("chat-overview")?.(moved);
+    expect(seen).toHaveBeenCalledWith(moved);
+    expect(stub.invoke).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("sends the Chat identity and explicit title to the desktop", async () => {
     const stub = stubBridge();
     await createHostChatClient(stub.bridge).rename(
@@ -301,6 +387,27 @@ describe("the desktop Chat client", () => {
     });
   });
 
+  it("routes direct input through the sub-agent command and keeps the harness refusal", async () => {
+    const stub = stubBridge({
+      chat_send_sub_agent: {
+        code: "failed",
+        message: "The harness refused this message.",
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client.sendSubAgent("c1", "sa-bypass", "Check again"),
+    ).rejects.toEqual(
+      new ChatError("failed", "The harness refused this message."),
+    );
+    expect(stub.invoke).toHaveBeenCalledWith("chat_send_sub_agent", {
+      chatId: "c1",
+      subAgent: "sa-bypass",
+      text: "Check again",
+    });
+  });
+
   it("passes on overview and quit events only when they are well formed", async () => {
     const stub = stubBridge();
     const client = createHostChatClient(stub.bridge);
@@ -339,6 +446,40 @@ describe("the desktop Chat client", () => {
 
     const old = createHostChatClient(stubBridge({ chat_create: "c1" }).bridge);
     await expect(old.createChat(input)).rejects.toThrow();
+  });
+
+  it("preserves the checkout in a saved worktree Chat's launch failure", async () => {
+    const client = createHostChatClient(
+      stubBridge({
+        chat_create: {
+          code: "failed",
+          message: "The agent couldn’t start.",
+          prepared_worktree: {
+            id: "0b9a1c4e-0000-4000-8000-000000000001",
+            path: "/worktrees/index-recovery",
+          },
+        },
+      }).bridge,
+    );
+    await expect(
+      client.createChat({
+        command_id: "0b9a1c4e-0000-4000-8000-000000000001",
+        harness_id: "codex",
+        folder: "/workspace/project",
+        links: [],
+        message: "first",
+        new_worktree: {
+          base_ref: "refs/heads/main",
+          branch: "ticketd/recover",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "failed",
+      preparedWorktree: {
+        id: "0b9a1c4e-0000-4000-8000-000000000001",
+        path: "/worktrees/index-recovery",
+      },
+    });
   });
 
   it("CH-47: finds a typed reference's ticket first, once, and never a trashed one", async () => {

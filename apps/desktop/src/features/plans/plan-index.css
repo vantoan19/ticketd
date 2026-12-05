@@ -2,70 +2,43 @@
 
 .plan-index-list {
   display: grid;
-  gap: 2px;
+  gap: 12px;
   margin: 0;
   padding: 0;
 }
-.plan-index-list .plan-index-row {
+.plan-index-list .ui-card-summary {
   position: relative;
+}
+.plan-index-body {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  grid-template-areas:
-    "ring name count"
-    ". state time";
-  align-items: center;
-  gap: 2px 10px;
-  min-height: 58px;
-  padding: 9px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px 20px;
 }
-/* The row is one target and the timestamp and archive button are independent. */
-.plan-index-open {
-  position: absolute;
-  inset: 0;
-}
-.plan-index-ring {
-  grid-area: ring;
-}
-.plan-index-name {
-  grid-area: name;
-}
-.plan-index-count {
-  grid-area: count;
-  justify-self: end;
-}
-.plan-index-state {
-  grid-area: state;
+.plan-index-title,
+.plan-index-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
-.plan-index-time {
-  position: relative;
-  grid-area: time;
-  justify-self: end;
+.plan-index-summary {
+  justify-content: space-between;
 }
-.plan-index-row:has(.plan-index-action) {
-  grid-template-columns: 20px minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    "ring name action count"
-    ". state action time";
+/* The footer button is also the hit target for the card body. */
+[data-plan-index-open]::before {
+  position: absolute;
+  inset: 0;
+  content: "";
 }
+.plan-index-time,
 .plan-index-action {
+  /* Keep the time tooltip and Reactivate above the Open plan hit area. */
   position: relative;
-  grid-area: action;
-  visibility: hidden;
-}
-.plan-index-row:is(:hover, :focus-within) .plan-index-action {
-  visibility: visible;
-}
-@media (hover: none) {
-  .plan-index-action {
-    visibility: visible;
-  }
+  z-index: 1;
 }
 @media (max-width: 640px) {
   .plan-index-action button {
-    width: 32px;
+    width: 28px;
     padding-inline: 0;
   }
   .plan-index-action-label {

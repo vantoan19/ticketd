@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,9 +23,11 @@ use ticketd_core::{
     BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent, ChatCreationReplay, ChatDelivery,
     ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner,
     ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
-    MAX_BACKUP_FILE_BYTES, NewChat, Project, ReviewHandoff, Workspace, WorkspaceGuard,
+    MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
+    Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
 use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use crate::chat_reports::{self, HarnessOptionsView, SettingChangeView};
 use crate::chat_view::HarnessFound;
@@ -75,6 +78,9 @@ pub(crate) fn live_requests_outside(
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LAST_MESSAGES: usize = 200;
 const HISTORY_ITEMS: usize = 10_000;
+/// How long a harness's listed models are reused before asking again.
+/// Model catalogs can change server-side while the CLI version stays the same.
+const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
@@ -84,12 +90,32 @@ const RESTORING_WORKSPACE: &str =
 pub struct ChatFailure {
     pub code: &'static str,
     pub message: String,
+    /// The saved checkout when preparing or sending the first turn failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepared_worktree: Option<PreparedWorktree>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PreparedWorktree {
+    pub id: uuid::Uuid,
+    pub path: String,
+}
+
+impl ChatFailure {
+    fn with_worktree(mut self, id: uuid::Uuid, path: &str) -> Self {
+        self.prepared_worktree = Some(PreparedWorktree {
+            id,
+            path: path.to_owned(),
+        });
+        self
+    }
 }
 
 fn failed(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: message.into(),
+        prepared_worktree: None,
     }
 }
 
@@ -97,15 +123,21 @@ fn stale(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "stale",
         message: message.into(),
+        prepared_worktree: None,
     }
 }
 
 impl From<ticketd_core::Error> for ChatFailure {
     fn from(error: ticketd_core::Error) -> Self {
-        if matches!(error, ticketd_core::Error::ProjectArchived(_)) {
+        if matches!(
+            error,
+            ticketd_core::Error::ProjectArchived(_)
+                | ticketd_core::Error::WorktreeSelectionRequired
+        ) {
             return Self {
                 code: error.kind().code(),
                 message: error.to_string(),
+                prepared_worktree: None,
             };
         }
         failed(error.to_string())
@@ -119,6 +151,7 @@ impl From<HostError> for ChatFailure {
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),
+                prepared_worktree: None,
             },
             HostError::Core(error) => error.into(),
             other => failed(other.to_string()),
@@ -133,6 +166,15 @@ pub(crate) type Outcome<T> = Result<T, ChatFailure>;
 pub struct AttachmentInput {
     name: String,
     data_url: String,
+}
+
+impl AttachmentInput {
+    pub(crate) fn from_content(file: ChatAttachmentContent) -> Self {
+        Self {
+            name: file.name().to_owned(),
+            data_url: file.data_url(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -213,6 +255,11 @@ pub struct NewChatInput {
     pub harness_id: String,
     /// `None` asks for a managed folder.
     pub folder: Option<String>,
+    #[serde(default)]
+    pub new_worktree: Option<NewManagedWorktree>,
+    /// The stable ID of an existing managed worktree selected in Folder.
+    #[serde(default)]
+    pub worktree_id: Option<uuid::Uuid>,
     pub links: Vec<LinkRef>,
     pub message: String,
     #[serde(default)]
@@ -354,6 +401,7 @@ pub struct Overview {
     pub unread: usize,
     /// Waiting Chats that are not muted: the app-icon count.
     pub app_icon: usize,
+    /// Chats running without waiting on the person: no Chat is in both counts.
     pub working: usize,
 }
 
@@ -788,7 +836,7 @@ fn surroundings(
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let folder_missing = !Path::new(&chat.execution_folder).is_dir();
+    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
     note_folder(missing_folders, &chat.id, folder_missing);
     let shared_with = folder_users
         .iter()
@@ -994,6 +1042,26 @@ impl ReviewDelivery {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct UsageBinding {
+    version: Option<String>,
+    path: Option<String>,
+}
+
+#[derive(Default)]
+struct OptionsCache {
+    /// Incremented whenever options are invalidated or a refresh begins, so an older
+    /// in-flight probe cannot restore invalidated options or overwrite a newer probe.
+    generation: u64,
+    cached: Option<CachedOptions>,
+}
+
+struct CachedOptions {
+    version: Option<String>,
+    asked_at: Instant,
+    view: HarnessOptionsView,
+}
+
 pub struct Chats {
     open_workspace: WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1002,6 +1070,8 @@ pub struct Chats {
     context: Option<ContextSource>,
     /// Serializes the start of replacement with admission and the New Chat save.
     restore_state: Mutex<RestoreState>,
+    /// A restore can await this without blocking Chat and Automation admission.
+    worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
     host: Mutex<Option<ChatHost>>,
     /// Per Chat, the failed turn after which "Check again" found the harness usable.
@@ -1017,11 +1087,17 @@ pub struct Chats {
     focused: AtomicBool,
     /// Settings > Attention > Chat notifications. The interface keeps the choice.
     notify: AtomicBool,
-    /// What each harness offered when last asked, with the version it was asked at:
-    /// probing starts a harness process, so it is repeated only for a new version.
-    options: Mutex<HashMap<&'static str, (Option<String>, HarnessOptionsView)>>,
+    /// What each harness offered when last asked, with the version and time it was
+    /// asked at: probing starts a harness process, so it is reused for `OPTIONS_TTL`
+    /// while the version stays the same.
+    options: Mutex<HashMap<&'static str, OptionsCache>>,
     /// The version each harness reported at its last check.
     versions: Mutex<HashMap<&'static str, Option<String>>>,
+    /// Usage-capable harnesses' last observed ready binding.
+    /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
+    usage_bindings: Mutex<HashMap<&'static str, Option<UsageBinding>>>,
+    /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
+    usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     /// How often this service borrowed the workspace, for tests that bound it.
@@ -1042,9 +1118,11 @@ impl Drop for RestoreAdmission<'_> {
     fn drop(&mut self) {
         let mut restore = lock(&self.0.restore_state);
         if let Some(host) = self.0.started_host() {
+            host.invalidate_all_usage();
             host.finish_restore();
         }
         restore.replacing = false;
+        self.0.wake_usage();
     }
 }
 
@@ -1061,6 +1139,7 @@ impl Chats {
             unavailable,
             context,
             restore_state: Mutex::default(),
+            worktree_creations: tokio::sync::RwLock::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -1073,6 +1152,8 @@ impl Chats {
             notify: AtomicBool::new(false),
             options: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
+            usage_bindings: Mutex::new(HashMap::new()),
+            usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             #[cfg(test)]
@@ -1131,6 +1212,8 @@ impl Chats {
             self.context.clone(),
         )?;
         *host = Some(started.clone());
+        drop(host);
+        self.wake_usage();
         Ok(started)
     }
 
@@ -1255,7 +1338,10 @@ impl Chats {
             if let Ok(result) = check {
                 result?;
             }
-            lock(&chats.restore_state).replacing = true;
+            {
+                let _worktrees = chats.worktree_creations.write().await;
+                lock(&chats.restore_state).replacing = true;
+            }
             let _admission = RestoreAdmission(&chats);
             let unconfirmed = chats.stop_for_restore().await.map_err(|blocked| {
                 format!(
@@ -1277,10 +1363,15 @@ impl Chats {
 
     /// Stops app-owned execution with bounded cleanup. The host accepts nothing afterwards.
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
-        match self.started_host() {
-            Some(host) => host.quit().await,
+        let unconfirmed = match self.started_host() {
+            Some(host) => {
+                host.invalidate_all_usage();
+                host.quit().await
+            }
             None => Vec::new(),
-        }
+        };
+        self.wake_usage();
+        unconfirmed
     }
 
     #[cfg(windows)]
@@ -1288,6 +1379,7 @@ impl Chats {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
         }
+        self.wake_usage();
     }
 
     /// Refreshes only Project data on a Workspace wake. Open Chat views follow this separately.
@@ -1334,6 +1426,7 @@ impl Chats {
     /// reads them again, so a branch switched outside ticketd shows.
     pub async fn set_focused(&self, focused: bool) {
         self.focused.store(focused, Ordering::SeqCst);
+        self.wake_usage();
         if focused {
             for chat_id in self.in_view() {
                 log_failure(
@@ -1415,6 +1508,12 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Outcome<()> {
+        let host = self.host()?;
+        self.workspace()?.set_chat_pinned(chat_id, pinned)?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
         let live = self.started_host().map(|host| host.live());
@@ -1450,10 +1549,15 @@ impl Chats {
             tracker.note(&request);
         }
         // A long turn's own record can lie outside the window; the row still says it.
-        if let Some(turn) = workspace.chat_latest_turn(&chat.id)? {
+        let turn = workspace.chat_latest_turn(&chat.id)?;
+        let tracked_main_turn = match &turn {
+            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, &turn.id)?,
+            None => false,
+        };
+        if let Some(turn) = turn {
             tracker.note(&ChatItem::Turn(turn));
         }
-        Ok(chat_view::summary(
+        let mut summary = chat_view::summary(
             chat,
             live,
             &tracker,
@@ -1465,7 +1569,16 @@ impl Chats {
                 live,
                 &self.missing_folders,
             )?,
-        ))
+        );
+        summary.tracked_main_turn = tracked_main_turn;
+        let live_requests: Vec<_> = live
+            .interactions
+            .iter()
+            .map(|request| request.interaction_id.as_str())
+            .collect();
+        summary.legacy_ticket_request =
+            workspace.legacy_ticket_request(&chat.id, &live_requests)?;
+        Ok(summary)
     }
 
     /// The counts, the rows outside the trash, and the trashed rows. Only the Chats
@@ -1537,6 +1650,12 @@ impl Chats {
         self.with_ticket_agents(&workspace, |reader| reader.agents(ticket_id, &reference))
     }
 
+    pub fn dismiss_ticket_work(&self, id: &str) -> Outcome<()> {
+        self.workspace()?.dismiss_ticket_work(id)?;
+        crate::wake::CHANGED.notify();
+        Ok(())
+    }
+
     /// Every ticket with agents at work and who they are: moves with the set and with any
     /// field the label shows, so the interface is told when a label appears, changes or
     /// goes.
@@ -1558,7 +1677,7 @@ impl Chats {
         let summarize = |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &chats, live);
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
-        ))
+        )?)
     }
 
     pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
@@ -1601,10 +1720,16 @@ impl Chats {
             let status = match inspected {
                 Ok(inspection) => {
                     let status = harness_status(descriptor, inspection);
-                    lock(&self.versions).insert(id, status.version.clone());
+                    let previous_version = lock(&self.versions)
+                        .insert(id, status.version.clone())
+                        .flatten();
+                    if !status.usable || previous_version != status.version {
+                        self.invalidate_options(id);
+                    }
                     status
                 }
                 Err(_) => {
+                    self.invalidate_options(id);
                     let reason = self.unavailable(id);
                     HarnessStatus {
                         mark_id: descriptor.mark_id,
@@ -1635,17 +1760,75 @@ impl Chats {
                     }
                 }
             };
+            if descriptor.supports_usage {
+                let binding = (status.status == HarnessState::Ready).then(|| UsageBinding {
+                    version: status.version.clone(),
+                    path: status.path.clone(),
+                });
+                let (invalidated, notify) = {
+                    let mut bindings = lock(&self.usage_bindings);
+                    match bindings.insert(id, binding.clone()) {
+                        None => (false, binding.is_some()),
+                        Some(previous) => (previous != binding, previous != binding),
+                    }
+                };
+                if invalidated {
+                    host.invalidate_usage(id);
+                }
+                if notify {
+                    self.wake_usage();
+                }
+            }
             statuses.push((index, status));
         }
         statuses.sort_unstable_by_key(|(index, _)| *index);
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
     }
 
-    pub async fn read_usage(&self, harness_id: &str) -> Outcome<ticketd_chat_host::HarnessUsage> {
+    pub async fn read_usage(
+        &self,
+        harness_id: &str,
+        force: bool,
+    ) -> Outcome<ticketd_chat_host::HarnessUsage> {
         self.host()?
-            .read_usage(harness_id)
+            .read_usage_with(harness_id, force)
             .await
             .map_err(|_| failed("Could not read agent usage."))
+    }
+
+    pub fn cached_usages(&self) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
+        self.started_host()
+            .map(|host| host.cached_usages())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn started_usage_host(&self) -> Option<ChatHost> {
+        self.started_host()
+    }
+
+    pub(crate) fn ready_usage_harnesses(&self) -> Vec<&'static str> {
+        let mut ready: Vec<&'static str> = lock(&self.usage_bindings)
+            .iter()
+            .filter_map(|(&id, binding)| binding.as_ref().map(|_| id))
+            .collect();
+        ready.sort_unstable();
+        ready
+    }
+
+    pub(crate) fn is_focused(&self) -> bool {
+        self.focused.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn usage_wake(&self) -> watch::Receiver<u64> {
+        self.usage_wake.subscribe()
+    }
+
+    pub fn notify_usage_activity(&self) {
+        self.wake_usage();
+    }
+
+    fn wake_usage(&self) {
+        self.usage_wake.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     fn catalog(&self) -> Vec<Harness> {
@@ -1662,9 +1845,16 @@ impl Chats {
         self.catalog().into_iter().map(HarnessInfo::from).collect()
     }
 
+    fn invalidate_options(&self, id: &'static str) {
+        let mut options = lock(&self.options);
+        let entry = options.entry(id).or_default();
+        entry.generation = entry.generation.wrapping_add(1);
+        entry.cached = None;
+    }
+
     /// What the installed harness offers before a session: its models with their
-    /// efforts and its permission modes, as it reported them. Asked once per
-    /// version the last check found; nothing is sent to a model.
+    /// efforts and its permission modes, as it reported them. Reused for
+    /// `OPTIONS_TTL` while the version stays the same; nothing is sent to a model.
     pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
         let host = self.host()?;
         let descriptor = self
@@ -1675,16 +1865,33 @@ impl Chats {
         let id = descriptor.key.as_str();
         let name = descriptor.name;
         let version = lock(&self.versions).get(id).cloned().flatten();
-        if let Some((asked_at, view)) = lock(&self.options).get(id)
-            && *asked_at == version
-        {
-            return Ok(view.clone());
-        }
+        let generation = {
+            let mut options = lock(&self.options);
+            let entry = options.entry(id).or_default();
+            if let Some(cached) = &entry.cached
+                && cached.version == version
+                && cached.asked_at.elapsed() < OPTIONS_TTL
+            {
+                return Ok(cached.view.clone());
+            }
+            entry.generation = entry.generation.wrapping_add(1);
+            entry.generation
+        };
         let reported = host.options(id).await.map_err(ChatFailure::from)?;
         let view = chat_reports::options_view(id, name, reported);
-        // A failed probe is asked again next time rather than remembered.
-        if view.unavailable.is_none() {
-            lock(&self.options).insert(id, (version, view.clone()));
+        let mut options = lock(&self.options);
+        let entry = options.entry(id).or_default();
+        if entry.generation == generation {
+            // A failed probe is asked again next time rather than remembered.
+            if view.unavailable.is_none() {
+                entry.cached = Some(CachedOptions {
+                    version,
+                    asked_at: Instant::now(),
+                    view: view.clone(),
+                });
+            } else {
+                entry.cached = None;
+            }
         }
         Ok(view)
     }
@@ -1719,6 +1926,19 @@ impl Chats {
             }))
     }
 
+    pub fn worktree_branch_choices(&self, path: &str) -> Outcome<Option<WorktreeBranchChoices>> {
+        Ok(self.workspace()?.worktree_branch_choices(Path::new(path))?)
+    }
+
+    pub fn worktree_folders(&self) -> Outcome<Vec<ManagedWorktree>> {
+        Ok(self
+            .workspace()?
+            .managed_worktrees()?
+            .into_iter()
+            .filter(|checkout| checkout.availability == WorktreeAvailability::Available)
+            .collect())
+    }
+
     /// How many Chats outside the trash already use the folder.
     pub fn folder_use(&self, path: &str) -> Outcome<usize> {
         let workspace = self.workspace()?;
@@ -1735,12 +1955,12 @@ impl Chats {
 
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
-    pub async fn create(&self, input: NewChatInput) -> Outcome<Created> {
+    pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
-        let command_id = uuid::Uuid::parse_str(&input.command_id)
-            .map_err(|_| failed("the request id must be a UUID"))?
-            .to_string();
+        let request_id = uuid::Uuid::parse_str(&input.command_id)
+            .map_err(|_| failed("the request id must be a UUID"))?;
+        let command_id = request_id.to_string();
         let create = format!("{command_id}:chat");
         let first = format!("{command_id}:first");
         let picks = StartSettings {
@@ -1754,18 +1974,48 @@ impl Chats {
             effort: picks.effort.as_deref(),
             permission: picks.permission.as_deref(),
         };
-        let (new_chat, attachments, legacy_saved) = {
+        let new_worktree = match (&input.folder, input.new_worktree) {
+            (Some(source), Some(options)) => Some((PathBuf::from(source), options)),
+            (None, Some(_)) => {
+                return Err(failed(
+                    "Choose a registered Git Project folder to create a worktree.",
+                ));
+            }
+            (_, None) => None,
+        };
+        let reuse = input.worktree_id;
+        if reuse.is_some() && (new_worktree.is_some() || input.folder.is_none()) {
+            return Err(failed(
+                "Choose either an existing worktree or a folder to create a new one.",
+            ));
+        }
+        let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
+        let (new_chat, attachments, legacy_saved, worktree_replay) = {
             let workspace = self.workspace()?;
+            let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             // Beside the Workspace, one folder per Chat, named by the request.
-            let execution_folder = match &input.folder {
-                Some(path) => path.clone(),
-                None => managed_chat_folders(&workspace)?
+            let worktree_path = if has_receipt && let Some((source, options)) = &new_worktree {
+                let ticket_id = input
+                    .links
+                    .iter()
+                    .find(|link| link.kind == LinkKind::Ticket)
+                    .map(|link| link.id.as_str());
+                let path = workspace
+                    .replay_managed_worktree_path(request_id, source, ticket_id, options)?
+                    .ok_or_else(|| ticketd_core::Error::RequestConflict(create.clone()))?;
+                Some(path.to_string_lossy().into_owned())
+            } else {
+                None
+            };
+            let execution_folder = match (&input.folder, worktree_path) {
+                (_, Some(path)) => path,
+                (Some(path), None) => path.clone(),
+                (None, None) => managed_chat_folders(&workspace)?
                     .join(&command_id)
                     .to_string_lossy()
                     .into_owned(),
             };
             let attachment_title = input.attachments.first().map(|file| file.name.clone());
-            let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             let new_limit = (!has_receipt && !input.attachments.is_empty())
                 .then(|| workspace.attachment_upload_limit())
                 .transpose()?;
@@ -1811,11 +2061,15 @@ impl Chats {
                 None
             };
             let mut legacy_saved = None;
+            let mut worktree_replay = None;
             if let Some(receipt) = receipt {
                 let (chat, exact) = match receipt {
                     ChatCreationReplay::Exact(chat) => (chat, true),
                     ChatCreationReplay::Legacy(chat) => (chat, false),
                 };
+                if workspace.chat_worktree_id(&chat.id)? != worktree_id {
+                    return Err(ticketd_core::Error::RequestConflict(create.clone()).into());
+                }
                 if workspace
                     .replay_chat_input_replacing(
                         &first,
@@ -1827,7 +2081,7 @@ impl Chats {
                     .is_some()
                 {
                     let created = Created {
-                        chat_id: chat.id,
+                        chat_id: chat.id.clone(),
                         send_error: None,
                     };
                     if exact || picks.is_empty() {
@@ -1835,6 +2089,9 @@ impl Chats {
                         return Ok(created);
                     }
                     legacy_saved = Some(created);
+                }
+                if worktree_id.is_some() {
+                    worktree_replay = Some(chat);
                 }
             }
             if legacy_saved.is_none() && new_limit.is_none() && !attachments.is_empty() {
@@ -1846,10 +2103,10 @@ impl Chats {
                     return Err(ticketd_core::Error::UploadLimit { limit }.into());
                 }
             }
-            if legacy_saved.is_none() && !new_chat.folder_managed {
+            if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
-            (new_chat, attachments, legacy_saved)
+            (new_chat, attachments, legacy_saved, worktree_replay)
         };
         if legacy_saved.is_none() {
             let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
@@ -1872,19 +2129,76 @@ impl Chats {
                 )));
             }
         }
-        let chat = {
+        let (chat, attachments, message) = if let Some(chat) = worktree_replay {
+            // The receipt already binds the checkout and links. Only the first input
+            // still needs to be sent.
+            let _fence = self.new_chat_save_fence(generation)?;
+            (chat, attachments, input.message)
+        } else if let Some(worktree_id) = worktree_id {
+            let chats = Arc::clone(self);
+            let settings = picks.clone();
+            tokio::task::spawn_blocking(move || -> Outcome<_> {
+                let _worktrees = chats.worktree_creations.blocking_read();
+                drop(chats.new_chat_save_fence(generation)?);
+                let mut workspace = chats.workspace()?;
+                let mut new_chat = new_chat;
+                workspace.validate_chat_links(&new_chat.links)?;
+                if input.message.trim().is_empty() && attachments.is_empty() {
+                    return Err(failed("Enter a message or attach a file before sending."));
+                }
+                let checkout = if let Some((source, options)) = new_worktree {
+                    let ticket = new_chat
+                        .links
+                        .iter()
+                        .find(|link| link.kind == ChatLinkKind::Ticket);
+                    workspace.create_managed_worktree(
+                        request_id,
+                        &source,
+                        ticket.map(|link| link.id.as_str()),
+                        &options,
+                    )?
+                } else {
+                    workspace.reuse_managed_worktree(
+                        worktree_id,
+                        Path::new(&new_chat.execution_folder),
+                    )?
+                };
+                new_chat.execution_folder = checkout.path.to_string_lossy().into_owned();
+                let chat = workspace
+                    .create_chat_for_first_message_in_worktree(
+                        &create,
+                        new_chat,
+                        ChatStartPicks {
+                            model: settings.model.as_deref(),
+                            effort: settings.effort.as_deref(),
+                            permission: settings.permission.as_deref(),
+                        },
+                        &input.message,
+                        &attachments,
+                        checkout.id,
+                    )
+                    .map_err(|error| {
+                        ChatFailure::from(error)
+                            .with_worktree(checkout.id, &checkout.path.to_string_lossy())
+                    })?;
+                Ok((chat, attachments, input.message))
+            })
+            .await
+            .map_err(|_| failed("Preparing the worktree stopped. Try again."))??
+        } else {
             let _fence = self.new_chat_save_fence(generation)?;
             if let Some(created) = legacy_saved {
                 return Ok(created);
             }
-            // The Chat is stored first: a request the core refuses leaves no folder behind.
-            self.workspace()?.create_chat_for_first_message(
+            // The Chat is stored first: a request the core refuses leaves no scratch folder behind.
+            let chat = self.workspace()?.create_chat_for_first_message(
                 &create,
                 new_chat,
                 requested,
                 &input.message,
                 &attachments,
-            )?
+            )?;
+            (chat, attachments, input.message)
         };
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
@@ -1899,22 +2213,35 @@ impl Chats {
                 chat.execution_folder
             ))));
         }
-        if !picks.is_empty() {
+        if let Some(id) = worktree_id {
+            host.prepare_first_send(&chat.id, picks)
+                .await
+                .map_err(|error| {
+                    failed(format!("The agent couldn’t start. {error}"))
+                        .with_worktree(id, &chat.execution_folder)
+                })?;
+        } else if !picks.is_empty() {
             host.start_with(&chat.id, picks)
                 .await
                 .map_err(ChatFailure::from)?;
         }
-        let sent = host.send_with_attachments(
-            &chat.id,
-            Some(&first),
-            &input.message,
-            SendMode::Auto,
-            attachments,
-        );
+        let sent = host
+            .send_with_attachments(
+                &chat.id,
+                Some(&first),
+                &message,
+                SendMode::Auto,
+                attachments,
+            )
+            .await;
+        if let Some(id) = worktree_id {
+            sent.map_err(|error| {
+                ChatFailure::from(error).with_worktree(id, &chat.execution_folder)
+            })?;
+            return Ok(created(None));
+        }
         Ok(created(
-            sent.await
-                .err()
-                .map(|error| ChatFailure::from(error).message),
+            sent.err().map(|error| ChatFailure::from(error).message),
         ))
     }
 
@@ -1981,8 +2308,12 @@ impl Chats {
             .await?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let workspace = self.workspace()?;
-        let tracker =
+        let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
+        if let Some(before) = history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()) {
+            tracker.older_sub_agent_tools =
+                workspace.chat_sub_agent_tools_before(chat_id, before)?;
+        }
         let chat = attached.snapshot.chat;
         let mut around = surroundings(
             &workspace,
@@ -2497,6 +2828,18 @@ impl Chats {
         Ok(())
     }
 
+    pub fn attachment_preview(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+        Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
+    }
+
+    pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        Ok(self.workspace()?.chat_attachment_pdf(chat_id, id)?)
+    }
+
     pub fn export_attachment(&self, chat_id: &str, id: &str, destination: &Path) -> Outcome<()> {
         self.host()?;
         self.workspace()?
@@ -2510,6 +2853,7 @@ impl Chats {
             .map_err(|error| ChatFailure {
                 code: "invalid_attachment",
                 message: error.to_string(),
+                prepared_worktree: None,
             })?;
         Ok(content.media_type().to_owned())
     }
@@ -2553,16 +2897,25 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn reorder_queued(
+        &self,
+        chat_id: &str,
+        expected_order: Vec<String>,
+        order: Vec<String>,
+    ) -> Outcome<()> {
+        Ok(self
+            .host()?
+            .reorder_queued(chat_id, expected_order, order)
+            .await?)
+    }
+
     pub async fn edit_queued(&self, chat_id: &str, message_id: &str) -> Outcome<QueuedDraft> {
         let (text, attachments) = self.host()?.prepare_queue_edit(chat_id, message_id).await?;
         Ok(QueuedDraft {
             text,
             attachments: attachments
                 .into_iter()
-                .map(|file| AttachmentInput {
-                    name: file.name().to_owned(),
-                    data_url: file.data_url(),
-                })
+                .map(AttachmentInput::from_content)
                 .collect(),
         })
     }
@@ -2632,6 +2985,15 @@ impl Chats {
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
         Ok(self.host()?.stop(chat_id).await?)
+    }
+
+    /// Sends the person's text to one sub-agent in the live session.
+    pub async fn send_sub_agent(&self, chat_id: &str, sub_agent: &str, text: &str) -> Outcome<()> {
+        text_argument(text, "The message")?;
+        Ok(self
+            .host()?
+            .send_sub_agent(chat_id, sub_agent, text)
+            .await?)
     }
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
@@ -2736,7 +3098,7 @@ impl Chats {
         let mut workspace = self.workspace()?;
         let mut changed = Vec::new();
         for chat in folder_users(&workspace)? {
-            let missing = !Path::new(&chat.execution_folder).is_dir();
+            let missing = !workspace.chat_execution_folder_available(&chat)?;
             if note_folder(&self.missing_folders, &chat.id, missing) {
                 workspace.mark_chat_changed(&chat.id)?;
                 changed.push(chat.id);
@@ -2763,8 +3125,8 @@ impl Chats {
         self.recheck_folders().await?;
         let workspace = self.workspace()?;
         let chat = workspace.chat(chat_id)?;
-        if !Path::new(&chat.execution_folder).is_dir() {
-            return Err(failed("The folder is still missing.".to_owned()));
+        if !workspace.chat_execution_folder_available(&chat)? {
+            return Err(failed("The folder is still unavailable.".to_owned()));
         }
         let items = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?.items;
         // The row reads the last turn on its own too, so this must see what the row sees.
@@ -3142,6 +3504,42 @@ impl Chats {
         Ok(self.workspace()?.chat_tool_output(chat_id, tool_id)?)
     }
 
+    pub fn file_diff(
+        &self,
+        chat_id: &str,
+        path: &str,
+        tool_id: Option<&str>,
+    ) -> Outcome<ticketd_core::ChatFileDiff> {
+        let workspace = self.workspace()?;
+        let patches = if let Some(tool_id) = tool_id {
+            let Some(ChatItem::Tool(tool)) = workspace.chat_history_item(chat_id, tool_id)? else {
+                return Err(ticketd_core::Error::Chat(
+                    "This step could not be found in the Chat.".into(),
+                )
+                .into());
+            };
+            let chat = workspace.chat(chat_id)?;
+            if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
+                workspace
+                    .chat_steps_for_report(chat_id, &tool)?
+                    .iter()
+                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .collect()
+            } else {
+                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
+    }
+
+    pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
+        Ok(self
+            .workspace()?
+            .chat_read_local_image(chat_id, Path::new(path))?)
+    }
+
     /// A file in the Chat's folder, for the system to open: one a step named
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file
@@ -3201,6 +3599,7 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
     let gone = || ChatFailure {
         code: "gone",
         message: format!("{name} is no longer in this folder."),
+        prepared_worktree: None,
     };
     if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
         if !file.starts_with(&root) {
@@ -3231,7 +3630,8 @@ pub fn overview_of(rows: &[Summary]) -> Overview {
         overview.needs_you += usize::from(needs_you);
         overview.app_icon += usize::from(needs_you && !row.muted);
         overview.unread += usize::from(row.status.unread());
-        overview.working += usize::from(matches!(row.activity, "working" | "waiting"));
+        // A Chat waiting on the person is counted as needing them, not as working.
+        overview.working += usize::from(row.status.rank == Rank::Working);
     }
     overview
 }

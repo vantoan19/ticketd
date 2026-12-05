@@ -322,8 +322,8 @@ export function AutomationsView({
     onClose: close,
   };
 
-  const addAgent = () =>
-    automationsClient.createAgent().then((agent) => {
+  const addAgent = (settings?: AutomationAgentSettings) =>
+    automationsClient.createAgent(settings).then((agent) => {
       setAgents((current) => [agent, ...(current ?? [])]);
       return agent;
     });
@@ -515,17 +515,26 @@ export function AutomationsView({
                     setExpanded(false);
                   }}
                 >
-                  {Object.entries(TAB_NAMES).map(([value, { title }]) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      {title}
-                      {value === "runs" && needsYou && (
-                        <>
-                          <StatusDot tone="attention" size={6} />
-                          <span className="sr-only">, a run needs you</span>
-                        </>
-                      )}
-                    </DropdownMenuRadioItem>
-                  ))}
+                  {Object.entries(TAB_NAMES).map(([value, { title }]) => {
+                    const Icon =
+                      value === "agents"
+                        ? Bot
+                        : value === "runs"
+                          ? History
+                          : Workflow;
+                    return (
+                      <DropdownMenuRadioItem key={value} value={value}>
+                        <Icon aria-hidden="true" />
+                        {title}
+                        {value === "runs" && needsYou && (
+                          <>
+                            <StatusDot tone="attention" size={6} />
+                            <span className="sr-only">, a run needs you</span>
+                          </>
+                        )}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -711,12 +720,7 @@ export function AutomationsView({
         void added(automationsClient.duplicateAutomation(openAutomation.id))
       }
       onDelete={() => void deleteAutomation(openAutomation.id)}
-      onCreateAgent={() =>
-        addAgent().catch((reason: unknown) => {
-          failed("new-agent", "The agent could not be made.")(reason);
-          return undefined;
-        })
-      }
+      onCreateAgent={addAgent}
       onSaveAgent={saveAgent}
       onDeleteAgent={(id) => void deleteAgent(id)}
       onFail={fail}

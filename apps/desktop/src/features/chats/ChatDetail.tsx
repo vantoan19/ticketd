@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,12 +14,12 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ArrowUpRight,
-  Bot,
   ChevronDown,
   Maximize2,
   Minimize2,
+  PanelRight,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -32,6 +33,21 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { StatusDot } from "@/components/ui/status-dot";
+import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
+import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
+import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
+import { turnOutline } from "@/features/chats/chat-transcript-tools";
+import {
+  ChatSearchContext,
+  useChatSearch,
+} from "@/features/chats/use-chat-search";
+import { useChatFileDrop } from "@/features/chats/use-chat-file-drop";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+} from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -71,6 +87,9 @@ import {
   type SubAgent,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { ChatFileTabs } from "./ChatFileTabs";
+import { createChatFileTabs, type OpenChatFile } from "./chat-file-tabs";
+import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import { ChatContext, ContextCount } from "@/features/chats/ChatContext";
@@ -115,6 +134,7 @@ import {
   unseenFrom,
   asStarting,
   askerOf,
+  isDenyOption,
   isLive,
   runningAgents,
   stopWords,
@@ -124,8 +144,10 @@ import {
   turns,
   turnStatus,
   visibleChatProblem,
+  prioritizeRequest,
   type NoticeAction,
   type PendingRequest,
+  type TranscriptPart,
 } from "@/features/chats/model";
 import {
   JumpToLatest,
@@ -138,20 +160,20 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat } from "@/features/chats/use-chats";
+import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
-import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
+import { useBackLayer } from "@/lib/back-layers";
 import {
   STRIP_OPENER,
+  agentBranches,
   subAgentView,
-  targetSteps,
-  viewPath,
-  type ViewStep,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
+import { BesideTicket } from "@/features/tickets/navigation";
+import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 
 /**
  * Sets `code spans` of a notice's sentence in mono. A span that is `path` reads
@@ -223,6 +245,22 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const leadingActions = notice.actions.filter(
+    (action): action is "help" | "copy-command" | "discard" =>
+      action === "copy-command" ||
+      action === "discard" ||
+      (action === "help" && Boolean(problem.help_url)),
+  );
+  const trailingActions = notice.actions.filter(
+    (
+      action,
+    ): action is Exclude<
+      (typeof notice.actions)[number],
+      "help" | "copy-command" | "discard"
+    > => action !== "help" && action !== "copy-command" && action !== "discard",
+  );
+  const hasFooter =
+    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -232,47 +270,77 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
-      <AlertActions>
-        {notice.actions.map((action) =>
-          action === "help" ? (
-            problem.help_url && (
-              <Button
-                key={action}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void workspaceClient
-                    .openLink(problem.help_url ?? "")
-                    .catch(() => {})
-                }
-              >
-                {notice.help} <ArrowUpRight aria-hidden />
-              </Button>
-            )
-          ) : action === "copy-command" ? (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => void copy("Command", problem.command ?? "")}
-            >
-              {copied ? "Copied" : ACTION_LABEL[action]}
-            </Button>
-          ) : action === "pick-folder" ? (
-            <Fragment key={action}>{folderPicker}</Fragment>
-          ) : (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {ACTION_LABEL[action]}
-            </Button>
-          ),
-        )}
-        {error && <span className="chat-fine">{error}</span>}
-      </AlertActions>
+      {hasFooter && (
+        <AlertActions
+          leading={
+            leadingActions.length > 0 || error ? (
+              <>
+                {leadingActions.map((action) =>
+                  action === "help" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void workspaceClient
+                          .openLink(problem.help_url ?? "")
+                          .catch(() => {})
+                      }
+                    >
+                      {notice.help} <ArrowUpRight aria-hidden />
+                    </Button>
+                  ) : action === "copy-command" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void copy("Command", problem.command ?? "")
+                      }
+                    >
+                      {copied ? "Copied" : ACTION_LABEL[action]}
+                    </Button>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+                {error && <span className="chat-fine">{error}</span>}
+              </>
+            ) : undefined
+          }
+          trailing={
+            trailingActions.length > 0 ? (
+              <>
+                {trailingActions.map((action, index) =>
+                  action === "pick-folder" ? (
+                    <Fragment key={action}>{folderPicker}</Fragment>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant={
+                        index === trailingActions.length - 1
+                          ? "default"
+                          : "outline"
+                      }
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
     </Alert>
   );
 }
@@ -415,25 +483,36 @@ function AdoptQueueEdit({ adopt }: { adopt: () => void }) {
 
 function Conversation({
   snapshot,
+  items,
+  parts,
+  chat,
   historyControl,
   focusRequest,
+  requestTarget,
   onRequestsAnswered,
   notice,
   openSubAgent,
   showSubAgent,
+  openPreview,
+  searchClosedAt,
 }: {
   snapshot: ChatSnapshot;
+  items: TranscriptItem[];
+  parts: TranscriptPart[];
+  chat: ChatState;
   historyControl: ReactNode;
   focusRequest: boolean;
+  requestTarget?: { id: string; n: number } | undefined;
   onRequestsAnswered?: () => void;
   notice?: ReactNode;
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
   showSubAgent: ShowSubAgent;
+  openPreview: OpenChatFile;
+  searchClosedAt: Readonly<{ current: number }>;
 }) {
   const client = useChatClient();
+  const beside = useContext(BesideTicket) !== null;
   const { chat: reported, items: all } = snapshot;
-  // The transcript is the main agent's; a sub-agent's work is in its own view.
-  const items = useMemo(() => mainItems(all), [all]);
   const id = reported.id;
   const harness = reported.harness.name;
   // Why text was carried into this Chat: a written sentence, said once.
@@ -492,14 +571,12 @@ function Conversation({
         }),
       openFile: (path) => client.openFile(id, path),
       exportAttachment: (file) => client.exportAttachment(id, file),
+      openPreview,
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent],
   );
-  // A message just sent shows its turn starting at once (LIVE-6).
-  const chat = asStarting(reported, items);
-  const parts = turns(items, chat);
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
   const unconfirmedStart = chat !== reported;
@@ -550,17 +627,18 @@ function Conversation({
     codex,
     Boolean(permission?.changeable && shownOf(permission)),
   );
+  const { links, commands: reportedCommands } = chat;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       records: (query) => client.searchRecords(query),
-      linked: chat.links,
+      linked: links,
       ...(!folder.missing && {
         folder: {
           name: folder.name,
           files: (query: string) => client.folderFiles(folder.path, query),
         },
       }),
-      commands: chat.commands.length ? chat.commands : commands,
+      commands: reportedCommands.length ? reportedCommands : commands,
       skills:
         codex && !folder.missing
           ? {
@@ -572,8 +650,8 @@ function Conversation({
     }),
     [
       client,
-      chat.links,
-      chat.commands,
+      links,
+      reportedCommands,
       commands,
       codex,
       folder.missing,
@@ -583,39 +661,44 @@ function Conversation({
     ],
   );
   // A sub-agent's request is answered here too until its view takes it.
-  const pending = all.filter(
-    (item): item is PendingRequest =>
-      item.kind === "request" && item.state === "pending",
+  const pending = prioritizeRequest(
+    all.filter(
+      (item): item is PendingRequest =>
+        item.kind === "request" && item.state === "pending",
+    ),
+    requestTarget?.id,
   );
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
-  useEffect(() => {
-    if (
-      !answered ||
-      answered === handledAnswer.current ||
-      !all.some(
-        (item) =>
-          item.id === answered.id &&
-          item.kind === "request" &&
-          item.state === "answered",
-      )
-    )
-      return;
+  const answeredRequestGone =
+    answered !== null && !pending.some((item) => item.id === answered.id);
+  const claimAnswerFocus = useCallback(() => {
+    if (!answered || answered === handledAnswer.current) return false;
     handledAnswer.current = answered;
-    // Only an answer made here returns to triage. Host updates alone never
-    // take focus, and moving elsewhere while the answer is sent keeps it there.
-    if (
-      document.activeElement !== answered.origin &&
-      document.activeElement !== document.body
-    )
-      return;
-    if (pending.length) {
-      dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
-    } else onRequestsAnswered?.();
-  }, [answered, all, pending.length, onRequestsAnswered]);
+    const active = document.activeElement;
+    return (
+      active === answered.origin ||
+      active === document.body ||
+      Boolean(answered.origin?.closest("[data-request]")?.contains(active))
+    );
+  }, [answered]);
+  useLayoutEffect(() => {
+    // The reply and the host update can arrive in either order. When the old
+    // request leaves pending, hand off to triage or let the next card take
+    // focus on mount, after the old card's exit.
+    if (!answeredRequestGone || (onRequestsAnswered && pending.length)) return;
+    if (!claimAnswerFocus()) return;
+    if (onRequestsAnswered) onRequestsAnswered();
+    else messageBox.current?.focus();
+  }, [
+    answeredRequestGone,
+    claimAnswerFocus,
+    onRequestsAnswered,
+    pending.length,
+  ]);
   // Opened from a notification: the request waiting then takes focus, once.
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
@@ -687,12 +770,20 @@ function Conversation({
    */
   const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    // A beside ticket owns Escape except from the message box itself, where
+    // the same empty-box shortcut can still stop the running Main Chat turn.
+    if (beside && event.target !== messageBox.current) return;
     // With only sub-agents running Esc does nothing: stopping them takes Stop.
     if (event.defaultPrevented || !stoppable || !turnRuns(chat) || picked)
       return;
     const target = event.target as Element;
     if (target.closest(LAYER) || document.querySelector(LAYER)) return;
-    if (performance.now() - layerClosedAt.current < ESC_AFTER_LAYER_MS) return;
+    if (
+      performance.now() -
+        Math.max(layerClosedAt.current, searchClosedAt.current) <
+      ESC_AFTER_LAYER_MS
+    )
+      return;
     if (target.closest(".chat-activity")) return;
     if ((messageBox.current?.value ?? "").trim() !== "" || hasAttachments)
       return;
@@ -703,15 +794,24 @@ function Conversation({
   const [denied, setDenied] = useState(false);
   // The turn the Deny was in has ended: the next one starts from a plain box.
   if (denied && !isLive(chat)) setDenied(false);
+  const deniedChoice = (requestId: string, response: RequestAnswer) => {
+    if (!("option_id" in response)) return false;
+    const request = pending.find((item) => item.id === requestId);
+    return (
+      request?.request === "approval" &&
+      request.options.some(
+        (option) => option.id === response.option_id && isDenyOption(option),
+      )
+    );
+  };
   const answer = (requestId: string, response: RequestAnswer) =>
     client.answer(id, requestId, response).then(
       () => {
         setFailure(null);
-        if ("option_id" in response && response.option_id === "deny")
-          setDenied(true);
+        if (deniedChoice(requestId, response)) setDenied(true);
       },
       (reason: unknown) => {
-        // The request left the dock; say why the pick did nothing.
+        // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
           setFailure({
             failure: {
@@ -724,6 +824,7 @@ function Conversation({
           });
         else throw reason;
         if (onRequestsAnswered) throw reason;
+        return false as const;
       },
     );
   const finishEdit = (result: boolean | undefined) => {
@@ -827,6 +928,34 @@ function Conversation({
         }, READ_THROUGH_MS);
       },
     });
+  const readingPane = useRef<HTMLDivElement>(null);
+  const narrowOutline = useNarrowPane(readingPane, 580);
+  const outline = useMemo(
+    () =>
+      picked || narrowOutline ? [] : turnOutline(parts, items, chat.sub_agents),
+    [chat.sub_agents, items, narrowOutline, parts, picked],
+  );
+  const [currentOutlineTurn, setCurrentOutlineTurn] = useState<string>();
+  const outlineAnchor = (id: string) =>
+    Array.from(
+      root.current?.querySelectorAll<HTMLElement>("[data-chat-jump]") ?? [],
+    ).find((anchor) => anchor.dataset.chatJump === id);
+  const followOutline = () => {
+    if (narrowOutline || outline.length < 2 || !root.current) return;
+    const box = root.current;
+    const line = box.getBoundingClientRect().top + box.clientHeight / 4;
+    const ids = new Map(outline.map((turn) => [turn.anchor, turn.id]));
+    let current = outline[0]?.id;
+    for (const anchor of box.querySelectorAll<HTMLElement>(
+      "[data-chat-jump]",
+    )) {
+      const id = anchor.dataset.chatJump && ids.get(anchor.dataset.chatJump);
+      if (!id) continue;
+      if (anchor.getBoundingClientRect().top > line) break;
+      current = id;
+    }
+    setCurrentOutlineTurn(current);
+  };
   /** Sending resumes following and clears the New marker. */
   const sent = <T,>(action: Promise<T>) => {
     setDenied(false);
@@ -966,7 +1095,7 @@ function Conversation({
             onFailure={setFailure}
           />
         )}
-        <div className="chat-reading">
+        <div className="chat-reading" ref={readingPane}>
           <ReadingContext value={reading}>
             <div
               ref={root}
@@ -976,6 +1105,7 @@ function Conversation({
               onScroll={(event) => {
                 onScroll();
                 setScrolled(event.currentTarget.scrollTop > 0);
+                followOutline();
               }}
             >
               <Transcript
@@ -999,6 +1129,20 @@ function Conversation({
               />
             </div>
           </ReadingContext>
+          <ChatOutlineRail
+            turns={outline}
+            narrow={narrowOutline}
+            current={currentOutlineTurn ?? outline.at(-1)?.id}
+            onTurn={(turn) => {
+              const anchor = outlineAnchor(turn.anchor);
+              if (!anchor) return;
+              anchor.tabIndex = -1;
+              anchor.focus({ preventScroll: true });
+              reading.jump?.(anchor);
+              setCurrentOutlineTurn(turn.id);
+            }}
+            onAgent={(agent) => showSubAgent(agent.id, agent.anchor)}
+          />
           <JumpToLatest
             shown={!following}
             onJump={(fromKeyboard) => {
@@ -1102,8 +1246,14 @@ function Conversation({
                 <ActivityDock
                   chat={chat}
                   focusRequest={
-                    notifiedRequest !== undefined &&
-                    pending[0]?.id === notifiedRequest
+                    requestTarget && pending[0]?.id === requestTarget.id
+                      ? requestTarget.n
+                      : notifiedRequest !== undefined &&
+                          pending[0]?.id === notifiedRequest
+                        ? true
+                        : onRequestsAnswered && answeredRequestGone
+                          ? claimAnswerFocus
+                          : false
                   }
                   requests={pending}
                   {...(plan && { plan: <PlanPill item={plan} /> })}
@@ -1142,16 +1292,21 @@ function Conversation({
                   composerQuestion={answering ? question?.id : undefined}
                   answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
                   questionDrafts={questionDrafts}
-                  {...(onRequestsAnswered && {
-                    onAnswered: (requestId: string, origin: Element | null) =>
-                      setAnswered({ id: requestId, origin }),
-                  })}
+                  onAnswered={(requestId, origin) =>
+                    setAnswered({ id: requestId, origin })
+                  }
                   onLeave={() => messageBox.current?.focus()}
                   onSendNow={(queuedId) =>
                     run(
                       client.sendQueuedNow(id, queuedId),
                       "send the queued message",
                     ).then(() => {})
+                  }
+                  onReorder={(expected, order) =>
+                    run(
+                      client.reorderQueued(id, expected, order),
+                      "reorder the queued messages",
+                    )
                   }
                   queueEdits={queueEdits}
                   draftLocked={draftLocked}
@@ -1277,7 +1432,7 @@ function Conversation({
                   !hasAttachments && {
                     onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
                   })}
-                {...(isLive(chat) && { onStop: stop })}
+                {...((isLive(chat) || chat.can_retry_stop) && { onStop: stop })}
                 stopLabel={stopWords(chat)}
                 stopKey={turnRuns(chat)}
                 stopping={chat.stopping || unconfirmedStart}
@@ -1353,7 +1508,11 @@ function Conversation({
 }
 
 /** Where a request from outside (a ticket's label) wants the pane: a sub-agent's view, or the Chat itself (`agent` null). `n` rises with each ask. */
-export type ViewTarget = { agent: string | null; n: number };
+export type ViewTarget = {
+  agent: string | null;
+  n: number;
+  requestId?: string;
+};
 
 /** One open Chat: its header, linked records, conversation and composer. */
 export function ChatDetail({
@@ -1369,8 +1528,12 @@ export function ChatDetail({
   onRequestsAnswered,
   title,
   target,
+  returnLabel = "Chats",
+  visible = true,
 }: {
   id: string;
+  /** Where a narrow window's way back goes: the list this Chat replaced. */
+  returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
@@ -1390,8 +1553,24 @@ export function ChatDetail({
   onRequestsAnswered?: () => void;
   /** Asked from outside: open this sub-agent's view, or leave any view for the Chat. */
   target?: ViewTarget;
+  /** The Chat is on screen. A hidden Chat holds no Back layer. */
+  visible?: boolean;
 }) {
   const client = useChatClient();
+  const { fileTabs } = useChatFeature();
+  const [localFileTabs] = useState(createChatFileTabs);
+  const tabs = useMemo(
+    () => (fileTabs ?? localFileTabs).forChat(id),
+    [fileTabs, localFileTabs, id],
+  );
+  const previewActive = useSyncExternalStore(
+    tabs.subscribe,
+    () => tabs.snapshot().active !== null,
+  );
+
+  // A ticket beside the Chat takes the list's place: the Chat has no list to
+  // return to, and Expand and Close belong to the ticket's pane.
+  const beside = useContext(BesideTicket) !== null;
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -1399,62 +1578,234 @@ export function ChatDetail({
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
   const chat = snapshot?.chat;
-  // The sub-agent views open on top of the Chat, outermost first, each with the
-  // row that opened it so going back returns focus there.
-  const [steps, setSteps] = useState<ViewStep[]>([]);
-  // An ask from outside is taken once, as soon as the Chat is read: its views
-  // open outermost first, with no row to return focus to.
+  const agents = chat?.sub_agents;
+  const items = snapshot?.items;
+  const { branches, approvalCount, pathTo } = useMemo(
+    () => agentBranches(agents ?? [], items ?? []),
+    [agents, items],
+  );
+  const sidebarId = useId();
+  const layout = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLElement | null>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const [drawerHost, setDrawerHost] = useState<HTMLDivElement | null>(null);
+  const connectLayout = useCallback((element: HTMLDivElement | null) => {
+    layout.current = element;
+    workspace.current =
+      element?.closest<HTMLElement>(".plan-workspace") ?? element;
+    setDrawerHost(element);
+  }, []);
+  const fileOpener = useRef<{ chatId: string; element?: HTMLElement } | null>(
+    null,
+  );
+  const restoreFileFocus = useCallback(() => {
+    const element =
+      fileOpener.current?.chatId === id
+        ? fileOpener.current.element
+        : undefined;
+    requestAnimationFrame(() => {
+      if (
+        element?.isConnected &&
+        !element.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        element.focus({ preventScroll: true });
+        return;
+      }
+      layout.current
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+  }, [id]);
+  const openPreview = useCallback<OpenChatFile>(
+    (file, opener) => {
+      fileOpener.current = { chatId: id, ...(opener && { element: opener }) };
+      tabs.open(file);
+    },
+    [id, tabs],
+  );
+  const returnToConversation = () => {
+    tabs.select(null);
+    restoreFileFocus();
+  };
+
+  // The workspace width includes the Chats list. The reader itself is
+  // narrower, especially after the pinned 288px rail takes its place.
+  const compactWorkspace = useNarrowPane(workspace, 960);
+  // Dragging the Chats list wide can also leave too little of the reader
+  // for both its 400px conversation and the 288px rail.
+  const compactChat = useNarrowPane(layout, 688);
+  const compact = compactWorkspace || compactChat;
+  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
+  if (!knownAgents && agents)
+    setKnownAgents(new Set(agents.map((agent) => agent.id)));
+  const startedHere = agents?.some(
+    (agent) => knownAgents && !knownAgents.has(agent.id),
+  );
+  // Opening an existing Chat on a narrow pane leaves the transcript visible.
+  // A sub-agent started while the Chat is open can surface the drawer.
+  const autoOpen = compact ? startedHere : branches.length > 0;
+  const sidebarOpen =
+    !beside && visible && Boolean(sidebarPreference ?? autoOpen);
+  const drawerOpen = compact && sidebarOpen;
+  function closeSidebar() {
+    setSidebarPreference(false);
+    if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
+  }
+  const [selected, setSelected] = useState<string | null>(null);
+  const [requestTarget, setRequestTarget] = useState<{
+    id: string;
+    n: number;
+  }>();
   const [taken, setTaken] = useState(0);
   if (target && chat && taken !== target.n) {
     setTaken(target.n);
-    setSteps(target.agent ? targetSteps(chat, target.agent) : []);
+    setSelected(target.agent);
+    setRequestTarget(
+      target.requestId ? { id: target.requestId, n: target.n } : undefined,
+    );
   }
-  const path = chat ? viewPath(chat, steps) : [];
-  const open = path.at(-1);
+  const lastTarget = useRef(0);
+  useLayoutEffect(() => {
+    if (lastTarget.current === taken) return;
+    lastTarget.current = taken;
+    tabs.select(null);
+  }, [taken, tabs]);
+  const path = selected ? pathTo(selected) : [];
+  const current = path.at(-1);
   const view =
-    chat && snapshot && open
-      ? subAgentView(chat, snapshot.items, open.agent)
+    chat && snapshot && current
+      ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const main = useMemo(() => {
+    if (!chat || !items) return undefined;
+    // The transcript and Find share the active Main Chat's loaded turns.
+    const loaded = mainItems(items);
+    // A message just sent shows its turn starting at once (LIVE-6).
+    const display = asStarting(chat, loaded);
+    return { items: loaded, parts: turns(loaded, display), chat: display };
+  }, [chat, items]);
+  const canFind = visible && !drawerOpen && !previewActive && Boolean(snapshot);
+  const find = useChatSearch(view?.parts ?? main?.parts, chat, canFind);
+  const searchClosedAt = useRef(-Infinity);
+  const closeFind = () => {
+    searchClosedAt.current = performance.now();
+    find.close(searchButton.current);
+  };
+  const drop = useChatFileDrop(
+    layout,
+    Boolean(
+      visible &&
+      !view &&
+      !drawerOpen &&
+      !previewActive &&
+      chat?.has_composer &&
+      chat.retention !== "trashed",
+    ),
+    client,
+    draftOf(client, id),
+  );
+  const searchKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      !canFind ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target) ||
+      document.querySelector(LAYER)
+    )
+      return;
+    if (matchesShortcut(event, "chat-find")) {
+      event.preventDefault();
+      event.stopPropagation();
+      find.open();
+    } else if (event.key === "Escape" && find.search) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFind();
+    }
+  };
+  const openers = useRef(
+    new Map<string, { from: string | null; row: string }>(),
+  );
   const returning = useRef<string | null>(null);
-  /** Opens a sub-agent from the part that names it; from another view it replaces that one. */
+  const from = current?.id ?? null;
   const showSubAgent = useCallback<ShowSubAgent>(
-    (agent, row) => setSteps((current) => [...current, { agent, row }]),
-    [],
+    (agent, row) => {
+      if (agent === selected) {
+        if (tabs.snapshot().active !== null) {
+          tabs.select(null);
+          restoreFileFocus();
+        }
+        return;
+      }
+      tabs.select(null);
+      setRequestTarget(undefined);
+      openers.current.set(agent, { from: selected, row });
+      setSelected(agent);
+    },
+    [selected, tabs, restoreFileFocus],
   );
   const openSubAgent = useCallback(
     (item: ItemOf<"sub_agent">) => showSubAgent(item.sub_agent, item.id),
     [showSubAgent],
   );
-  /** Goes back to the view (or Chat) at depth `to`; focus returns to the row that opened what was left. */
-  const back = (to: number) => {
-    returning.current = path[to]?.row ?? null;
-    setSteps(path.slice(0, to));
-  };
-  const depth = path.length;
+  function goToAncestor(agent: string | null) {
+    if (!current) {
+      if (previewActive) returnToConversation();
+      return;
+    }
+    tabs.select(null);
+    const next = path[path.findIndex((part) => part.id === agent) + 1];
+    const opener = [
+      openers.current.get(current.id),
+      next && openers.current.get(next.id),
+    ].find((entry) => entry?.from === agent);
+    returning.current = opener?.row ?? "";
+    setRequestTarget(undefined);
+    setSelected(agent);
+  }
+  const parent = path.at(-2)?.id ?? null;
+  // A ticket beside the Chat has its own Back step and closes first.
+  useBackLayer(
+    drawerOpen || (visible && !beside && (previewActive || Boolean(current))),
+    () => {
+      if (drawerOpen) closeSidebar();
+      else if (previewActive) returnToConversation();
+      else goToAncestor(parent);
+    },
+  );
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
-    if (row) {
-      const opener = [
-        ...document.querySelectorAll<HTMLElement>("[data-sub-agent]"),
-      ].find((one) => one.dataset.subAgent === row);
-      // The part that opened it may be gone (a sub-agent that finished leaves the strip).
-      if (opener) opener.focus({ preventScroll: true });
-      else document.getElementById("chat-heading")?.focus();
-      // A view opened from outside has no row: going back lands on the heading.
-    } else if (depth > 0 || row === "")
-      document.getElementById("chat-heading")?.focus();
-  }, [depth, open?.agent]);
+    if (row === null && !from) return;
+    const region = layout.current;
+    const opener =
+      row &&
+      [
+        ...(region?.querySelectorAll<HTMLElement>("[data-sub-agent]") ?? []),
+      ].find(
+        (one) =>
+          one.dataset.subAgent === row &&
+          !one.closest('[hidden], [inert], [aria-hidden="true"]'),
+      );
+    (opener || region?.querySelector<HTMLElement>("#chat-heading"))?.focus({
+      preventScroll: true,
+    });
+  }, [from]);
   const actionsOf = useMemo<TranscriptActions>(
     () => ({
       saveAsDocument: () => {},
       savePlan: () => {},
       openFile: (path) => client.openFile(id, path),
       exportAttachment: (file) => client.exportAttachment(id, file),
+      openPreview,
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent],
   );
   const retain = (name: string, action: () => Promise<void>): void =>
     void action().then(
@@ -1462,47 +1813,29 @@ export function ChatDetail({
       (reason: unknown) =>
         setFailure(chatFailure(reason, name, () => retain(name, action))),
     );
-  return (
+  const pane = (
     <section
-      className="ticket-detail chat-pane"
+      className="ticket-detail chat-pane relative"
       aria-labelledby="chat-heading"
       data-expanded={expanded ? "" : undefined}
-      onKeyDown={
-        view ? (event) => backKey(event, () => back(depth - 1)) : undefined
-      }
     >
       <div className="detail-header">
         <div className="detail-title-group">
-          {view && chat ? (
-            // A sub-agent's view: the path back through the Chat and any parent,
-            // then its own mark and name. No folder, links or Chat actions.
-            <>
-              {[chat.title, ...view.ancestors.map((one) => one.title)].map(
-                (origin, index) => (
-                  <ReturnCrumb
-                    key={index}
-                    origin={origin}
-                    arrow={index === 0}
-                    onReturn={() => back(index)}
-                  />
-                ),
-              )}
-              <span className="chat-subagent-mark" aria-hidden="true">
-                <Bot size={16} />
-              </span>
-              <Tooltip content={view.agent.title} overflowOnly>
-                <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-                  {view.agent.title}
-                </h2>
-              </Tooltip>
-            </>
+          {view ? (
+            <ChatBreadcrumbs
+              ancestors={view.ancestors}
+              agent={view.agent}
+              onSelect={goToAncestor}
+            />
           ) : (
             <>
               {crumb}
-              {!crumb && single && !expanded && (
-                <IconButton label="Back to Chats" onClick={onReturn}>
-                  <ArrowLeft aria-hidden />
-                </IconButton>
+              {!crumb && single && !expanded && !beside && (
+                <ReturnCrumb
+                  origin={returnLabel}
+                  separator={false}
+                  onReturn={onReturn}
+                />
               )}
               {chat && (
                 <HarnessMark
@@ -1527,8 +1860,21 @@ export function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
+          {snapshot && (
+            <IconButton
+              ref={searchButton}
+              label="Find in Chat"
+              shortcut={shortcutLabel("chat-find")}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
+              aria-expanded={canFind && find.search !== null}
+              disabled={!canFind}
+              onClick={find.open}
+            >
+              <Search aria-hidden />
+            </IconButton>
+          )}
           {/* Bringing a Chat back is the pane's one primary, archived or
-              trashed alike (CH-07). */}
+            trashed alike (CH-07). */}
           {!view && chat?.retention === "archived" && (
             <Button
               size="sm"
@@ -1570,20 +1916,52 @@ export function ChatDetail({
               />
             </>
           )}
-          {expanded ? (
-            <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
-            </IconButton>
-          ) : (
-            !single && (
-              <IconButton label="Expand Chat" onClick={onExpand}>
-                <Maximize2 aria-hidden />
-              </IconButton>
-            )
+          {!beside && snapshot && (
+            <Tooltip
+              content={sidebarOpen ? "Hide Chat details" : "Show Chat details"}
+            >
+              <Button
+                ref={sidebarToggle}
+                variant={sidebarOpen || !agents?.length ? "ghost" : "outline"}
+                size={sidebarOpen || !agents?.length ? "icon-sm" : "compact"}
+                aria-label={
+                  sidebarOpen
+                    ? "Hide Chat details"
+                    : `Show Chat details${approvalCount ? ", approval needed" : ""}`
+                }
+                aria-controls={sidebarOpen ? sidebarId : undefined}
+                aria-expanded={sidebarOpen}
+                onClick={() => setSidebarPreference(!sidebarOpen)}
+              >
+                {!sidebarOpen && approvalCount > 0 && (
+                  <StatusDot tone="attention" size={6} />
+                )}
+                <PanelRight aria-hidden />
+                {!sidebarOpen && !!agents?.length && (
+                  <span className="text-xs tabular-nums" aria-hidden>
+                    {agents.length}
+                  </span>
+                )}
+              </Button>
+            </Tooltip>
           )}
-          <IconButton label="Close Chat" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
+          {!beside &&
+            (expanded ? (
+              <IconButton label="Show beside the list" onClick={onReturn}>
+                <Minimize2 aria-hidden />
+              </IconButton>
+            ) : (
+              !single && (
+                <IconButton label="Expand Chat" onClick={onExpand}>
+                  <Maximize2 aria-hidden />
+                </IconButton>
+              )
+            ))}
+          {!beside && (
+            <IconButton label="Close Chat" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
+          )}
         </div>
         {failure && (
           <FailureAlert
@@ -1593,6 +1971,11 @@ export function ChatDetail({
           />
         )}
       </div>
+      {drop.failure && (
+        <p className="px-3 py-2 text-sm text-muted-foreground" role="alert">
+          {drop.failure}
+        </p>
+      )}
       {error && !snapshot && <FailureState failure={error} onRetry={retry} />}
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
@@ -1600,43 +1983,123 @@ export function ChatDetail({
           Opening the Chat…
         </p>
       )}
-      {snapshot && view && (
-        <SubAgentView
-          key={`${id}/${view.agent.id}`}
-          view={view}
-          items={snapshot.items}
-          actions={actionsOf}
-          historyControl={historyControl}
-          historyStart={snapshot.history_start ?? null}
-          tray={
-            <SubAgentTray
-              view={view}
-              items={snapshot.items}
-              onStop={() =>
-                retain(`stop ${view.agent.title}`, () =>
-                  client.stopSubAgent(id, view.agent.id),
-                )
-              }
-              onReview={(agent) =>
-                setSteps(agent ? [{ agent, row: "needs-you" }] : [])
-              }
-              onLeave={() => document.getElementById("chat-heading")?.focus()}
-            />
+      {snapshot && (
+        <ChatFileTabs
+          chatId={id}
+          conversation={view?.agent.title ?? "Main Chat"}
+          store={tabs}
+          onReturn={restoreFileFocus}
+          visible={visible}
+          belowTabs={
+            canFind &&
+            find.search && (
+              <ChatSearchBar
+                inputRef={find.input}
+                query={find.search.query}
+                count={find.count}
+                index={find.index}
+                onQuery={find.write}
+                onMove={find.move}
+                onClose={closeFind}
+              />
+            )
           }
-        />
+        >
+          {view && (
+            <SubAgentView
+              key={`${id}/${view.agent.id}`}
+              view={view}
+              actions={actionsOf}
+              historyControl={historyControl}
+              historyStart={snapshot.history_start ?? null}
+              tray={{
+                items: snapshot.items,
+                target: requestTarget,
+                onReview: (agent, requestId) => {
+                  if (agent)
+                    openers.current.set(agent, { from, row: "needs-you" });
+                  if (!agent) returning.current = "";
+                  setSelected(agent);
+                  setRequestTarget((previous) => ({
+                    id: requestId,
+                    n: (previous?.n ?? 0) + 1,
+                  }));
+                },
+              }}
+            />
+          )}
+          {!view && main && (
+            <Conversation
+              key={id}
+              snapshot={snapshot}
+              {...main}
+              historyControl={historyControl}
+              focusRequest={focusRequest}
+              requestTarget={requestTarget}
+              {...(onRequestsAnswered && { onRequestsAnswered })}
+              notice={notice}
+              openSubAgent={openSubAgent}
+              showSubAgent={showSubAgent}
+              openPreview={openPreview}
+              searchClosedAt={searchClosedAt}
+            />
+          )}
+        </ChatFileTabs>
       )}
-      {snapshot && !view && (
-        <Conversation
-          key={id}
-          snapshot={snapshot}
-          historyControl={historyControl}
-          focusRequest={focusRequest}
-          {...(onRequestsAnswered && { onRequestsAnswered })}
-          notice={notice}
-          openSubAgent={openSubAgent}
-          showSubAgent={showSubAgent}
-        />
+      {drop.over && (
+        <div
+          className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg bg-accent/85 text-accent-foreground outline-2 outline-dashed outline-ring"
+          role="status"
+        >
+          Drop files to attach
+        </div>
       )}
     </section>
+  );
+  return (
+    <div
+      className="chat-layout"
+      ref={connectLayout}
+      {...drop.props}
+      onKeyDownCapture={searchKey}
+      onKeyDown={
+        (view || previewActive) && !beside && !drawerOpen
+          ? (event) =>
+              backKey(event, () => {
+                if (previewActive) returnToConversation();
+                else goToAncestor(event.key === "Escape" ? null : parent);
+              })
+          : undefined
+      }
+    >
+      <ChatSearchContext value={canFind ? find.search : null}>
+        {pane}
+      </ChatSearchContext>
+      {snapshot && (
+        <RightChatSidebar
+          id={sidebarId}
+          snapshot={snapshot}
+          onOpenFile={actionsOf.openFile}
+          onPreview={(file, opener) => {
+            if (drawerOpen) {
+              closeSidebar();
+              openPreview(file, sidebarToggle.current ?? opener);
+            } else openPreview(file, opener);
+          }}
+          branches={branches}
+          selected={from}
+          select={(agent) => {
+            if (agent === null) goToAncestor(null);
+            else showSubAgent(agent, `tree:${agent}`);
+            if (compact) closeSidebar();
+          }}
+          open={sidebarOpen}
+          beside={beside}
+          drawerHost={compact ? drawerHost : null}
+          returnFocus={sidebarToggle}
+          close={closeSidebar}
+        />
+      )}
+    </div>
   );
 }

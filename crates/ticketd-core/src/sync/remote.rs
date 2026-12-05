@@ -23,6 +23,7 @@ pub enum RemoteKind {
     Project,
     Automation,
     AutomationAgent,
+    RecordOrigin,
     /// Raw managed Attachment bytes, stored under `attachments/`.
     Attachment,
     /// The small device-registry file.
@@ -30,7 +31,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -41,6 +42,7 @@ impl RemoteKind {
         Self::Project,
         Self::Automation,
         Self::AutomationAgent,
+        Self::RecordOrigin,
         Self::Attachment,
         Self::Devices,
     ];
@@ -57,6 +59,7 @@ impl RemoteKind {
             Self::Project => "project",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::RecordOrigin => "record_origin",
             Self::Attachment => "attachment",
             Self::Devices => "devices",
         }

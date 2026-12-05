@@ -1,7 +1,7 @@
 //! Reads the Claude Code evidence kept in a Chat, independently of its adapter.
 
 use serde_json::Value;
-use ticketd_core::ChatToolState;
+use ticketd_core::{ChatFilePatch, ChatPatch, ChatToolState};
 
 use crate::tool_steps::{
     CommandFacts, FileTargets, LineCounts, ReadAction, ReadTarget, SearchScope, SearchTarget,
@@ -10,6 +10,18 @@ use crate::tool_steps::{
 
 const NOTHING_FOUND: [&str; 2] = ["No files found", "No matches found"];
 const WRITE_CREATED: &str = "File created successfully at:";
+
+pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
+    fn recorded(input: &str) -> Option<ChatFilePatch> {
+        let input: Value = serde_json::from_str(input).ok()?;
+        let patch = input.get("ticketd_patch")?;
+        Some(ChatFilePatch {
+            path: patch.get("path")?.as_str()?.to_owned(),
+            change: ChatPatch::Unified(patch.get("diff")?.as_str()?.to_owned()),
+        })
+    }
+    recorded(input).into_iter().collect()
+}
 
 /// Reads one Claude Code tool call from current or saved history.
 pub fn read_claude_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {

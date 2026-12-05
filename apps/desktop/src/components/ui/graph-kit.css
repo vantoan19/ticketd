@@ -469,10 +469,12 @@
   position: relative;
   z-index: 2;
   width: 100%;
+  min-width: 0;
   height: auto;
   min-height: 86px;
   padding: 10px 12px;
   gap: 6px;
+  overflow: hidden;
   border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: var(--shadow-card);
@@ -487,6 +489,8 @@
 }
 .ui-graph-node[data-variant="flow"] .ui-graph-node-line {
   width: 100%;
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .ui-graph-node[data-variant="flow"] .ui-graph-node-title {
   white-space: normal;

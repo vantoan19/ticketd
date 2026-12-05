@@ -7,8 +7,8 @@
 use std::io::Cursor;
 
 use ticketd_core::{
-    ActivityFeedEntry, Error, RecordKind, Status, SyncKind, SyncValue, TicketPatch, Workspace,
-    WriteRequest,
+    ActivityFeedEntry, Error, EvidenceInput, EvidenceKind, RecordKind, Status, SyncKind,
+    SyncRecord, SyncValue, TicketPatch, Workspace, WriteRequest,
     sync::{
         SyncChoice, SyncNoticeKind, SyncRecovery, SyncResolution, SyncState, SyncUploadProgress,
         remote::{RemoteCapabilities, RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage},
@@ -174,7 +174,7 @@ fn records_made_on_one_device_arrive_on_the_others_and_are_not_uploaded_again() 
     a.set_plan_document(&plan.id, &document.id, true).unwrap();
 
     let uploaded = devices.sync(0);
-    assert_eq!((uploaded.uploaded, uploaded.pending), (5, 0));
+    assert_eq!((uploaded.uploaded, uploaded.pending), (8, 0));
 
     let writes = |devices: &Devices| {
         devices
@@ -189,7 +189,7 @@ fn records_made_on_one_device_arrive_on_the_others_and_are_not_uploaded_again() 
         let report = devices.sync(device);
         assert_eq!((report.uploaded, report.pending), (0, 0));
         // A local export also includes the empty workflow guide setting.
-        assert_eq!(files(&devices.workspaces[device]).len(), 6);
+        assert_eq!(files(&devices.workspaces[device]).len(), 9);
     }
     // What arrived by sync is not a local change: nothing was written back.
     assert_eq!(writes(&devices), before);
@@ -318,6 +318,298 @@ fn sync_status_transitions_invalidate_stale_review_decisions() {
     }
     assert!(target.activities(&reference, 10, 0).unwrap().is_empty());
     assert_eq!(target.show_ticket(&reference).unwrap(), ticket);
+}
+
+#[test]
+fn delayed_recorded_statuses_leave_the_current_review_decision_valid() {
+    let mut devices = Devices::new(&["Host", "Reader"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Status history")
+        .unwrap();
+    let reference = &ticket.reference;
+    devices.sync(0);
+    devices.sync(1);
+
+    for status in [Status::InProgress, Status::InReview] {
+        devices.workspaces[0]
+            .change_ticket(
+                reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let host = &devices.workspaces[0];
+    let history = host.ticket_history(reference).unwrap();
+    let origin_files: Vec<_> = history
+        .iter()
+        .map(|event| {
+            let id = &event.origin.as_ref().unwrap().id;
+            host.export_sync_record(SyncKind::RecordOrigin, id)
+                .unwrap()
+                .to_markdown()
+        })
+        .collect();
+    let state_file = host
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap()
+        .to_markdown()
+        .replacen(
+            "---\n",
+            &format!(
+                "---\n# status origin: {}\n",
+                history[1].origin.as_ref().unwrap().id
+            ),
+            1,
+        );
+
+    devices.hand_edit(
+        RemoteKind::RecordOrigin,
+        &history[0].origin.as_ref().unwrap().id,
+        &origin_files[0],
+    );
+    devices.sync(1);
+    let reader = &devices.workspaces[1];
+    assert_eq!(reader.show_ticket(reference).unwrap().status, Status::Todo);
+    assert_eq!(reader.ticket_history(reference).unwrap(), history[..1]);
+
+    devices.hand_edit(RemoteKind::Ticket, &ticket.id, &state_file);
+    devices.sync(1);
+    let review = devices.workspaces[1].show_ticket(reference).unwrap();
+    assert_eq!(review.status, Status::InReview);
+    let guard = review.status_history_number.unwrap();
+    assert!(
+        devices.workspaces[1]
+            .ticket_history(reference)
+            .unwrap()
+            .iter()
+            .any(|event| {
+                event.kind == "status" && event.to_value == "In review" && event.origin.is_none()
+            })
+    );
+
+    devices.hand_edit(
+        RemoteKind::RecordOrigin,
+        &history[1].origin.as_ref().unwrap().id,
+        &origin_files[1],
+    );
+    devices.sync(1);
+    devices.sync(1);
+    let reader = &mut devices.workspaces[1];
+    let history_received = reader.ticket_history(reference).unwrap();
+    assert_eq!(history_received.len(), 2);
+    assert!(history.iter().all(|event| history_received.contains(event)));
+    let backup = devices
+        .desks
+        .directory
+        .path()
+        .join("recorded-history-backup.sqlite3");
+    let restored = devices
+        .desks
+        .directory
+        .path()
+        .join("recorded-history-restore.sqlite3");
+    reader.backup(&backup).unwrap();
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open_existing(restored).unwrap();
+    assert_eq!(
+        restored.ticket_history(reference).unwrap(),
+        history_received
+    );
+    assert_eq!(
+        reader.show_ticket(reference).unwrap().status_history_number,
+        Some(guard)
+    );
+    reader
+        .change_ticket(
+            reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                expected_status: Some(Status::InReview),
+                expected_status_history_number: Some(guard),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(reader.show_ticket(reference).unwrap().status, Status::Done);
+}
+
+#[test]
+fn an_edit_in_the_existing_ticket_format_preserves_independent_origins() {
+    let mut devices = Devices::new(&["Host", "Reader"]);
+    let host = &mut devices.workspaces[0];
+    let ticket = host.create_ticket("Original ticket").unwrap();
+    let activity = host
+        .add_activity(&ticket.reference, "Recorded proof", Some("codex"))
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let (_, file) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(file.contains("format: 1\n"));
+    assert!(!file.contains("record_origin"));
+    let key = RemoteKey::new(
+        RemoteKind::RecordOrigin,
+        &activity.origin.as_ref().unwrap().id,
+    );
+    let versions = devices.versions();
+    let changed = file.replace(
+        "title: \"Original ticket\"",
+        "title: \"Edited by an older desktop\"",
+    );
+    devices.hand_edit(RemoteKind::Ticket, &ticket.id, &changed);
+    devices.sync(1);
+    devices.sync(0);
+    assert_eq!(devices.versions().get(&key), versions.get(&key));
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().title,
+            "Edited by an older desktop"
+        );
+        assert_eq!(
+            workspace.activity(&ticket.reference, &activity.id).unwrap(),
+            activity
+        );
+    }
+}
+
+#[test]
+fn a_markerless_status_move_stays_visible_when_that_status_already_has_an_origin() {
+    let mut devices = Devices::new(&["Host", "Reader"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Repeated review")
+        .unwrap();
+    let reference = &ticket.reference;
+    devices.sync(0);
+    devices.sync(1);
+    devices.workspaces[0]
+        .change_ticket(
+            reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let original = devices.workspaces[0]
+        .ticket_history(reference)
+        .unwrap()
+        .remove(0);
+    let marker = format!(
+        "# status origin: {}\n",
+        original.origin.as_ref().unwrap().id
+    );
+    devices.sync(0);
+    devices.sync(1);
+    devices.workspaces[1]
+        .change_ticket(reference, title("Review the revision"))
+        .unwrap();
+    devices.sync(1);
+    let (_, marked) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(marked.contains(&marker));
+    assert!(marked.contains("format: 1\n"));
+
+    // The ordinary record codec used before provenance reads and writes the
+    // same fields without retaining YAML comments.
+    let mut earlier = SyncRecord::parse(&marked).unwrap();
+    assert_eq!(
+        earlier.fields["status"],
+        SyncValue::Text("In review".into())
+    );
+    assert!(!earlier.to_markdown().contains(&marker));
+    for status in [Status::InProgress, Status::InReview] {
+        earlier
+            .fields
+            .insert("status".into(), SyncValue::Text(status.to_string()));
+        devices.hand_edit(RemoteKind::Ticket, &ticket.id, &earlier.to_markdown());
+        devices.sync(1);
+    }
+    let reader = &mut devices.workspaces[1];
+    assert_eq!(
+        reader.show_ticket(reference).unwrap().status,
+        Status::InReview
+    );
+    let history = reader.ticket_history(reference).unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.contains(&original));
+    assert_eq!(
+        history
+            .iter()
+            .filter(|event| event.to_value == "In review")
+            .count(),
+        2
+    );
+    assert_eq!(
+        history
+            .iter()
+            .filter(|event| event.origin.is_none())
+            .count(),
+        2
+    );
+    reader
+        .change_ticket(reference, title("Review checked by another reader"))
+        .unwrap();
+    devices.sync(1);
+    assert!(
+        !devices
+            .remote_text(RemoteKind::Ticket, &ticket.id)
+            .1
+            .contains("# status origin:")
+    );
+}
+
+#[test]
+fn a_remote_edit_to_worktree_evidence_keeps_the_hosts_absolute_path_local() {
+    let mut devices = Devices::new(&["Host", "Reader"]);
+    let host = &mut devices.workspaces[0];
+    let ticket = host.create_ticket("Worktree proof").unwrap();
+    let path = r"D:\private\worktrees\feature";
+    let evidence = host
+        .add_evidence(
+            &ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Worktree,
+                name: "Worktree".into(),
+                value: path.into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let reader = &mut devices.workspaces[1];
+    let projected = reader.evidence(&ticket.reference, 10, 0).unwrap().remove(0);
+    assert_eq!(projected.value, "feature");
+    assert_eq!(projected.origin, evidence.origin);
+    reader
+        .edit_evidence(
+            &ticket.reference,
+            &evidence.id,
+            EvidenceInput {
+                kind: EvidenceKind::Worktree,
+                name: "Implementation checkout".into(),
+                value: projected.value,
+                editing_agent: Some("Reviewer".into()),
+            },
+        )
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    let host = devices.workspaces[0]
+        .evidence(&ticket.reference, 10, 0)
+        .unwrap()
+        .remove(0);
+    assert_eq!(host.value, path);
+    assert_eq!(host.name, "Implementation checkout");
+    assert_eq!(host.origin, evidence.origin);
+    assert!(
+        !devices
+            .remote_text(RemoteKind::Ticket, &ticket.id)
+            .1
+            .contains("private")
+    );
 }
 
 #[test]
@@ -968,7 +1260,7 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
     devices.remote.drop_write(0, RemoteError::Offline);
     let failed = devices.try_sync(0);
     assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
-    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 2);
+    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 4);
     devices.remote.fail(
         RemoteOp::Write,
         0,
@@ -978,7 +1270,7 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
     assert_eq!(failed.status.recovery, Some(SyncRecovery::RateLimited));
     let report = devices.sync(0);
     assert_eq!(report.pending, 0);
-    assert_eq!(devices.versions().len(), 2);
+    assert_eq!(devices.versions().len(), 4);
 
     // A download that fails part-way is simply run again.
     devices
@@ -1461,10 +1753,10 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (header, section) in [
-        ("format: 9\n", ""),
-        ("format: 9\nmood: \"happy\"\n", ""),
+        ("format: 10\n", ""),
+        ("format: 10\nmood: \"happy\"\n", ""),
         (
-            "format: 9\n",
+            "format: 10\n",
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
@@ -1827,7 +2119,8 @@ fn a_synced_ticket_cannot_change_sites_under_the_same_legacy_issue_id() {
         .unwrap();
 
     let report = devices.sync(0);
-    assert_eq!((report.skipped, report.uploaded), (1, 0));
+    // The local status history is a separate file. The ticket stays held.
+    assert_eq!((report.skipped, report.uploaded), (1, 1));
     assert_eq!(devices.remote_text(RemoteKind::Ticket, id).1, incoming);
     let ticket = devices.workspaces[0].show_ticket("T-ZZ7").unwrap();
     assert_eq!(ticket.status, Status::InProgress);

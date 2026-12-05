@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::attachment_input::AttachmentFiles;
 use crate::json_rpc::{
@@ -23,14 +24,14 @@ use crate::{
     ADAPTER_CLOSE_TIMEOUT, ApprovalOption, CHECK_TIMEOUT, CloseOutcome, ContextUsage,
     DeliveryEvidence, DispatchOutcome, EventKind, FileChange, HarnessCommand, HarnessRuntime,
     InteractionAnswer, InteractionKind, InteractionRequest, InteractionResponse, InterruptOutcome,
-    InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
+    InterruptRequest, LoginState, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Plan, PlanStep, PlanStepStatus, Problem,
-    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, SessionStart,
-    SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart, Submission,
-    SubmissionId, TurnOutcome,
+    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
+    SessionStart, SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart,
+    Submission, SubmissionId, TurnOutcome,
 };
 
-use super::{capabilities, problem, settings, steps};
+use super::{QUESTION_TOOL, capabilities, problem, settings, steps};
 
 const MIN_THOUGHT_CHECKPOINT_BYTES: usize = 256;
 // Include answered IDs so reusing an ID in the same Prompt can't reopen an approval.
@@ -38,6 +39,7 @@ const MAX_PERMISSION_REQUESTS_PER_PROMPT: usize = 32;
 
 enum Call {
     Initialize,
+    ListSessions,
     Open(SessionStart),
     Configure(SettingKey, String),
     Prompt(NativeTurnId),
@@ -49,7 +51,7 @@ const LAUNCH_TOOL: &str = "invoke_subagent";
 
 /// The child conversation a tool call belongs to: its ID is `<childId>:<call id>` when a
 /// sub-agent made the call, and a bare call ID when the main agent did.
-fn child_of(tool: &acp::ToolCallId) -> Option<&str> {
+pub(super) fn child_of(tool: &acp::ToolCallId) -> Option<&str> {
     tool.0
         .split_once(':')
         .filter(|(child, call)| !child.is_empty() && !call.is_empty())
@@ -83,6 +85,7 @@ struct Prompt {
     launches: Vec<Launch>,
     message: String,
     message_number: usize,
+    separate_next_message: bool,
     quota_diagnostic: Option<String>,
     thought: String,
     checkpointed_thought_bytes: usize,
@@ -102,6 +105,7 @@ impl Prompt {
             launches: Vec::new(),
             message: String::new(),
             message_number: 0,
+            separate_next_message: false,
             quota_diagnostic: None,
             thought: String::new(),
             checkpointed_thought_bytes: 0,
@@ -114,7 +118,43 @@ impl Prompt {
     fn message_item(&self) -> NativeItemId {
         NativeItemId::new(format!("{}:message:{}", self.turn.0, self.message_number))
     }
+    fn append_message(&mut self, text: &str) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let separator = if self.separate_next_message && !self.message.is_empty() {
+            self.separate_next_message = false;
+            let trailing = if self.message.ends_with("\n\n") {
+                2
+            } else if self.message.ends_with('\n') {
+                1
+            } else {
+                0
+            };
+            let leading = if text.starts_with("\n\n") {
+                2
+            } else if text.starts_with('\n') {
+                1
+            } else {
+                0
+            };
+            match trailing + leading {
+                0 => "\n\n",
+                1 => "\n",
+                _ => "",
+            }
+        } else {
+            self.separate_next_message = false;
+            ""
+        };
+        let mut delta = String::with_capacity(separator.len() + text.len());
+        delta.push_str(separator);
+        delta.push_str(text);
+        self.message.push_str(&delta);
+        delta
+    }
     fn flush_message(&mut self, events: &mut Vec<EventKind>) {
+        self.separate_next_message = false;
         if !self.message.is_empty() {
             events.push(EventKind::MessageCompleted {
                 item: self.message_item(),
@@ -239,6 +279,7 @@ impl Prompt {
             parent,
             tool,
             // The Prompt is held open until its children finish.
+            started_by_person: false,
             background: false,
             native,
         }));
@@ -360,6 +401,9 @@ struct Session {
     configs: Vec<acp::SessionConfigOption>,
     permission_policy: PermissionPolicy,
     settings_confirmed: bool,
+    /// `ask_question` calls already suppressed, kept across Prompts so Turn 2's completion
+    /// update is ignored even when it omits `name`.
+    question_tools: HashSet<acp::ToolCallId>,
 }
 
 impl Session {
@@ -460,6 +504,17 @@ impl Session {
             _ => {}
         }
         let Some(prompt) = self.prompt.as_mut() else {
+            // A pending `ask_question` can finish between prompts; retire its tracked ID so a
+            // later ordinary tool call reusing that ID is never swallowed.
+            if let acp::SessionUpdate::ToolCallUpdate(update) = update
+                && child_of(&update.tool_call_id).is_none()
+                && matches!(
+                    update.fields.status,
+                    Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
+                )
+            {
+                self.question_tools.remove(&update.tool_call_id);
+            }
             return Vec::new();
         };
         let mut events = Vec::new();
@@ -484,42 +539,73 @@ impl Session {
                 prompt.flush_thought(&mut events);
                 prompt.quota_diagnostic =
                     is_quota_diagnostic(&text.text).then(|| text.text.clone());
-                prompt.message.push_str(&text.text);
+                let delta = prompt.append_message(&text.text);
                 events.push(EventKind::TextDelta {
                     turn: prompt.turn.clone(),
                     item: prompt.message_item(),
-                    text: text.text.clone(),
+                    text: delta,
                 });
             }
             acp::SessionUpdate::AgentThoughtChunk(ref chunk)
                 if let acp::ContentBlock::Text(text) = &chunk.content =>
             {
-                prompt.flush_message(&mut events);
+                // All thoughts in a Prompt share one reasoning item; mid-turn thoughts must not
+                // split the visible response into a folded progress note.
                 prompt.add_thought(&text.text, &mut events);
             }
             acp::SessionUpdate::ToolCall(tool) => {
-                // A sub-agent's call is not the main agent's: its words go on through it.
-                if child_of(&tool.tool_call_id).is_none() {
-                    prompt.flush_message(&mut events);
-                    prompt.flush_thought(&mut events);
+                if child_of(&tool.tool_call_id).is_none()
+                    && tool.name.as_deref() == Some(QUESTION_TOOL)
+                {
+                    // agy renders `ask_question` into the following `agent_message_chunk`; keep it
+                    // attached to any preceding explanation with a clean paragraph break.
+                    if self.question_tools.insert(tool.tool_call_id) && !prompt.message.is_empty() {
+                        prompt.separate_next_message = true;
+                    }
+                } else {
+                    // A sub-agent's call is not the main agent's: its words go on through it.
+                    if child_of(&tool.tool_call_id).is_none() {
+                        self.question_tools.remove(&tool.tool_call_id);
+                        prompt.flush_message(&mut events);
+                        prompt.flush_thought(&mut events);
+                    }
+                    // The caller is a sub-agent from its first call, so it claims its own launch
+                    // before the launch it makes is noted.
+                    if let Some(caller) = child_of(&tool.tool_call_id) {
+                        prompt.announce(caller, &mut events);
+                    }
+                    prompt.note_launch(&tool);
+                    let id = tool.tool_call_id.clone();
+                    prompt
+                        .tools
+                        .insert(id.clone(), steps::Tool::from_call(tool));
+                    prompt.report_tool(&id, true, &mut events);
                 }
-                // The caller is a sub-agent from its first call, so it claims its own launch
-                // before the launch it makes is noted.
-                if let Some(caller) = child_of(&tool.tool_call_id) {
-                    prompt.announce(caller, &mut events);
-                }
-                prompt.note_launch(&tool);
-                let id = tool.tool_call_id.clone();
-                prompt
-                    .tools
-                    .insert(id.clone(), steps::Tool::from_call(tool));
-                prompt.report_tool(&id, true, &mut events);
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
-                if child_of(&update.tool_call_id).is_none() {
-                    prompt.flush_thought(&mut events);
+                let is_question = child_of(&update.tool_call_id).is_none()
+                    && !prompt.tools.contains_key(&update.tool_call_id)
+                    && (update.fields.name.as_deref() == Some(QUESTION_TOOL)
+                        || (update.fields.name.is_none()
+                            && self.question_tools.contains(&update.tool_call_id)));
+                if is_question {
+                    if matches!(
+                        update.fields.status,
+                        Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
+                    ) {
+                        self.question_tools.remove(&update.tool_call_id);
+                    } else if self.question_tools.insert(update.tool_call_id)
+                        && !prompt.message.is_empty()
+                    {
+                        prompt.separate_next_message = true;
+                    }
+                } else {
+                    if child_of(&update.tool_call_id).is_none() {
+                        self.question_tools.remove(&update.tool_call_id);
+                        prompt.flush_thought(&mut events);
+                    }
+                    prompt.tool_update(update, &mut events);
                 }
-                prompt.tool_update(update, &mut events);
             }
             acp::SessionUpdate::Plan(plan) => {
                 prompt.flush_thought(&mut events);
@@ -635,6 +721,7 @@ impl Session {
             .into_iter()
             .collect();
         if child_of(&tool).is_none() {
+            self.question_tools.remove(&tool);
             prompt.flush_message(&mut events);
             prompt.flush_thought(&mut events);
         }
@@ -758,10 +845,18 @@ fn prompt_outcome(reply: &Reply) -> TurnOutcome {
     TurnOutcome::Failed(problem(ProblemKind::Other, message))
 }
 
+fn is_authentication_required(error: &json_rpc::RpcError) -> bool {
+    error.code == -32000
+        && error
+            .message
+            .to_ascii_lowercase()
+            .contains("authentication required")
+}
+
 fn rpc_problem(error: &json_rpc::RpcError, fallback: ProblemKind) -> Problem {
     let lower = error.message.to_ascii_lowercase();
     let authentication_required = "authentication required";
-    if error.code == -32000 && lower.contains(authentication_required) {
+    if is_authentication_required(error) {
         let message = if lower.trim().trim_end_matches('.') == authentication_required {
             ANTIGRAVITY.sign_in_guidance
         } else {
@@ -821,6 +916,7 @@ impl Peer for Session {
         self.runtime.disconnected();
         self.prompt = None;
         self.attachment_files.clear();
+        self.question_tools.clear();
     }
 }
 
@@ -1121,6 +1217,95 @@ fn opening_setting_problem(setting: SettingKey, outcome: SettingOutcome) -> Prob
         _ => fallback.to_owned(),
     };
     problem(kind, reason)
+}
+
+/// Ensures a cancelled login probe still closes stdin and tears down the child process.
+struct CloseOnCancel(Option<Arc<Connection<Session>>>);
+
+impl Drop for CloseOnCancel {
+    fn drop(&mut self) {
+        if let Some(connection) = self.0.take() {
+            connection.close_on_drop();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    connection
+                        .close(
+                            ADAPTER_CLOSE_TIMEOUT,
+                            "Antigravity ACP",
+                            "tools it started may still be running",
+                        )
+                        .await;
+                });
+            }
+        }
+    }
+}
+
+/// Probes Antigravity sign-in over ACP (`initialize` then `session/list`) without
+/// starting a session or reading private credentials. The process is closed afterwards.
+pub(super) async fn probe_login(io: Io) -> LoginState {
+    let (connection, _events, _sender) = Connection::start(
+        io,
+        Session::default(),
+        RuntimeGeneration(0),
+        json_rpc::Options {
+            harness: &ANTIGRAVITY,
+            include_version: true,
+            reply_timeout: CHECK_TIMEOUT,
+        },
+    );
+    let mut guard = CloseOnCancel(Some(Arc::clone(&connection)));
+    let read = async {
+        let hello = acp::InitializeRequest::new(ProtocolVersion::V1).client_info(
+            acp::Implementation::new("ticketd", env!("CARGO_PKG_VERSION")),
+        );
+        let Ok(payload) = params(hello) else {
+            return LoginState::Unknown;
+        };
+        let CallOutcome::Reply(value) = connection
+            .call("initialize", |_| Ok((payload, Call::Initialize)))
+            .await
+        else {
+            return LoginState::Unknown;
+        };
+        let Ok(hello) = serde_json::from_value::<acp::InitializeResponse>(value.clone()) else {
+            return LoginState::Unknown;
+        };
+        if hello.protocol_version != ProtocolVersion::V1 {
+            return LoginState::Unknown;
+        }
+        let supports_list = value
+            .pointer("/agentCapabilities/sessionCapabilities/list")
+            .or_else(|| value.pointer("/agentCapabilities/session_capabilities/list"))
+            .is_some_and(|capability| !capability.is_null());
+        if !supports_list {
+            return LoginState::Unknown;
+        }
+        match connection
+            .call("session/list", |_| Ok((json!({}), Call::ListSessions)))
+            .await
+        {
+            CallOutcome::Reply(_) => LoginState::SignedIn,
+            CallOutcome::Error(error) if is_authentication_required(&error) => {
+                LoginState::SignedOut
+            }
+            _ => LoginState::Unknown,
+        }
+    };
+    let login = timeout(CHECK_TIMEOUT, read)
+        .await
+        .unwrap_or(LoginState::Unknown);
+    if let Some(connection) = guard.0.as_ref() {
+        connection
+            .close(
+                ADAPTER_CLOSE_TIMEOUT,
+                "Antigravity ACP",
+                "tools it started may still be running",
+            )
+            .await;
+    }
+    guard.0 = None;
+    login
 }
 
 pub(super) async fn open(

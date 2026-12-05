@@ -182,7 +182,7 @@ test("workspace changes refresh Plan membership, status, counts, and readiness w
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /^T-KQ1\D/ }));
   // The next workspace poll arrives while this newly typed draft is still unsaved.
@@ -228,7 +228,7 @@ test("workspace changes refresh Plan membership, status, counts, and readiness w
   ).toBeTruthy();
   expect(await openTitleEditor()).toHaveProperty("value", "My unsaved title");
   expect(screen.getByLabelText(/not in the current results/i)).toBeTruthy();
-  chooseView("Overview");
+  await chooseView("Overview");
   expect(screen.getByText("0 of 2 done")).toBeTruthy();
 });
 
@@ -250,7 +250,7 @@ test("Board and Flow show new tickets when their empty Plan summary cannot refre
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(screen.getByText("No tickets yet")).toBeTruthy();
 
@@ -272,7 +272,7 @@ test("Board and Flow show new tickets when their empty Plan summary cannot refre
   expect(board.getByRole("button", { name: /^T-KQ4\D/ })).toBeTruthy();
   expect(board.queryByText("No tickets yet")).toBeNull();
 
-  chooseView("Flow");
+  await chooseView("Flow");
   await settle();
   const flow = within(screen.getByRole("region", { name: "Plan Flow" }));
   expect(flow.getByRole("button", { name: /^T-KQ4\D/ })).toBeTruthy();
@@ -283,7 +283,7 @@ test("a delayed previous Plan response cannot replace the current Plan's Board o
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   const finishes: ((value: unknown) => void)[] = [];
   readOverride = (filter) =>
@@ -303,7 +303,7 @@ test("a delayed previous Plan response cannot replace the current Plan's Board o
   expect(screen.getByRole("heading", { name: "Next release" })).toBeTruthy();
   expect(screen.getByText("Prepare next release")).toBeTruthy();
   expect(screen.getByText("0 of 1 done")).toBeTruthy();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   const board = within(
     screen.getByRole("region", { name: "Ticket status board" }),
@@ -316,7 +316,7 @@ test("archiving a Plan on Board preserves ticket editing and restricts Plan memb
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   fireEvent.keyDown(screen.getByRole("button", { name: "Plan actions" }), {
     key: "Enter",
@@ -347,12 +347,12 @@ test("archiving a Plan on Board preserves ticket editing and restricts Plan memb
     target: { value: "Allowed ticket draft" },
   });
   await returnToBoard();
-  chooseView("List");
+  await chooseView("List");
   await settle();
   expect(
     screen.queryByRole("button", { name: /^Remove T-.* from Launch/ }),
   ).toBeNull();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(await openTitleEditor()).toHaveProperty(
     "value",
@@ -371,7 +371,7 @@ test("Plan ticket details retain their draft and return to the same Board positi
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   const board = screen.getByRole("region", { name: "Ticket status board" });
   board.scrollLeft = 420;
@@ -383,9 +383,9 @@ test("Plan ticket details retain their draft and return to the same Board positi
     target: { value: "Keep my Plan ticket draft" },
   });
   await returnToBoard();
-  chooseView("Flow");
+  await chooseView("Flow");
   await settle();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(card.getAttribute("aria-pressed")).toBe("true");
   expect(await openTitleEditor()).toHaveProperty(
@@ -428,13 +428,19 @@ async function openPlan(name = "Launch") {
   );
   await settle();
 }
-function chooseView(name: string) {
-  fireEvent.click(
-    within(screen.getByRole("radiogroup", { name: "Plan view" })).getByRole(
-      "radio",
-      { name },
-    ),
-  );
+/** A ticket open beside the list folds the views into a menu. */
+async function chooseView(name: string) {
+  const switcher = screen.queryByRole("radiogroup", { name: "Plan view" });
+  if (switcher) {
+    fireEvent.click(within(switcher).getByRole("radio", { name }));
+    return;
+  }
+  const views = screen.getByRole("button", {
+    name: /^(Overview|List|Board|Flow)$/,
+  });
+  fireEvent.keyDown(views, { key: "Enter" });
+  await settle();
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
 }
 
 test("Plans keep their header and remember List or Board without repeating the Overview", async () => {
@@ -451,7 +457,7 @@ test("Plans keep their header and remember List or Board without repeating the O
     screen.getByRole("button", { name: "Spec: Release specification" }),
   ).toBeTruthy();
   expect(screen.getByText("1 of 2 done")).toBeTruthy();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(
     screen.getByRole("region", { name: "Ticket status board" }),
@@ -459,7 +465,7 @@ test("Plans keep their header and remember List or Board without repeating the O
   expect(screen.queryByText("Ship across projects")).toBeNull();
   expect(screen.queryByText("1 of 2 done")).toBeNull();
   expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
-  chooseView("Flow");
+  await chooseView("Flow");
   await settle();
   expect(
     screen.queryByRole("region", { name: "Ticket status board" }),
@@ -473,7 +479,7 @@ test("Plans keep their header and remember List or Board without repeating the O
       .getByRole("radio", { name: "Overview" })
       .getAttribute("aria-checked"),
   ).toBe("true");
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(screen.getByRole("button", { name: /T-KQ3.*Ticket 3/ })).toBeTruthy();
 });
@@ -482,9 +488,9 @@ test("the remembered List or Board preference survives a restart while Plans ope
   const first = render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
-  chooseView("Flow");
+  await chooseView("Flow");
   await settle();
   first.unmount();
   render(<App />);
@@ -498,11 +504,11 @@ test("the remembered List or Board preference survives a restart while Plans ope
   expect(
     JSON.parse(localStorage.getItem("ticketd.preferences")!).ticketLayout,
   ).toBe("board");
-  chooseView("List");
+  await chooseView("List");
   await settle();
-  chooseView("Flow");
+  await chooseView("Flow");
   await settle();
-  chooseView("List");
+  await chooseView("List");
   await settle();
   expect(
     screen.getByRole("radio", { name: "List" }).getAttribute("aria-checked"),
@@ -523,7 +529,7 @@ test("a cross-project Plan includes parent and subticket cards, pages columns in
   render(<App />);
   await settle();
   await openPlan();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   const board = screen.getByRole("region", { name: "Ticket status board" });
   const todo = within(screen.getByRole("region", { name: "Todo column" }));
@@ -568,11 +574,11 @@ test("a cross-project Plan includes parent and subticket cards, pages columns in
       "0 matching tickets",
     ),
   ).toBeTruthy();
-  chooseView("Overview");
+  await chooseView("Overview");
   expect(screen.getByText("1 of 56 done")).toBeTruthy();
-  chooseView("List");
+  await chooseView("List");
   await settle();
-  chooseView("Board");
+  await chooseView("Board");
   await settle();
   expect(
     screen.getByRole("button", { name: "Remove Status filter" }),

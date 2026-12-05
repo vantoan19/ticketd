@@ -46,7 +46,8 @@ async function showList() {
       </ChatProvider>
     </ChatClientContext>,
   );
-  return screen.findByRole("button", { name: /^Retries/ });
+  const retries = await screen.findByRole("button", { name: /^Retries/ });
+  return { client, retries };
 }
 
 test("every Chat row is marked for a page arrival", async () => {
@@ -60,7 +61,7 @@ test("every Chat row is marked for a page arrival", async () => {
 });
 
 test("a row reads its glide as it renders, so a held key reaches it", async () => {
-  const retries = await showList();
+  const { retries } = await showList();
   const glide = vi.mocked(rowMotion.glide);
   const last = () => glide.mock.results.at(-1)?.value.transition.layout;
   expect(last().duration).toBeGreaterThan(0);
@@ -73,14 +74,30 @@ test("a row reads its glide as it renders, so a held key reaches it", async () =
   restore();
 });
 
-test("the rows share one order, so they are measured when it changes", async () => {
-  await showList();
+test("the rows share one layout dependency and remeasure when a group heading changes", async () => {
   const glide = vi.mocked(rowMotion.glide);
-  const orders = new Set(glide.mock.calls.map(([order]) => String(order)));
-  // One list order, with each row's group: not undefined, which measures always.
-  expect([...orders].every((order) => order === "c1:false,c2:false")).toBe(
-    true,
-  );
+  const orders = () => glide.mock.calls.map(([order]) => order);
+  glide.mockClear();
+  const { client } = await showList();
+  const [before] = orders();
+  expect(before).toBeTruthy();
+  expect([...new Set(orders())]).toEqual([expect.any(String)]);
+
+  glide.mockClear();
+  // Pinning the first row keeps both rows in the same order but adds a heading.
+  await act(async () => client.patch("c1", { pinned: true }));
+  const list = screen.getByRole("list", { name: "Chats" });
+  expect(
+    [...list.children].map(
+      (item) =>
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent,
+    ),
+  ).toEqual(["Pinned Chats", "Limiter", "Not working", "Retries"]);
+  const changed = orders().filter((order) => order !== before);
+  expect(changed.length).toBeGreaterThanOrEqual(2);
+  expect([...new Set(changed)]).toEqual([expect.any(String)]);
+  expect(changed[0]).toBeTruthy();
 });
 
 test("the header count is one child, so a changed number crossfades", async () => {

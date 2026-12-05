@@ -7,6 +7,7 @@ mod automation_runner;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
+mod chat_drop;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
@@ -16,6 +17,7 @@ mod diagnostics_commands;
 mod drive_commands;
 mod folder_probe;
 mod github_commands;
+mod html_preview;
 mod notification_permission;
 mod pull_request_refresh;
 mod restore_points;
@@ -30,9 +32,11 @@ mod ticket_agents;
 mod ticket_credit;
 mod updates;
 mod upgrade_progress;
+mod usage_scheduler;
 mod wake;
 mod webview_report;
 mod workspace_session;
+mod worktree_storage_commands;
 
 use ticketd_core::{
     Activity, ActivityPatch, BackupInspection, BatchOperation, ContextGraph, ContextGraphPage,
@@ -644,6 +648,9 @@ fn document_context_links(
                         source_trashed: false,
                         target_trashed: false,
                         explicit: !spec,
+                        origin: None,
+                        link_origin: None,
+                        target_created_at: None,
                     });
                 }
             }
@@ -1451,6 +1458,13 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
 fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.latest_update(&reference))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.latest_review_report(&reference))
         .map_err(BridgeFailure::from)
 }
 
@@ -3059,12 +3073,26 @@ pub fn run() -> Result<(), tauri::Error> {
     })?);
     install_bundled_sources(&sources);
     let refresh_registry = sources.clone();
-    let app = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let clipboard_dev_url = if tauri::is_dev() {
+        context.config().build.dev_url.clone()
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    let clipboard_key = uuid::Uuid::new_v4();
+    let builder = tauri::Builder::default()
         // Must be the first plugin. One process owns Chat execution: starting ticketd
         // again shows the running app's window instead of starting a second host.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             chat_commands::show_window(app);
-        }))
+        }));
+    #[cfg(target_os = "linux")]
+    let builder = builder.append_invoke_initialization_script(
+        chat_clipboard::initialization_script(clipboard_key, clipboard_dev_url.as_ref()),
+    );
+    let app = builder
         .register_asynchronous_uri_scheme_protocol(
             "attachment-media",
             |context, request, responder| {
@@ -3075,6 +3103,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 attachment_media::handle(request, responder);
             },
         )
+        .manage(html_preview::PreviewHost::default())
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
             ticketd_core::source::PendingExtensions::default(),
@@ -3094,13 +3123,11 @@ pub fn run() -> Result<(), tauri::Error> {
         .setup(move |app| {
             #[cfg(target_os = "linux")]
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-                let dev_url = if tauri::is_dev() {
-                    app.config().build.dev_url.clone()
-                } else {
-                    None
-                };
+                let app = app.handle().clone();
                 window.with_webview(move |webview| {
-                    chat_clipboard::install(&webview.inner(), dev_url);
+                    let webview = webview.inner();
+                    html_preview::install_navigation_guard(&webview, app);
+                    chat_clipboard::install(&webview, clipboard_dev_url, clipboard_key);
                 })?;
             }
             #[cfg(all(debug_assertions, unix))]
@@ -3177,8 +3204,10 @@ pub fn run() -> Result<(), tauri::Error> {
             automation_runner::start(runner.clone(), app.handle().clone());
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
+            tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
+            usage_scheduler::start(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
@@ -3204,6 +3233,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .on_window_event(|window, event| {
             use tauri::Manager;
 
+            chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());
             }
@@ -3217,9 +3247,25 @@ pub fn run() -> Result<(), tauri::Error> {
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")
-                .on_navigation(|_, url| {
-                    url.scheme() != "attachment-media"
-                        && url.host_str() != Some("attachment-media.localhost")
+                .on_navigation(|_webview, url| {
+                    if url.scheme() == "attachment-media"
+                        || url.host_str() == Some("attachment-media.localhost")
+                    {
+                        return false;
+                    }
+                    // Wry provides a main-frame-only callback on WebView2. On other
+                    // engines this callback also receives legitimate iframe navigation.
+                    #[cfg(target_os = "windows")]
+                    {
+                        use tauri::Manager;
+                        if _webview
+                            .state::<html_preview::PreviewHost>()
+                            .recognizes_origin(url)
+                        {
+                            return false;
+                        }
+                    }
+                    true
                 })
                 .build(),
         )
@@ -3250,6 +3296,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::capture_attachment,
             attachment_commands::cancel_attachment_upload,
             automation_commands::automation_agent_list,
+            automation_commands::automation_agent_defaults,
             automation_commands::automation_agent_create,
             automation_commands::automation_agent_update,
             automation_commands::automation_agent_delete,
@@ -3311,6 +3358,9 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::resolve_attachment_uri,
             attachment_commands::attachment_preview,
             attachment_commands::attachment_html,
+            html_preview::open_html_preview,
+            html_preview::close_html_preview,
+            html_preview::open_html_preview_link,
             attachment_commands::attachment_text_first_line,
             attachment_commands::attachment_pdf,
             attachment_commands::attachment_text,
@@ -3475,6 +3525,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_document_mentions,
             source_conversation,
             latest_update,
+            latest_review_report,
             activity_feed,
             activity_update_count,
             first_agent_update,
@@ -3518,11 +3569,15 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_mark_read,
             chat_commands::chat_read_through,
             chat_commands::chat_folder_project,
+            chat_commands::chat_worktree_branch_choices,
+            chat_commands::chat_worktree_folders,
             chat_commands::chat_mark_unread,
             chat_commands::chat_set_muted,
+            chat_commands::chat_set_pinned,
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
             chat_commands::chat_harness_usage,
+            chat_commands::chat_harness_usage_cached,
             chat_commands::chat_harness_catalog,
             chat_commands::chat_harness_options,
             chat_commands::chat_harness_skills,
@@ -3532,18 +3587,24 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_close,
             chat_commands::chat_send,
             chat_commands::chat_capture_attachment,
+            chat_drop::chat_capture_dropped_file,
             chat_commands::chat_export_attachment,
+            chat_commands::chat_attachment_preview,
+            chat_commands::chat_attachment_pdf,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
+            chat_commands::chat_dismiss_ticket_work,
             chat_commands::chat_files,
             chat_commands::chat_step_output,
             chat_commands::chat_remove_queued,
+            chat_commands::chat_reorder_queued,
             chat_commands::chat_confirm_queue_edit,
             chat_commands::chat_check_queue_edits,
             chat_commands::chat_resume_queue,
             chat_commands::chat_send_queued_now,
             chat_commands::chat_stop,
             chat_commands::chat_stop_sub_agent,
+            chat_commands::chat_send_sub_agent,
             chat_commands::chat_answer,
             chat_commands::chat_resolve_uncertain,
             chat_commands::chat_check_again,
@@ -3557,7 +3618,14 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_change_setting,
             chat_commands::chat_suggestions,
             chat_commands::chat_open_file,
+            chat_commands::chat_read_local_image,
+            chat_commands::chat_file_diff,
             chat_commands::chat_open_folder,
+            worktree_storage_commands::worktree_storage_list,
+            worktree_storage_commands::worktree_storage_measure,
+            worktree_storage_commands::worktree_storage_open_folder,
+            worktree_storage_commands::worktree_storage_preview_removal,
+            worktree_storage_commands::worktree_storage_remove,
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,
@@ -3610,7 +3678,7 @@ pub fn run() -> Result<(), tauri::Error> {
             sync_commands::attachment_availability,
             sync_commands::download_attachment
         ]))
-        .build(tauri::generate_context!())?;
+        .build(context)?;
     // The log folder is named for the app's identifier, which only a built app knows. The
     // setup hook and the event loop have not started yet, so nothing before this is lost
     // but the app's own construction. A path the platform cannot give is an empty one,
@@ -3635,6 +3703,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if let Some(sources) = app.try_state::<SourceRegistry>() {
                 sources.shutdown();
             }
+            app.state::<html_preview::PreviewHost>().shutdown();
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);

@@ -45,6 +45,15 @@ test("a record changed on two desktops says so and opens the comparison", async 
   expect(notice.textContent).toContain(
     "Status and Description were changed on two desktops. This desktop’s version is shown until you choose.",
   );
+  const actions = notice.querySelector('[data-slot="alert-actions"]');
+  expect(actions?.getAttribute("data-layout")).toBe("footer");
+  expect(
+    actions?.querySelector('[data-slot="alert-actions-leading"]'),
+  ).toBeNull();
+  const reviewButton = actions?.querySelector<HTMLElement>(
+    '[data-slot="alert-actions-trailing"]',
+  );
+  expect(reviewButton?.textContent).toBe("Review changes");
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(screen.getByRole("dialog", { name: "Review changes" })).toBeTruthy();
   expect(syncReview.conflict).toHaveBeenCalledWith({

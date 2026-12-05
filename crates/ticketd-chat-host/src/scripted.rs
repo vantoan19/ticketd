@@ -54,10 +54,13 @@ struct ScriptedChild {
 
 #[async_trait]
 impl ChildProcess for ScriptedChild {
-    async fn wait(&mut self) -> Option<i32> {
+    async fn wait(&mut self) -> std::io::Result<Option<i32>> {
         let mut exit = self.exit.subscribe();
-        let code = exit.wait_for(Option::is_some).await;
-        code.ok().and_then(|code| *code).flatten()
+        let code = exit
+            .wait_for(Option::is_some)
+            .await
+            .map_err(std::io::Error::other)?;
+        Ok(code.flatten())
     }
 
     /// A killed process exits without a code.
@@ -338,6 +341,53 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             start.background,
             start.native
         ),
+        EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+            format!("sub-agent-direct-input-refresh {}", sub_agent.0)
+        }
+        EventKind::SubAgentDirectInput {
+            sub_agent,
+            available,
+        } => {
+            format!("sub-agent-direct-input {} {available}", sub_agent.0)
+        }
+        EventKind::SubAgentStartInvalidated {
+            sub_agent,
+            submission,
+        } => {
+            format!(
+                "sub-agent-start-invalidated {} {}",
+                sub_agent.0, submission.0
+            )
+        }
+        EventKind::SubAgentInputAccepted {
+            sub_agent,
+            submission,
+            run,
+            ..
+        } => {
+            format!(
+                "sub-agent-input-accepted {} {} {}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputEnded {
+            sub_agent,
+            submission,
+            run,
+            outcome,
+            detail,
+        } => {
+            format!(
+                "sub-agent-input-ended {} {} {} {outcome:?} {detail:?}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputRejected {
+            sub_agent,
+            submission,
+        } => {
+            format!("sub-agent-input-rejected {} {}", sub_agent.0, submission.0)
+        }
         EventKind::SubAgentUpdated {
             sub_agent,
             run,

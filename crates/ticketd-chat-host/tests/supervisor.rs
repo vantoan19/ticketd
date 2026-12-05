@@ -37,6 +37,9 @@ use ticketd_core::{
     StepAction, Trigger, Workspace, WorkspaceSession,
 };
 
+#[path = "../../ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     path: PathBuf,
@@ -51,14 +54,14 @@ fn saved_file() -> ChatAttachmentContent {
         .unwrap()
 }
 
-fn new_chat(workspace: &mut Workspace, harness: &str) -> Chat {
+fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) -> Chat {
     workspace
         .create_chat(
             None,
             NewChat {
                 title: None,
                 harness: harness.to_owned(),
-                execution_folder: "/work/app".to_owned(),
+                execution_folder: folder.to_str().unwrap().to_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -71,7 +74,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let harness = fake.harness().key.as_str();
-        let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness);
+        let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
         let storage_up = Arc::new(AtomicBool::new(true));
         let host = start_host(&path, &storage_up, &fake);
         Self {
@@ -89,6 +92,10 @@ impl Fixture {
     }
 
     fn automation_chat(&self) -> (String, Unattended) {
+        self.automation_chat_in(self._dir.path())
+    }
+
+    fn automation_chat_in(&self, folder: &std::path::Path) -> (String, Unattended) {
         let mut core = self.core();
         let tools = AutomationAgentTools {
             read_files: true,
@@ -118,7 +125,7 @@ impl Fixture {
                     id: "triage".into(),
                     action: StepAction::RunAgent {
                         agent_id: Some(agent.id),
-                        execution_folder: Some(self._dir.path().to_string_lossy().into_owned()),
+                        execution_folder: Some(folder.to_string_lossy().into_owned()),
                         on_failure: None,
                     },
                 }],
@@ -1655,6 +1662,49 @@ async fn a_turn_with_no_final_event_stays_active_until_contact_is_lost() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn first_send_retries_when_codex_identified_a_thread_before_receiving_input() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+    let prepare = || {
+        f.host
+            .prepare_first_send(&f.chat.id, StartSettings::default())
+    };
+
+    prepare().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("thread-without-input"),
+    })
+    .await;
+    assert_eq!(
+        core.chat(&f.chat.id).unwrap().native_session_id.as_deref(),
+        Some("thread-without-input")
+    );
+    assert!(core.chat_first_input_text(&f.chat.id).unwrap().is_none());
+    f.fake.lose_process().await;
+    settle().await;
+
+    prepare().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("retry-thread"),
+    })
+    .await;
+    let opens = f.fake.opens();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[1].session, SessionStart::New);
+    assert_eq!(opens[0].working_directory, opens[1].working_directory);
+    assert_eq!(
+        core.chat(&f.chat.id).unwrap().native_session_id.as_deref(),
+        Some("retry-thread")
+    );
+    f.send("first input").await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.submits()[0].text, "first input");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_explicit() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
@@ -1778,8 +1828,8 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
     let path = dir.path().join("workspace.sqlite3");
     let mut core = Workspace::open(&path).unwrap();
     let (codex_chat, claude_chat) = (
-        new_chat(&mut core, "codex"),
-        new_chat(&mut core, "claude-code"),
+        new_chat(&mut core, "codex", dir.path()),
+        new_chat(&mut core, "claude-code", dir.path()),
     );
     drop(core);
     let codex = FakeAdapter::codex();
@@ -2470,7 +2520,7 @@ async fn a_message_sent_while_older_input_waits_in_a_running_queue_goes_after_it
 async fn streamed_text_does_not_read_the_workspace_for_every_fragment() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let chat = new_chat(&mut Workspace::open(&path).unwrap(), "codex");
+    let chat = new_chat(&mut Workspace::open(&path).unwrap(), "codex", dir.path());
     let fake = FakeAdapter::codex();
     let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = opens.clone();
@@ -3752,7 +3802,7 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
 
     let f = Fixture::new(FakeAdapter::codex());
     let ticket = f.core().create_ticket("Reset email").unwrap();
-    let peer = new_chat(&mut f.core(), "codex");
+    let peer = new_chat(&mut f.core(), "codex", f._dir.path());
     let peer_message = f
         .host
         .send(&peer.id, None, "Peer input", SendMode::Queue)
@@ -6130,4 +6180,199 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
         .map(|submission| submission.text.as_str())
         .collect::<Vec<_>>();
     assert_eq!(texts, ["prior input", "next input"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_stop_warning_clears_when_the_harness_exits_in_the_background() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+    f.send("Start a sub-agent").await;
+    f.emit(EventKind::SubAgentStarted(
+        ticketd_chat_host::SubAgentStart {
+            sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+            run: None,
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Slow check"}),
+        },
+    ))
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(f.live().await.sub_agents, 1);
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: "the process did not exit".to_owned(),
+    });
+    assert!(matches!(
+        f.host.stop(&f.chat.id).await,
+        Err(HostError::SubAgentNotStopped(_))
+    ));
+    let (view, mut subscription) = f.host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(view.live.activity, Activity::Idle);
+    assert!(view.live.can_retry_stop);
+    assert!(matches!(
+        view.live.problem,
+        Some(ChatProblem::CleanupUnconfirmed { .. })
+    ));
+
+    f.fake
+        .set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(update) = subscription.next().await {
+            if matches!(update, ChatUpdate::Live(live) if live.problem.is_none() && !live.can_retry_stop) {
+                return;
+            }
+        }
+        panic!("Chat subscription closed during cleanup");
+    })
+    .await
+    .expect("the cleanup warning should clear without another host command");
+    assert_eq!(f.host.live()[&f.chat.id].problem, None);
+    assert!(!f.host.live()[&f.chat.id].can_retry_stop);
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+
+    let removal = core.claim_managed_worktree_removal(checkout.id).unwrap();
+    assert!(f.host.resume(&f.chat.id, ResumeMode::Native).await.is_err());
+    assert!(f.fake.opens().is_empty());
+    drop(removal);
+
+    let starting = f.fake.hold_next_open();
+    let host = f.host.clone();
+    let id = f.chat.id.clone();
+    let opened = tokio::spawn(async move { host.resume(&id, ResumeMode::Native).await });
+    f.fake.wait_for_open_attempts(1).await;
+    assert!(core.managed_worktree_in_use(checkout.id).unwrap());
+    starting.send(()).unwrap();
+    opened.await.unwrap().unwrap();
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: "still alive".to_owned(),
+    });
+    let closing = f.fake.hold_next_close();
+    let mut reaped = f.fake.runtime_dropped();
+    let host = f.host.clone();
+    let stopped = tokio::spawn(async move { host.stop_all(StopReason::Quit).await });
+    settle().await;
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+    closing.send(()).unwrap();
+    assert_eq!(stopped.await.unwrap().len(), 1);
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.fake
+        .set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+    tokio::time::timeout(Duration::from_secs(10), reaped.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_alias_retargeted_after_admission_does_not_change_the_runtime_folder() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    let outside = f._dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+    core.set_chat_execution_folder(&f.chat.id, alias.to_str().unwrap(), false)
+        .unwrap();
+    let path = f.path.clone();
+    let retarget = checkout.path.clone();
+    f.host = ChatHost::with_context(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        Some(Arc::new(move |_| {
+            std::fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&retarget, &alias).unwrap();
+            Ok(None)
+        })),
+    )
+    .unwrap();
+
+    f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+    assert_eq!(
+        f.fake.opens()[0].working_directory,
+        outside.canonicalize().unwrap()
+    );
+    assert!(!core.managed_worktree_in_use(checkout.id).unwrap());
+}
+
+fn managed_checkout(core: &mut Workspace, root: &std::path::Path) -> ticketd_core::ManagedWorktree {
+    let source = root.join("repo");
+    std::fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        worktree_git::git(&source, args);
+    }
+    core.create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    core.create_managed_worktree(
+        "36735a8f-02bc-4ea5-9f9b-f7bde0fb4a85".parse().unwrap(),
+        &source,
+        None,
+        &ticketd_core::NewManagedWorktree {
+            base_ref: "main".into(),
+            branch: "ticketd/live".into(),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn automation_protects_a_nested_working_folder_until_its_agent_exits() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    let nested = checkout.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let (chat_id, unattended) = f.automation_chat_in(&nested);
+    let host = f.host.clone();
+    let run = tokio::spawn(async move {
+        host.run_unattended(
+            &chat_id,
+            "Run-owned Prompt",
+            unattended,
+            Duration::from_secs(60),
+        )
+        .await
+    });
+    assert_eq!(f.wait_for_submissions(1).await[0].text, "Run-owned Prompt");
+    assert_eq!(
+        f.fake.opens()[0].working_directory.canonicalize().unwrap(),
+        nested.canonicalize().unwrap()
+    );
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
 }
