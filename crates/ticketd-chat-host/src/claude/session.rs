@@ -756,7 +756,7 @@ impl Session {
 
     /// The tasks whose output is asked for now.
     pub fn output_polls(&mut self) -> Vec<String> {
-        self.background.to_poll()
+        self.background.start_polls()
     }
 
     pub fn output_poll_failed(&mut self, task: &str) {

@@ -265,7 +265,7 @@ impl Tasks {
     }
 
     /// The running tasks whose output is asked for now; each is marked as waiting for its answer.
-    pub(super) fn to_poll(&mut self) -> Vec<String> {
+    pub(super) fn start_polls(&mut self) -> Vec<String> {
         self.known
             .iter_mut()
             .filter(|(_, task)| {
