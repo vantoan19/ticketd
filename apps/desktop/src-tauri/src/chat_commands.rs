@@ -9,8 +9,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 use ticketd_chat_host::{
@@ -26,9 +24,10 @@ use crate::chats::{
     Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, FolderFile, HarnessStatus,
     HistorySelection, LinkRef, NewChatInput, Opened, Overview, QueueEditSave, QueueEditStatus,
     QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
-    tray_tooltip,
 };
+use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
+use crate::tray::{self, CloseDecision};
 use ticketd_chat_host::attention::{Alert, Notifier, Row, badge_text};
 
 /// Fired when a Chat row, count or ticket's agents may have changed.
@@ -37,7 +36,6 @@ const OVERVIEW_EVENT: &str = "chat-overview";
 const QUIT_EVENT: &str = "chat-quit-requested";
 /// Fired when the person clicked a Chat's system notification. Payload: `OpenRequest`.
 const OPEN_EVENT: &str = "chat-open-requested";
-const TRAY_ID: &str = "chats";
 /// Lists refetch on every overview event, so a streaming Chat must not fire one per text update.
 const OVERVIEW_INTERVAL: Duration = Duration::from_secs(1);
 /// Quit waits this long for harnesses to stop; each Chat's own cleanup is bounded below it.
@@ -339,7 +337,7 @@ pub fn watch_overview(app: &AppHandle) {
             let mut sent = None;
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                update_tray(&app, &overview);
+                tray::update_chat_overview(&app, &overview);
                 set_badge(&app, overview.app_icon);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
@@ -1188,38 +1186,40 @@ pub fn chat_answer_quit(app: AppHandle, bridge: State<'_, ChatBridge>, quit: boo
 /// Brings the window back. The page was never unloaded, so its views are still attached
 /// to the same host: nothing is started again.
 pub fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    tray::show_main_window(app);
     if let Some(bridge) = app.try_state::<ChatBridge>() {
         bridge.chats.notify_usage_activity();
     }
-    app.remove_tray_by_id(TRAY_ID);
 }
 
-/// Whether closing the window now hides it and keeps Chats and Automations going,
-/// instead of quitting.
+/// Whether closing the window now hides it to the tray (either because Quick Capture's
+/// keep-in-tray preference is on or because Chats/Automations are active), instead of quitting.
 /// The page asks before it starts its own way out.
 #[tauri::command]
-pub fn close_keeps_running(bridge: State<'_, ChatBridge>) -> bool {
-    page_close_keeps_running(&bridge)
+pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> bool {
+    let prefs = crate::quick_capture_prefs::current(&app);
+    page_close_keeps_running(&bridge, &prefs)
 }
 
 /// The page asks this once per close, after the shell's own close handling. A confirmed
 /// Quit is spent here: from now the page's way out decides, and when it keeps the
 /// window open (sync's "Keep open") later closes and Quits behave as before it.
-fn page_close_keeps_running(bridge: &ChatBridge) -> bool {
-    let keeps = keeps_running(bridge);
+fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
+    let keeps = keeps_running(bridge, prefs);
     bridge.quit_confirmed.store(false, Ordering::SeqCst);
     keeps
 }
 
-fn keeps_running(bridge: &ChatBridge) -> bool {
-    !bridge.quit_confirmed.load(Ordering::SeqCst)
-        && close_action(bridge.chats.stopping(), bridge.chats.automations_on())
-            == CloseAction::KeepRunning
+fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
+    close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+}
+
+fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
+    tray::close_decision(
+        prefs,
+        chat_close_action(bridge),
+        bridge.quit_confirmed.load(Ordering::SeqCst),
+    ) == CloseDecision::HideToTray
 }
 
 /// Quit was asked for while Chats are working or runs going and the person has not
@@ -1235,57 +1235,6 @@ pub fn confirms_quit(app: &AppHandle) -> bool {
         }
         QuitAction::Quit => false,
     }
-}
-
-/// Quit from the tray: the window comes back so that what the way out has to show
-/// (the Chat confirmation, uploads still running) is seen.
-fn request_quit(app: &AppHandle) {
-    show_window(app);
-    app.exit(0);
-}
-
-/// Keeps a shown tray icon saying what the hidden Chats are doing now. When they have
-/// finished, ticketd stays open for their results and for sync, and the tray says so.
-fn update_tray(app: &AppHandle, overview: &Overview) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tray_tooltip(overview)));
-    }
-}
-
-/// Once the window was hidden with Chats working, the tray icon is the way back to the
-/// window and the place to quit, until the window is shown again.
-fn show_tray(app: &AppHandle, overview: &Overview) -> tauri::Result<()> {
-    if app.tray_by_id(TRAY_ID).is_some() {
-        update_tray(app, overview);
-        return Ok(());
-    }
-    let open = MenuItemBuilder::with_id("open", "Open ticketd").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit ticketd").build(app)?;
-    let menu = MenuBuilder::new(app).items(&[&open, &quit]).build()?;
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip(tray_tooltip(overview))
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_window(app),
-            "quit" => request_quit(app),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_window(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    Ok(())
 }
 
 /// Stop app-owned execution before exit or a Windows installer handoff.
@@ -1307,7 +1256,7 @@ pub fn cancel_shutdown(app: &AppHandle) {
     show_window(app);
 }
 
-/// Handles the application events that decide whether Chats keep running.
+/// Handles the application events that decide whether Chats or the tray keep running.
 pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
     // On Linux the event loop delivers events before `setup` manages the bridge.
     // No Chat can exist yet, so there is nothing to decide.
@@ -1320,19 +1269,20 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             event: WindowEvent::CloseRequested { api, .. },
             ..
         } if label == "main" => {
-            // Otherwise the window closes exactly as before Chat existed.
-            if keeps_running(&bridge) {
+            let prefs = crate::quick_capture_prefs::current(app);
+            if keeps_running(&bridge, &prefs) {
                 api.prevent_close();
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
                 bridge.chats.notify_usage_activity();
-                // Without a tray icon, starting ticketd again brings the window back.
+                let chat_keeps = chat_close_action(&bridge) == CloseAction::KeepRunning;
                 let overview = bridge.chats.overview().unwrap_or(Overview {
                     working: bridge.chats.working(),
                     ..Overview::default()
                 });
-                let _ = show_tray(app, &overview);
+                tray::update_chat_overview(app, &overview);
+                tray::set_main_hidden(app, true, chat_keeps);
             }
         }
         // Coming back to ticketd, perhaps after moving a Chat's folder back into place.
@@ -1525,8 +1475,12 @@ mod tests {
             notifications: Mutex::new(HashMap::new()),
         };
 
-        // The confirmed quit's own close goes on to the page's way out.
-        assert!(!page_close_keeps_running(&bridge));
+        // The confirmed quit's own close goes on to the page's way out even when
+        // Quick Capture keeps the window in the tray by default.
+        assert!(!page_close_keeps_running(
+            &bridge,
+            &QuickCaptureSettings::default()
+        ));
 
         // The page kept the window open (sync's "Keep open"): the next Quit asks again
         // and the next close hides the window while Chats work.

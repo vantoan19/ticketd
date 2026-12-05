@@ -20,16 +20,21 @@ mod github_commands;
 mod html_preview;
 mod notification_permission;
 mod pull_request_refresh;
+mod quick_capture;
+mod quick_capture_prefs;
+mod quick_capture_uploads;
 mod restore_points;
 #[cfg(test)]
 mod runtime_trace;
 mod s3_commands;
 mod s3_storage;
+mod screen_capture;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
 mod ticket_agents;
 mod ticket_credit;
+mod tray;
 mod updates;
 mod upgrade_progress;
 mod usage_scheduler;
@@ -3205,6 +3210,10 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
+            quick_capture_prefs::start(app.handle());
+            screen_capture::start(app.handle());
+            quick_capture::start(app.handle());
+            tray::start(app.handle());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
             usage_scheduler::start(app.handle());
@@ -3277,6 +3286,7 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(traced(tauri::generate_handler![
             drive_commands::drive_configuration,
             drive_commands::drive_reference,
@@ -3630,6 +3640,18 @@ pub fn run() -> Result<(), tauri::Error> {
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,
+            quick_capture_prefs::quick_capture_settings,
+            quick_capture_prefs::set_quick_capture_settings,
+            quick_capture::set_active_project_context,
+            quick_capture::quick_capture_context,
+            quick_capture::quick_capture_shortcut_status,
+            quick_capture::quick_capture_hide,
+            quick_capture::quick_capture_set_blur_guard,
+            quick_capture::quick_capture_resize,
+            quick_capture::quick_capture_submit,
+            screen_capture::quick_capture_screenshot,
+            screen_capture::quick_capture_screen_permission,
+            screen_capture::quick_capture_open_screen_settings,
             webview_report::report_webview_error,
             sync_commands::sync_conflicts,
             sync_commands::sync_conflict,
@@ -3721,6 +3743,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 return;
             }
         }
+        quick_capture::on_run_event(app, &event);
         chat_commands::on_run_event(app, &event);
     });
     Ok(())
