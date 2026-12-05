@@ -5,7 +5,7 @@ use crate::write_scope;
 use crate::{ChatLinkKind, Error, Ticket, TicketChange, Workspace};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchOperation {
     Create {

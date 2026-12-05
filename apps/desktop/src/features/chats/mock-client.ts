@@ -13,6 +13,7 @@ import {
   type ChatState,
   type ChatStatus,
   type ChatSummary,
+  type DocumentSelection,
   type FolderFile,
   type HarnessInfo,
   type HarnessOptions,
@@ -43,6 +44,18 @@ import {
   captureChatAttachment,
   type ChatAttachmentInput,
 } from "@/features/chats/composer-attachments";
+
+/** The checklist the native host would copy into the Document. */
+function planChecklist(plan: Extract<DocumentSelection, { kind: "plan" }>) {
+  const explanation = plan.explanation == null ? "" : `${plan.explanation}\n\n`;
+  const steps = plan.steps
+    .map(
+      ({ text, status }) =>
+        `- [${status === "completed" ? "x" : " "}] ${text}\n`,
+    )
+    .join("");
+  return explanation + steps;
+}
 
 /** Words for a condition that holds now and is not a failure; as the host says them. */
 const CONDITION_WORDS: Partial<Record<string, string>> = {
@@ -1970,10 +1983,21 @@ export function createMockChatClient(
         );
       client.openedFiles.push(path);
     },
-    async saveAsDocument(id, responseId, title) {
-      const response = get(id).items.find((item) => item.id === responseId);
-      if (response?.kind !== "response" && response?.kind !== "plan")
-        throw new ChatError("failed", "That response no longer exists.");
+    async saveAsDocument(id, itemId, title, selection) {
+      const item = get(id).items.find((item) => item.id === itemId);
+      if (
+        item?.kind !== selection.kind ||
+        (item.kind === "response" &&
+          selection.kind === "response" &&
+          (item.state !== "complete" || item.text !== selection.text)) ||
+        (item.kind === "plan" &&
+          selection.kind === "plan" &&
+          planChecklist(item) !== planChecklist(selection))
+      )
+        throw new ChatError(
+          "document_source_not_saved",
+          "Wait for Chat history to save.",
+        );
       client.savedDocuments.push(title);
       return `document-${client.savedDocuments.length}`;
     },

@@ -362,6 +362,9 @@ filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked
   names the failing operation's index. Names such as `$parent` refer to tickets
   created earlier in the batch. Requests are bounded (1 MiB, 100 operations).
 - **Safe retries.** `ticketd write` runs a JSON write request with `--request-id`.
+  When the Workspace is temporarily locked, the CLI retries the same request
+  and reports success after its outcome commits. If contention persists beyond
+  the retry window, the command reports the Workspace error.
   Repeating an ID with the same content returns the original result without repeating
   changes; reusing it with different content fails. Outcomes persist atomically with
   the changes and are kept in backups. `activity add`, `activity edit`,
@@ -1000,10 +1003,15 @@ holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.
+Complete backups and restore points wait for the Chat history already accepted when
+the copy was requested. The Chat can keep running while the backup waits for that
+fixed point. If the history cannot be saved, ticketd reports how to retry.
 `ticketd inspect-backup` verifies integrity and checksums without restoring, and
 `ticketd restore-workspace` restores after saving a safety copy (with `--target`, into
 a separate database). The desktop offers the same review and restore, and missing or
-damaged bytes block restoration before the current Workspace changes. `ticketd export`
+damaged bytes block restoration before the current Workspace changes. Pending Chat
+history stays with the Workspace that accepted it, including after replacement.
+`ticketd export`
 writes a portable JSON snapshot, and `ticketd export-markdown` writes Markdown with
 files. Backups preserve tag assignments and group scope. The Markdown bundle
 manifest includes the saved Document's tags and the tags of known files in the
@@ -1228,6 +1236,10 @@ shows its setup and skill status with usage marked “Not reported.”
   Documents, evidence, and status changes under native permission rules. Messages never
   become Activities or Documents automatically; Save as Document is offered.
 - **Retention and recovery.** History and queued input are saved automatically.
+  While the Workspace is temporarily busy, an active Chat still shows its progress
+  and responds to Stop. Queued turns wait for the preceding history to save.
+  If ticketd exits while a save is pending, the desktop recovers accepted history
+  on startup. Live text can be ahead of its most recent saved checkpoint.
   Long Chats open on recent history. Load earlier messages at the top of the
   transcript reveals older saved messages and work. Archive
   hides a Chat while work continues; trash stops work and is recoverable. Complete

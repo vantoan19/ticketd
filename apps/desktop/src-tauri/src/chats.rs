@@ -42,6 +42,7 @@ use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
 /// History read to build a list row. A Chat's latest outcome is near its end.
 pub(crate) const SUMMARY_ITEMS: usize = 50;
+const SEEN_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The requests the host still holds that a history window of `SUMMARY_ITEMS` left out: an
 /// older request stays answerable while other agents add history, so its asker is read
@@ -133,7 +134,8 @@ impl From<ticketd_core::Error> for ChatFailure {
             error,
             ticketd_core::Error::ProjectArchived(_)
                 | ticketd_core::Error::WorktreeSelectionRequired
-        ) {
+        ) || error.kind() == ticketd_core::FailureKind::WorkspaceLocked
+        {
             return Self {
                 code: error.kind().code(),
                 message: error.to_string(),
@@ -160,6 +162,13 @@ impl From<HostError> for ChatFailure {
 }
 
 pub(crate) type Outcome<T> = Result<T, ChatFailure>;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DocumentSelection {
+    Response { text: String },
+    Plan(ticketd_chat_host::records::PlanRecord),
+}
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -324,15 +333,13 @@ pub struct Restored {
     pub warning: Option<String>,
 }
 
-/// What a restore reports. `restored` is the safety copy, or why nothing was replaced:
-/// only that is a failure. An unconfirmed stop or a failed check of the restored Chats
-/// happened around a restore that did take place, so they are warnings on a success.
+/// An installed replacement can still have a sync, Stop or Chat check warning.
 fn restore_outcome(
-    restored: Result<PathBuf, String>,
+    safety: PathBuf,
+    sync_warning: Option<String>,
     reconciled: Outcome<()>,
     unconfirmed: usize,
-) -> Result<Restored, String> {
-    let safety = restored?;
+) -> Restored {
     let unchecked = reconciled.err().map(|failure| {
         format!(
             "Its Chats could not be checked ({}); restart ticketd before using Chat.",
@@ -344,11 +351,15 @@ fn restore_outcome(
             "Stopping {unconfirmed} Chat(s) could not be confirmed; a harness process may still be running."
         )
     });
-    let warnings: Vec<String> = unchecked.into_iter().chain(unstopped).collect();
-    Ok(Restored {
+    let warnings: Vec<String> = sync_warning
+        .into_iter()
+        .chain(unchecked)
+        .chain(unstopped)
+        .collect();
+    Restored {
         safety_path: safety.display().to_string(),
         warning: Some(warnings.join(" ")).filter(|warning| !warning.is_empty()),
-    })
+    }
 }
 
 /// Why `backup` cannot replace the workspace, in the words the restore review uses.
@@ -873,41 +884,49 @@ fn surroundings(
         project: chat_project(chat, &workspace.list_projects()?),
         branch: None,
         links,
-        // Input the host holds to send is being sent, not in the person's queue.
-        queue: workspace
-            .chat_queue(&chat.id)?
-            .into_iter()
-            .filter(|message| {
-                message.standing_while(live.sending.contains(&message.id))
-                    == ChatInputStanding::Queued
-            })
-            .map(|message| Queued {
-                refused_steer: message
-                    .attempts
-                    .last()
-                    .filter(|attempt| {
-                        attempt.intent == ChatSubmissionIntent::Steer
-                            && matches!(
-                                attempt.delivery,
-                                ChatDelivery::Rejected | ChatDelivery::NotDelivered
-                            )
-                    })
-                    .map(|attempt| {
-                        attempt
-                            .detail
-                            .clone()
-                            .unwrap_or("the harness did not take it".to_owned())
-                    }),
-                id: message.id,
-                text: message.text,
-                editing: message.editing,
-                attachments: message.attachments,
-            })
-            .collect(),
+        queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
     })
 }
 
-/// The Project whose folder (any checkout) holds `folder`, else the first linked one.
+/// Input the host holds to send is being sent, so it is hidden from the queue.
+fn visible_queue(
+    messages: impl IntoIterator<Item = ticketd_core::ChatMessage>,
+    live: &ChatLive,
+) -> Vec<Queued> {
+    messages
+        .into_iter()
+        .filter(|message| {
+            message.role == ChatRole::User
+                && message.queued
+                && message.standing_while(live.sending.contains(&message.id))
+                    == ChatInputStanding::Queued
+        })
+        .map(|message| Queued {
+            refused_steer: message
+                .attempts
+                .last()
+                .filter(|attempt| {
+                    attempt.intent == ChatSubmissionIntent::Steer
+                        && matches!(
+                            attempt.delivery,
+                            ChatDelivery::Rejected | ChatDelivery::NotDelivered
+                        )
+                })
+                .map(|attempt| {
+                    attempt
+                        .detail
+                        .clone()
+                        .unwrap_or("the harness did not take it".to_owned())
+                }),
+            id: message.id,
+            text: message.text,
+            editing: message.editing,
+            attachments: message.attachments,
+        })
+        .collect()
+}
+
+/// The Project whose folder holds the Chat's folder, or its first linked Project.
 fn chat_project(chat: &Chat, projects: &[Project]) -> Option<ProjectRef> {
     Project::for_folder(projects, Path::new(&chat.execution_folder))
         .or_else(|| {
@@ -986,13 +1005,28 @@ fn messages(workspace: &Workspace, chat_id: &str) -> Result<Vec<ChatMessage>, ti
 /// One open view's feed, so it can be closed or told to read a new snapshot.
 struct Feed {
     chat_id: String,
+    /// Pending seen intent changes under the feed map lock.
+    seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
     _end: oneshot::Sender<()>,
 }
 
+impl Feed {
+    fn set_seen_retry(&self, retry: bool) {
+        self.seen_retry
+            .send_if_modified(|pending| std::mem::replace(pending, retry) != retry);
+    }
+}
+
+fn seen_workspace_locked(failure: &ChatFailure) -> bool {
+    failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
+}
+
 /// What a view's feed remembers between updates.
 struct View {
+    id: u64,
     chat: Chat,
+    seen_retry: watch::Receiver<bool>,
     live: ChatLive,
     tracker: Tracker,
     history_start: Option<i64>,
@@ -1000,9 +1034,9 @@ struct View {
     sequence: u64,
     /// The item last sent under each id, so an unchanged one is not sent again.
     sent: HashMap<String, Value>,
-    /// What the workspace said around the Chat, until the Chat's own records or
-    /// state move; `None` reads it again.
-    around: Option<Surroundings>,
+    /// Last known Workspace data, also used to project live state during contention.
+    around: Surroundings,
+    around_stale: bool,
 }
 
 /// The overview's rows as last built, kept between wakes.
@@ -1192,21 +1226,39 @@ impl Chats {
 
     /// The one host of this process, started on first use.
     fn host(&self) -> Outcome<ChatHost> {
-        self.automation_host().map_err(|error| match error {
-            HostError::Restoring => failed(RESTORING_WORKSPACE),
-            error => error.into(),
-        })
+        self.host_with_generation().map(|(host, _)| host)
+    }
+
+    fn host_with_generation(&self) -> Outcome<(ChatHost, u64)> {
+        self.automation_host_with_generation()
+            .map_err(|error| match error {
+                HostError::Restoring => failed(RESTORING_WORKSPACE),
+                error => error.into(),
+            })
+    }
+
+    fn check_restore_generation(&self, generation: u64) -> Outcome<()> {
+        let restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        Ok(())
     }
 
     /// The one host, started if it has not been yet.
     pub fn automation_host(&self) -> Result<ChatHost, HostError> {
+        self.automation_host_with_generation().map(|(host, _)| host)
+    }
+
+    fn automation_host_with_generation(&self) -> Result<(ChatHost, u64), HostError> {
         let restore = lock(&self.restore_state);
         if restore.replacing {
             return Err(HostError::Restoring);
         }
+        let generation = restore.generation;
         let mut host = lock(&self.host);
         if let Some(host) = host.as_ref() {
-            return Ok(host.clone());
+            return Ok((host.clone(), generation));
         }
         let started = ChatHost::with_context(
             self.open_workspace.clone(),
@@ -1216,7 +1268,7 @@ impl Chats {
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
-        Ok(started)
+        Ok((started, generation))
     }
 
     /// Hold through a New Chat's write, so a restore cannot start across the check.
@@ -1246,7 +1298,7 @@ impl Chats {
         lock(&self.host).clone()
     }
 
-    fn live(&self, chat_id: &str) -> ChatLive {
+    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
         self.started_host()
             .and_then(|host| host.live().remove(chat_id))
             .unwrap_or_else(ChatLive::idle)
@@ -1318,13 +1370,12 @@ impl Chats {
         reconciled
     }
 
-    /// Replaces the workspace with a backup through `replace`, which returns the safety
-    /// copy. The backup is checked first, so one that cannot be restored stops nothing;
-    /// then running Chats are stopped and nothing restored is run.
+    /// Replaces the workspace with a backup through `replace`. A backup that fails
+    /// review stops nothing. Once installed, nothing restored runs automatically.
     pub async fn restore(
         self: &Arc<Self>,
         backup: PathBuf,
-        replace: impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static,
+        replace: impl FnOnce(PathBuf) -> Result<PathBuf, ticketd_core::Error> + Send + 'static,
     ) -> Result<Restored, String> {
         let chats = self.clone();
         // A cancelled caller cannot abandon a replacement already running on a blocking thread.
@@ -1354,10 +1405,24 @@ impl Chats {
             lock(&chats.restore_state).generation += 1;
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await
-                .map_err(|error| error.to_string())
-                .and_then(|restored| restored);
+                .map_err(|error| error.to_string())?;
+            let (safety, sync_warning) = match restored {
+                Ok(safety) => (safety, None),
+                Err(ticketd_core::Error::RestoreInstalled { safety, source }) => (
+                    safety,
+                    Some(format!(
+                        "The final Workspace directory sync failed ({source})."
+                    )),
+                ),
+                Err(error) => return Err(error.to_string()),
+            };
             let reconciled = chats.reconcile_restored_workspace();
-            restore_outcome(restored, reconciled, unconfirmed.len())
+            Ok(restore_outcome(
+                safety,
+                sync_warning,
+                reconciled,
+                unconfirmed.len(),
+            ))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1415,33 +1480,36 @@ impl Chats {
 
     /// Chats open in a view while the window has focus. A visible list row is not a view.
     pub fn in_view(&self) -> HashSet<String> {
-        if !self.focused.load(Ordering::SeqCst) {
+        let feeds = lock(&self.feeds);
+        if !self.is_focused() {
             return HashSet::new();
         }
-        lock(&self.feeds)
-            .values()
-            .map(|feed| feed.chat_id.clone())
-            .collect()
+        feeds.values().map(|feed| feed.chat_id.clone()).collect()
     }
 
     /// The window gained or lost focus. Regaining it marks the open Chats seen and
     /// reads them again, so a branch switched outside ticketd shows.
     pub async fn set_focused(&self, focused: bool) {
-        self.focused.store(focused, Ordering::SeqCst);
-        self.wake_usage();
-        if focused {
-            for chat_id in self.in_view() {
-                log_failure(
-                    Some(&chat_id),
-                    "mark the Chat seen",
-                    self.mark_seen(&chat_id).await,
-                );
-                log_failure(
-                    Some(&chat_id),
-                    "read the Chat again",
-                    self.reread(&chat_id).await,
-                );
+        let visible = {
+            let feeds = lock(&self.feeds);
+            self.focused.store(focused, Ordering::SeqCst);
+            let mut visible = HashMap::new();
+            for (&id, feed) in feeds.iter() {
+                feed.set_seen_retry(focused);
+                if focused {
+                    visible.insert(feed.chat_id.clone(), id);
+                }
             }
+            visible
+        };
+        self.wake_usage();
+        for (chat_id, id) in visible {
+            self.retry_seen(id, &chat_id).await;
+            log_failure(
+                Some(&chat_id),
+                "read the Chat again",
+                self.reread(&chat_id).await,
+            );
         }
     }
 
@@ -1458,28 +1526,106 @@ impl Chats {
         self.notify.store(notify, Ordering::SeqCst);
     }
 
-    /// The person saw the Chat's outcome. Rows and counts follow when that changed.
-    async fn mark_seen(&self, chat_id: &str) -> Outcome<()> {
+    fn try_mark_seen(
+        workspace: &mut Outcome<WorkspaceGuard>,
+        chat_id: &str,
+    ) -> Outcome<Option<Chat>> {
+        let workspace = workspace.as_mut().map_err(|failure| failure.clone())?;
+        Ok(workspace.try_mark_chat_seen(chat_id)?)
+    }
+
+    async fn publish_seen(&self, chat_id: &str, seen: Outcome<Option<Chat>>) {
+        let result = match seen {
+            Ok(Some(_)) => self.reread(chat_id).await,
+            Ok(None) => Ok(()),
+            Err(failure) if seen_workspace_locked(&failure) => return,
+            Err(failure) => Err(failure),
+        };
+        log_failure(Some(chat_id), "mark the Chat seen", result);
+    }
+
+    fn request_seen(&self, id: u64) -> bool {
+        let feeds = lock(&self.feeds);
+        if self.is_focused()
+            && let Some(feed) = feeds.get(&id)
+        {
+            feed.set_seen_retry(true);
+            return true;
+        }
+        false
+    }
+
+    fn apply_pending_seen(
+        &self,
+        id: u64,
+        mut workspace: Outcome<WorkspaceGuard>,
+    ) -> Option<Outcome<Option<Chat>>> {
+        // A restore may have begun during checkout. Leave any pending intent with
+        // its original feed, which survives only if replacement fails.
+        let restore = lock(&self.restore_state);
+        if restore.replacing {
+            return None;
+        }
+        // Checkout and notification are outside this lock. Only the immediate write
+        // shares ordering with feed close, focus, and explicit read-state changes.
+        let feeds = lock(&self.feeds);
+        let feed = feeds.get(&id)?;
+        if !self.is_focused() || !*feed.seen_retry.borrow() {
+            return None;
+        }
+        let seen = Self::try_mark_seen(&mut workspace, &feed.chat_id);
+        feed.set_seen_retry(seen.as_ref().is_err_and(seen_workspace_locked));
+        Some(seen)
+    }
+
+    async fn retry_seen(&self, id: u64, chat_id: &str) {
+        let workspace = match self.automation_host() {
+            Err(HostError::Restoring) => return,
+            result => result
+                .map_err(ChatFailure::from)
+                .and_then(|_| self.workspace()),
+        };
+        if let Some(seen) = self.apply_pending_seen(id, workspace) {
+            self.publish_seen(chat_id, seen).await;
+        }
+    }
+
+    fn write_explicit_seen<T>(
+        &self,
+        chat_id: &str,
+        write: impl FnOnce() -> Result<T, ticketd_core::Error>,
+    ) -> Outcome<T> {
+        // Like a pending retry, an explicit write takes this lock only for a
+        // bounded Workspace attempt. A failed action leaves any retry intact.
+        let feeds = lock(&self.feeds);
+        let written = write()?;
+        for feed in feeds.values().filter(|feed| feed.chat_id == chat_id) {
+            feed.set_seen_retry(false);
+        }
+        Ok(written)
+    }
+
+    /// Mark as read: clears an unseen outcome, never a live request.
+    pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         let mut workspace = self.workspace()?;
-        let seen = |chat: &Chat| (chat.seen_through, chat.marked_unread);
-        let before = seen(&workspace.chat(chat_id)?);
-        if seen(&workspace.mark_chat_seen(chat_id)?) != before {
+        let updated =
+            self.write_explicit_seen(chat_id, || workspace.try_mark_chat_seen(chat_id))?;
+        if updated.is_some() {
             drop(workspace);
             host.notify_changed(chat_id).await?;
         }
         Ok(())
     }
 
-    /// Mark as read: clears an unseen outcome, never a live request.
-    pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
-        self.mark_seen(chat_id).await
-    }
-
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
-        self.workspace()?.mark_chat_unread(chat_id)?;
+        let mut workspace = self.workspace()?;
+        self.write_explicit_seen(chat_id, || {
+            workspace.try_chat_write(|workspace| workspace.mark_chat_unread(chat_id))
+        })?;
+        drop(workspace);
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -2279,11 +2425,21 @@ impl Chats {
         })
     }
 
-    fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> Outcome<ChatState> {
-        let around = match view.around.take() {
-            Some(around) => around,
-            None => {
-                let workspace = self.lend(lent)?;
+    fn live_surroundings(&self, chat: &Chat) -> Surroundings {
+        Surroundings {
+            checked_turn: self.checked(&chat.id),
+            folder_missing: !Path::new(&chat.execution_folder).is_dir(),
+            project: chat_project(chat, &self.projects.borrow()),
+            ..Surroundings::default()
+        }
+    }
+
+    fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> ChatState {
+        // Retain the last surroundings if a pending refresh cannot read the Workspace.
+        // Live controls and storage status still need to reach the attached view.
+        if view.around_stale
+            && !view.live.saving
+            && let Ok(around) = self.lend(lent).and_then(|workspace| {
                 let mut around = surroundings(
                     workspace,
                     &view.chat,
@@ -2295,12 +2451,13 @@ impl Chats {
                 // Read again with the surroundings, so a branch switched outside shows
                 // by the turn's end.
                 around.branch = folder_probe::branch(Path::new(&view.chat.execution_folder));
-                around
-            }
-        };
-        let state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &around);
-        view.around = Some(around);
-        Ok(state)
+                Ok(around)
+            })
+        {
+            view.around = around;
+            view.around_stale = false;
+        }
+        chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around)
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -2312,44 +2469,72 @@ impl Chats {
         load_earlier: bool,
         sink: Sink,
     ) -> Outcome<Opened> {
-        let host = self.host()?;
-        // Opening a Chat any way marks it seen. A view keeps working if that fails.
-        log_failure(
-            Some(chat_id),
-            "mark the Chat seen",
-            self.mark_seen(chat_id).await,
-        );
+        let (host, restore_generation) = self.host_with_generation()?;
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
+        self.check_restore_generation(restore_generation)?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
-        let workspace = self.workspace()?;
         let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
-        if let Some(before) = history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()) {
+        let mut chat = attached.snapshot.chat;
+        let mut workspace = self.workspace();
+        self.check_restore_generation(restore_generation)?;
+        let stored = match &workspace {
+            Ok(workspace) => Some(workspace),
+            Err(failure)
+                if seen_workspace_locked(failure)
+                    && (attached.live.running || attached.live.saving) =>
+            {
+                None
+            }
+            Err(failure) => return Err(failure.clone()),
+        };
+        let around_stale = stored.is_none();
+        // Older sub-agent tools are a Workspace read; a busy Workspace leaves them for the
+        // next view refresh rather than blocking the live attach.
+        if let (Some(workspace), Some(before)) = (
+            stored,
+            history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()),
+        ) {
             tracker.older_sub_agent_tools =
                 workspace.chat_sub_agent_tools_before(chat_id, before)?;
         }
-        let chat = attached.snapshot.chat;
-        let mut around = surroundings(
-            &workspace,
-            &chat,
-            &folder_users(&workspace)?,
-            self.checked(chat_id),
-            &attached.live,
-            &self.missing_folders,
-        )?;
-        around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
-        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        let around = if let Some(workspace) = stored {
+            let mut around = surroundings(
+                workspace,
+                &chat,
+                &folder_users(workspace)?,
+                self.checked(chat_id),
+                &attached.live,
+                &self.missing_folders,
+            )?;
+            around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
+            around
+        } else {
+            let messages = attached.snapshot.items.iter().filter_map(|item| {
+                let ChatItem::Message(message) = item else {
+                    return None;
+                };
+                Some(message.clone())
+            });
+            Surroundings {
+                queue: visible_queue(messages, &attached.live),
+                ..self.live_surroundings(&chat)
+            }
+        };
         let fresh = self.fresh(chat_id);
         let items: Vec<Item> = attached
             .snapshot
             .items
             .iter()
             .flat_map(|item| chat_view::items(item, &chat, &attached.live, fresh, &tracker))
-            .map(|item| with_gone(&workspace, item))
+            .map(|item| match stored {
+                Some(workspace) => with_gone(workspace, item),
+                None => item,
+            })
             .collect();
         let sent = items
             .iter()
@@ -2358,27 +2543,48 @@ impl Chats {
                 Some((item["id"].as_str()?.to_owned(), item))
             })
             .collect();
+        let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
+        let (resync, resynced) = oneshot::channel();
+        self.check_restore_generation(restore_generation)?;
+        let (seen, seen_pending) = {
+            let mut feeds = lock(&self.feeds);
+            // Opening always marks the Chat seen. Any retry is registered with the
+            // feed before an explicit read-state change can cancel it.
+            let seen = Self::try_mark_seen(&mut workspace, chat_id);
+            let retry = self.is_focused() && seen.as_ref().is_err_and(seen_workspace_locked);
+            let (seen_retry, seen_pending) = watch::channel(retry);
+            feeds.insert(
+                id,
+                Feed {
+                    chat_id: chat_id.to_owned(),
+                    seen_retry,
+                    _end: resync,
+                },
+            );
+            (seen, seen_pending)
+        };
+        drop(workspace);
+        if let Ok(Some(updated)) = &seen {
+            chat.seen_through = updated.seen_through;
+            chat.marked_unread = updated.marked_unread;
+        }
+        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
         let view = View {
+            id,
             chat,
+            seen_retry: seen_pending,
             live: attached.live,
             tracker,
             history_start,
             state: state.clone(),
             sequence: 0,
             sent,
-            around: Some(around),
+            around,
+            around_stale,
         };
-        let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
-        let (resync, resynced) = oneshot::channel();
-        lock(&self.feeds).insert(
-            id,
-            Feed {
-                chat_id: chat_id.to_owned(),
-                _end: resync,
-            },
-        );
         let chats = self.clone();
         tokio::spawn(async move {
+            chats.publish_seen(&view.chat.id, seen).await;
             chats
                 .feed(
                     view,
@@ -2429,18 +2635,30 @@ impl Chats {
             change["seq"] = json!(view.sequence);
             change
         };
+        let mut retry_seen =
+            tokio::time::interval_at(Instant::now() + SEEN_RETRY_INTERVAL, SEEN_RETRY_INTERVAL);
+        retry_seen.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
                 Workspace,
             }
+            let pending = *view.seen_retry.borrow();
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
                 Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
+                Ok(()) = view.seen_retry.changed() => {
+                    retry_seen.reset();
+                    continue;
+                }
+                _ = retry_seen.tick(), if pending => {
+                    self.retry_seen(view.id, &view.chat.id).await;
+                    continue;
+                }
             };
             let mut ended = false;
             // A Step the view shows that its sub-agent's row now replaces: a change
@@ -2449,13 +2667,12 @@ impl Chats {
             let records = match update {
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
-                    if let Some(around) = &mut view.around {
-                        refresh_project_surroundings(around, &view.chat, &projects);
-                    }
+                    refresh_project_surroundings(&mut view.around, &view.chat, &projects);
                     Vec::new()
                 }
                 Update::Workspace => {
-                    view.around = None;
+                    // Autonomous links can change what surrounds the Chat.
+                    view.around_stale = true;
                     Vec::new()
                 }
                 Update::Chat(Some(ChatUpdate::Changes(changes))) => {
@@ -2465,7 +2682,7 @@ impl Chats {
                     for change in &changes {
                         if let ChatRecord::SubAgent(record) = &change.record {
                             view.tracker.note_sub_agent(record);
-                            view.around = None;
+                            view.around_stale = true;
                             hidden |= std::iter::once(record.tool_id.as_deref())
                                 .chain(record.runs.iter().map(|run| run.tool_id.as_deref()))
                                 .flatten()
@@ -2478,9 +2695,9 @@ impl Chats {
                             ChatRecord::SubAgent(_) => {}
                             ChatRecord::Chat(chat) => {
                                 view.chat = chat;
-                                view.around = None;
+                                view.around_stale = true;
                             }
-                            ChatRecord::Item(item) => {
+                            ChatRecord::Item(mut item) => {
                                 // A turn starting or ending changes no Chat record, so the
                                 // Chat's active turn is followed from the turn itself.
                                 if let ChatItem::Turn(turn) = &item {
@@ -2496,9 +2713,9 @@ impl Chats {
                                 // A tool call leaves the surroundings as they were; input,
                                 // turns and the rest can move the queue or the branch.
                                 if !matches!(item, ChatItem::Tool(_)) {
-                                    view.around = None;
+                                    view.around_stale = true;
                                 }
-                                view.tracker.note(&item);
+                                view.tracker.note_for_feed(&mut item);
                                 // A run that moved changes how the Steps it ran read.
                                 if let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
@@ -2515,6 +2732,16 @@ impl Chats {
                     records.extend(view.tracker.refolded());
                     records
                 }
+                Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
+                    for item in &mut records {
+                        if let ChatItem::Turn(turn) = item {
+                            view.chat.active_turn = Some(turn.clone());
+                        }
+                        view.tracker.note_for_feed(item);
+                    }
+                    records.extend(view.tracker.refolded());
+                    records
+                }
                 Update::Chat(Some(ChatUpdate::Text {
                     message_id,
                     turn_id,
@@ -2522,7 +2749,7 @@ impl Chats {
                 })) => {
                     // The view's text grows past what was last sent for it.
                     view.sent.remove(&message_id);
-                    let change = if view.tracker.streaming(&message_id, &turn_id) {
+                    let change = if view.tracker.stream_text(&message_id, &turn_id, &delta) {
                         let item = Item::Response {
                             id: message_id,
                             at: String::new(),
@@ -2553,8 +2780,11 @@ impl Chats {
                     if context_only {
                         Vec::new()
                     } else {
-                        // Live state the same as before is a request to read again.
-                        view.around = None;
+                        // While observations wait to save, use the surroundings already
+                        // shown. Committed changes can refresh them when storage returns.
+                        if !view.live.saving {
+                            view.around_stale = true;
+                        }
                         // Whether a stored request can still be answered is live state.
                         let mut records = view.tracker.dependents();
                         // Input the host began or stopped holding to send reads differently.
@@ -2593,12 +2823,8 @@ impl Chats {
                 Update::Chat(Some(ChatUpdate::Resync) | None) => break,
             };
             // A turn that ends while its Chat is in view is seen.
-            if ended && self.focused.load(Ordering::SeqCst) {
-                log_failure(
-                    Some(&view.chat.id),
-                    "mark the Chat seen",
-                    self.mark_seen(&view.chat.id).await,
-                );
+            if ended && self.request_seen(view.id) {
+                self.retry_seen(view.id, &view.chat.id).await;
             }
             // At most one workspace use per update, and only when something needs it.
             let mut lent = None;
@@ -2647,11 +2873,8 @@ impl Chats {
             if hidden {
                 break;
             }
-            // If the workspace cannot be read the view keeps what it shows; the next
-            // change tries again.
-            if let Ok(state) = self.state(&mut view, &mut lent)
-                && state != view.state
-            {
+            let state = self.state(&mut view, &mut lent);
+            if state != view.state {
                 view.state = state;
                 let change = json!({ "kind": "chat", "chat": view.state });
                 batch.push(number(&mut view, change));
@@ -2661,6 +2884,14 @@ impl Chats {
             if !batch.is_empty() && !sink(Value::Array(batch)) {
                 return;
             }
+        }
+        let restoring = lock(&self.restore_state).replacing;
+        if restoring {
+            // Restore ends the host subscription even if replacement fails. Retire
+            // the feed before waiting for admission to reopen.
+            lock(&self.feeds).remove(&view.id);
+            drop(subscription);
+            drop(self.restore_owner.lock().await);
         }
         let change = number(&mut view, json!({ "kind": "resync" }));
         sink(change);
@@ -3554,21 +3785,45 @@ impl Chats {
             .await?)
     }
 
-    /// Saves one assistant response, or a turn's plan as a checklist, as a Document
-    /// through the ordinary core workflow.
+    /// Saves the selected response or plan only once its content is committed.
     pub fn save_as_document(
         &self,
         chat_id: &str,
-        response_id: &str,
+        item_id: &str,
         title: &str,
+        selection: DocumentSelection,
     ) -> Outcome<String> {
         self.host()?;
         let mut workspace = self.workspace()?;
-        let text = match workspace.chat_history_item(chat_id, response_id)? {
-            Some(ChatItem::Message(message)) if message.role == ChatRole::Assistant => {
-                Some(message.text)
-            }
-            Some(ChatItem::Tool(tool)) => {
+        // The live view can be ahead of the Workspace checkpoint for the same ID.
+        let not_saved = |what| ChatFailure {
+            code: "document_source_not_saved",
+            message: format!(
+                "Wait for Chat history to save, then try again. If the {what} changed, reopen Save as Document."
+            ),
+            prepared_worktree: None,
+        };
+        let item = workspace.chat_history_item(chat_id, item_id)?;
+        let text = match selection {
+            DocumentSelection::Response { text } => match item {
+                Some(ChatItem::Message(message))
+                    if message.role == ChatRole::Assistant
+                        && message.complete
+                        && message.text == text =>
+                {
+                    message.text
+                }
+                _ => return Err(not_saved("response")),
+            },
+            DocumentSelection::Plan(selected) => {
+                let Some(ChatItem::Tool(tool)) = item else {
+                    return Err(not_saved("plan"));
+                };
+                let plan = chat_reports::plan_record(&tool).ok_or_else(|| not_saved("plan"))?;
+                let checklist = chat_reports::plan_checklist(&plan);
+                if checklist != chat_reports::plan_checklist(&selected) {
+                    return Err(not_saved("plan"));
+                }
                 let turn = match &tool.turn_id {
                     Some(id) => workspace.chat_history_item(chat_id, id)?,
                     None => None,
@@ -3578,11 +3833,9 @@ impl Chats {
                     _ => String::new(),
                 };
                 let chat_title = chat_view::title(&workspace.chat(chat_id)?);
-                chat_reports::plan_document(&tool, &chat_title, &date)
+                format!("From Chat “{chat_title}”, {date}.\n\n{checklist}")
             }
-            _ => None,
         };
-        let text = text.ok_or_else(|| failed("that response is not in this Chat"))?;
         let title = Some(title.trim()).filter(|title| !title.is_empty());
         Ok(workspace.create_document(title, &text)?.id)
     }

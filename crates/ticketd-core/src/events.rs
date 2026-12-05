@@ -329,7 +329,8 @@ impl Workspace {
 
     /// The housekeeping a host runs at launch and once a day: removes replaced versions
     /// older than 30 days, and Workspace events and finished Automation runs more than
-    /// 90 days before `now` (the database clock when omitted).
+    /// 90 days before `now` (the database clock when omitted). A run is kept while
+    /// this device's Chat journal still holds unsaved history for its Chat.
     pub fn upkeep(&mut self, now: Option<&str>) -> Result<(), Error> {
         self.expire_versions(now)?;
         let now = crate::source::clock(&self.connection, now)?;
@@ -337,7 +338,14 @@ impl Workspace {
             "DELETE FROM workspace_events WHERE at < ?1",
             [cutoff(&self.connection, &now, RETENTION_DAYS)?],
         )?;
-        crate::automation_runs::expire(&self.connection, &now)?;
+        // A Chat with unsaved journal history must outlive its run until the
+        // history is saved, or the replay would have nowhere to go.
+        match crate::chats::journal::pending_chat_ids(self) {
+            Ok(pending) => crate::automation_runs::expire(&self.connection, &now, &pending)?,
+            Err(error) => {
+                tracing::warn!(%error, "kept Automation runs because the Chat journal could not be read");
+            }
+        }
         Ok(())
     }
 }

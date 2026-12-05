@@ -24,15 +24,19 @@ use std::{
 
 use fs2::FileExt;
 use rusqlite::Connection;
+use serde::Serialize;
 
 use crate::{Error, OPEN_WORKSPACES_WAIT, Workspace, backup, document_links};
+
+pub(crate) const WORKSPACE_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Connection setup shared by every connection the core opens: the Workspace's own
 /// opens, and the raw ones that read or write backups and snapshots.
 pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     document_links::register_heading_function(connection)?;
     crate::attachment_browse::register_attachment_type(connection)?;
-    connection.busy_timeout(Duration::from_secs(10))?;
+    crate::chats::register_receipt_timestamp(connection)?;
+    connection.busy_timeout(WORKSPACE_BUSY_TIMEOUT)?;
     // Room for every statement hydrating a ticket at once (the default is 16),
     // so a list does not evict and re-prepare them per ticket.
     connection.set_prepared_statement_cache_capacity(64);
@@ -145,9 +149,79 @@ fn schema(connection: &Connection) -> Result<(i64, i64), Error> {
         .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct FileIdentity {
+    created: Option<SystemTime>,
+    physical: PhysicalFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+enum PhysicalFile {
+    #[cfg(unix)]
+    Unix { device: u64, inode: u64 },
+    #[cfg(windows)]
+    Windows { volume: u64, id: u128 },
+}
+
+#[cfg(unix)]
+impl FileIdentity {
+    pub(crate) fn from_unix_metadata(metadata: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+
+        Self {
+            created: metadata.created().ok(),
+            physical: PhysicalFile::Unix {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            },
+        }
+    }
+}
+
+pub(crate) fn file_identity(path: &Path) -> Result<Option<FileIdentity>, Error> {
+    let metadata = match path.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(unix)]
+    let identity = FileIdentity::from_unix_metadata(&metadata);
+    #[cfg(windows)]
+    let physical = match file_id::get_file_id(path)? {
+        file_id::FileId::HighRes {
+            volume_serial_number,
+            file_id,
+        } => PhysicalFile::Windows {
+            volume: volume_serial_number,
+            id: file_id,
+        },
+        file_id::FileId::LowRes {
+            volume_serial_number,
+            file_index,
+        } => PhysicalFile::Windows {
+            volume: u64::from(volume_serial_number),
+            id: u128::from(file_index),
+        },
+        file_id::FileId::Inode { .. } => {
+            return Err(std::io::Error::other(
+                "Windows did not return the Workspace file identity",
+            )
+            .into());
+        }
+    };
+    #[cfg(windows)]
+    let identity = FileIdentity {
+        created: metadata.created().ok(),
+        physical,
+    };
+    Ok(Some(identity))
+}
+
 struct Warm {
     workspace: Workspace,
+    path: PathBuf,
     schema: (i64, i64),
+    file: FileIdentity,
 }
 
 #[derive(Default)]
@@ -299,27 +373,47 @@ impl WorkspaceSession {
 
     fn unchanged(&self, warm: &Warm) -> bool {
         // A file moved away under a kept connection would otherwise go on being used.
-        self.path.exists()
+        file_identity(&self.path).is_ok_and(|file| file.as_ref() == Some(&warm.file))
             && schema(&warm.workspace.connection).is_ok_and(|schema| schema == warm.schema)
     }
 
     fn open(&self) -> Result<Warm, Error> {
         let workspace = Workspace::open_existing(&self.path)?;
         let connection = &workspace.connection;
+        let moved = || Error::WorkspaceUnavailable {
+            path: self.path.clone(),
+            source: Box::new(
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "the Workspace moved while opening it",
+                )
+                .into(),
+            ),
+        };
+        let path = Path::new(connection.path().ok_or_else(moved)?).canonicalize()?;
+        let file = file_identity(&path)?.ok_or_else(moved)?;
         // Durability stays as in rollback mode: every commit is synced.
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         let schema = schema(connection)?;
-        Ok(Warm { workspace, schema })
+        Ok(Warm {
+            workspace,
+            path,
+            schema,
+            file,
+        })
     }
 
     fn give_back(&self, warm: Option<Warm>) {
         let mut state = self.lock();
         state.in_use -= 1;
+        // A retargeted symlink may have opened another Workspace whose release
+        // requests this session does not watch.
         let dropped = match warm {
             Some(warm)
                 if !state.exclusive
                     && state.idle.len() < IDLE_CONNECTIONS
+                    && warm.path == self.resolved
                     && warm.workspace.connection.is_autocommit()
                     && !release_requested(&self.resolved) =>
             {
@@ -364,6 +458,15 @@ impl Drop for ExclusiveEnd<'_> {
 pub struct WorkspaceGuard {
     session: Arc<WorkspaceSession>,
     warm: Option<Warm>,
+}
+
+impl WorkspaceGuard {
+    pub fn chat_receipt_reader(&self) -> crate::ChatReceiptReader {
+        match &self.warm {
+            Some(warm) => crate::ChatReceiptReader(warm.path.clone()),
+            None => unreachable!("a guard is handed out only with its Workspace"),
+        }
+    }
 }
 
 impl Deref for WorkspaceGuard {

@@ -1431,6 +1431,16 @@ export function askerOf(
     : undefined;
 }
 
+/** The owner can be known before the sub-agent's named record is saved. */
+export function requestAskerTitle(
+  request: PendingRequest,
+  agents: readonly SubAgent[],
+): string | undefined {
+  return request.owner
+    ? (askerOf(request, agents)?.title ?? "Sub-agent")
+    : undefined;
+}
+
 /** What the message box says it will do with what is typed. */
 export function composerPlaceholder(
   chat: ChatState,

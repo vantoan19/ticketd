@@ -19,6 +19,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { attachments } from "@/lib/api/attachments";
+import { toFailure } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
   syncApi,
@@ -340,8 +341,7 @@ export function Choose({
   status: SyncStatus;
   /** What step 1 said; unknown when the app was reopened here. */
   intent: SetupIntent | null;
-  /** Told where the safety backup of the replaced Workspace is. */
-  onDownloaded: (safetyBackup: string) => void;
+  onDownloaded: (safetyBackup: string, syncWarning?: string) => void;
   onReplaced: () => Promise<void>;
 }) {
   const now = useNow();
@@ -638,10 +638,19 @@ export function Choose({
             setConfirming(false);
             void run(async () => {
               await drainSubAgentLinkWrites(chatClient);
-              const replaced = await syncApi.downloadWorkspace(
-                download.folder_id,
-              );
-              onDownloaded(replaced.safety_backup);
+              let replaced;
+              try {
+                replaced = await syncApi.downloadWorkspace(download.folder_id);
+              } catch (reason) {
+                // The replacement is installed even though it could not load,
+                // so nothing from the old Workspace may stay on screen.
+                if (
+                  toFailure(reason).code === "installed_workspace_unavailable"
+                )
+                  void onReplaced();
+                throw reason;
+              }
+              onDownloaded(replaced.safety_backup, replaced.sync_warning);
               void onReplaced();
               return replaced;
             }, "replace this Workspace");

@@ -7,7 +7,11 @@ import { useId, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { HistorySelection } from "@/features/chats/client";
+import {
+  ChatError,
+  type DocumentSelection,
+  type HistorySelection,
+} from "@/features/chats/client";
 
 type Choice = "last_response" | "last_messages" | "all" | "picked";
 const RECENT = 6;
@@ -131,19 +135,21 @@ function suggestedTitle(text: string) {
 
 /** Saves one response, or a plan, through ordinary Document creation; nothing else is copied. */
 export function SaveDocumentDialog({
-  response,
-  plan = false,
+  selection,
   onClose,
   onSave,
 }: {
-  response: { id: string; text: string };
-  /** `response` is a turn's plan, saved as a checklist. */
-  plan?: boolean;
+  selection: DocumentSelection;
   onClose: () => void;
-  onSave: (responseId: string, title: string) => Promise<void>;
+  onSave: (title: string) => Promise<void>;
 }) {
   const id = useId();
-  const [title, setTitle] = useState(() => suggestedTitle(response.text));
+  const plan = selection.kind === "plan";
+  const [title, setTitle] = useState(() =>
+    suggestedTitle(
+      plan ? `Plan: ${selection.steps[0]?.text ?? ""}` : selection.text,
+    ),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
   return (
@@ -158,9 +164,15 @@ export function SaveDocumentDialog({
       busy={busy}
       onSubmit={() => {
         setBusy(true);
-        onSave(response.id, title.trim()).then(onClose, (reason: unknown) => {
+        onSave(title.trim()).then(onClose, (reason: unknown) => {
           setBusy(false);
-          setError(describeFailure(reason, "save the Document"));
+          setError(
+            describeFailure(reason, "save the Document", {
+              readable:
+                reason instanceof ChatError &&
+                reason.code === "document_source_not_saved",
+            }),
+          );
         });
       }}
     >

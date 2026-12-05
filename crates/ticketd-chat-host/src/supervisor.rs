@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use ticketd_core::{
     Chat, ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
-    ChatInteractionState, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatObservation,
-    ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
-    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
-    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
+    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
+    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatRuntimeLoss, ChatSessionOrigin,
+    ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper,
+    ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter,
+    ChatTurnState, Error, FailureKind, Workspace,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -32,6 +33,10 @@ use crate::host::{
     SNAPSHOT_ITEMS, SendMode, SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
+use crate::persistence::{
+    Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
+};
+use crate::preview::{AttachedHistory, Preview, assistant_message};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
     ReasoningRecord,
@@ -51,7 +56,7 @@ fn now_millis() -> i64 {
 }
 use crate::outcome::{settle, tool_state};
 use crate::subscription::{self, ChatUpdate, Publisher};
-use crate::unattended::{UnattendedChat, set_aside_first_message};
+use crate::unattended::{ObservedEnd, UnattendedChat, set_aside_first_message};
 use crate::{
     ApprovalDecision, AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence,
     DispatchOutcome, EventKind, HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind,
@@ -79,8 +84,11 @@ const WAKE_SETTLE: Duration = Duration::from_millis(500);
 const FINISHED_REPORT_LIMIT: usize = 1_500;
 
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
+const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 const LINK_CONTEXT_RETRY: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONTEXTS: usize = 64;
+const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
+const TEXT_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, HostError>>;
 
@@ -107,6 +115,7 @@ pub(crate) enum Command {
         reply: Reply<ChatMessage>,
     },
     Stop(Reply<()>),
+    StopOrdinary(Reply<bool>),
     /// The person's Stop for one sub-agent.
     StopSubAgent {
         native_id: String,
@@ -333,6 +342,7 @@ struct PendingInput {
 enum DispatchProgress {
     Finished,
     Skipped,
+    WorkspaceBusy,
     ImageNeedsNewTurn,
 }
 
@@ -368,19 +378,20 @@ struct ActiveTurn {
 
 struct PendingRuntimeLoss {
     ending: TurnEnding,
-    turn: Option<PendingTurn>,
+    turn: Option<ChatTurnReceipt>,
     pause_queue: bool,
 }
 
-enum PendingTurn {
-    Lost(ChatTurnReceipt),
-    Observed(ObservedTurnEnd),
+struct PendingStopPause {
+    batch: ChatObservationBatch,
+    /// The serialized size while this still covers the prefix for a later ending.
+    checkpoint_bytes: Option<usize>,
 }
 
-struct ObservedTurnEnd {
-    receipt: ChatTurnReceipt,
-    preceding: Vec<ChatObservation>,
-    ending: TurnEnding,
+struct PendingObservedEnding {
+    turn_id: String,
+    batch: ChatObservationBatch,
+    after_stop_pause: bool,
 }
 
 struct LiveRequest {
@@ -400,10 +411,20 @@ struct TextBuffer {
     message_id: String,
     turn_id: String,
     text: String,
+    /// Accepted history that precedes the first fragment of this response.
+    follows: u64,
     /// Bytes already sent to views.
     shown: usize,
     /// Bytes already checkpointed.
     saved: usize,
+}
+
+struct AttachedView {
+    publisher: Publisher,
+    /// Locally accepted observations already represented by the attached snapshot.
+    preview_through: u64,
+    /// Committed changes already represented by the attached snapshot.
+    changes_through: i64,
 }
 
 /// What ticketd tells the harness along with the person's next message when sub-agents lost
@@ -428,6 +449,15 @@ pub(crate) fn lost_sub_agents_text(titles: &[String], can_resume: bool) -> Strin
 /// Numbers supervisors in the order they start; see `Board::report`.
 static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 
+// Replacement supervisors must reject events and commands left by earlier runtimes.
+static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+struct DeferredObservation {
+    batch: ChatObservationBatch,
+    ending: Option<String>,
+    _budget: DeferredObservationBudget,
+}
+
 pub(crate) struct Supervisor {
     chat_id: String,
     /// This supervisor's number on the board.
@@ -436,6 +466,12 @@ pub(crate) struct Supervisor {
     /// stderr lines are correlated with the Chat and do not hold a Turn's span open.
     span: tracing::Span,
     open_workspace: WorkspaceOpener,
+    persistence: Arc<Persistence>,
+    confirmations: watch::Receiver<Confirmation>,
+    accepted: u64,
+    turn_start: Option<ChatTurnReceipt>,
+    preview: Preview,
+    attached_history: Option<AttachedHistory>,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
     context: Option<ContextSource>,
@@ -447,7 +483,6 @@ pub(crate) struct Supervisor {
     finished: mpsc::UnboundedReceiver<Done>,
     open_done: mpsc::UnboundedSender<FinishedOpen>,
     finished_open: mpsc::UnboundedReceiver<FinishedOpen>,
-    generations: u64,
     runtime: Option<Runtime>,
     retired_cleanup: Option<watch::Receiver<()>>,
     opening: Option<Opening>,
@@ -514,7 +549,14 @@ pub(crate) struct Supervisor {
     problem: Option<ChatProblem>,
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
-    subscribers: Vec<Publisher>,
+    /// Batches waiting for the journal itself. Only the oldest can be admitted next.
+    deferred: VecDeque<DeferredObservation>,
+    admission_retry_at: Option<Instant>,
+    /// At most one rejected Stop checkpoint survives runtime cleanup for Retry storage.
+    pending_stop_pause: Option<PendingStopPause>,
+    /// One rejected ending can be retried while this supervisor remains alive.
+    pending_ending: Option<PendingObservedEnding>,
+    subscribers: Vec<AttachedView>,
     cursor: i64,
     last_live: Option<ChatLive>,
     show_text_at: Option<Instant>,
@@ -545,8 +587,8 @@ pub(crate) struct Supervisor {
     /// explicitly chooses a fresh session. The restriction survives failed opens.
     permission_restart_pending: bool,
     lifecycle: Arc<HostLifecycle>,
-    /// What the Chat's sessions last reported in effect, as recorded with the Chat
-    /// (`Chat::effective_settings`): what a session opened for it again starts with.
+    /// The latest observed settings for this Chat, including permission choices.
+    /// Shared with the next session after local admission.
     recorded_settings: Option<String>,
 }
 
@@ -591,7 +633,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 impl Supervisor {
     pub(crate) fn spawn(
         chat: &Chat,
-        open_workspace: WorkspaceOpener,
+        persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         board: Arc<Board>,
@@ -600,7 +642,7 @@ impl Supervisor {
     ) -> mpsc::Sender<Command> {
         let (supervisor, sender) = Self::new(
             chat,
-            open_workspace,
+            persistence,
             adapter,
             context,
             board,
@@ -614,7 +656,7 @@ impl Supervisor {
 
     fn new(
         chat: &Chat,
-        open_workspace: WorkspaceOpener,
+        persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         board: Arc<Board>,
@@ -637,7 +679,15 @@ impl Supervisor {
             span,
             chat_id: chat.id.clone(),
             number: NEXT_SUPERVISOR.fetch_add(1, Ordering::Relaxed),
-            open_workspace,
+            open_workspace: persistence.workspace_opener(lifecycle.workspace_generation()),
+            confirmations: persistence.confirmations(),
+            persistence,
+            accepted: 0,
+            deferred: VecDeque::new(),
+            admission_retry_at: None,
+            turn_start: None,
+            preview: Preview::default(),
+            attached_history: None,
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
             context,
@@ -648,7 +698,6 @@ impl Supervisor {
             finished,
             open_done,
             finished_open,
-            generations: 0,
             runtime: None,
             retired_cleanup: None,
             opening: None,
@@ -671,6 +720,8 @@ impl Supervisor {
             problem: None,
             storage_failed: None,
             pending_runtime_loss: None,
+            pending_stop_pause: None,
+            pending_ending: None,
             subscribers: Vec::new(),
             cursor: 0,
             last_live: None,
@@ -709,6 +760,13 @@ impl Supervisor {
         loop {
             let timer = self.next_timer();
             tokio::select! {
+                Ok(()) = self.confirmations.changed() => {
+                    let report = self.confirmations.borrow_and_update().clone();
+                    self.on_confirmation(report);
+                }
+                () = sleep_until_some(self.admission_retry_at), if self.storage_failed.is_none() => {
+                    let _ = self.retry_deferred();
+                }
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
@@ -716,21 +774,48 @@ impl Supervisor {
                             && self.runtime.is_none()
                             && self.opening.is_none();
                         let unconfirmed = self.stop_runtime(why).await;
+                        if self.saving() {
+                            let _ = self.wait_for_save_bounded().await;
+                        }
+                        if let Some(unattended) = &self.unattended {
+                            let save = self.storage_failed.clone().or_else(|| {
+                                (!self.deferred.is_empty()).then(|| {
+                                    "Chat history is still waiting for the local journal.".into()
+                                })
+                            });
+                            let _ = unattended
+                                .shutdown_save
+                                .set(save.map_or(Ok(self.accepted), Err));
+                        }
                         if why == StopReason::TurnedOff && self.unattended.is_some() {
                             self.finish_unattended_shutdown(why);
                         }
+                        let keep_automation_recovery = why == StopReason::RunEnded
+                            && self.unattended.is_some()
+                            && (self.pending_ending.is_some() || !self.deferred.is_empty());
+                        if keep_automation_recovery {
+                            // The run has stopped. Keep its retained observations
+                            // available to Retry storage after releasing unattended settings.
+                            self.unattended = None;
+                        }
                         self.publish();
-                        if why == StopReason::TurnedOff
-                            && (keep_permission_recovery || self.pending_runtime_loss.is_some())
-                        {
-                            // Keep recovery state for when Chat is enabled again.
+                        let keep_off_recovery = why == StopReason::TurnedOff
+                            && (keep_permission_recovery
+                                || self.pending_runtime_loss.is_some()
+                                || self.pending_stop_pause.is_some()
+                                || self.pending_ending.is_some()
+                                || self.saving());
+                        if keep_off_recovery {
                             self.subscribers.clear();
+                        }
+                        if keep_automation_recovery || keep_off_recovery {
                             self.queue_start = None;
                             let _ = reply.send(unconfirmed);
                             continue;
                         }
                         self.board.report(&self.chat_id, self.number, None);
                         self.commands.close();
+                        drop(self);
                         let _ = reply.send(unconfirmed);
                         return;
                     }
@@ -772,11 +857,15 @@ impl Supervisor {
                 }
             }
             self.stop_if_storage_failed().await;
-            if let Some(value) = self.reopen_for_permission.take() {
+            if self.deferred.is_empty()
+                && let Some(value) = self.reopen_for_permission.take()
+            {
                 self.reopen_for_permission(value).await;
             }
             // Before the queue can start another turn, so held changes apply to it.
-            self.send_held_settings();
+            if !self.saving() {
+                self.send_held_settings();
+            }
             self.pump();
             // Dispatch preparation can fail without sending anything that would wake us.
             self.stop_if_storage_failed().await;
@@ -785,11 +874,12 @@ impl Supervisor {
     }
 
     async fn stop_if_storage_failed(&mut self) {
-        if self.storage_failed.is_some()
-            && (self.runtime.is_some() || self.opening.is_some())
-            && let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await
-        {
-            self.notice(format!("Stopping the harness was not confirmed: {reason}"));
+        if self.storage_failed.is_some() && (self.runtime.is_some() || self.opening.is_some()) {
+            // Publish the storage failure while the Harness is still being closed.
+            self.publish();
+            if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
+                self.problem = Some(ChatProblem::CleanupUnconfirmed { reason });
+            }
         }
     }
 
@@ -844,6 +934,21 @@ impl Supervisor {
         result
     }
 
+    fn write_input<T>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.unpublished = true;
+        let result = self.core(|workspace| workspace.try_chat_write(call));
+        if let Err(error) = &result
+            && error.kind() != FailureKind::WorkspaceLocked
+            && !is_refusal(error)
+        {
+            self.mark_storage_failed(error);
+        }
+        result
+    }
+
     fn mark_storage_failed(&mut self, error: &Error) {
         if self.storage_failed.is_none() {
             tracing::error!(
@@ -858,8 +963,17 @@ impl Supervisor {
 
     /// Records observations after any streamed text that precedes them.
     fn record(&mut self, observations: Vec<ChatObservation>) {
-        let batch = self.observation_batch(observations);
-        self.record_batch(batch, None);
+        let _ = self.stage_observations(observations);
+    }
+
+    fn stage_observations(&mut self, observations: Vec<ChatObservation>) -> Result<(), String> {
+        let observations = self.observation_batch(observations);
+        if observations.is_empty() {
+            return Ok(());
+        }
+        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
+        batch.turn_start = self.turn_start.take();
+        self.stage(batch)
     }
 
     fn observation_batch(
@@ -870,14 +984,13 @@ impl Supervisor {
         let mut batch = Vec::new();
         for buffer in &mut self.text {
             if buffer.saved < buffer.text.len() {
-                buffer.saved = buffer.text.len();
-                batch.push(ChatObservation::AssistantText {
+                batch.push(ChatObservation::AssistantTextAppend {
                     message_id: buffer.message_id.clone(),
-                    turn_id: Some(buffer.turn_id.clone()),
-                    owner: ChatOwner::Main,
-                    text: buffer.text.clone(),
-                    complete: false,
+                    turn_id: buffer.turn_id.clone(),
+                    offset: buffer.saved,
+                    text: buffer.text[buffer.saved..].to_owned(),
                 });
+                buffer.saved = buffer.text.len();
             }
         }
         batch.extend(self.pending_tools.drain(..).map(|(_, tool)| tool));
@@ -886,61 +999,271 @@ impl Supervisor {
         batch
     }
 
-    fn write_observations(
-        &mut self,
-        batch: Vec<ChatObservation>,
-        receipt: Option<&mut ChatTurnReceipt>,
-    ) -> Result<(), Error> {
-        let chat = self.chat_id.clone();
-        self.write(|core| match receipt {
-            Some(receipt) => core.record_chat_turn_observations(&chat, batch, receipt),
-            None => core.record_chat_observations(&chat, batch),
-        })
-        .map(|_| ())
+    fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
+        self.stage_batch(batch, None)
     }
 
-    fn record_batch(
+    fn stage_batch(
         &mut self,
-        batch: Vec<ChatObservation>,
-        mut receipt: Option<&mut ChatTurnReceipt>,
-    ) {
-        if batch.is_empty() {
-            return;
+        batch: ChatObservationBatch,
+        ending: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(error) = self.storage_failed.clone() {
+            if !batch.observations.is_empty() || batch.turn_start.is_some() {
+                self.lose_stop_checkpoint_prefix();
+            }
+            return Err(error);
         }
-        if let Err(Error::Chat(_)) = self.write_observations(batch.clone(), receipt.as_deref_mut())
+        self.admit_or_defer(batch, ending)
+            .inspect_err(|error| self.storage_failed = Some(error.clone()))
+    }
+
+    fn admit_or_defer(
+        &mut self,
+        batch: ChatObservationBatch,
+        ending: Option<&str>,
+    ) -> Result<(), String> {
+        if self.deferred.is_empty()
+            && let Admission::Accepted(position) = self
+                .persistence
+                .try_accept(self.workspace_generation, &batch)?
         {
-            // One observation was refused; keep the others.
-            for observation in batch {
-                if let Err(Error::Chat(reason)) =
-                    self.write_observations(vec![observation], receipt.as_deref_mut())
-                {
-                    self.notice(format!("An observation was not recorded: {reason}"));
-                }
+            self.record_admission(&batch, ending, position);
+            return Ok(());
+        }
+        let budget = self
+            .persistence
+            .reserve_deferred(self.workspace_generation, &batch)?;
+        self.deferred.push_back(DeferredObservation {
+            batch,
+            ending: ending.map(str::to_owned),
+            _budget: budget,
+        });
+        self.admission_retry_at
+            .get_or_insert_with(|| Instant::now() + ADMISSION_RETRY);
+        Ok(())
+    }
+
+    fn retry_deferred(&mut self) -> Result<(), String> {
+        self.admission_retry_at = None;
+        let Some(deferred) = self.deferred.pop_front() else {
+            return Ok(());
+        };
+        match self
+            .persistence
+            .try_accept(self.workspace_generation, &deferred.batch)
+        {
+            Ok(Admission::Accepted(position)) => {
+                self.record_admission(&deferred.batch, deferred.ending.as_deref(), position);
+                // Yield to incoming events and controls between successful admissions.
+                self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
+                Ok(())
+            }
+            Ok(Admission::Busy) => {
+                self.deferred.push_front(deferred);
+                self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
+                Ok(())
+            }
+            Err(error) => {
+                self.deferred.push_front(deferred);
+                self.storage_failed = Some(error.clone());
+                Err(error)
             }
         }
     }
 
-    fn record_turn_end(&mut self, end: &mut ObservedTurnEnd) -> Result<(), Error> {
-        let record = |host: &mut Self, end: &mut ObservedTurnEnd| {
-            let mut batch = end.preceding.clone();
-            let turn_id = end.receipt.turn_id();
-            batch.push(end.ending.observation(turn_id.to_owned()));
-            batch.push(ChatObservation::CaptureAgentChanges {
+    fn record_admission(
+        &mut self,
+        batch: &ChatObservationBatch,
+        ending: Option<&str>,
+        position: u64,
+    ) {
+        let preview = self.preview.observe(batch, self.cursor);
+        self.preview.accepted(position, preview);
+        self.accepted = position;
+        if let Some(unattended) = &self.unattended
+            && let Some(observed) = unattended.ending.get()
+            && ending == Some(observed.turn_id.as_str())
+        {
+            let _ = observed.position.set(position);
+        }
+    }
+
+    fn observe_ending(&self, turn_id: &str, ending: &TurnEnding, at: Instant) {
+        if let Some(unattended) = &self.unattended
+            && unattended.turn_id.get().is_some_and(|id| id == turn_id)
+        {
+            let _ = unattended.ending.set(ObservedEnd {
                 turn_id: turn_id.to_owned(),
+                at,
+                ending: ending.clone(),
+                position: std::sync::OnceLock::new(),
             });
-            host.write_observations(batch, Some(&mut end.receipt))
+        }
+    }
+
+    fn stage_ending(&mut self, batch: ChatObservationBatch, turn_id: &str) -> Result<(), String> {
+        self.stage_batch(batch, Some(turn_id))
+    }
+
+    fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
+        let after_stop_pause = self.storage_failed.is_some();
+        let remaining_bytes = if !after_stop_pause {
+            if self.stage_ending(batch.clone(), &turn_id).is_ok() {
+                return;
+            }
+            MAX_PENDING_BYTES
+        } else if let Some(checkpoint_bytes) = self
+            .pending_stop_pause
+            .as_mut()
+            .and_then(|pause| pause.checkpoint_bytes.take())
+        {
+            // Retry can save this ending after the full Stop checkpoint if no
+            // intervening observation was lost. Both use the one recovery budget.
+            MAX_PENDING_BYTES - checkpoint_bytes
+        } else {
+            return;
         };
-        let mut result = record(self, end);
-        if matches!(result, Err(Error::Chat(_))) && !end.preceding.is_empty() {
-            // Keep the valid observations when one was refused. The end and
-            // receipt are still written together, at the boundary already read.
-            self.record_batch(std::mem::take(&mut end.preceding), Some(&mut end.receipt));
-            result = record(self, end);
+        if recovery_batch_bytes(&batch).is_some_and(|bytes| bytes <= remaining_bytes) {
+            self.pending_ending = Some(PendingObservedEnding {
+                turn_id,
+                batch,
+                after_stop_pause,
+            });
         }
-        if let Err(Error::Chat(reason)) = &result {
-            self.notice(format!("An observation was not recorded: {reason}"));
+    }
+
+    fn settle_observed_ending(&mut self) -> Result<(), HostError> {
+        if self
+            .pending_ending
+            .as_ref()
+            .is_some_and(|ending| ending.after_stop_pause)
+        {
+            self.settle_stop_pause()?;
         }
+        if let Some(ending) = self.pending_ending.take()
+            && let Err(error) = self.stage_ending(ending.batch.clone(), &ending.turn_id)
+        {
+            self.pending_ending = Some(ending);
+            return Err(HostError::StorageFailed(error));
+        }
+        Ok(())
+    }
+
+    fn saving(&self) -> bool {
+        !self.deferred.is_empty() || self.awaiting_confirmation()
+    }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.accepted > self.confirmations.borrow().committed
+    }
+
+    fn on_confirmation(&mut self, report: Confirmation) {
+        self.unpublished = true;
+        if self.accepted > report.committed
+            && let Some(error) = report.failure
+        {
+            self.storage_failed = Some(error);
+        }
+    }
+
+    async fn wait_for_admission(&mut self) -> Result<(), HostError> {
+        while !self.deferred.is_empty() {
+            sleep_until(self.admission_retry_at.unwrap_or_else(Instant::now)).await;
+            self.retry_deferred().map_err(HostError::StorageFailed)?;
+        }
+        Ok(())
+    }
+
+    async fn wait_for_save(&mut self) -> Result<(), HostError> {
+        if !self.deferred.is_empty() {
+            if let Some(detail) = &self.storage_failed {
+                return Err(HostError::StorageFailed(detail.clone()));
+            }
+            self.wait_for_admission().await?;
+        }
+        self.wait_for_confirmation().await
+    }
+
+    async fn wait_for_confirmation(&mut self) -> Result<(), HostError> {
+        let accepted = self.accepted;
+        let confirmation = self
+            .confirmations
+            .wait_for(|report| report.committed >= accepted || report.failure.is_some())
+            .await
+            .map_err(|_| HostError::Quitting)?
+            .clone();
+        let result = match &confirmation.failure {
+            Some(error) if confirmation.committed < accepted => {
+                Err(HostError::StorageFailed(error.clone()))
+            }
+            _ => Ok(()),
+        };
+        self.on_confirmation(confirmation);
         result
+    }
+
+    async fn wait_for_save_bounded(&mut self) -> Result<(), HostError> {
+        timeout(CLOSE_TIMEOUT, self.wait_for_save())
+            .await
+            .map_err(|_| HostError::Working)?
+    }
+
+    fn stage_pause(&mut self) -> Result<(), String> {
+        let batch = self.pause_batch();
+        self.stage(batch)
+    }
+
+    fn pause_batch(&mut self) -> ChatObservationBatch {
+        self.queue_paused = true;
+        let observations = self.observation_batch(Vec::new());
+        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
+        batch.turn_start = self.turn_start.take();
+        batch.pause_queue = true;
+        batch
+    }
+
+    fn stage_stop_pause(&mut self) -> Result<(), String> {
+        let preserve_checkpoint = self.storage_failed.is_none();
+        let batch = self.pause_batch();
+        self.stage(batch.clone()).inspect_err(|_| {
+            self.pending_stop_pause.get_or_insert_with(|| {
+                let checkpoint_bytes = if preserve_checkpoint {
+                    recovery_batch_bytes(&batch)
+                } else {
+                    None
+                };
+                let batch = if checkpoint_bytes.is_some() {
+                    batch
+                } else {
+                    // A gap or oversized checkpoint still leaves the person's Stop in effect.
+                    ChatObservationBatch {
+                        pause_queue: true,
+                        ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+                    }
+                };
+                PendingStopPause {
+                    batch,
+                    checkpoint_bytes,
+                }
+            });
+        })
+    }
+
+    fn lose_stop_checkpoint_prefix(&mut self) {
+        if let Some(pause) = &mut self.pending_stop_pause {
+            pause.checkpoint_bytes = None;
+        }
+    }
+
+    fn settle_stop_pause(&mut self) -> Result<(), HostError> {
+        if let Some(pause) = self.pending_stop_pause.take()
+            && let Err(error) = self.stage(pause.batch.clone())
+        {
+            self.pending_stop_pause = Some(pause);
+            return Err(HostError::StorageFailed(error));
+        }
+        Ok(())
     }
 
     fn pause(&mut self, problem: ChatProblem) {
@@ -951,8 +1274,7 @@ impl Supervisor {
     /// Pauses the queue and drops what was to go ahead of it: input stays queued
     /// until the person resumes or sends it.
     fn hold_queue(&mut self) {
-        let chat = self.chat_id.clone();
-        let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+        let _ = self.stage_pause();
         self.clear_direct();
         self.resend = None;
     }
@@ -1024,7 +1346,7 @@ impl Supervisor {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
                 };
-                let result = self.recover_storage().and_then(|()| {
+                let result = self.recover_pending_storage().await.and_then(|()| {
                     let chat_id = self.chat_id.clone();
                     self.write(|core| {
                         core.save_automation_chat_prompt(
@@ -1053,22 +1375,29 @@ impl Supervisor {
                 change,
                 reply,
             } => {
-                let _ = reply.send(self.send(
-                    command_id.as_deref(),
-                    &text,
-                    mode,
-                    &attachments,
-                    change.as_ref(),
-                ));
+                let result = self.recover_pending_storage().await.and_then(|()| {
+                    self.send(
+                        command_id.as_deref(),
+                        &text,
+                        mode,
+                        &attachments,
+                        change.as_ref(),
+                    )
+                });
+                let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
                 self.saved_reply = Some(message_id);
                 let _ = reply.send(Ok(()));
             }
             Command::Stop(reply) => {
-                let stopped = match self.request_stop() {
-                    Ok(()) => self.stop_sub_agents_or_pending_start().await,
-                    Err(error) => Err(error),
+                let _ = reply.send(self.stop_requested().await);
+            }
+            Command::StopOrdinary(reply) => {
+                let stopped = if self.unattended.is_some() {
+                    Ok(false)
+                } else {
+                    self.stop_requested().await.map(|()| true)
                 };
                 let _ = reply.send(stopped);
             }
@@ -1103,7 +1432,7 @@ impl Supervisor {
                     // A check must not restart a queue that was running before the failure.
                     self.queue_start = None;
                 }
-                let _ = reply.send(self.recover_storage());
+                let _ = reply.send(self.recover_pending_storage().await);
             }
             Command::ResumeQueue(reply) => {
                 let _ = reply.send(self.resume_queue().await);
@@ -1159,10 +1488,17 @@ impl Supervisor {
             }
             Command::Trash(reply) => {
                 let chat = self.chat_id.clone();
-                let result = match self.write(|core| core.set_chat_trashed(&chat, true)) {
-                    Ok(_) => Ok(self.stop_runtime(StopReason::Trashed).await),
-                    Err(error) => Err(error.into()),
-                };
+                let result = async {
+                    self.write(|core| core.set_chat_trashed(&chat, true))?;
+                    let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
+                    // Retention already committed. A pending history save has its
+                    // own status and must not change the result of moving to Trash.
+                    if self.saving() {
+                        let _ = self.wait_for_save_bounded().await;
+                    }
+                    Ok(unconfirmed)
+                }
+                .await;
                 let _ = reply.send(result);
             }
             Command::ChangeSetting {
@@ -1170,7 +1506,25 @@ impl Supervisor {
                 value,
                 reply,
             } => {
-                let _ = reply.send(Ok(self.change_setting(setting, value)));
+                let state = self.change_setting(setting, value);
+                let result = async {
+                    if self.runtime.is_none()
+                        && state == SettingChangeState::Held
+                        && !self.deferred.is_empty()
+                    {
+                        // An idle permission pick should survive a restart before
+                        // the person sends the next message. A busy journal keeps
+                        // it held: the admission retry saves it without another pick.
+                        if let Ok(admitted) =
+                            timeout(CLOSE_TIMEOUT, self.wait_for_admission()).await
+                        {
+                            admitted?;
+                        }
+                    }
+                    Ok(state)
+                }
+                .await;
+                let _ = reply.send(result);
             }
             Command::StartWith(settings) => self.start_settings = settings,
             Command::PrepareFirstSend { settings, reply } => {
@@ -1239,7 +1593,7 @@ impl Supervisor {
             return SettingChangeState::Done(SettingOutcome::Refused { reason });
         }
         match setting {
-            // Taken only once saved: the shown mode must be the one the Chat reopens in.
+            // The shown mode must be the one the Chat reopens in.
             SettingKey::Permission if self.record_permission(&value).is_err() => {
                 return refused("the change could not be saved");
             }
@@ -1251,17 +1605,26 @@ impl Supervisor {
     }
 
     /// Saves `value` with the Chat as the permission its next session opens with, as
-    /// soon as the change is accepted, so a restart before the next message cannot bring
-    /// back a mode the person left. The record views read changes only once it is saved.
-    fn record_permission(&mut self, value: &str) -> Result<(), Error> {
+    /// soon as the change is accepted, ordered with the Harness's settings reports.
+    fn record_permission(&mut self, value: &str) -> Result<(), HostError> {
         let Some(updated) = self.adapter.as_ref().and_then(|adapter| {
             adapter.record_permission(self.recorded_settings.as_deref(), value)
         }) else {
             return Ok(());
         };
-        let chat = self.chat_id.clone();
-        self.write(|core| core.set_chat_effective_settings(&chat, &updated))?;
-        self.recorded_settings = Some(updated);
+        // A permission restart can retry after its choice was already accepted.
+        if self.recorded_settings.as_deref() == Some(updated.as_str()) {
+            return Ok(());
+        }
+        self.record_effective_settings(updated)
+            .map_err(HostError::StorageFailed)
+    }
+
+    fn record_effective_settings(&mut self, settings: String) -> Result<(), String> {
+        self.stage_observations(vec![ChatObservation::EffectiveSettings {
+            settings: settings.clone(),
+        }])?;
+        self.recorded_settings = Some(settings);
         Ok(())
     }
 
@@ -1488,18 +1851,116 @@ impl Supervisor {
         start: Option<i64>,
         load_earlier: bool,
     ) -> Result<(ChatView, Subscription), HostError> {
-        // Views already attached get everything up to here, so the cursor can move to
-        // the snapshot; the new view's snapshot then includes all streamed text.
+        // Flush streamed text into the new view's snapshot and let the existing
+        // views catch up before reading it.
         self.record(Vec::new());
-        let live = self.publish();
+        self.publish();
         let chat = self.chat_id.clone();
-        let snapshot =
-            self.core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))?;
-        self.cursor = snapshot.sequence;
+        let (committed, workspace_waiting) = {
+            let report = self.confirmations.borrow();
+            (report.committed, report.waiting_for_workspace)
+        };
+        let cached = if workspace_waiting && !load_earlier {
+            self.cached_snapshot(start)?
+        } else {
+            None
+        };
+        let mut snapshot = if let Some(snapshot) = cached {
+            snapshot
+        } else {
+            match self
+                .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
+            {
+                Ok(snapshot) => {
+                    // A commit may have landed after publish. Existing views still
+                    // need its change records, even if this snapshot includes them.
+                    if self.subscribers.is_empty() {
+                        self.preview.retire_committed(
+                            committed,
+                            |id| self.interactions.contains_key(id),
+                            None,
+                        );
+                        self.cursor = snapshot.sequence;
+                    }
+                    self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
+                    snapshot
+                }
+                Err(error)
+                    if error.kind() == FailureKind::WorkspaceLocked
+                        && !load_earlier
+                        && (self.runtime.is_some() || self.saving()) =>
+                {
+                    self.cached_snapshot(start)?.ok_or(error)?
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        self.preview.overlay(
+            &mut snapshot,
+            self.deferred.iter().map(|deferred| &deferred.batch),
+        );
+        if !load_earlier {
+            self.restore_streaming_responses(&mut snapshot);
+        }
         let (publisher, subscription) = subscription::channel();
-        self.subscribers.push(publisher);
-        self.last_live = Some(live.clone());
+        let live = self.live();
+        self.publish_live(live.clone());
+        self.subscribers.push(AttachedView {
+            publisher,
+            preview_through: self.accepted,
+            changes_through: snapshot.sequence,
+        });
         Ok((ChatView { snapshot, live }, subscription))
+    }
+
+    fn cached_snapshot(
+        &self,
+        start: Option<i64>,
+    ) -> Result<Option<ticketd_core::ChatSnapshot>, HostError> {
+        if let Some(snapshot) = self
+            .attached_history
+            .as_ref()
+            .and_then(|history| history.window(start))
+            && self
+                .lifecycle
+                .serves_workspace_generation(self.workspace_generation)
+            && !self.persistence.needs_rebind()?
+        {
+            return Ok(Some(snapshot));
+        }
+        Ok(None)
+    }
+
+    fn restore_streaming_responses(&self, snapshot: &mut ticketd_core::ChatSnapshot) {
+        if !snapshot.earlier || self.storage_failed.is_some() {
+            return;
+        }
+        // The latest page can leave an active response behind. Keep its full live
+        // prefix without changing the first visible position used to page backward.
+        let position = snapshot
+            .items
+            .first()
+            .map_or(snapshot.sequence, ChatItem::position);
+        let missing = self
+            .text
+            .iter()
+            .filter(|buffer| {
+                buffer.saved > 0 && !snapshot.items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message) if message.id == buffer.message_id)
+            })
+            })
+            .map(|buffer| {
+                ChatItem::Message(assistant_message(
+                    position,
+                    &buffer.message_id,
+                    Some(buffer.turn_id.clone()),
+                    ChatOwner::Main,
+                    &buffer.text[..buffer.saved],
+                    false,
+                ))
+            })
+            .collect::<Vec<_>>();
+        snapshot.items.splice(..0, missing);
     }
 
     fn send(
@@ -1551,7 +2012,7 @@ impl Supervisor {
                 return Err(refusal.attachment_error().into());
             }
         }
-        let (receipt, linked) = self.write(|core| {
+        let (receipt, linked) = self.write_input(|core| {
             core.save_chat_input_with_change(command_id, &chat, text, attachments, change)
         })?;
         if linked {
@@ -1721,9 +2182,18 @@ impl Supervisor {
             }
             return Ok(());
         }
-        let settled = if self.pending_runtime_loss.is_some() {
-            self.settle_runtime_loss()
-        } else {
+        if self.saving() {
+            return Err(HostError::StorageFailed(
+                self.storage_failed.clone().unwrap_or_default(),
+            ));
+        }
+        self.storage_failed = None;
+        let has_observed_ending = self.pending_ending.is_some();
+        self.settle_observed_ending()?;
+        self.settle_stop_pause()?;
+        if self.pending_runtime_loss.is_some() {
+            self.settle_runtime_loss()?;
+        } else if !has_observed_ending {
             let ending = TurnEnding::StoppedByTicketd(StopReason::StorageFailed);
             self.core(|core| {
                 core.mark_chat_contact_lost(
@@ -1733,18 +2203,80 @@ impl Supervisor {
                 )?;
                 Ok(())
             })
-        };
-        settled.map_err(|error| HostError::StorageFailed(error.to_string()))?;
-        self.storage_failed = None;
+            .inspect_err(|error| self.mark_storage_failed(error))
+            .map_err(|error| HostError::StorageFailed(error.to_string()))?;
+        }
         if !matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. })) {
             self.problem = None;
         }
         Ok(())
     }
 
-    async fn resume_queue(&mut self) -> Result<(), HostError> {
+    async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
+        if self.storage_failed.is_none() {
+            if self.confirmations.borrow().failure.is_some() {
+                // Another Chat's entry stopped the shared drain. Restart it from
+                // that entry so this Chat's next save is not queued behind it.
+                self.persistence.retry();
+            }
+            self.persistence
+                .retry_admission()
+                .map_err(HostError::StorageFailed)?;
+            return self.recover_storage();
+        }
+        if self.awaiting_confirmation() {
+            if self.confirmations.borrow().failure.is_some() {
+                self.persistence.retry();
+            }
+            let saved = timeout(CLOSE_TIMEOUT, self.wait_for_confirmation()).await;
+            if matches!(saved, Ok(Err(_))) && self.awaiting_confirmation() {
+                // The drain may have reported failure just as storage returned.
+                self.persistence.retry();
+                timeout(CLOSE_TIMEOUT, self.wait_for_confirmation())
+                    .await
+                    .map_err(|_| HostError::Working)??;
+            }
+        }
+        self.persistence
+            .retry_admission()
+            .map_err(HostError::StorageFailed)?;
+        if !self.deferred.is_empty() {
+            // Settle the retained prefix before the recovery records that follow it.
+            timeout(CLOSE_TIMEOUT, async {
+                self.wait_for_admission().await?;
+                self.wait_for_confirmation().await
+            })
+            .await
+            .map_err(|_| HostError::Working)??;
+        }
         self.recover_storage()?;
+        if self.saving() {
+            self.wait_for_save_bounded().await?;
+        }
+        Ok(())
+    }
+
+    async fn resume_queue(&mut self) -> Result<(), HostError> {
+        self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
+        if !self.deferred.is_empty() {
+            return Err(HostError::Working);
+        }
+        if self.saving() && self.queue_paused {
+            if !matches!(
+                self.problem,
+                Some(ChatProblem::OpenFailed {
+                    native_resume: true,
+                    ..
+                })
+            ) || self.runtime.is_some()
+            {
+                return Err(HostError::Working);
+            }
+            // Resume is already available after a failed native reopen. Save its
+            // pause before applying the person's newer request to run the queue.
+            self.wait_for_save_bounded().await?;
+        }
         let chat = self.chat_id.clone();
         self.write(|core| core.set_chat_queue_paused(&chat, false))?;
         self.prepared_queue_edits.clear();
@@ -1870,15 +2402,22 @@ impl Supervisor {
                 .unwrap_or(false)
     }
 
+    async fn stop_requested(&mut self) -> Result<(), HostError> {
+        let paused = self.request_stop();
+        let stopped = self.stop_sub_agents_or_pending_start().await;
+        paused.and(stopped)
+    }
+
     /// Stop pauses the queue first, so nothing unsent is dispatched whatever the
     /// harness then does, and keeps all unsent input. Where only sub-agents work there is
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self) -> Result<(), HostError> {
-        let chat = self.chat_id.clone();
-        if !self.stop_finds_it_working_at_rest() {
-            self.write(|core| core.set_chat_queue_paused(&chat, true))?;
-        }
+        let paused = if self.stop_finds_it_working_at_rest() {
+            Ok(())
+        } else {
+            self.stage_stop_pause()
+        };
         self.clear_direct();
         self.resend = None;
         // Nothing is to be told to the main agent after a Stop.
@@ -1902,7 +2441,8 @@ impl Supervisor {
             self.stop = Some(StopState::Requested);
             self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
         }
-        Ok(())
+        // With no turn running, `stop_sub_agents_or_pending_start` stops what runs on its own.
+        paused.map_err(HostError::StorageFailed)
     }
 
     /// Whether a frame of a sub-agent names a run that sorts before the one it is in: the
@@ -2468,8 +3008,7 @@ impl Supervisor {
             attempt_id,
             detail: Some("the harness did not confirm receiving it in time".to_owned()),
         }]);
-        let chat = self.chat_id.clone();
-        let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+        let _ = self.stage_pause();
         self.clear_direct();
         self.stop = None;
         self.stop_deadline = None;
@@ -2630,6 +3169,18 @@ impl Supervisor {
         }
         if self.runtime.is_some() {
             self.stop_runtime(StopReason::ExplicitResume).await;
+        }
+        if self.saving()
+            && let Err(error) = self.wait_for_save_bounded().await
+        {
+            let _ = reply.send(Err(error));
+            return;
+        }
+        // Cleanup can observe an ending that journal admission rejects. It has no
+        // accepted position to wait on, and Retry storage still owns that ending.
+        if let Some(error) = &self.storage_failed {
+            let _ = reply.send(Err(HostError::StorageFailed(error.clone())));
+            return;
         }
         // Another Workspace connection can change or trash the Chat during cleanup.
         let chat = match self.chat_for_resume() {
@@ -2799,6 +3350,14 @@ impl Supervisor {
             }
             return;
         }
+        if !self.deferred.is_empty() {
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(HostError::Working));
+            } else if self.permission_restart_pending {
+                self.reopen_for_permission = self.start_settings.permission.clone();
+            }
+            return;
+        }
         let Some(adapter) = self.adapter.clone() else {
             self.pause(ChatProblem::OpenFailed {
                 problem: Problem {
@@ -2851,8 +3410,7 @@ impl Supervisor {
         let silent_link_seq = self
             .core(|core| core.chat_silent_link_change_seq(&chat.id))
             .ok();
-        self.generations += 1;
-        let generation = RuntimeGeneration(self.generations);
+        let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         // A Chat the person took over from a run is ordinary from here on, whether it
         // resumes the agent's session or, because the run never got one, opens a fresh
         // one: neither keeps the agent's settings. Unreadable is taken as taken over:
@@ -2873,7 +3431,7 @@ impl Supervisor {
             // with before is in `recorded_settings`.
             settings: self.start_settings.clone(),
             session,
-            recorded_settings: chat.effective_settings.clone(),
+            recorded_settings: self.recorded_settings.clone(),
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
             taken_over,
@@ -3046,6 +3604,9 @@ impl Supervisor {
                 generation,
                 expected_turn: active.native.clone(),
             };
+            if why == StopReason::TakenOver {
+                self.publish_takeover_stop(StopState::Requested);
+            }
             let interrupting = handle.clone();
             let outcome = self
                 .drive(timeout(CLOSE_TIMEOUT, async move {
@@ -3053,6 +3614,9 @@ impl Supervisor {
                 }))
                 .await;
             if outcome == Ok(InterruptOutcome::Acknowledged) {
+                if why == StopReason::TakenOver && self.active.is_some() {
+                    self.publish_takeover_stop(StopState::Acknowledged);
+                }
                 // Give the harness a moment to report the interrupted turn.
                 let deadline = Instant::now() + CLOSE_TIMEOUT;
                 while self.active.is_some() && self.runtime.is_some() {
@@ -3126,10 +3690,13 @@ impl Supervisor {
     /// Nothing more will be observed from the runtime: settle what it left open.
     fn runtime_gone(&mut self, ending: TurnEnding, pause_queue: bool) {
         let active = self.active.take();
+        if let Some(turn) = &active {
+            self.observe_ending(&turn.turn_id, &ending, Instant::now());
+        }
         self.pending_runtime_loss
             .get_or_insert_with(|| PendingRuntimeLoss {
                 ending,
-                turn: active.map(|turn| PendingTurn::Lost(ChatTurnReceipt::new(turn.turn_id))),
+                turn: active.map(|turn| self.persistence.receipt_reader.capture(turn.turn_id)),
                 pause_queue,
             });
         let _ = self.settle_runtime_loss();
@@ -3155,49 +3722,31 @@ impl Supervisor {
         self.stop_when_turn_known = false;
     }
 
-    fn settle_runtime_loss(&mut self) -> Result<(), Error> {
-        let Some(mut loss) = self.pending_runtime_loss.take() else {
+    fn settle_runtime_loss(&mut self) -> Result<(), HostError> {
+        // Journal recovery must admit any earlier checkpoint or ending before cleanup.
+        if self.pending_ending.is_some() || self.pending_stop_pause.is_some() {
+            return Ok(());
+        }
+        let Some(loss) = self.pending_runtime_loss.take() else {
             return Ok(());
         };
-        // Settle a reported end before reconciling what the runtime left open.
-        // Otherwise contact loss would close this Turn with a different ending.
-        let observed = if let Some(PendingTurn::Observed(end)) = &mut loss.turn {
-            let result = self.record_turn_end(end);
-            if result.is_ok() {
-                loss.turn = None;
-            }
-            result
-        } else {
-            Ok(())
-        };
-        let chat = self.chat_id.clone();
-        let settled = self.write(|core| {
-            let settled = observed.and_then(|()| {
-                let receipt = match &mut loss.turn {
-                    Some(PendingTurn::Lost(receipt)) => Some(receipt),
-                    Some(PendingTurn::Observed(_)) | None => None,
-                };
-                core.mark_chat_runtime_lost(
-                    &chat,
-                    receipt,
-                    &loss.ending.detail().unwrap_or_default(),
-                    &loss.ending.key(),
-                )
-            });
-            // The queue can still be paused if only Turn settlement was refused by
-            // storage. Keep that pause on the retry if its own write failed too.
-            let paused = if loss.pause_queue {
-                core.set_chat_queue_paused(&chat, true)
-                    .map(|_| loss.pause_queue = false)
-            } else {
-                Ok(())
-            };
-            settled.and(paused)
+        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), Vec::new());
+        batch.turn_end.clone_from(&loss.turn);
+        batch.pause_queue = loss.pause_queue;
+        batch.runtime_loss = Some(ChatRuntimeLoss {
+            detail: loss.ending.detail().unwrap_or_default(),
+            ending: loss.ending.key(),
         });
-        if settled.as_ref().is_err_and(|error| !is_refusal(error)) {
+        let saved = if let Some(turn) = &loss.turn {
+            self.stage_ending(batch, turn.turn_id())
+        } else {
+            self.stage(batch)
+        };
+        if let Err(error) = saved {
             self.pending_runtime_loss = Some(loss);
+            return Err(HostError::StorageFailed(error));
         }
-        settled
+        Ok(())
     }
 
     fn on_loss(&mut self, detail: String) {
@@ -3267,6 +3816,13 @@ impl Supervisor {
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.storage_failed.is_some()
+            || self.saving()
+            || {
+                let report = self.confirmations.borrow();
+                report.waiting_for_workspace
+                    || report.failure.is_some()
+                    || report.admission_failure.is_some()
+            }
             || self.dispatching.is_some()
             || self.opening.is_some()
             || self.unconfirmed_start.is_some()
@@ -3319,6 +3875,12 @@ impl Supervisor {
             }
         };
         self.queue_paused = chat.queue_paused;
+        if idle && chat.active_turn.is_some() {
+            // A failed restore may leave the previous generation's ending in
+            // the same Workspace journal while this supervisor attaches.
+            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            return;
+        }
         if chat.trashed {
             self.direct.clear();
             self.prepared_queue_edits.clear();
@@ -3476,6 +4038,14 @@ impl Supervisor {
             match self.defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue) {
                 DispatchProgress::Finished => return,
                 DispatchProgress::Skipped => {}
+                DispatchProgress::WorkspaceBusy => {
+                    self.resend = resend;
+                    if let Some((index, input)) = direct {
+                        self.direct.insert(index, input);
+                    }
+                    self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                    return;
+                }
                 DispatchProgress::ImageNeedsNewTurn => {
                     if let Some((index, (input, DirectSend::SendNow))) = direct {
                         self.direct.insert(index, (input, DirectSend::AfterTurn));
@@ -3521,7 +4091,7 @@ impl Supervisor {
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
         let mut image_needs_new_turn = false;
-        let recorded = self.write(|core| {
+        let recorded = self.write_input(|core| {
             core.require_review_handoff_runtime(
                 message_id,
                 native_session.as_ref().map(|id| id.0.as_str()),
@@ -3568,8 +4138,11 @@ impl Supervisor {
             Ok(Some(recorded)) => recorded,
             Ok(None) if image_needs_new_turn => return DispatchProgress::ImageNeedsNewTurn,
             Ok(None) => return DispatchProgress::Skipped,
+            Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                return DispatchProgress::WorkspaceBusy;
+            }
             Err(error) => {
-                // Storage failure is reported by `write`; a refusal is said here.
+                // A storage failure is already reported; a refusal is said here.
                 // The queue is paused so the same refusal is not met again unasked.
                 if is_refusal(&error) {
                     if self
@@ -3581,7 +4154,7 @@ impl Supervisor {
                         });
                     } else {
                         self.notice(format!("A message was not sent: {error}"));
-                        let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+                        let _ = self.stage_pause();
                     }
                 }
                 return DispatchProgress::Finished;
@@ -3603,7 +4176,7 @@ impl Supervisor {
                 }]);
                 if is_refusal(&error) {
                     self.notice(format!("A message was not sent: {detail}"));
-                    let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+                    let _ = self.stage_pause();
                 } else {
                     self.mark_storage_failed(&error);
                 }
@@ -3768,7 +4341,10 @@ impl Supervisor {
         };
         // Told with this message, whether or not it gets through: a resend carries the
         // stored note again.
-        self.write(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        // On failure the caller records that the submission never went out before
+        // marking storage failed, which stops accepting observations.
+        self.core(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
+        self.unpublished = true;
         Ok(Some(note))
     }
 
@@ -4321,6 +4897,12 @@ impl Supervisor {
             })
         });
         runtime.turns.insert(native.0.clone());
+        if origin.is_none()
+            && let Some(unattended) = &self.unattended
+        {
+            let _ = unattended.turn_id.set(turn_id.clone());
+        }
+        self.turn_start = Some(self.persistence.receipt_reader.capture(turn_id.clone()));
         observations.push(ChatObservation::TurnStarted {
             turn_id: turn_id.clone(),
             native_turn_id: Some(native.0.clone()),
@@ -4411,9 +4993,10 @@ impl Supervisor {
         let mut observations = Vec::new();
         match event.kind {
             EventKind::SessionIdentified { native_session } => {
-                let chat = self.chat_id.clone();
-                let _ =
-                    self.write(|core| core.record_chat_session(&chat, &native_session.0, origin));
+                self.record(vec![ChatObservation::SessionIdentified {
+                    native_session_id: native_session.0.clone(),
+                    origin,
+                }]);
                 if let Some(runtime) = &mut self.runtime {
                     runtime.native_session = Some(native_session);
                 }
@@ -4486,12 +5069,20 @@ impl Supervisor {
                 };
                 self.record_if_any(observations);
                 let message_id = format!("{run}:{}", item.0);
+                let buffered: usize = self.text.iter().map(|buffer| buffer.text.len()).sum();
+                if text.len() > TEXT_BUFFER_BYTES.saturating_sub(buffered) {
+                    self.lose_stop_checkpoint_prefix();
+                    self.storage_failed =
+                        Some("The Harness response exceeded the Chat history limit.".into());
+                    return;
+                }
                 match self.text.iter_mut().find(|b| b.message_id == message_id) {
                     Some(buffer) => buffer.text.push_str(&text),
                     None => self.text.push(TextBuffer {
                         message_id,
                         turn_id,
                         text,
+                        follows: self.accepted,
                         shown: 0,
                         saved: 0,
                     }),
@@ -4500,6 +5091,15 @@ impl Supervisor {
                 self.show_text_at.get_or_insert(now + TEXT_UPDATE_INTERVAL);
                 self.checkpoint_at
                     .get_or_insert(now + TEXT_CHECKPOINT_INTERVAL);
+                if self
+                    .text
+                    .iter()
+                    .map(|buffer| buffer.text.len() - buffer.saved)
+                    .sum::<usize>()
+                    >= TEXT_CHECKPOINT_BYTES
+                {
+                    self.record(Vec::new());
+                }
             }
             EventKind::MessageCompleted { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
@@ -4837,6 +5437,7 @@ impl Supervisor {
                 outcome,
                 submissions,
             } => {
+                let observed_at = Instant::now();
                 let evidence = match self.turn_evidence.take() {
                     Some((evidenced, evidence)) if evidenced == turn => evidence,
                     _ => TurnEvidence::default(),
@@ -4845,6 +5446,9 @@ impl Supervisor {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
                     return;
                 };
+                let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
+                let receipt =
+                    is_active.then(|| self.persistence.receipt_reader.capture(turn_id.clone()));
                 for submission in submissions {
                     if self.unconfirmed_start.as_ref() == Some(&submission.0) {
                         self.unconfirmed_start = None;
@@ -4867,12 +5471,13 @@ impl Supervisor {
                         complete: true,
                     }
                 }));
-                let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
                 // A turn the person stopped is theirs to have stopped, even when the
                 // harness ends it as completed (Codex can, once interrupted).
                 let stopped = self.stop.is_some() && is_active;
                 let ending = match outcome {
-                    TurnOutcome::Completed if stopped => TurnEnding::StoppedByPerson,
+                    TurnOutcome::Completed if stopped => self
+                        .shut_down_for
+                        .map_or(TurnEnding::StoppedByPerson, TurnEnding::StoppedByTicketd),
                     TurnOutcome::Completed => TurnEnding::Completed,
                     TurnOutcome::Interrupted if self.stopping_for_person.is_some() => {
                         TurnEnding::StoppedByPerson
@@ -4891,22 +5496,18 @@ impl Supervisor {
                 let pause_queue = ending != TurnEnding::Completed
                     && self.shut_down_for != Some(StopReason::TakenOver)
                     && !by_itself;
-                if is_active {
-                    let mut end = ObservedTurnEnd {
-                        receipt: ChatTurnReceipt::new(turn_id.clone()),
-                        preceding: self.observation_batch(observations),
-                        ending,
-                    };
-                    if self
-                        .record_turn_end(&mut end)
-                        .is_err_and(|error| !is_refusal(&error))
-                    {
-                        self.pending_runtime_loss = Some(PendingRuntimeLoss {
-                            ending: TurnEnding::StoppedByTicketd(StopReason::StorageFailed),
-                            turn: Some(PendingTurn::Observed(end)),
-                            pause_queue,
-                        });
-                    }
+                if let Some(receipt) = receipt {
+                    self.observe_ending(&turn_id, &ending, observed_at);
+                    let mut preceding = self.observation_batch(observations);
+                    preceding.push(ending.observation(turn_id.clone()));
+                    preceding.push(ChatObservation::CaptureAgentChanges {
+                        turn_id: turn_id.clone(),
+                    });
+                    let mut batch = ChatObservationBatch::new(self.chat_id.clone(), preceding);
+                    batch.turn_start = self.turn_start.take();
+                    batch.turn_end = Some(receipt);
+                    batch.pause_queue = pause_queue;
+                    self.record_observed_ending(batch, turn_id.clone());
                 } else {
                     observations.push(ending.observation(turn_id.clone()));
                     self.record(observations);
@@ -4918,17 +5519,16 @@ impl Supervisor {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.
                     self.sub_agents.retain(|_, background| *background);
-                    if stopped {
+                    // Takeover also shows Stop in the dock. Its remaining background
+                    // sub-agents are attributed to ticketd once closing is confirmed.
+                    if stopped && self.shut_down_for != Some(StopReason::TakenOver) {
                         self.end_sub_agents_stopped(&mut Vec::new(), None);
                     }
                     self.active = None;
                     self.stop = None;
                     self.stop_deadline = None;
                     if pause_queue {
-                        if self.pending_runtime_loss.is_none() {
-                            let chat = self.chat_id.clone();
-                            let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
-                        }
+                        self.queue_paused = true;
                         self.direct.clear();
                     }
                 }
@@ -4959,14 +5559,7 @@ impl Supervisor {
                 }
                 NoticeKind::EffectiveSettings => {
                     let settings = detail.map_or(message, |detail| detail.payload().to_owned());
-                    let chat = self.chat_id.clone();
-                    // The record `open` reads: shown only once it is saved.
-                    if self
-                        .write(|core| core.set_chat_effective_settings(&chat, &settings))
-                        .is_ok()
-                    {
-                        self.recorded_settings = Some(settings);
-                    }
+                    let _ = self.record_effective_settings(settings);
                 }
             },
             EventKind::ReasoningUpdated {
@@ -5311,18 +5904,40 @@ impl Supervisor {
     /// Sends views the streamed text they have not seen, coalesced since the last call.
     fn show_text(&mut self) {
         self.show_text_at = None;
-        for buffer in &mut self.text {
-            if buffer.shown < buffer.text.len() {
-                let update = ChatUpdate::Text {
-                    message_id: buffer.message_id.clone(),
-                    turn_id: buffer.turn_id.clone(),
-                    delta: buffer.text[buffer.shown..].to_owned(),
-                };
-                buffer.shown = buffer.text.len();
-                for subscriber in &self.subscribers {
-                    subscriber.push(update.clone());
-                }
+        for index in 0..self.text.len() {
+            let buffer = &self.text[index];
+            if buffer.shown >= buffer.text.len() {
+                continue;
             }
+            if buffer.shown == 0 {
+                self.publish_before_text(buffer.follows);
+            }
+            let buffer = &mut self.text[index];
+            let update = ChatUpdate::Text {
+                message_id: buffer.message_id.clone(),
+                turn_id: buffer.turn_id.clone(),
+                delta: buffer.text[buffer.shown..].to_owned(),
+            };
+            buffer.shown = buffer.text.len();
+            for subscriber in &self.subscribers {
+                subscriber.publisher.push(update.clone());
+            }
+        }
+    }
+
+    fn publish_before_text(&mut self, through: u64) {
+        if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
+            return;
+        }
+        let (committed, workspace_waiting) = {
+            let report = self.confirmations.borrow();
+            (report.committed, report.waiting_for_workspace)
+        };
+        if !workspace_waiting && self.accepted <= committed && self.publish_changes(true) {
+            self.preview
+                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
+        } else {
+            self.publish_previews_through(through);
         }
     }
 
@@ -5346,14 +5961,11 @@ impl Supervisor {
     }
 
     fn record_notice(&mut self, text: String, from_harness: bool) {
-        let chat = self.chat_id.clone();
-        let notice = ChatObservation::Notice {
+        self.record(vec![ChatObservation::Notice {
             notice_id: Uuid::new_v4().to_string(),
             text,
             from_harness,
-        };
-        // A storage failure is reported by `write` itself.
-        let _ = self.write(|core| core.record_chat_observations(&chat, vec![notice]));
+        }]);
     }
 
     /// Results are waiting to be told to the main agent and nothing blocks the wake. A
@@ -5363,6 +5975,13 @@ impl Supervisor {
     }
 
     fn live(&mut self) -> ChatLive {
+        let shared_failure = {
+            let report = self.confirmations.borrow();
+            report
+                .admission_failure
+                .clone()
+                .or_else(|| report.failure.clone())
+        };
         self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
         let can_retry_stop = self.retired_cleanup.is_some();
         let sub_agent_starting = self.has_pending_sub_agent_start();
@@ -5400,6 +6019,7 @@ impl Supervisor {
             steering: self.active.as_ref().and_then(|_| self.steering()),
             steering_images_refused: self.active.is_some() && self.images_refused(true),
             delivery_unconfirmed: self.unconfirmed_start.is_some(),
+            saving: self.saving(),
             sending: self
                 .direct
                 .iter()
@@ -5417,9 +6037,16 @@ impl Supervisor {
                 .collect(),
             stop: self.stop,
             can_retry_stop,
-            problem: match &self.storage_failed {
+            // A failed drain blocks every Chat behind it, including one with
+            // nothing of its own waiting to be saved.
+            problem: match self.storage_failed.as_ref().or(shared_failure.as_ref()) {
                 Some(detail) => Some(ChatProblem::StorageFailed {
-                    detail: detail.clone(),
+                    detail: match &self.problem {
+                        Some(ChatProblem::CleanupUnconfirmed { reason }) => format!(
+                            "{detail} Stopping the harness was not confirmed. Tools it started may still be running. {reason}"
+                        ),
+                        _ => detail.clone(),
+                    },
                 }),
                 // The Automation still reports the reason it lost its own run.
                 // A replacement supervisor reports the pending cleanup instead.
@@ -5453,54 +6080,162 @@ impl Supervisor {
         }
     }
 
-    /// Publishes committed changes since the last call, then returns the live state it reported.
-    fn publish(&mut self) -> ChatLive {
+    /// Stop must be visible and reach the Harness even when a history read would wait.
+    fn publish_takeover_stop(&mut self, state: StopState) {
+        self.stop = Some(state);
+        let live = self.live();
+        self.board
+            .report(&self.chat_id, self.number, Some(live.clone()));
+        self.publish_live(live);
+    }
+
+    /// Publishes history and changes to live state since the last call.
+    fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.subscribers.retain(Publisher::open);
+        self.subscribers
+            .retain(|subscriber| subscriber.publisher.open());
+        let (committed, workspace_waiting, preview_available) = {
+            let report = self.confirmations.borrow();
+            (
+                report.committed,
+                report.waiting_for_workspace,
+                report.waiting_for_workspace || report.failure.is_some(),
+            )
+        };
         if self.subscribers.is_empty() {
-            return live;
+            if live.activity == Activity::Idle && !live.saving {
+                self.attached_history = None;
+            }
+            if self.attached_history.is_none() {
+                self.preview.retire_committed(
+                    committed,
+                    |id| self.interactions.contains_key(id),
+                    None,
+                );
+                return;
+            }
         }
+
+        // A later batch can be blocked even when an earlier batch already committed.
+        // Keep that prefix available to the preview feed until views can read it.
+        let new_commits = committed > self.preview.retired_through();
+        if !workspace_waiting && self.accepted <= committed && self.publish_changes(new_commits) {
+            self.preview
+                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
+        }
+        self.publish_live(live);
+        if !self.subscribers.is_empty() {
+            let through = if preview_available {
+                Some(self.accepted)
+            } else {
+                self.preview.should_flush(committed).then_some(committed)
+            };
+            if let Some(through) = through {
+                self.publish_previews_through(through);
+            }
+        }
+        let retire_through = if self.subscribers.is_empty() {
+            committed
+        } else {
+            self.preview.published_through().min(committed)
+        };
+        if retire_through > self.preview.retired_through() {
+            self.preview.retire_committed(
+                retire_through,
+                |id| self.interactions.contains_key(id),
+                self.attached_history.as_mut(),
+            );
+        }
+    }
+
+    fn publish_previews_through(&mut self, through: u64) {
+        for (position, items) in self.preview.for_feed(through) {
+            if !items.is_empty() {
+                for subscriber in &self.subscribers {
+                    if position > subscriber.preview_through {
+                        subscriber
+                            .publisher
+                            .push(ChatUpdate::Preview(items.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn publish_changes(&mut self, new_commits: bool) -> bool {
         let chat = self.chat_id.clone();
+        self.unpublished |= new_commits;
         // Streamed text between checkpoints writes nothing, so there is nothing to read.
         while std::mem::take(&mut self.unpublished) {
             let cursor = self.cursor;
             match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
                 Ok(ticketd_core::ChatCatchUp::Changes {
-                    changes,
+                    mut changes,
                     sequence,
                     more,
                 }) => {
                     self.cursor = sequence;
+                    if let Some(history) = &mut self.attached_history {
+                        history.committed(&changes, sequence);
+                    }
+                    // A persisted checkpoint can be shorter than the text already
+                    // shown. Keep the live prefix until an authoritative final item.
+                    for change in &mut changes {
+                        if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
+                            &mut change.record
+                            && !message.complete
+                            && let Some(buffer) = self
+                                .text
+                                .iter()
+                                .find(|buffer| buffer.message_id == message.id)
+                            && buffer.shown > message.text.len()
+                        {
+                            message.text = buffer.text[..buffer.shown].to_owned();
+                        }
+                    }
                     if !changes.is_empty() {
                         for subscriber in &self.subscribers {
-                            subscriber.push(ChatUpdate::Changes(changes.clone()));
+                            let first = changes.partition_point(|change| {
+                                change.sequence <= subscriber.changes_through
+                            });
+                            if first < changes.len() {
+                                subscriber
+                                    .publisher
+                                    .push(ChatUpdate::Changes(changes[first..].to_vec()));
+                            }
                         }
                     }
                     self.unpublished = more;
                 }
                 Ok(ticketd_core::ChatCatchUp::Resync) => {
+                    self.attached_history = None;
                     for subscriber in self.subscribers.drain(..) {
-                        subscriber.resync();
+                        subscriber.publisher.resync();
                     }
-                    return live;
+                    return true;
                 }
                 // Storage trouble is reported by the write that hits it.
                 Err(_) => {
                     self.unpublished = true;
-                    break;
+                    return false;
                 }
             }
         }
+        true
+    }
+
+    fn publish_live(&mut self, live: ChatLive) {
         if self.last_live.as_ref() != Some(&live) {
             for subscriber in &self.subscribers {
-                subscriber.push(ChatUpdate::Live(Box::new(live.clone())));
+                subscriber
+                    .publisher
+                    .push(ChatUpdate::Live(Box::new(live.clone())));
             }
-            self.last_live = Some(live.clone());
+            self.last_live = Some(live);
         }
-        live
     }
 }
 
@@ -5533,6 +6268,11 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
+fn recovery_batch_bytes(batch: &ChatObservationBatch) -> Option<usize> {
+    let bytes = serde_json::to_vec(batch).ok()?.len();
+    (bytes <= MAX_PENDING_BYTES).then_some(bytes)
+}
+
 fn sub_agent_ending(outcome: SubAgentOutcome) -> (ChatSubAgentState, Option<ChatSubAgentStopper>) {
     match outcome {
         SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
@@ -5552,7 +6292,8 @@ mod tests {
     #![allow(clippy::unwrap_used)] // test setup and assertions
 
     use super::*;
-    use crate::testing::FakeAdapter;
+    use crate::persistence::{MemoryStore, PendingObservation, PendingStore};
+    use crate::testing::{FakeAdapter, Written};
     use std::path::Path;
     use ticketd_core::{ChatLink, ChatLinkKind, NewChat, WorkspaceSession};
 
@@ -5561,6 +6302,14 @@ mod tests {
     }
 
     fn supervisor_with(path: PathBuf, fake: FakeAdapter) -> (Supervisor, Chat) {
+        supervisor_with_store(path, fake, Box::new(MemoryStore::default()))
+    }
+
+    fn supervisor_with_store(
+        path: PathBuf,
+        fake: FakeAdapter,
+        store: Box<dyn PendingStore>,
+    ) -> (Supervisor, Chat) {
         let chat = Workspace::open(&path)
             .unwrap()
             .create_chat(
@@ -5574,16 +6323,545 @@ mod tests {
                 },
             )
             .unwrap();
+        let lifecycle = Arc::new(HostLifecycle::default());
+        let reader = WorkspaceSession::for_file(&path)
+            .unwrap()
+            .workspace()
+            .unwrap()
+            .chat_receipt_reader();
+        let persistence = Persistence::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            lifecycle.clone(),
+            reader,
+            store,
+        );
         let (supervisor, _) = Supervisor::new(
             &chat,
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            persistence,
             Some(Arc::new(fake)),
             None,
             Arc::new(Board::new()),
             None,
-            Arc::new(HostLifecycle::default()),
+            lifecycle,
         );
         (supervisor, chat)
+    }
+
+    #[derive(Default)]
+    struct AdmissionGate {
+        blocked: Arc<AtomicBool>,
+        store: MemoryStore,
+        committed_batches: Arc<std::sync::Mutex<Vec<Arc<ChatObservationBatch>>>>,
+    }
+
+    impl PendingStore for AdmissionGate {
+        fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
+            self.check_writable()?;
+            self.store.accept(generation, batch)
+        }
+
+        fn first(&self) -> Result<Option<PendingObservation>, Error> {
+            self.store.first()
+        }
+
+        fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
+            self.store.committed(entry)?;
+            if let PendingObservation::Memory { batch, .. } = entry {
+                self.committed_batches.lock().unwrap().push(batch.clone());
+            }
+            Ok(())
+        }
+
+        fn check_writable(&mut self) -> Result<(), Error> {
+            if self.blocked.load(Ordering::SeqCst) {
+                return Err(Error::ChatJournal("the test journal is unavailable".into()));
+            }
+            Ok(())
+        }
+    }
+
+    fn observed_tool(id: &str, state: ChatToolState) -> ChatObservation {
+        ChatObservation::Tool {
+            tool_id: id.into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: id.into(),
+            input: String::new(),
+            state,
+            output: None,
+        }
+    }
+
+    fn queue_preview(supervisor: &mut Supervisor, observations: Vec<ChatObservation>) {
+        let batch = ChatObservationBatch::new(supervisor.chat_id.clone(), observations);
+        let items = supervisor.preview.observe(&batch, supervisor.cursor);
+        supervisor.accepted += 1;
+        supervisor.preview.accepted(supervisor.accepted, items);
+    }
+
+    #[tokio::test]
+    async fn a_first_streamed_fragment_stays_between_its_earlier_and_later_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("first", ChatToolState::Completed)],
+        );
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        supervisor.text.push(TextBuffer {
+            message_id: "message".into(),
+            turn_id: "turn".into(),
+            text: "response".into(),
+            follows: supervisor.accepted,
+            shown: 0,
+            saved: 0,
+        });
+        let batch =
+            supervisor.observation_batch(vec![observed_tool("second", ChatToolState::Completed)]);
+        queue_preview(&mut supervisor, batch);
+        supervisor.publish();
+
+        let mut shown = Vec::new();
+        while shown.len() < 3 {
+            match timeout(Duration::from_secs(1), updates.next())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ChatUpdate::Text { delta, .. } => shown.push(delta),
+                ChatUpdate::Preview(items) => {
+                    shown.extend(items.into_iter().filter_map(|item| match item {
+                        ChatItem::Tool(tool) => Some(tool.id),
+                        _ => None,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(shown, ["first", "response", "second"]);
+    }
+
+    #[tokio::test]
+    async fn a_late_subscriber_skips_preview_and_change_records_already_in_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, _earlier) = supervisor.attach(None, false).unwrap();
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("committed", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("step", ChatToolState::Running)],
+        );
+        queue_preview(
+            &mut supervisor,
+            vec![observed_tool("step", ChatToolState::Completed)],
+        );
+        let (late, mut updates) = supervisor.attach(None, false).unwrap();
+        assert!(late.snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.id == "step" && tool.state == ChatToolState::Completed
+        )));
+        supervisor.publish_previews_through(2);
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("step", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
+        let report = Confirmation {
+            committed: 2,
+            ..Confirmation::default()
+        };
+        let (_confirmation, receiver) = watch::channel(report.clone());
+        supervisor.confirmations = receiver;
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        supervisor.subscribers[1].publisher.push(ChatUpdate::Resync);
+
+        let mut changed = Vec::new();
+        let mut previewed = 0;
+        loop {
+            match timeout(Duration::from_secs(1), updates.next())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ChatUpdate::Preview(items) => previewed += items.len(),
+                ChatUpdate::Changes(changes) => {
+                    changed.extend(
+                        changes
+                            .into_iter()
+                            .filter_map(|change| match change.record {
+                                ticketd_core::ChatRecord::Item(ChatItem::Tool(tool)) => {
+                                    Some(tool.id)
+                                }
+                                _ => None,
+                            }),
+                    );
+                }
+                ChatUpdate::Resync => break,
+                _ => {}
+            }
+        }
+        assert_eq!(previewed, 0);
+        assert_eq!(changed, ["step"]);
+    }
+
+    #[tokio::test]
+    async fn the_latest_cached_view_keeps_a_streamed_response_older_than_its_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("recent-step", ChatToolState::Completed)],
+                )
+            })
+            .unwrap();
+        let (view, _updates) = supervisor.attach(None, false).unwrap();
+        let mut snapshot = view.snapshot;
+        snapshot.earlier = true;
+        supervisor.attached_history = Some(AttachedHistory::new(snapshot));
+        let text = "older prefix and new text";
+        supervisor.text.push(TextBuffer {
+            message_id: "old-response".into(),
+            turn_id: "turn".into(),
+            text: text.into(),
+            follows: 0,
+            shown: text.len(),
+            saved: text.len(),
+        });
+        queue_preview(
+            &mut supervisor,
+            vec![ChatObservation::AssistantTextAppend {
+                message_id: "old-response".into(),
+                turn_id: "turn".into(),
+                offset: "older prefix".len(),
+                text: " and new text".into(),
+            }],
+        );
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            committed: 1,
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        let checkout_attempted = Arc::new(AtomicBool::new(false));
+        let checkout = checkout_attempted.clone();
+        supervisor.open_workspace = Arc::new(move || {
+            checkout.store(true, Ordering::SeqCst);
+            Err(Error::NoDataDirectory)
+        });
+        supervisor.unpublished = true;
+        supervisor.pump();
+        let (late, _) = supervisor.attach(None, false).unwrap();
+        let start = late.snapshot.items.first().unwrap().position();
+        let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
+        for snapshot in [late.snapshot, resynced.snapshot] {
+            let mut messages = snapshot.items.into_iter().filter_map(|item| match item {
+                ChatItem::Message(message) => Some(message.text),
+                _ => None,
+            });
+            assert_eq!(messages.next().as_deref(), Some(text));
+            assert_eq!(messages.next(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_committed_step_stays_ahead_of_a_later_preview_while_checkout_is_blocked() {
+        async fn next_steps(updates: &mut Subscription) -> Vec<(String, bool)> {
+            timeout(Duration::from_secs(1), async {
+                let mut steps = Vec::new();
+                while let Some(update) = updates.next().await {
+                    let (items, committed) = match update {
+                        ChatUpdate::Changes(changes) => (
+                            changes
+                                .into_iter()
+                                .filter_map(|change| match change.record {
+                                    ticketd_core::ChatRecord::Item(item) => Some(item),
+                                    _ => None,
+                                })
+                                .collect(),
+                            true,
+                        ),
+                        ChatUpdate::Preview(items) => (items, false),
+                        _ => continue,
+                    };
+                    steps.extend(items.into_iter().filter_map(|item| match item {
+                        ChatItem::Tool(tool) => Some((tool.id, committed)),
+                        _ => None,
+                    }));
+                    if steps.len() >= 2 {
+                        break;
+                    }
+                }
+                steps
+            })
+            .await
+            .unwrap()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let turn_id = "turn-1";
+        supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![ChatObservation::TurnStarted {
+                        turn_id: turn_id.into(),
+                        native_turn_id: None,
+                        origin: None,
+                    }],
+                )
+            })
+            .unwrap();
+        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        let tool = |id: &str| ChatObservation::Tool {
+            tool_id: id.into(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: id.into(),
+            input: String::new(),
+            state: ChatToolState::Completed,
+            output: None,
+        };
+        let append = |offset, text: &str| ChatObservation::AssistantTextAppend {
+            message_id: "response".into(),
+            turn_id: turn_id.into(),
+            offset,
+            text: text.into(),
+        };
+        let first = vec![append(0, "é"), tool("first")];
+        let second = vec![append(2, "tail"), tool("second")];
+        for (position, observations) in [(1, &first), (2, &second)] {
+            let batch = ChatObservationBatch::new(chat.id.clone(), observations.clone());
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.preview.accepted(position, items);
+        }
+        supervisor.accepted = 2;
+        supervisor
+            .core(|core| core.record_chat_observations(&chat.id, first))
+            .unwrap();
+        let report = Confirmation {
+            committed: 1,
+            waiting_for_workspace: true,
+            ..Confirmation::default()
+        };
+        let (confirmation, receiver) = watch::channel(report.clone());
+        supervisor.confirmations = receiver;
+        let checkout_attempted = Arc::new(AtomicBool::new(false));
+        let checkout = checkout_attempted.clone();
+        let opener = std::mem::replace(
+            &mut supervisor.open_workspace,
+            Arc::new(move || {
+                checkout.store(true, Ordering::SeqCst);
+                Err(Error::Database(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )))
+            }),
+        );
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
+        assert_eq!(
+            next_steps(&mut updates).await,
+            [("first".into(), false), ("second".into(), false)]
+        );
+
+        assert_eq!(supervisor.preview.retired_through(), 1);
+        let cursor = supervisor.cursor;
+        let (late, _) = supervisor.attach(None, false).unwrap();
+        assert!(!checkout_attempted.load(Ordering::SeqCst));
+        assert_eq!(late.snapshot.sequence, cursor);
+        assert!(late.snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message) if message.id == "response" && message.text == "étail"
+        )));
+        let tools: Vec<_> = late
+            .snapshot
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Tool(tool) => Some(tool.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tools, ["first", "second"]);
+
+        supervisor.open_workspace = opener;
+        supervisor
+            .core(|core| core.record_chat_observations(&chat.id, second))
+            .unwrap();
+        let report = Confirmation {
+            committed: 2,
+            ..Confirmation::default()
+        };
+        confirmation.send_replace(report.clone());
+        supervisor.on_confirmation(report);
+        supervisor.publish();
+        assert_eq!(
+            next_steps(&mut updates).await,
+            [("first".into(), true), ("second".into(), true)]
+        );
+    }
+
+    #[tokio::test]
+    async fn confirmed_turn_endings_reach_a_cached_reattach_during_a_later_save() {
+        for contact_lost in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+            let turn_id = "runtime-1:turn-1";
+            supervisor
+                .core(|core| {
+                    core.record_chat_observations(
+                        &chat.id,
+                        vec![ChatObservation::TurnStarted {
+                            turn_id: turn_id.into(),
+                            native_turn_id: Some("turn-1".into()),
+                            origin: Some(ChatTurnOrigin {
+                                by: ChatTurnStarter::Harness,
+                                sub_agent: Some("agent-1".into()),
+                            }),
+                        }],
+                    )
+                })
+                .unwrap();
+            let (attached, _earlier) = supervisor.attach(None, false).unwrap();
+            let active = attached.snapshot.chat.active_turn.unwrap();
+
+            let mut batch = ChatObservationBatch::new(chat.id.clone(), Vec::new());
+            batch.turn_end = Some(
+                supervisor
+                    .persistence
+                    .receipt_reader
+                    .capture(turn_id.into()),
+            );
+            if contact_lost {
+                batch.runtime_loss = Some(ChatRuntimeLoss {
+                    detail: "Connection lost".to_owned(),
+                    ending: TurnEnding::ContactLost(None).key(),
+                });
+            } else {
+                batch.observations.push(ChatObservation::TurnEnded {
+                    turn_id: turn_id.into(),
+                    state: ChatTurnState::Failed,
+                    detail: Some("Usage limit reached".to_owned()),
+                    problem: Some("usage-limit".to_owned()),
+                    problem_resets_at: Some(123),
+                    ending: Some("failed".to_owned()),
+                });
+            }
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.accepted = 1;
+            supervisor.preview.accepted(1, items);
+            queue_preview(
+                &mut supervisor,
+                vec![observed_tool("later", ChatToolState::Completed)],
+            );
+
+            let (pending, _updates) = supervisor.attach(None, false).unwrap();
+            assert_eq!(pending.snapshot.chat.active_turn, Some(active.clone()));
+            let expected = supervisor
+                .core(|core| {
+                    core.apply_chat_observation_batch(&batch)?;
+                    core.chat_latest_turn(&chat.id)
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(expected.started_at, active.started_at);
+            assert_eq!(expected.native_turn_id, active.native_turn_id);
+            assert_eq!(expected.origin, active.origin);
+            assert!(expected.ended_at.is_some());
+
+            let report = Confirmation {
+                committed: 1,
+                waiting_for_workspace: true,
+                ..Confirmation::default()
+            };
+            let (_confirmation, receiver) = watch::channel(report.clone());
+            supervisor.confirmations = receiver;
+            supervisor.on_confirmation(report);
+            supervisor.open_workspace = Arc::new(|| Err(Error::NoDataDirectory));
+            supervisor.publish();
+            assert_eq!(supervisor.preview.retired_through(), 1);
+            let (late, _) = supervisor.attach(None, false).unwrap();
+            assert_eq!(late.snapshot.sequence, attached.snapshot.sequence);
+            assert_eq!(late.snapshot.chat.active_turn, None);
+            assert!(late.snapshot.items.contains(&ChatItem::Turn(expected)));
+            assert!(late.snapshot.items.iter().any(|item| matches!(
+                item, ChatItem::Tool(tool) if tool.id == "later"
+            )));
+        }
+    }
+
+    #[tokio::test]
+    async fn confirmed_projections_move_into_the_cache_even_after_the_last_view_detaches() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let (_, updates) = supervisor.attach(None, false).unwrap();
+        drop(updates);
+        for (position, id) in [(1, "first"), (2, "second")] {
+            let batch = ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::Tool {
+                    tool_id: id.into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    name: id.into(),
+                    input: String::new(),
+                    state: ChatToolState::Completed,
+                    output: None,
+                }],
+            );
+            let items = supervisor.preview.observe(&batch, supervisor.cursor);
+            supervisor.preview.accepted(position, items);
+        }
+        supervisor.accepted = 2;
+        let (_confirmation, receiver) = watch::channel(Confirmation {
+            committed: 1,
+            ..Confirmation::default()
+        });
+        supervisor.confirmations = receiver;
+        let cursor = supervisor.cursor;
+        supervisor.publish();
+        assert_eq!(supervisor.preview.retired_through(), 1);
+        let mut snapshot = supervisor
+            .attached_history
+            .as_ref()
+            .unwrap()
+            .window(None)
+            .unwrap();
+        let tools = |snapshot: &ticketd_core::ChatSnapshot| {
+            snapshot
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ChatItem::Tool(tool) => Some(tool.id.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(snapshot.sequence, cursor);
+        assert_eq!(tools(&snapshot), ["first"]);
+        supervisor
+            .preview
+            .overlay(&mut snapshot, std::iter::empty());
+        assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 
     #[test]
@@ -5598,6 +6876,7 @@ mod tests {
                 turn_limit: 1,
             },
             Arc::new(tokio::sync::Mutex::new(())),
+            supervisor.workspace_generation,
         ));
         let opener = std::mem::replace(
             &mut supervisor.open_workspace,
@@ -5986,6 +7265,7 @@ mod tests {
             outcome: DispatchOutcome::Written,
         });
 
+        supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();
         supervisor.pump();
         assert_eq!(
@@ -6070,6 +7350,7 @@ mod tests {
         }
         tokio::time::advance(WAKE_SETTLE).await;
         supervisor.on_timer();
+        supervisor.wait_for_save().await.unwrap();
         supervisor.pump();
     }
 
@@ -6102,6 +7383,7 @@ mod tests {
                 turn_limit: 1,
             },
             Arc::new(tokio::sync::Mutex::new(())),
+            automation.workspace_generation,
         ));
         let generation = open(&mut automation, &chat).await;
         sub_agent_finishes_at_rest(&mut automation, generation).await;
@@ -6142,6 +7424,7 @@ mod tests {
             supervisor.on_dispatched(DispatchOutcome::Written);
             tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
             supervisor.on_timer();
+            supervisor.wait_for_save().await.unwrap();
             supervisor.request_resend(input.id.clone()).await.unwrap();
             supervisor.pump();
             assert!(supervisor.dispatching.is_some());
@@ -6158,6 +7441,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Written);
         tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
         supervisor.on_timer();
+        supervisor.wait_for_save().await.unwrap();
         supervisor.set_session_context("edited links".to_owned());
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
@@ -6174,6 +7458,7 @@ mod tests {
             },
         }));
 
+        supervisor.wait_for_save().await.unwrap();
         let workspace = Workspace::open(&path).unwrap();
         let items = workspace.chat_snapshot(&chat.id, 100).unwrap().items;
         let first = items
@@ -6209,6 +7494,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Acknowledged {
             turn: NativeTurnId::new("second"),
         });
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(
             workspace
                 .chat_latest_tool_input(&chat.id, CONTEXT_RECORD_NAME)
@@ -6237,6 +7523,7 @@ mod tests {
             supervisor.on_timer();
             assert!(supervisor.unconfirmed_start.is_none());
 
+            supervisor.wait_for_save().await.unwrap();
             supervisor.session_context = Some("edited links".into());
             supervisor
                 .send(None, "second", SendMode::Auto, &[], None)
@@ -6272,6 +7559,7 @@ mod tests {
                         submissions: vec![SubmissionId(later_attempt.clone())],
                     },
                 }));
+                supervisor.wait_for_save().await.unwrap();
                 assert_eq!(latest(), "edited links");
             }
             supervisor.on_event(Some(RuntimeEvent {
@@ -6284,6 +7572,7 @@ mod tests {
                 },
             }));
             supervisor.on_event(ended(first));
+            supervisor.wait_for_save().await.unwrap();
             if newer_first {
                 assert_eq!(latest(), "edited links");
             } else {
@@ -6293,6 +7582,7 @@ mod tests {
                     later_attempt
                 );
                 supervisor.on_dispatched(DispatchOutcome::Acknowledged { turn: later });
+                supervisor.wait_for_save().await.unwrap();
                 assert_eq!(latest(), "edited links");
             }
             let items = Workspace::open(&path)
@@ -6379,6 +7669,7 @@ mod tests {
         .await
         .expect("child interrupts cannot hold Stop open")
         .unwrap();
+        supervisor.wait_for_save().await.unwrap();
 
         assert!(interrupt.send(()).is_err());
         assert_eq!(
@@ -6406,6 +7697,7 @@ mod tests {
             start_child(&mut supervisor, generation, "child", None);
 
             let result = supervisor.stop_sub_agents_or_pending_start().await;
+            supervisor.wait_for_save().await.unwrap();
 
             if confirmed {
                 assert!(result.is_ok());
@@ -6473,6 +7765,397 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_stop_pause_saves_the_preceding_output_before_the_harness_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        let tool = NativeItemId::new("tool");
+        let tool_update = |output| RuntimeEvent {
+            generation,
+            kind: EventKind::ToolUpdated {
+                turn: turn.clone(),
+                item: tool.clone(),
+                title: "Run checks".to_owned(),
+                status: ToolStatus::Running,
+                output,
+                detail: None,
+            },
+        };
+        supervisor.on_event(Some(tool_update(None)));
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::TextDelta {
+                turn: turn.clone(),
+                item: NativeItemId::new("answer"),
+                text: "Before Stop".to_owned(),
+            },
+        }));
+        supervisor.on_event(Some(tool_update(Some("Checks underway".to_owned()))));
+
+        supervisor.request_stop().unwrap();
+        supervisor.wait_for_save().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.chat.queue_paused);
+        assert!(snapshot.chat.active_turn.is_some());
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message) if message.text == "Before Stop" && !message.complete
+        )));
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_retry_saves_the_rejected_stop_checkpoint_and_keeps_the_queue_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeAdapter::codex();
+        let store = AdmissionGate::default();
+        let blocked = store.blocked.clone();
+        let (mut supervisor, chat) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            fake.clone(),
+            Box::new(store),
+        );
+        let generation = open(&mut supervisor, &chat).await;
+        supervisor
+            .send(None, "keep queued", SendMode::Queue, &[], None)
+            .unwrap();
+        let turn = NativeTurnId::new("turn-1");
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None
+            })
+            .await
+        );
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        let tool_update = |output| RuntimeEvent {
+            generation,
+            kind: EventKind::ToolUpdated {
+                turn: turn.clone(),
+                item: NativeItemId::new("tool"),
+                title: "Run checks".into(),
+                status: ToolStatus::Running,
+                output,
+                detail: None,
+            },
+        };
+        let text_delta = |text: &str| RuntimeEvent {
+            generation,
+            kind: EventKind::TextDelta {
+                turn: turn.clone(),
+                item: NativeItemId::new("response"),
+                text: text.into(),
+            },
+        };
+        supervisor.on_event(Some(tool_update(None)));
+        supervisor.on_event(Some(text_delta("Already saved ")));
+        supervisor.record(Vec::new());
+        supervisor.wait_for_save().await.unwrap();
+
+        supervisor.on_event(Some(text_delta("before Stop")));
+        supervisor.on_event(Some(tool_update(Some("Checks underway".into()))));
+        blocked.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            supervisor.request_stop(),
+            Err(HostError::StorageFailed(_))
+        ));
+        let interrupted = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(interrupted);
+        assert!(fake.written().iter().any(|written| matches!(
+            written, Written::Interrupt(request)
+                if request.generation == generation && request.expected_turn == turn
+        )));
+
+        fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        supervisor.stop_if_storage_failed().await;
+        assert!(supervisor.runtime.is_none());
+        assert!(matches!(
+            supervisor.recover_pending_storage().await,
+            Err(HostError::StorageFailed(_))
+        ));
+        blocked.store(false, Ordering::SeqCst);
+        supervisor.recover_pending_storage().await.unwrap();
+        supervisor.recover_pending_storage().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.chat.queue_paused);
+        assert!(snapshot.chat.active_turn.is_none());
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Message(message)
+                if message.text == "Already saved before Stop" && !message.complete
+        )));
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
+        )));
+        let queue = supervisor.core(|core| core.chat_queue(&chat.id)).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "keep queued");
+        assert!(
+            !fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Submit(_)))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_retry_saves_an_observed_ending_after_an_intact_stop_checkpoint() {
+        for lost_observation in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = FakeAdapter::codex();
+            let store = AdmissionGate::default();
+            let blocked = store.blocked.clone();
+            let committed = store.committed_batches.clone();
+            let (mut supervisor, chat) = supervisor_with_store(
+                dir.path().join("workspace.sqlite3"),
+                fake.clone(),
+                Box::new(store),
+            );
+            open(&mut supervisor, &chat).await;
+            let turn = NativeTurnId::new("turn-1");
+            let response = NativeItemId::new("response");
+            assert!(
+                fake.emit(EventKind::TurnStarted {
+                    turn: turn.clone(),
+                    origin: None,
+                })
+                .await
+            );
+            let event = next_event(&mut supervisor.runtime).await;
+            supervisor.on_event(event);
+            supervisor.wait_for_save().await.unwrap();
+            committed.lock().unwrap().clear();
+
+            assert!(
+                fake.emit(EventKind::TextDelta {
+                    turn: turn.clone(),
+                    item: response.clone(),
+                    text: "before Stop".to_owned(),
+                })
+                .await
+            );
+            let event = next_event(&mut supervisor.runtime).await;
+            supervisor.on_event(event);
+            blocked.store(true, Ordering::SeqCst);
+            let (reply, result) = oneshot::channel();
+            supervisor.on_command(Command::Stop(reply)).await;
+            assert!(matches!(
+                result.await.unwrap(),
+                Err(HostError::StorageFailed(_))
+            ));
+            let interrupted = supervisor.finished.recv().await.unwrap();
+            supervisor.on_done(interrupted);
+
+            tokio::join!(supervisor.stop_if_storage_failed(), async {
+                if lost_observation {
+                    assert!(
+                        fake.emit(EventKind::MessageCompleted {
+                            turn: turn.clone(),
+                            item: NativeItemId::new("other-response"),
+                            text: "a rejected final response before the ending".to_owned(),
+                        })
+                        .await
+                    );
+                }
+                assert!(
+                    fake.emit(EventKind::TurnEnded {
+                        turn,
+                        outcome: TurnOutcome::Failed(Problem {
+                            kind: crate::ProblemKind::Other,
+                            message: "the Harness reported a failure".to_owned(),
+                            detail: None,
+                            resets_at: None,
+                        }),
+                        submissions: Vec::new(),
+                    })
+                    .await
+                );
+            });
+            assert!(supervisor.runtime.is_none());
+            assert!(committed.lock().unwrap().is_empty());
+
+            blocked.store(false, Ordering::SeqCst);
+            for _ in 0..2 {
+                let (reply, result) = oneshot::channel();
+                supervisor.on_command(Command::RecoverStorage(reply)).await;
+                result.await.unwrap().unwrap();
+            }
+            let snapshot = supervisor
+                .core(|core| core.chat_snapshot(&chat.id, 10))
+                .unwrap();
+            let saved_turn = supervisor
+                .core(|core| core.chat_latest_turn(&chat.id))
+                .unwrap()
+                .unwrap();
+            let batches = committed.lock().unwrap();
+            assert_eq!(batches.len(), if lost_observation { 2 } else { 3 });
+            let checkpoint = &batches[0];
+            assert!(checkpoint.pause_queue);
+            assert!(matches!(
+                checkpoint.observations.as_slice(),
+                [ChatObservation::AssistantTextAppend { text, .. }] if text == "before Stop"
+            ));
+            assert!(checkpoint.turn_end.is_none());
+            let cleanup = batches.last().unwrap();
+            assert!(cleanup.runtime_loss.is_some());
+            assert!(cleanup.turn_end.is_none());
+            if lost_observation {
+                assert_eq!(saved_turn.state, ChatTurnState::Unknown);
+            } else {
+                let ending = &batches[1];
+                assert_eq!(ending.turn_end.as_ref().unwrap().turn_id(), saved_turn.id);
+                assert!(matches!(
+                    ending.observations.as_slice(),
+                    [
+                        ChatObservation::AssistantText { complete: true, .. },
+                        ChatObservation::TurnEnded {
+                            state: ChatTurnState::Failed,
+                            ..
+                        },
+                        ChatObservation::CaptureAgentChanges { .. }
+                    ]
+                ));
+                assert_eq!(saved_turn.state, ChatTurnState::Failed);
+            }
+            assert!(snapshot.chat.queue_paused);
+            assert!(snapshot.chat.active_turn.is_none());
+            assert!(snapshot.items.iter().any(|item| matches!(
+                item, ChatItem::Message(message)
+                    if message.text == "before Stop" && message.complete != lost_observation
+            )));
+            assert!(!supervisor.saving());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resume_waits_for_storage_retry_when_cleanup_observes_a_rejected_turn_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeAdapter::codex();
+        let store = AdmissionGate::default();
+        let blocked = store.blocked.clone();
+        let (mut supervisor, chat) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            fake.clone(),
+            Box::new(store),
+        );
+        open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None
+            })
+            .await
+        );
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        supervisor.wait_for_save().await.unwrap();
+
+        blocked.store(true, Ordering::SeqCst);
+        let (reply, result) = oneshot::channel();
+        let ((), emitted) = tokio::join!(supervisor.resume(ResumeMode::Native, reply), async {
+            assert!(
+                fake.written()
+                    .iter()
+                    .any(|written| matches!(written, Written::Interrupt(_)))
+            );
+            fake.emit(EventKind::TurnEnded {
+                turn,
+                outcome: TurnOutcome::Completed,
+                submissions: Vec::new(),
+            })
+            .await
+        });
+        assert!(emitted);
+        assert!(
+            supervisor.opening.is_none(),
+            "replacement opened before the previous ending saved"
+        );
+        assert!(matches!(
+            result.await.unwrap(),
+            Err(HostError::StorageFailed(_))
+        ));
+        assert_eq!(fake.opens().len(), 1);
+        let last_turn = |supervisor: &Supervisor| {
+            supervisor
+                .core(|core| core.chat_latest_turn(&chat.id))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(last_turn(&supervisor).state, ChatTurnState::Active);
+
+        blocked.store(false, Ordering::SeqCst);
+        supervisor.recover_pending_storage().await.unwrap();
+        assert_eq!(last_turn(&supervisor).state, ChatTurnState::Completed);
+        let (reply, result) = oneshot::channel();
+        supervisor.resume(ResumeMode::Native, reply).await;
+        let opened = supervisor.finished_open.recv().await.unwrap();
+        supervisor.on_opened(opened);
+        result.await.unwrap().unwrap();
+        assert_eq!(fake.opens().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn takeover_stop_attributes_background_sub_agents_to_ticketd_after_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        let started = EventKind::TurnStarted {
+            turn: turn.clone(),
+            origin: None,
+        };
+        assert!(fake.emit(started).await);
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        start_child(&mut supervisor, generation, "child", None);
+
+        // Deliver the main Turn's ending once the takeover interrupt is acknowledged.
+        let (unconfirmed, emitted) =
+            tokio::join!(supervisor.stop_runtime(StopReason::TakenOver), async {
+                assert!(
+                    fake.written()
+                        .iter()
+                        .any(|command| matches!(command, crate::testing::Written::Interrupt(_)))
+                );
+                fake.emit(EventKind::TurnEnded {
+                    turn,
+                    outcome: TurnOutcome::Interrupted,
+                    submissions: Vec::new(),
+                })
+                .await
+            },);
+        assert!(emitted);
+        assert!(unconfirmed.is_none());
+        supervisor.wait_for_save().await.unwrap();
+
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Turn(turn) if turn.state == ChatTurnState::Interrupted
+        )));
+        let run = snapshot.sub_agents[0].latest().unwrap();
+        assert_eq!(run.state, ChatSubAgentState::Stopped);
+        assert_eq!(run.stopped_by, Some(ChatSubAgentStopper::Ticketd));
+        assert_eq!(
+            run.stop_reason.as_deref(),
+            Some(StopReason::TakenOver.marker())
+        );
+        assert!(!snapshot.chat.queue_paused);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn turning_chat_off_does_not_record_ticketd_stopping_what_it_could_not_confirm() {
         for confirmed in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -6488,6 +8171,7 @@ mod tests {
             start_child(&mut supervisor, generation, "child", None);
 
             let unconfirmed = supervisor.stop_runtime(StopReason::TurnedOff).await;
+            supervisor.wait_for_save().await.unwrap();
 
             assert_eq!(unconfirmed.is_none(), confirmed);
             assert_eq!(
@@ -6621,7 +8305,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        let mut update = |input: serde_json::Value| {
+        let update = |supervisor: &mut Supervisor, input: serde_json::Value| {
             supervisor.on_event(Some(RuntimeEvent {
                 generation,
                 kind: EventKind::SubAgentToolUpdated {
@@ -6636,13 +8320,16 @@ mod tests {
         };
 
         // First seen with no command yet: no window.
-        update(serde_json::json!({}));
+        update(&mut supervisor, serde_json::json!({}));
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 0);
         // The update that supplies the command opens it, once.
         let command = serde_json::json!({"command": "ticketd activity add T-KQ1 --brief x"});
-        update(command.clone());
+        update(&mut supervisor, command.clone());
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 1);
-        update(command);
+        update(&mut supervisor, command);
+        supervisor.wait_for_save().await.unwrap();
         assert_eq!(windows(), 1);
     }
 
@@ -6749,6 +8436,7 @@ mod tests {
         .await;
 
         let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff).await;
+        supervisor.wait_for_save().await.unwrap();
 
         // The retained handle was closed, found not to have exited, and nothing claims
         // the child stopped.
