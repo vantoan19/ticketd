@@ -293,7 +293,7 @@ impl Workspace {
                 return Err(Error::PlanArchived);
             }
             scope.execute("UPDATE plans SET name = COALESCE(?1, name), archived = COALESCE(?2, archived) WHERE id = ?3", params![name, archived, id])?;
-            if name.is_some() {
+            if name.is_some_and(|new_name| new_name != current.name) {
                 crate::chats::auto_link::record_write(
                     scope,
                     ChatLinkKind::Plan,
@@ -309,20 +309,22 @@ impl Workspace {
     }
     pub fn set_plan_purpose(&mut self, id: &str, purpose: &str) -> Result<Plan, Error> {
         crate::write_scope::run(&self.connection, |scope| {
-            ensure_active(scope, id)?;
+            let current = ensure_active(scope, id)?;
             scope.execute(
                 "UPDATE plans SET purpose = ?1 WHERE id = ?2",
                 params![purpose, id],
             )?;
-            crate::chats::auto_link::record_write(
-                scope,
-                ChatLinkKind::Plan,
-                id,
-                None,
-                crate::chats::auto_link::AutoWriteOp::Plan,
-                false,
-                None,
-            )?;
+            if purpose != current.purpose {
+                crate::chats::auto_link::record_write(
+                    scope,
+                    ChatLinkKind::Plan,
+                    id,
+                    None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
+                    false,
+                    None,
+                )?;
+            }
             get(scope, id)
         })
     }
@@ -595,19 +597,21 @@ impl Workspace {
                 return Err(Error::DocumentTrashed(document_id.to_owned()));
             }
             if present {
-                workspace.connection.execute(
+                let inserted = workspace.connection.execute(
                     "INSERT OR IGNORE INTO plan_documents(plan_id, document_id) VALUES (?1, ?2)",
                     params![plan_id, document_id],
                 )?;
-                crate::chats::auto_link::record_write(
-                    &workspace.connection,
-                    ChatLinkKind::Plan,
-                    plan_id,
-                    None,
-                    crate::chats::auto_link::AutoWriteOp::Plan,
-                    false,
-                    None,
-                )?;
+                if inserted > 0 {
+                    crate::chats::auto_link::record_write(
+                        &workspace.connection,
+                        ChatLinkKind::Plan,
+                        plan_id,
+                        None,
+                        crate::chats::auto_link::AutoWriteOp::Plan,
+                        false,
+                        None,
+                    )?;
+                }
             } else {
                 workspace.connection.execute("UPDATE plans SET spec_document_id = NULL WHERE id = ?1 AND spec_document_id = ?2", params![plan_id, document_id])?;
                 workspace.connection.execute(
@@ -624,27 +628,31 @@ impl Workspace {
         document_id: Option<&str>,
     ) -> Result<Plan, Error> {
         self.in_write_scope(|workspace| {
-            ensure_active(&workspace.connection, plan_id)?;
+            let current = ensure_active(&workspace.connection, plan_id)?;
+            let mut changed = current.spec_document_id.as_deref() != document_id;
             if let Some(id) = document_id {
                 workspace.keep_document(id)?;
-                workspace.connection.execute(
+                let inserted = workspace.connection.execute(
                     "INSERT OR IGNORE INTO plan_documents(plan_id, document_id) VALUES (?1, ?2)",
                     params![plan_id, id],
                 )?;
+                changed |= inserted > 0;
             }
             workspace.connection.execute(
                 "UPDATE plans SET spec_document_id = ?2 WHERE id = ?1",
                 params![plan_id, document_id],
             )?;
-            crate::chats::auto_link::record_write(
-                &workspace.connection,
-                ChatLinkKind::Plan,
-                plan_id,
-                None,
-                crate::chats::auto_link::AutoWriteOp::Plan,
-                false,
-                None,
-            )?;
+            if changed {
+                crate::chats::auto_link::record_write(
+                    &workspace.connection,
+                    ChatLinkKind::Plan,
+                    plan_id,
+                    None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
+                    false,
+                    None,
+                )?;
+            }
             get(&workspace.connection, plan_id)
         })
     }

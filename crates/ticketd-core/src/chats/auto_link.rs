@@ -356,6 +356,19 @@ fn has_running_sub_agent(connection: &Connection, chat_id: &str) -> Result<bool,
     )?)
 }
 
+fn running_sub_agents(connection: &Connection, chat_id: &str) -> Result<HashSet<String>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT DISTINCT a.native_id
+         FROM chat_sub_agent_runs r
+         JOIN chat_sub_agents a ON a.id = r.sub_agent_id
+         WHERE r.chat_id = ?1 AND r.state = 'running' AND r.terminal_only = 0",
+    )?;
+    let rows = statement
+        .query_map([chat_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(rows)
+}
+
 fn has_pending_observations(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
     Ok(connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
@@ -367,7 +380,7 @@ fn has_pending_observations(connection: &Connection, chat_id: &str) -> Result<bo
 struct AttributionContext {
     windows: Vec<LinkWindow>,
     steps: Vec<(String, Option<String>)>,
-    sub_agent_active: bool,
+    running_sub_agents: HashSet<String>,
 }
 
 impl AttributionContext {
@@ -393,11 +406,11 @@ impl AttributionContext {
         let steps = statement
             .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
-        let sub_agent_active = has_running_sub_agent(connection, chat_id)?;
+        let running_sub_agents = running_sub_agents(connection, chat_id)?;
         Ok(Self {
             windows,
             steps,
-            sub_agent_active,
+            running_sub_agents,
         })
     }
 
@@ -485,20 +498,30 @@ fn attribute_observation(
         }
     };
     let matches_obs = |window: &LinkWindow| window.could_write(&obs.action, obs.kind, refs);
-    let caller = caller_from_windows(&inside, ctx.sub_agent_active, matches_obs);
-    if caller == Caller::MainAgent {
-        // A sub-agent's shell Step can commit its CLI write before the host ingests that
-        // Step (giving the sub-agent window a start >= obs.seq). Guard against settling a
-        // matching main-agent window until sub-agent windows are closed and checked.
-        let competing_sub_agent = ctx.windows.iter().any(|window| {
-            window.owner.is_some()
+    let caller = caller_from_windows(&inside, !ctx.running_sub_agents.is_empty(), matches_obs);
+    let expected_owner = match &caller {
+        Caller::MainAgent => Some(None),
+        Caller::SubAgent(native_id) => Some(Some(native_id.as_str())),
+        Caller::Ambiguous => None,
+    };
+    if let Some(expected_owner) = expected_owner {
+        // A competing agent's shell Step can commit its CLI write before the host ingests
+        // that Step (giving its window a start >= obs.seq). Guard against settling an unkeyed
+        // write while another active sub-agent could still supply competing evidence, or once
+        // a competing matching window is observed.
+        let competing_window = ctx.windows.iter().any(|window| {
+            window.owner.as_deref() != expected_owner
                 && window.link_obs.1.is_none_or(|end| end >= obs.seq)
                 && matches_obs(window)
         });
-        if competing_sub_agent {
+        if competing_window {
             return Attribution::Settled(Caller::Ambiguous);
         }
-        if ctx.sub_agent_active {
+        let other_sub_agent_active = ctx
+            .running_sub_agents
+            .iter()
+            .any(|id| Some(id.as_str()) != expected_owner);
+        if other_sub_agent_active {
             return if force_settle {
                 Attribution::Settled(Caller::Ambiguous)
             } else {
@@ -1065,15 +1088,23 @@ pub(crate) fn resolve_summaries_links_in_memory(
         }
     }
 
-    let mut active_sub_agents: HashSet<String> = HashSet::new();
+    let mut running_sub_agents_by_chat: HashMap<String, HashSet<String>> = HashMap::new();
     {
         let mut statement = connection.prepare_cached(
-            "SELECT DISTINCT chat_id FROM chat_sub_agent_runs
-             WHERE state = 'running' AND terminal_only = 0
-               AND chat_id IN (SELECT value FROM json_each(?1))",
+            "SELECT DISTINCT r.chat_id, a.native_id
+             FROM chat_sub_agent_runs r
+             JOIN chat_sub_agents a ON a.id = r.sub_agent_id
+             WHERE r.state = 'running' AND r.terminal_only = 0
+               AND r.chat_id IN (SELECT value FROM json_each(?1))",
         )?;
-        for row in statement.query_map([&pending_json], |row| row.get::<_, String>(0))? {
-            active_sub_agents.insert(row?);
+        for row in statement.query_map([&pending_json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (chat_id, native_id) = row?;
+            running_sub_agents_by_chat
+                .entry(chat_id)
+                .or_default()
+                .insert(native_id);
         }
     }
 
@@ -1096,7 +1127,9 @@ pub(crate) fn resolve_summaries_links_in_memory(
         let ctx = AttributionContext {
             windows: windows_by_chat.remove(&chat.id).unwrap_or_default(),
             steps: steps_by_chat.remove(&chat.id).unwrap_or_default(),
-            sub_agent_active: active_sub_agents.contains(&chat.id),
+            running_sub_agents: running_sub_agents_by_chat
+                .remove(&chat.id)
+                .unwrap_or_default(),
         };
         let mut added = Vec::new();
         for obs in observations {

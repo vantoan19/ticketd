@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -13,14 +14,18 @@ import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { Reference } from "@/components/ui/reference";
 import {
   useChatClient,
-  type ChatClient,
   type SubAgentLinkedTicket,
 } from "@/features/chats/client";
 import { duration, goneWords } from "@/features/chats/model";
 import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { InSubAgent } from "@/features/chats/sub-agent-context";
+import {
+  getLinkWriteRegistry,
+  syncSubAgentLinkWorkspaceGeneration,
+} from "@/features/chats/sub-agent-link-writes";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { useNow } from "@/features/chats/use-now";
 import {
   JumpToLatest,
@@ -122,27 +127,6 @@ function SubAgentTelemetry({ view }: { view: SubAgentViewData }) {
   );
 }
 
-type LinkWriteRegistry = {
-  chains: Map<string, Promise<void>>;
-  seqs: Map<string, number>;
-  lastLocalCommitted: Map<string, boolean>;
-};
-
-const linkWriteRegistries = new WeakMap<ChatClient, LinkWriteRegistry>();
-
-function getLinkWriteRegistry(client: ChatClient): LinkWriteRegistry {
-  let registry = linkWriteRegistries.get(client);
-  if (!registry) {
-    registry = {
-      chains: new Map(),
-      seqs: new Map(),
-      lastLocalCommitted: new Map(),
-    };
-    linkWriteRegistries.set(client, registry);
-  }
-  return registry;
-}
-
 type UndoBannerState = {
   ticket: SubAgentLinkedTicket;
   confirmed: boolean;
@@ -157,11 +141,13 @@ function SubAgentLinkedTickets({
   agentId,
   tickets,
   scrolled,
+  onFocusFallback,
 }: {
   chatId: string;
   agentId: string;
   tickets: readonly SubAgentLinkedTicket[];
   scrolled: boolean;
+  onFocusFallback?: () => void;
 }) {
   const client = useChatClient();
   const registry = getLinkWriteRegistry(client);
@@ -179,6 +165,7 @@ function SubAgentLinkedTickets({
   const chipButtons = useRef(new Map<string, HTMLButtonElement>());
   const chipFocusId = useRef<string | null>(null);
   const focusUndo = useRef(false);
+  const fallbackFocus = useRef(false);
   const undoOwnerSeq = useRef(0);
   const latestTickets = useRef(tickets);
   const prevSnapshotIds = useRef(new Set(tickets.map((ticket) => ticket.id)));
@@ -196,7 +183,11 @@ function SubAgentLinkedTickets({
     const addedIds = currentIds.filter((id) => !prevTicketIds.includes(id));
     setPrevTicketIds(currentIds);
     setHiddenIds((current) =>
-      current.filter((id) => currentIds.includes(id) && !addedIds.includes(id)),
+      current.filter(
+        (id) =>
+          registry.pendingPresent.get(keyFor(id)) === false ||
+          (currentIds.includes(id) && !addedIds.includes(id)),
+      ),
     );
     setRestoredTickets((current) =>
       current.filter(
@@ -204,7 +195,7 @@ function SubAgentLinkedTickets({
           !currentIds.includes(item.id) || registry.chains.has(keyFor(item.id)),
       ),
     );
-    if (undone && addedIds.includes(undone.ticket.id)) {
+    if (undone && undone.confirmed && addedIds.includes(undone.ticket.id)) {
       setUndone(null);
     }
   }
@@ -260,6 +251,21 @@ function SubAgentLinkedTickets({
     }
   }, [visibleTickets]);
 
+  useLayoutEffect(() => {
+    if (!fallbackFocus.current) return;
+    fallbackFocus.current = false;
+    if (undoButton.current) {
+      undoButton.current.focus();
+      return;
+    }
+    const nextChip = chipButtons.current.values().next().value;
+    if (nextChip) {
+      nextChip.focus();
+      return;
+    }
+    onFocusFallback?.();
+  }, [error, onFocusFallback, undone, visibleTickets]);
+
   if (visibleTickets.length === 0 && !undone && !error) return null;
 
   const enqueueLinkWrite = (
@@ -269,17 +275,25 @@ function SubAgentLinkedTickets({
     onError: (reason: unknown, confirmed: boolean) => void,
   ) => {
     const key = keyFor(ticketId);
+    const writeGeneration = registry.generation;
     const seq = (registry.seqs.get(key) ?? 0) + 1;
     registry.seqs.set(key, seq);
+    registry.pendingPresent.set(key, present);
+    const isCurrentWrite = () =>
+      mounted.current &&
+      registry.generation === writeGeneration &&
+      registry.seqs.get(key) === seq;
     const run = async () => {
+      if (registry.generation !== writeGeneration) return;
       try {
         await client.setSubAgentTicketLink(chatId, agentId, ticketId, present);
+        if (registry.generation !== writeGeneration) return;
         registry.lastLocalCommitted.set(key, present);
-        if (mounted.current && registry.seqs.get(key) === seq) {
+        if (isCurrentWrite()) {
           onSuccess();
         }
       } catch (reason) {
-        if (mounted.current && registry.seqs.get(key) === seq) {
+        if (isCurrentWrite()) {
           const confirmed =
             registry.lastLocalCommitted.get(key) ??
             latestTickets.current.some((item) => item.id === ticketId);
@@ -291,8 +305,12 @@ function SubAgentLinkedTickets({
     const next = (
       previous ? previous.catch(() => undefined).then(run) : run()
     ).finally(() => {
-      if (registry.chains.get(key) === next) {
+      if (
+        registry.generation === writeGeneration &&
+        registry.chains.get(key) === next
+      ) {
         registry.chains.delete(key);
+        registry.pendingPresent.delete(key);
         registry.lastLocalCommitted.delete(key);
         if (
           mounted.current &&
@@ -338,32 +356,47 @@ function SubAgentLinkedTickets({
       setUndone((current) =>
         current?.ticket.id === ticket.id ? null : current,
       );
-      focusUndo.current = false;
+      if (ownsUndo) {
+        focusUndo.current = false;
+      }
       if (displaced) {
         chipFocusId.current = ticket.id;
       }
     } else {
       const chipNode = chipNodes.current.get(ticket.id);
-      const displaced =
+      const chipDisplaced =
+        chipFocusId.current === ticket.id ||
+        (chipNode !== undefined && chipNode.contains(active));
+      const bannerDisplaced =
         ownsUndo &&
-        (chipFocusId.current === ticket.id ||
-          (chipNode !== undefined && chipNode.contains(active)));
+        (focusUndo.current ||
+          (undoBanner.current !== null && undoBanner.current.contains(active)));
       setRestoredTickets((current) =>
         current.filter((item) => item.id !== ticket.id),
       );
       setHiddenIds((current) =>
         current.includes(ticket.id) ? current : [...current, ticket.id],
       );
-      chipFocusId.current = null;
+      if (chipFocusId.current === ticket.id) {
+        chipFocusId.current = null;
+      }
       if (action === "undo") {
         if (ownsUndo) {
-          focusUndo.current = displaced;
+          focusUndo.current = chipDisplaced || bannerDisplaced;
           setUndone({ ticket, confirmed: true });
+        } else if (chipDisplaced) {
+          fallbackFocus.current = true;
         }
       } else {
         setUndone((current) =>
           current?.ticket.id === ticket.id ? null : current,
         );
+        if (ownsUndo) {
+          focusUndo.current = false;
+        }
+        if (chipDisplaced || bannerDisplaced) {
+          fallbackFocus.current = true;
+        }
       }
     }
     setError(reason instanceof Error ? reason.message : fallbackMessage);
@@ -562,21 +595,31 @@ export function SubAgentView({
   tray: Omit<ComponentProps<typeof SubAgentTray>, "view" | "focusConversation">;
 }) {
   const { chat, agent } = view;
+  const client = useChatClient();
+  const { workspaceGeneration = 0 } = useChatFeature();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(`${chat.id}/${agent.id}`, { historyStart });
+  useLayoutEffect(() => {
+    syncSubAgentLinkWorkspaceGeneration(client, workspaceGeneration);
+  }, [client, workspaceGeneration]);
+  const focusConversation = useCallback(
+    () => root.current?.focus({ preventScroll: true }),
+    [root],
+  );
   const ending = view.ending && endingWords(view.ending, chat.harness.name);
   return (
     <OverlayBoundary element={body}>
       <div ref={setBody} className="chat-body">
         <SubAgentTelemetry view={view} />
         <SubAgentLinkedTickets
-          key={`${chat.id}:${agent.id}`}
+          key={`${workspaceGeneration}:${chat.id}:${agent.id}`}
           chatId={chat.id}
           agentId={agent.native_id ?? agent.id}
           tickets={agent.linked_tickets ?? []}
           scrolled={scrolled}
+          onFocusFallback={focusConversation}
         />
         <div className="chat-reading">
           <ReadingContext value={reading}>
@@ -649,9 +692,7 @@ export function SubAgentView({
           <SubAgentTray
             {...tray}
             view={view}
-            focusConversation={() =>
-              root.current?.focus({ preventScroll: true })
-            }
+            focusConversation={focusConversation}
           />
         </footer>
       </div>

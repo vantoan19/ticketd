@@ -95,12 +95,17 @@ impl Workspace {
                         BatchOperation::Change { ticket, change } => {
                             let reference = ticket_change::resolve(&names, &ticket)?;
                             let has_activities = !change.activities.is_empty();
-                            let patch = change.patch.clone();
-                            let updated = ticket_change::apply(
+                            let has_status_flag = change.patch.status.is_some();
+                            let (updated, delta) = ticket_change::apply(
                                 scope, &reference, *change, &names, &deadline,
                             )?;
                             if !created_set.contains(&updated.id) {
-                                existing_changes.push((updated.clone(), patch, has_activities));
+                                existing_changes.push((
+                                    updated.clone(),
+                                    delta,
+                                    has_status_flag,
+                                    has_activities,
+                                ));
                             }
                             Ok(updated)
                         }
@@ -124,8 +129,14 @@ impl Workspace {
                     )?;
                 }
             }
-            for (ticket, patch, has_activities) in &existing_changes {
-                ticket_change::record_patch_auto_link(scope, ticket, patch, *has_activities)?;
+            for (ticket, delta, has_status_flag, has_activities) in &existing_changes {
+                ticket_change::record_patch_auto_link(
+                    scope,
+                    ticket,
+                    delta,
+                    *has_status_flag,
+                    *has_activities,
+                )?;
             }
             if follow_created {
                 for id in created {

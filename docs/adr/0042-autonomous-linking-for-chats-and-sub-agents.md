@@ -22,19 +22,22 @@ ban on `"mentioned"` prompt or prose scraping intact.
   disambiguated, or when a single sub-agent window lacks a positive write/target
   match, autonomous linking skips creating a link rather than guessing. Unkeyed
   writes committed while a sub-agent is running remain pending rather than
-  settling to the parent Chat until sub-agent windows are closed and checked,
-  preventing a sub-agent write from leaking onto the parent Chat before its Step
+  settling to the parent Chat or to the first matching sub-agent until competing
+  sub-agents finish and their windows are checked, preventing an unkeyed write
+  from leaking onto the wrong agent or parent Chat before a delayed Step
   window opens.
 - **Qualifying writes and Plan-batch restraint.** Main-agent qualifying writes
   include Plans (`plan create`, `rename`, `purpose`, `spec`, `document`, `add`)
-  and standalone Tickets (`create` without a Plan, qualifying field/status
+  and qualifying edits to any existing Ticket (including existing Plan members),
+  plus standalone Ticket creations: `create` without a Plan, field or status
   `change`, `activity add`/`edit` that alters the brief, `evidence add`/`edit`,
-  `batch`, and `write`). Creating member Tickets inside a Plan links only the
-  Plan (`Plan-batch restraint`) so the Chat header is not flooded; sub-agent
-  qualifying writes link Tickets directly to the sub-agent regardless of Plan
-  membership. Read-only commands, `trash`, `restore`, `plan remove`,
-  light-metadata edits (tags, dependencies/relationships, reminders, agent-only
-  changes), and Document or Project writes never auto-link.
+  `batch`, and `write`. Plan-batch restraint applies when creating member
+  Tickets inside a Plan (linking only the Plan so the Chat header is not
+  flooded); sub-agent qualifying writes link Tickets directly to the sub-agent
+  regardless of Plan membership. Read-only commands, `trash`, `restore`,
+  `plan remove`, no-op or attribution-only edits, light-metadata edits (tags,
+  dependencies/relationships, reminders, agent-only changes), and Document or
+  Project writes never auto-link.
 - **Isolated sub-agent Ticket links and explicit commands.** Sub-agent Ticket
   links live in `chat_sub_agent_links` (isolated from parent `chat_links`),
   persist across sub-agent resumes, and remain visible in a muted `(in Trash)`

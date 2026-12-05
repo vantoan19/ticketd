@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   createMockChatClient,
@@ -1621,4 +1622,316 @@ test("SubAgentView retains pending Undo overlay when another Ticket changes befo
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull(),
   );
+});
+
+test("SubAgentView keeps pending Undo banner across an external re-link until unlink settles, then dismisses on a later re-link", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  let releaseUnlink!: () => Promise<void>;
+  const unlinkDone = new Promise<void>((resolve) => {
+    releaseUnlink = async () => {
+      await originalSet(chat.chat.id, "toolu_01bypass", "t-1", false);
+      resolve();
+    };
+  });
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(async () => {
+    await unlinkDone;
+  });
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  expect(screen.getByText(/Removing the link to/)).toBeTruthy();
+
+  // Another writer removes and re-links T-UB471 before the local unlink settles.
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-1", false);
+  });
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-1", true);
+  });
+  expect(screen.getByText(/Removing the link to/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Undo removing link to T-UB471" }),
+  ).toBeTruthy();
+
+  // Local unlink finishes and confirms suppression with Undo still available.
+  await act(async () => {
+    await releaseUnlink();
+  });
+  expect(await screen.findByText(/Auto-relink suppressed/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Undo removing link to T-UB471" }),
+  ).toBeTruthy();
+
+  // A later explicit re-link after settling dismisses the confirmed Undo banner.
+  await act(async () => {
+    await originalSet(chat.chat.id, "toolu_01bypass", "t-1", true);
+  });
+  expect(screen.queryByText(/Auto-relink suppressed/)).toBeNull();
+  expect(
+    await screen.findByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    }),
+  ).toBeTruthy();
+});
+
+test("SubAgentView skips queued sub-agent link writes after Workspace replacement", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  const pending: Array<() => Promise<void>> = [];
+  const spy = vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    (chatId, subAgentId, ticketId, present) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push(async () => {
+          try {
+            await originalSet(chatId, subAgentId, ticketId, present);
+            resolve();
+          } catch (reason) {
+            reject(reason);
+          }
+        });
+      }),
+  );
+
+  function WorkspaceSwitch() {
+    const { replaceWorkspace } = useChatFeature();
+    return (
+      <button type="button" onClick={() => replaceWorkspace?.()}>
+        Replace workspace
+      </button>
+    );
+  }
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <WorkspaceSwitch />
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  // Unlink T-UB471 and queue Undo behind the pending unlink.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  );
+  expect(spy).toHaveBeenCalledTimes(1);
+
+  // Replace the Workspace before the pending unlink completes, then settle the first call.
+  fireEvent.click(screen.getByRole("button", { name: "Replace workspace" }));
+  await act(async () => {
+    await pending.shift()!();
+    await Promise.resolve();
+  });
+
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("SubAgentView moves focus to surviving Undo control when rollback removes a focused restored chip owned by an earlier Undo", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  const originalSet = client.setSubAgentTicketLink.bind(client);
+  const pending: Array<{
+    resolve: () => Promise<void>;
+    reject: (reason: unknown) => void;
+  }> = [];
+  vi.spyOn(client, "setSubAgentTicketLink").mockImplementation(
+    (chatId, subAgentId, ticketId, present) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push({
+          resolve: async () => {
+            await originalSet(chatId, subAgentId, ticketId, present);
+            resolve();
+          },
+          reject,
+        });
+      }),
+  );
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <button type="button">Outside control</button>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  // 1. Unlink T-UB471 and let it settle cleanly.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  await act(async () => {
+    await pending.shift()!.resolve();
+  });
+  const undoA = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+
+  // 2. Click Undo for T-UB471 (pending), then unlink T-UB472 (pending, now owns Undo banner).
+  fireEvent.click(undoA);
+  const restoredA = await screen.findByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove the link to T-UB472 Persist named credentials",
+    }),
+  );
+  const undoB = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB472",
+  });
+
+  // 3. Move keyboard focus to A's restored chip, then fail Undo A.
+  act(() => {
+    restoredA.focus();
+  });
+  expect(document.activeElement).toBe(restoredA);
+
+  await act(async () => {
+    pending.shift()!.reject(new Error("Undo A failed"));
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Undo removing link to T-UB472" }),
+  ).toBe(undoB);
+  expect(document.activeElement).toBe(undoB);
+  expect(await screen.findByText("Undo A failed")).toBeTruthy();
+
+  // 4. Failing B's unlink? Resolve B's unlink cleanly, undo B while focus is elsewhere,
+  //    then fail Undo B: focus must stay on Outside control untouched.
+  await act(async () => {
+    await pending.shift()!.resolve();
+  });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB472",
+    }),
+  );
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  act(() => {
+    outside.focus();
+  });
+  expect(document.activeElement).toBe(outside);
+
+  await act(async () => {
+    pending.shift()!.reject(new Error("Undo B failed"));
+    await Promise.resolve();
+  });
+  expect(document.activeElement).toBe(outside);
+  expect(await screen.findByText("Undo B failed")).toBeTruthy();
 });
