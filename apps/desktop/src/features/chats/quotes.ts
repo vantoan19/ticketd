@@ -101,8 +101,17 @@ export function quoteLinks(quotes: Quote[]): LinkRef[] {
 /**
  * Marks rendered text that Add to chat may quote: a Document in Read mode, a
  * ticket description not being edited, an update. Spread on its container.
+ * `origin` names what Create ticket from selection links back to: the
+ * source's Markdown link target (`T-KQ12` as `ticketd://ticket/T-KQ12`) and
+ * the project the new ticket starts in.
  */
-export const chatSource = (source: string, record: LinkRef | null) => ({
+export const chatSource = (
+  source: string,
+  record: LinkRef | null,
+  origin?: { link?: string; project?: string | null },
+) => ({
   "data-chat-source": source,
   ...(record && { "data-chat-record": `${record.kind}:${record.id}` }),
+  ...(origin?.link && { "data-chat-link": origin.link }),
+  ...(origin?.project && { "data-chat-project": origin.project }),
 });

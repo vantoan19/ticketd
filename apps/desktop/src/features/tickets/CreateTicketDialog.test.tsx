@@ -115,7 +115,9 @@ function Harness({
   navigation = { project: "all", plan: "" },
   projects = [],
   plans = [],
+  seed,
 }: {
+  seed?: { key: number; body: string; project: string | null };
   create: (
     title: string,
     body: string,
@@ -145,6 +147,7 @@ function Harness({
         navigation={navigation}
         projects={projects}
         plans={plans}
+        {...(seed && { seed })}
         create={create}
       />
     </TestReads>
@@ -240,6 +243,41 @@ test("opening from a project scope preselects that project", () => {
   expect(
     screen.getByRole("button", { name: "Project: Desktop app" }),
   ).toBeTruthy();
+});
+
+test("Create ticket from selection seeds the body in the source project, with an empty title, and saves nothing", async () => {
+  const create = vi.fn().mockResolvedValue("T-KQ1");
+  const body =
+    "> Lock the account.\n\nSource: [T-KQ12](ticketd://ticket/T-KQ12)\n";
+  render(
+    <Harness
+      create={create}
+      navigation={{ project: "other", plan: "" }}
+      projects={[
+        { id: "p", name: "Desktop app", path: "/w", paths: ["/w"] },
+        { id: "other", name: "Other", path: "/o", paths: ["/o"] },
+      ]}
+      seed={{ key: 1, body, project: "p" }}
+    />,
+  );
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    "",
+  );
+  expect(
+    screen.getByRole("button", { name: "Project: Desktop app" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Markdown source" }),
+  );
+  expect(
+    screen.getByRole("textbox", { name: "Description source" }),
+  ).toHaveProperty("value", body);
+  expect(screen.getByRole("button", { name: "Create ticket" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(create).not.toHaveBeenCalled();
 });
 
 test("Ctrl+Enter in the title creates the ticket", async () => {

@@ -2255,7 +2255,11 @@ function RecoveredDocumentEditor({
           {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&
-            chatSource(heading, { kind: "document", id: reader.id }))}
+            chatSource(
+              heading,
+              { kind: "document", id: reader.id },
+              { link: documentLinkMarkdown(reader.id, heading) },
+            ))}
         >
           {capture || writing ? (
             <LazyMarkdownEditor
