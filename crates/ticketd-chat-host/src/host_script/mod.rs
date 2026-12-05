@@ -135,7 +135,11 @@ use ticketd_core::{
 };
 
 #[cfg(test)]
+mod antigravity_background;
+#[cfg(test)]
 mod antigravity_sub_agents;
+#[cfg(test)]
+mod codex_background;
 #[cfg(test)]
 mod codex_sub_agents;
 #[cfg(test)]
@@ -192,6 +196,8 @@ pub(crate) struct Runtime {
 pub(crate) enum Harness {
     Claude,
     Codex,
+    /// Codex with the connection's own `thread/backgroundTerminals/list` rounds on.
+    CodexReconciling,
     Antigravity,
 }
 
@@ -200,6 +206,7 @@ impl Harness {
         match self {
             Self::Claude => crate::claude::scripted(),
             Self::Codex => crate::codex::scripted(),
+            Self::CodexReconciling => crate::codex::scripted_reconciling(),
             Self::Antigravity => crate::antigravity::scripted(),
         }
     }
@@ -525,6 +532,12 @@ impl HostScript {
         Self::builder(Harness::Codex)
     }
 
+    /// Codex as `codex()`, but the connection also writes the list requests a turn end,
+    /// a cleaned child or an unseen terminal asks for (the fixture must play them).
+    pub fn codex_reconciling() -> Builder {
+        Self::builder(Harness::CodexReconciling)
+    }
+
     pub fn antigravity() -> Builder {
         Self::builder(Harness::Antigravity)
     }
@@ -727,6 +740,47 @@ impl HostScript {
         call.await
             .expect("the call ran")
             .expect_err("the host did not report success")
+    }
+
+    /// The person presses Stop on one background task, by its native ID, and the host
+    /// accepts it. The harness's answer is the fixture's: play to it with `play_to`.
+    pub async fn stop_background_task(&mut self, native_id: &str) {
+        let (host, chat, native_id) = (
+            self.host.clone(),
+            self.chat.id.clone(),
+            native_id.to_owned(),
+        );
+        self.call("stop a background task", async move {
+            host.stop_background_task(&chat, &native_id).await
+        })
+        .await;
+    }
+
+    /// The person presses Stop on one background task and the host refuses it before the
+    /// harness is asked anything.
+    pub async fn stop_background_task_refused(&mut self, native_id: &str) -> HostError {
+        self.settle().await;
+        self.host
+            .stop_background_task(&self.chat.id, native_id)
+            .await
+            .expect_err("the host refuses it")
+    }
+
+    /// The person presses Stop on one background task, the fixture plays on to `mark` (the
+    /// harness answers the host's request), and the host's answer is returned.
+    pub async fn stop_background_task_then(
+        &mut self,
+        native_id: &str,
+        mark: &str,
+    ) -> Result<(), HostError> {
+        let (host, chat, native_id) = (
+            self.host.clone(),
+            self.chat.id.clone(),
+            native_id.to_owned(),
+        );
+        let call = tokio::spawn(async move { host.stop_background_task(&chat, &native_id).await });
+        self.play_to(mark).await;
+        call.await.expect("the call ran")
     }
 
     /// Whether the adapter has closed the harness's input, waiting a bounded time for it.

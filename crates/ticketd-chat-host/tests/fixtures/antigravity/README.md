@@ -33,3 +33,9 @@ scope, or shell environment propagation inside agy's sandbox.
 `prompt.jsonl`'s startup and the `run_command` frame shape of `resume-full-access.jsonl`
 (`rawOutput` is `{output, exit_code}`), and scripts a command that is still `in_progress`
 when the agent speaks, then keeps reporting after the Prompt's reply. agy was not run for it.
+
+`background_command.jsonl`, `background_command_failed.jsonl`, `background_child.jsonl`,
+`background_interrupted.jsonl` and `background_runtime_loss.jsonl` are the same kind of
+fixture for the whole-host tests (`host_script/antigravity_background.rs`): the handshake
+of `sub_agent_stop.jsonl` followed by scripted `execute` updates. They are not live
+recordings of agy.
