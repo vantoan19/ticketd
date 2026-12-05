@@ -24,7 +24,11 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
-import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import {
+  AllTicketsNavigation,
+  BesideTicket,
+  TicketNavigation,
+} from "@/features/tickets/navigation";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
@@ -502,6 +506,8 @@ export function ChatsView({
       onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
+  // The app's own opener, before this view puts tickets beside the Chat.
+  const openInAllTickets = useContext(TicketNavigation);
   const openBeside = (reference: string) => {
     if (!beside && document.activeElement instanceof HTMLElement)
       opener.current = document.activeElement;
@@ -820,36 +826,38 @@ export function ChatsView({
             {/* The Chat stays in this one place whether or not a ticket is
                 beside it, so its draft and scroll never move. */}
             <TicketNavigation.Provider value={openBeside}>
-              <BesideTicket.Provider value={beside}>
-                <div
-                  className="chat-beside"
-                  data-beside={
-                    beside ? (stacked ? "stacked" : "split") : undefined
-                  }
-                >
-                  <div className="chat-beside-chat">{detailPane}</div>
-                  {beside && active && (
-                    <ChatTicketPane
-                      reference={beside}
-                      chatTitle={
-                        list?.chats.find((row) => row.id === openKey)?.title ??
-                        "Chat"
-                      }
-                      projects={projects ?? []}
-                      plans={plans}
-                      onSelect={(reference) => setBeside(reference)}
-                      onExpand={() => {
-                        setBeside(null, "close");
-                        openInShell?.(beside);
-                      }}
-                      onClose={() => {
-                        closingBeside.current = true;
-                        setBeside(null, "close");
-                      }}
-                    />
-                  )}
-                </div>
-              </BesideTicket.Provider>
+              <AllTicketsNavigation.Provider value={openInAllTickets}>
+                <BesideTicket.Provider value={beside}>
+                  <div
+                    className="chat-beside"
+                    data-beside={
+                      beside ? (stacked ? "stacked" : "split") : undefined
+                    }
+                  >
+                    <div className="chat-beside-chat">{detailPane}</div>
+                    {beside && active && (
+                      <ChatTicketPane
+                        reference={beside}
+                        chatTitle={
+                          list?.chats.find((row) => row.id === openKey)
+                            ?.title ?? "Chat"
+                        }
+                        projects={projects ?? []}
+                        plans={plans}
+                        onSelect={(reference) => setBeside(reference)}
+                        onExpand={() => {
+                          setBeside(null, "close");
+                          openInShell?.(beside);
+                        }}
+                        onClose={() => {
+                          closingBeside.current = true;
+                          setBeside(null, "close");
+                        }}
+                      />
+                    )}
+                  </div>
+                </BesideTicket.Provider>
+              </AllTicketsNavigation.Provider>
             </TicketNavigation.Provider>
           </ResizablePanel>
         </ResizablePanelGroup>

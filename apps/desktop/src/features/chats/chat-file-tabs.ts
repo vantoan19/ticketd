@@ -79,6 +79,33 @@ function createTabStore() {
       if (open.length !== state.open.length)
         publish({ open, active: state.active === key ? null : state.active });
     },
+    /** Keeps only `key` (every file tab when `key` is null: the Main Chat tab's menu). */
+    closeOthers(key: string | null) {
+      const open = state.open.filter((tab) => tab.key === key);
+      if (open.length === state.open.length) return;
+      publish({
+        open,
+        active:
+          state.active && open.some((tab) => tab.key === state.active)
+            ? state.active
+            : (open[0]?.key ?? null),
+      });
+    },
+    /** Closes the tabs after `key` (every file tab when `key` is null). */
+    closeToRight(key: string | null) {
+      const at =
+        key === null ? -1 : state.open.findIndex((tab) => tab.key === key);
+      if (key !== null && at === -1) return;
+      const open = state.open.slice(0, at + 1);
+      if (open.length === state.open.length) return;
+      publish({
+        open,
+        active:
+          state.active && open.some((tab) => tab.key === state.active)
+            ? state.active
+            : key,
+      });
+    },
   };
 }
 

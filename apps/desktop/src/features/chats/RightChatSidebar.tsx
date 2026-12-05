@@ -227,6 +227,7 @@ export function RightChatSidebar({
       {!!branches.length && (
         <SubAgentTree
           chat={chat}
+          items={items}
           branches={branches}
           selected={selected}
           select={select}
