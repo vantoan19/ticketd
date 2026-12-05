@@ -7375,6 +7375,7 @@ mod tests {
         .await
         .expect("child interrupts cannot hold Stop open")
         .unwrap();
+        supervisor.wait_for_save().await.unwrap();
 
         assert!(interrupt.send(()).is_err());
         assert_eq!(

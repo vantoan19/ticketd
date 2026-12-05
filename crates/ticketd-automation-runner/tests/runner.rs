@@ -2218,7 +2218,8 @@ async fn an_unreadable_workspace_refuses_prompt_delivery_with_the_storage_diagno
     }));
 
     check_ownership.send(()).unwrap();
-    settle().await;
+    // The refusal reaches the run once its Chat ending is saved through the journal.
+    eventually(|| f.runs()[0].status != AutomationRunStatus::Running).await;
 
     let detail = Refusal::AutomationPromptOwnershipUnavailable.reason();
     assert!(f.needs_attention().contains(detail));

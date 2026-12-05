@@ -2076,6 +2076,10 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
         .unwrap();
     answer.send(SettingOutcome::ReopenSession).unwrap();
     settle().await;
+    wait_until("the failed reopen saves the paused queue", || {
+        f.core().chat(&id).unwrap().queue_paused
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     let chat = opened.snapshot.chat;
