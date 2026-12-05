@@ -12,6 +12,7 @@ import {
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
+  Activity,
   Archive,
   ArrowLeft,
   BellOff,
@@ -55,6 +56,8 @@ import type { ChatSummary, Retention } from "@/features/chats/client";
 import { useTakenOverLine } from "@/features/automations/use-taken-over-line";
 import { ChatDetail, type ViewTarget } from "@/features/chats/ChatDetail";
 import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
+import { Tooltip } from "@/components/ui/tooltip";
+import { tasksWords } from "@/features/chats/background-tasks";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
@@ -93,7 +96,10 @@ const FILTERS: { value: ChatFilter; label: string }[] = [
 
 function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
   if (
-    (filter === "working" && !isLive(chat)) ||
+    // Monitoring Chats are under Working too; their row says Monitoring.
+    (filter === "working" &&
+      !isLive(chat) &&
+      chat.status.rank !== "monitoring") ||
     (filter === "unread" && !chat.status.unseen)
   )
     return false;
@@ -103,6 +109,27 @@ function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
     chat.first_ticket,
     ...chat.tickets.map((ticket) => ticket.reference),
   ].some((text) => text?.toLowerCase().includes(query));
+}
+
+/**
+ * Monitors and long-running tasks keep running beside a Done or Idle Chat: a
+ * quiet count, never a status word, since they hold nothing.
+ */
+function QuietTasks({ chat }: { chat: ChatSummary }) {
+  const n = chat.quiet_tasks ?? 0;
+  if (n === 0 || (chat.status.rank !== "done" && chat.status.rank !== "idle"))
+    return null;
+  return (
+    <Tooltip
+      content={`${tasksWords(n)} running. ${n === 1 ? "It doesn't" : "They don't"} hold Done.`}
+    >
+      <span className="chat-row-quiet">
+        <Activity size={12} aria-hidden="true" />
+        <span aria-hidden="true">{n}</span>
+        <span className="sr-only">{`, ${tasksWords(n)} running`}</span>
+      </span>
+    </Tooltip>
+  );
 }
 
 /**
@@ -248,6 +275,7 @@ function ChatRow({
               activity={chat.activity}
               spinner
             />
+            <QuietTasks chat={chat} />
             <RowContext chat={chat} />
           </span>
           {chat.status.unseen && <span className="sr-only">, unread</span>}
