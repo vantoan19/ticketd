@@ -6755,6 +6755,67 @@ mod tests {
         assert_eq!(state.turn_running, Some(false));
     }
 
+    /// What the host sends of a Codex Chat whose main command still runs after its turn: the
+    /// host's stored history (`background_main.stored.json`, written by its test) and the live
+    /// state it has then. The file is what `codex-background-task-view.test.ts` parses. The
+    /// task's elapsed time is read at a fixed moment. Regenerated only with
+    /// `TICKETD_UPDATE_VIEW_FIXTURES=1`.
+    #[test]
+    fn the_view_of_a_codex_task_is_the_contract_the_interface_parses() {
+        let stored_file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../crates/ticketd-chat-host/tests/fixtures/codex/background_main.stored.json"
+        );
+        let view_file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/features/chats/codex-background-task-view.json"
+        );
+        let stored: ticketd_core::ChatSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(stored_file).expect("stored"))
+                .expect("the stored history reads");
+        assert_eq!(stored.background_tasks.len(), 1);
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents)
+            .with_background_tasks(&stored.background_tasks);
+        let live = ChatLive {
+            background_tasks: 1,
+            ..ChatLive::idle()
+        };
+        let state = super::chat_state(&stored.chat, &live, &tracker, &Surroundings::default());
+        let rows: Vec<Item> = stored
+            .items
+            .iter()
+            .flat_map(|record| items(record, &stored.chat, &live, None, &tracker))
+            .collect();
+        let mut built = json!({"chat": state, "items": rows, "cursor": 0});
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-27T10:01:30Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        built["chat"]["background_tasks"] = serde_json::to_value(background_task_views(
+            &stored.background_tasks,
+            &stored.chat,
+            at,
+        ))
+        .unwrap();
+        let view = serde_json::to_string_pretty(&built).unwrap();
+        if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
+            std::fs::write(view_file, format!("{view}\n")).expect("the view is written");
+        }
+        let kept = std::fs::read_to_string(view_file).expect(
+            "the view; regenerate it with TICKETD_UPDATE_VIEW_FIXTURES=1 cargo test -p ticketd-desktop --lib chat_view",
+        );
+        assert!(
+            kept.trim_end() == view,
+            "the view changed; if that is intended, regenerate {view_file} with TICKETD_UPDATE_VIEW_FIXTURES=1"
+        );
+        // A Codex task's output is read over the harness's own connection, and Codex can stop
+        // one task alone.
+        let task = &built["chat"]["background_tasks"][0];
+        assert_eq!(task["output_source"], "rpc");
+        assert_eq!(task["stoppable"], true);
+        assert_eq!(task["state"], "running");
+        assert!(task["owner"].is_null());
+    }
+
     #[test]
     fn the_view_of_a_sub_agent_that_speaks_is_the_contract_the_interface_parses() {
         let (_, state, rows) = pinned_view(STORED_MESSAGES, VIEW_MESSAGES);
