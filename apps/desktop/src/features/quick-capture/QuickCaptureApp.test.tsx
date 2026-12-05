@@ -116,28 +116,63 @@ describe("QuickCaptureApp", () => {
 
   it("stages multiple screenshots and pasted images, allows removal, and submits with Cmd+Enter", async () => {
     const user = userEvent.setup();
-    const client = makeClient();
+    let captureCount = 0;
+    const client = makeClient({
+      captureScreenshot: vi.fn(async () => {
+        captureCount += 1;
+        return {
+          status: "captured" as const,
+          filename: `screenshot-${captureCount}.png`,
+          dataBase64: "iVBORw0KGgo=",
+          byteSize: 2048,
+        };
+      }),
+    });
     render(<QuickCaptureApp client={client} />);
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
     });
 
-    // Capture a screenshot
+    // Capture two screenshots
     await user.click(screen.getByRole("button", { name: "Screenshot" }));
     await waitFor(() => {
       expect(screen.getByText("screenshot-1.png")).toBeTruthy();
     });
+    await user.click(screen.getByRole("button", { name: "Screenshot" }));
+    await waitFor(() => {
+      expect(screen.getByText("screenshot-2.png")).toBeTruthy();
+    });
 
-    // Type title and body
-    await user.type(
-      screen.getByLabelText("Ticket title"),
-      "Fix menu bar spacing",
+    // Paste an image from clipboard
+    const pasted = new File(["pngbytes"], "pasted.png", { type: "image/png" });
+    const titleInput = screen.getByLabelText("Ticket title");
+    fireEvent.paste(titleInput, {
+      clipboardData: {
+        items: [
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => pasted,
+          },
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByText("pasted.png")).toBeTruthy();
+    });
+
+    // Remove the first screenshot, leaving screenshot-2.png and pasted.png
+    await user.click(
+      screen.getByRole("button", { name: "Remove screenshot-1.png" }),
     );
-    await user.type(screen.getByLabelText("Notes"), "Captured from macOS.");
+    expect(screen.queryByText("screenshot-1.png")).toBeNull();
 
-    // Submit via Create ticket button
-    await user.click(screen.getByRole("button", { name: /Create ticket/i }));
+    // Type title and body, then submit via Cmd+Enter
+    await user.type(titleInput, "Fix menu bar spacing");
+    await user.type(screen.getByLabelText("Notes"), "Captured from macOS.");
+    fireEvent.keyDown(titleInput, { key: "Enter", metaKey: true });
+
     await waitFor(() => {
       expect(client.submit).toHaveBeenCalledTimes(1);
     });
@@ -148,8 +183,11 @@ describe("QuickCaptureApp", () => {
     expect(submitted.title).toBe("Fix menu bar spacing");
     expect(submitted.projectId).toBe("proj-1");
     expect(submitted.openAfter).toBe(false);
-    expect(submitted.images).toHaveLength(1);
-    expect(submitted.images[0]?.filename).toBe("screenshot-1.png");
+    expect(submitted.images.map((img) => img.filename)).toEqual([
+      "screenshot-2.png",
+      "pasted.png",
+    ]);
+    expect(submitted.images.every((img) => Boolean(img.id))).toBe(true);
     expect(client.notifyCreated).toHaveBeenCalledTimes(1);
   });
 

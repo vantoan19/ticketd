@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -31,17 +31,19 @@ const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 function acceleratorFromEvent(event: KeyboardEvent): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
   const parts: string[] = [];
-  if (event.metaKey || event.ctrlKey) parts.push("CmdOrCtrl");
+  if (event.metaKey) parts.push("Super");
+  if (event.ctrlKey) parts.push("Control");
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
   if (parts.length === 0) return null;
 
-  let key = event.key;
-  if (key === " ") key = "Space";
-  else if (key.length === 1) key = key.toUpperCase();
+  let key: string | null = null;
+  if (event.code === "Space" || event.key === " ") key = "Space";
   else if (/^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
   else if (/^Digit[0-9]$/.test(event.code)) key = event.code.slice(5);
-  else if (!/^F([1-9]|1[0-2])$/.test(key)) return null;
+  else if (/^F([1-9]|1[0-2])$/.test(event.key)) key = event.key;
+  else if (/^[A-Za-z0-9]$/.test(event.key)) key = event.key.toUpperCase();
+  if (!key) return null;
 
   parts.push(key);
   return parts.join("+");
@@ -58,6 +60,8 @@ export function QuickCapturePage({
     keepInTrayOnClose: true,
     shortcut: DEFAULT_SHORTCUT,
   });
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [shortcutStatus, setShortcutStatus] = useState<ShortcutStatus>({
     configured: DEFAULT_SHORTCUT,
     active: false,
@@ -71,37 +75,67 @@ export function QuickCapturePage({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    void Promise.all([
-      client.settings().catch(() => null),
-      client.shortcutStatus().catch(() => null),
-      client.screenCapturePermission().catch(() => null),
-    ]).then(([loadedSettings, loadedStatus, loadedPerm]) => {
-      if (!live) return;
-      if (loadedSettings) setSettings(loadedSettings);
+  const loadAll = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const loadedSettings = await client.settings();
+      const [loadedStatus, loadedPerm] = await Promise.all([
+        client.shortcutStatus().catch(() => null),
+        client.screenCapturePermission().catch(() => null),
+      ]);
+      setSettings(loadedSettings);
       if (loadedStatus) setShortcutStatus(loadedStatus);
       if (loadedPerm) setPermission(loadedPerm);
-    });
+      setLoaded(true);
+    } catch (reason) {
+      setLoaded(false);
+      setLoadError(failureText(reason, "load Quick Capture settings"));
+    }
+  }, [client]);
+
+  useEffect(() => {
+    let live = true;
+    void client
+      .settings()
+      .then(async (loadedSettings) => {
+        const [loadedStatus, loadedPerm] = await Promise.all([
+          client.shortcutStatus().catch(() => null),
+          client.screenCapturePermission().catch(() => null),
+        ]);
+        if (!live) return;
+        setSettings(loadedSettings);
+        if (loadedStatus) setShortcutStatus(loadedStatus);
+        if (loadedPerm) setPermission(loadedPerm);
+        setLoaded(true);
+      })
+      .catch((reason: unknown) => {
+        if (!live) return;
+        setLoaded(false);
+        setLoadError(failureText(reason, "load Quick Capture settings"));
+      });
     return () => {
       live = false;
     };
   }, [client]);
 
-  const persist = async (next: QuickCaptureSettings) => {
-    setError(null);
-    setSaving(true);
-    try {
-      const saved = await client.setSettings(next);
-      setSettings(saved);
-      const status = await client.shortcutStatus().catch(() => null);
-      if (status) setShortcutStatus(status);
-    } catch (reason) {
-      setError(failureText(reason, "save Quick Capture settings"));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const persist = useCallback(
+    async (next: QuickCaptureSettings) => {
+      if (!loaded || saving) return;
+      setError(null);
+      setSaving(true);
+      try {
+        const saved = await client.setSettings(next);
+        setSettings(saved);
+        const status = await client.shortcutStatus().catch(() => null);
+        if (status) setShortcutStatus(status);
+      } catch (reason) {
+        setError(failureText(reason, "save Quick Capture settings"));
+      } finally {
+        setSaving(false);
+      }
+    },
+    [client, loaded, saving],
+  );
 
   useEffect(() => {
     if (!recording) return;
@@ -112,6 +146,7 @@ export function QuickCapturePage({
         setRecording(false);
         return;
       }
+      if (saving || !loaded) return;
       const accel = acceleratorFromEvent(event);
       if (!accel) return;
       setRecording(false);
@@ -119,14 +154,27 @@ export function QuickCapturePage({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recording, settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loaded, persist, recording, saving, settings]);
 
-  const tokens = settings.shortcut
-    ? shortcutTokens(settings.shortcut, macos)
-    : [];
+  const controlsDisabled = !loaded || saving;
+  const tokens =
+    loaded && settings.shortcut ? shortcutTokens(settings.shortcut, macos) : [];
 
   return (
     <SettingsPage {...sectionMeta("quick-capture")}>
+      {loadError && (
+        <Alert tone="error" size="compact" role="alert">
+          <AlertDescription>{loadError}</AlertDescription>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            onClick={() => void loadAll()}
+          >
+            Retry
+          </Button>
+        </Alert>
+      )}
       {error && (
         <Alert tone="error" size="compact" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -144,7 +192,7 @@ export function QuickCapturePage({
               <Switch
                 aria-labelledby="qc-tray-enabled-label"
                 checked={settings.trayEnabled}
-                disabled={saving}
+                disabled={controlsDisabled}
                 onCheckedChange={(trayEnabled) =>
                   void persist({ ...settings, trayEnabled })
                 }
@@ -160,7 +208,7 @@ export function QuickCapturePage({
               <Switch
                 aria-labelledby="qc-keep-running-label"
                 checked={settings.keepInTrayOnClose}
-                disabled={saving}
+                disabled={controlsDisabled}
                 onCheckedChange={(keepInTrayOnClose) =>
                   void persist({ ...settings, keepInTrayOnClose })
                 }
@@ -182,6 +230,10 @@ export function QuickCapturePage({
                   <span className="quick-capture-shortcut-hint">
                     Press keys…
                   </span>
+                ) : !loaded ? (
+                  <span className="quick-capture-shortcut-hint">
+                    {loadError ? "Unavailable" : "Loading…"}
+                  </span>
                 ) : tokens.length > 0 ? (
                   <span className="ui-kbd-group">
                     {tokens.map((token) => (
@@ -195,30 +247,35 @@ export function QuickCapturePage({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={saving}
+                  disabled={controlsDisabled}
                   onClick={() => setRecording((current) => !current)}
                 >
                   {recording ? "Cancel" : settings.shortcut ? "Change" : "Set"}
                 </Button>
-                {settings.shortcut !== DEFAULT_SHORTCUT && !recording && (
+                {loaded &&
+                  settings.shortcut !== DEFAULT_SHORTCUT &&
+                  !recording && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={controlsDisabled}
+                      onClick={() =>
+                        void persist({
+                          ...settings,
+                          shortcut: DEFAULT_SHORTCUT,
+                        })
+                      }
+                    >
+                      Reset
+                    </Button>
+                  )}
+                {loaded && settings.shortcut && !recording && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    disabled={saving}
-                    onClick={() =>
-                      void persist({ ...settings, shortcut: DEFAULT_SHORTCUT })
-                    }
-                  >
-                    Reset
-                  </Button>
-                )}
-                {settings.shortcut && !recording && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={saving}
+                    disabled={controlsDisabled}
                     onClick={() =>
                       void persist({ ...settings, shortcut: null })
                     }
@@ -249,10 +306,14 @@ export function QuickCapturePage({
               permission.supported ? (
                 <div className="quick-capture-permission-controls">
                   {permission.status === "granted" && (
-                    <StatusLabel tone="ready">Allowed</StatusLabel>
+                    <StatusLabel tone="ready">
+                      Last capture succeeded
+                    </StatusLabel>
                   )}
                   {permission.status === "denied" && (
-                    <StatusLabel tone="blocked">Needs permission</StatusLabel>
+                    <StatusLabel tone="blocked">
+                      Denied on last capture
+                    </StatusLabel>
                   )}
                   <Button
                     type="button"

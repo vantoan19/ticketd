@@ -954,7 +954,7 @@ transparent monochrome template icon derived from `app-icon.svg`
 standard app icon. Left-click toggles the floating `"quick-capture"` Tauri window;
 right-click opens the native tray menu, including live Chat counts when active.
 
-Device-local preferences (`trayEnabled`, `keepInTrayOnClose`, `globalShortcut`) live
+Device-local preferences (`trayEnabled`, `keepInTrayOnClose`, `shortcut`) live
 in `app_config_dir()/quick-capture.json` (`quick_capture_prefs.rs`), written
 atomically and never synced into the SQLite Workspace. Global shortcut registration
 uses `tauri-plugin-global-shortcut` (`quick_capture.rs`) and reports live registration

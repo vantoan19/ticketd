@@ -25,22 +25,64 @@ const isQuickCaptureWindow =
 
 if (isQuickCaptureWindow) {
   document.documentElement.classList.add("qc-window");
-  const [{ QuickCaptureApp }, { MotionProvider }] = await Promise.all([
-    import("@/features/quick-capture/QuickCaptureApp"),
-    import("@/components/ui/motion"),
-  ]);
-  createRoot(root, {
-    onUncaughtError(error) {
-      errors.report(error);
-      console.error(error);
-    },
-  }).render(
-    <StrictMode>
-      <MotionProvider>
-        <QuickCaptureApp />
-      </MotionProvider>
-    </StrictMode>,
-  );
+  const renderQuickCaptureFailure = () => {
+    root.replaceChildren();
+    const wrap = document.createElement("div");
+    wrap.className = "qc-root";
+    wrap.style.padding = "20px";
+    wrap.style.gap = "12px";
+    const title = document.createElement("p");
+    title.textContent = "Quick Capture couldn't load.";
+    title.style.margin = "0";
+    title.style.fontWeight = "600";
+    const actions = document.createElement("div");
+    actions.style.display = "flex";
+    actions.style.gap = "8px";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Try again";
+    retry.className = "ui-button ui-button-outline h-8 px-3";
+    retry.addEventListener("click", () => window.location.reload());
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Hide";
+    close.className = "ui-button ui-button-ghost h-8 px-3";
+    close.addEventListener("click", () => {
+      const native = (
+        window as {
+          __TAURI_INTERNALS__?: {
+            invoke?: (cmd: string) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      void native?.invoke?.("quick_capture_hide");
+    });
+    actions.append(retry, close);
+    wrap.append(title, actions);
+    root.append(wrap);
+  };
+  try {
+    const [{ QuickCaptureApp }, { MotionProvider }] = await Promise.all([
+      import("@/features/quick-capture/QuickCaptureApp"),
+      import("@/components/ui/motion"),
+    ]);
+    createRoot(root, {
+      onUncaughtError(error) {
+        errors.report(error);
+        console.error(error);
+      },
+    }).render(
+      <StrictMode>
+        <MotionProvider>
+          <QuickCaptureApp />
+        </MotionProvider>
+      </StrictMode>,
+    );
+  } catch (error) {
+    errors.report(error);
+    console.error(error);
+    renderQuickCaptureFailure();
+  }
 } else {
   // The boot module: public/theme.js has painted the stored theme, so the window
   // shows now, while the application's modules load.

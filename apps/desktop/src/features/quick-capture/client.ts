@@ -33,10 +33,19 @@ export const QuickCaptureSubmitResultSchema = z.object({
   documentId: z.string().nullable(),
   attachmentCount: z.number(),
   queuedForDrive: z.boolean(),
+  warning: z.string().nullable().optional(),
 });
 export type QuickCaptureSubmitResult = z.infer<
   typeof QuickCaptureSubmitResultSchema
 >;
+
+export const QuickCaptureOpenEventSchema = z.object({
+  seq: z.number().int().nonnegative().default(0),
+  mode: z.enum(["ticket", "document"]).nullable(),
+  startScreenshot: z.boolean(),
+  activeProjectId: z.string().nullable(),
+});
+export type QuickCaptureOpenEvent = z.infer<typeof QuickCaptureOpenEventSchema>;
 
 export const ScreenCaptureResultSchema = z.discriminatedUnion("status", [
   z.object({
@@ -61,6 +70,7 @@ export type ScreenCapturePermission = z.infer<
 >;
 
 export type StagedImagePayload = {
+  id?: string;
   filename: string;
   dataBase64: string;
 };
@@ -78,14 +88,9 @@ export type QuickCaptureSubmitInput = {
   requestId: string;
 };
 
-export type QuickCaptureOpenEvent = {
-  mode: CaptureKind | null;
-  startScreenshot: boolean;
-  activeProjectId: string | null;
-};
-
 export type QuickCaptureClient = {
   context: () => Promise<QuickCaptureContext>;
+  takePendingOpen?: () => Promise<QuickCaptureOpenEvent | null>;
   projects: () => Promise<Project[]>;
   plans: () => Promise<Plan[]>;
   tags: () => Promise<string[]>;
@@ -113,6 +118,13 @@ export const defaultQuickCaptureClient: QuickCaptureClient = {
   async context() {
     const raw = await invoke<unknown>("quick_capture_context");
     return QuickCaptureContextSchema.parse(raw);
+  },
+  async takePendingOpen() {
+    if (!hasTauri()) return null;
+    const raw = await invoke<unknown>("quick_capture_take_pending_open");
+    if (raw === null || raw === undefined) return null;
+    const parsed = QuickCaptureOpenEventSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
   },
   projects: () => ticketClient.listProjects(),
   plans: () => ticketClient.listPlans(),

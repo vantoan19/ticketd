@@ -6,14 +6,21 @@
 //! multiple Spaces, and `Esc` cancellation. Temporary files are always deleted via
 //! a RAII guard before returning.
 
+#[cfg(any(target_os = "macos", test))]
 use std::fs;
+#[cfg(any(target_os = "macos", test))]
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(any(target_os = "macos", test))]
 use base64::Engine;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
+use tauri::{AppHandle, State};
+#[cfg(target_os = "macos")]
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "macos")]
@@ -23,7 +30,10 @@ const SCREEN_RECORDING_SETTINGS_URL: &str =
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PermissionStatus {
+    // Constructed on macOS after an interactive capture attempt succeeds or is denied.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Granted,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Denied,
     Unknown,
 }
@@ -38,6 +48,8 @@ pub struct ScreenCapturePermission {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum ScreenCaptureResult {
+    // Constructed on macOS (and in cross-platform unit tests) for interactive screenshot capture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Captured {
         filename: String,
         #[serde(rename = "dataBase64")]
@@ -45,14 +57,15 @@ pub enum ScreenCaptureResult {
         #[serde(rename = "byteSize")]
         byte_size: usize,
     },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancelled,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     PermissionDenied,
     // Constructed on non-macOS targets where native interactive capture is not shipped in v1.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Unsupported,
-    Failed {
-        message: String,
-    },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Failed { message: String },
 }
 
 pub struct ScreenCaptureState {
@@ -67,11 +80,13 @@ impl Default for ScreenCaptureState {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub enum RunnerOutput {
     Exited { success: bool, stderr: String },
     SpawnFailed(String),
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub trait ScreenCaptureRunner {
     fn capture(&self, output_path: &Path) -> RunnerOutput;
 }
@@ -96,14 +111,17 @@ impl ScreenCaptureRunner for MacOsScreenCaptureRunner {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct TempFileGuard(PathBuf);
 
+#[cfg(any(target_os = "macos", test))]
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn is_permission_error(stderr: &str) -> bool {
     let lower = stderr.to_ascii_lowercase();
     lower.contains("could not create image from display")
@@ -114,6 +132,7 @@ fn is_permission_error(stderr: &str) -> bool {
         || lower.contains("cgdisplay")
 }
 
+#[cfg(target_os = "macos")]
 fn timestamped_filename() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -124,6 +143,7 @@ fn timestamped_filename() -> String {
 
 /// Executes an interactive screenshot through `runner`, validates size against
 /// `upload_limit`, encodes PNG bytes as base64, and guarantees temp file removal.
+#[cfg(any(target_os = "macos", test))]
 pub fn run_interactive_capture(
     runner: &impl ScreenCaptureRunner,
     temp_dir: &Path,
@@ -353,5 +373,13 @@ mod tests {
         assert!(matches!(result, ScreenCaptureResult::Failed { .. }));
         let temp = captured_path.lock().unwrap().clone().unwrap();
         assert!(!temp.exists());
+    }
+
+    #[test]
+    fn maps_spawn_failure_to_failed_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = FakeRunner(|_: &Path| RunnerOutput::SpawnFailed("not found".into()));
+        let result = run_interactive_capture(&runner, dir.path(), 1024, "shot.png".to_owned());
+        assert!(matches!(result, ScreenCaptureResult::Failed { .. }));
     }
 }

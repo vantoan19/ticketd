@@ -2982,6 +2982,7 @@ fn request_quit(app: &tauri::AppHandle) {
     if chat_commands::confirms_quit(app) {
         return;
     }
+    chat_commands::mark_quit_confirmed(app);
     match app.get_webview_window("main") {
         Some(window) => {
             if let Err(error) = window.close() {
@@ -3644,6 +3645,7 @@ pub fn run() -> Result<(), tauri::Error> {
             quick_capture_prefs::set_quick_capture_settings,
             quick_capture::set_active_project_context,
             quick_capture::quick_capture_context,
+            quick_capture::quick_capture_take_pending_open,
             quick_capture::quick_capture_shortcut_status,
             quick_capture::quick_capture_hide,
             quick_capture::quick_capture_set_blur_guard,

@@ -242,6 +242,7 @@ pub fn watch_overview(app: &AppHandle) {
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
             set_badge(&app, overview.app_icon);
+            tray::update_chat_overview(&app, &overview);
             Some(emit_overview(&app, overview, current.as_ref()))
         } else {
             None
@@ -1220,6 +1221,14 @@ fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
         chat_close_action(bridge),
         bridge.quit_confirmed.load(Ordering::SeqCst),
     ) == CloseDecision::HideToTray
+}
+
+/// Marks an explicit Quit request so the main window's `CloseRequested` handler
+/// proceeds through the page's exit/upload guards instead of hiding to the tray.
+pub fn mark_quit_confirmed(app: &AppHandle) {
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.quit_confirmed.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Quit was asked for while Chats are working or runs going and the person has not

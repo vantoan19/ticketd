@@ -78,6 +78,9 @@ pub fn normalize_shortcut(shortcut: Option<String>) -> Result<Option<String>, St
     if normalized.len() > 64 {
         return Err("Shortcut is too long".to_owned());
     }
+    normalized
+        .parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .map_err(|error| format!("Shortcut isn't supported: {error}"))?;
     Ok(Some(normalized))
 }
 

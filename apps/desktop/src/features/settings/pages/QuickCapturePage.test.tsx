@@ -69,6 +69,9 @@ describe("QuickCapturePage", () => {
     const keepSwitch = screen.getByRole("switch", {
       name: "Keep running in tray when closing the window",
     });
+    await waitFor(() => {
+      expect((keepSwitch as HTMLButtonElement).disabled).toBe(false);
+    });
     expect(traySwitch.getAttribute("aria-checked")).toBe("true");
     expect(keepSwitch.getAttribute("aria-checked")).toBe("true");
 
@@ -86,14 +89,18 @@ describe("QuickCapturePage", () => {
     const user = userEvent.setup();
     const client = makeClient({
       shortcutStatus: vi.fn(async () => ({
-        configured: "CmdOrCtrl+Shift+K",
+        configured: "Super+Shift+K",
         active: false,
         error: "Shortcut is unavailable or in use by another app",
       })),
     });
     render(<QuickCapturePage client={client} />);
 
-    await user.click(screen.getByRole("button", { name: "Change" }));
+    const changeBtn = screen.getByRole("button", { name: "Change" });
+    await waitFor(() => {
+      expect((changeBtn as HTMLButtonElement).disabled).toBe(false);
+    });
+    await user.click(changeBtn);
     expect(screen.getByText("Press keys…")).toBeTruthy();
 
     fireEvent.keyDown(window, {
@@ -106,7 +113,7 @@ describe("QuickCapturePage", () => {
       expect(client.setSettings).toHaveBeenCalledWith({
         trayEnabled: true,
         keepInTrayOnClose: true,
-        shortcut: "CmdOrCtrl+Shift+K",
+        shortcut: "Super+Shift+K",
       });
     });
     expect(
@@ -125,11 +132,52 @@ describe("QuickCapturePage", () => {
     render(<QuickCapturePage client={client} />);
 
     await waitFor(() => {
-      expect(screen.getByText("Needs permission")).toBeTruthy();
+      expect(screen.getByText("Denied on last capture")).toBeTruthy();
     });
     await user.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
     expect(client.openScreenCaptureSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables preference writes on settings load failure and lets the user retry", async () => {
+    const user = userEvent.setup();
+    let failOnce = true;
+    const client = makeClient({
+      settings: vi.fn(async () => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("Could not read preferences");
+        }
+        return {
+          trayEnabled: true,
+          keepInTrayOnClose: true,
+          shortcut: "Alt+Shift+T",
+        };
+      }),
+    });
+    render(<QuickCapturePage client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    });
+    expect(
+      (
+        screen.getByRole("switch", {
+          name: "Show icon in menu bar",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByRole("switch", {
+            name: "Show icon in menu bar",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
   });
 });

@@ -45,27 +45,41 @@ export function KeyboardShortcutsPage() {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const macos = modifierKeyLabel() === "⌘";
-  const [quickCaptureShortcut, setQuickCaptureShortcut] = useState<
-    string | null
-  >("Alt+Shift+T");
+  const [quickCaptureState, setQuickCaptureState] = useState<
+    | { kind: "loading" }
+    | { kind: "loaded"; shortcut: string | null }
+    | { kind: "error" }
+  >({ kind: "loading" });
   useEffect(() => {
     let live = true;
     void defaultQuickCaptureClient
       .settings()
       .then((prefs) => {
-        if (live) setQuickCaptureShortcut(prefs.shortcut);
+        if (live) {
+          setQuickCaptureState({ kind: "loaded", shortcut: prefs.shortcut });
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setQuickCaptureState({ kind: "error" });
+      });
     return () => {
       live = false;
     };
   }, []);
+  const quickCaptureShortcut =
+    quickCaptureState.kind === "loaded" ? quickCaptureState.shortcut : null;
+  const quickCaptureSearchLabel =
+    quickCaptureState.kind === "loaded"
+      ? (quickCaptureState.shortcut ?? "Off")
+      : quickCaptureState.kind === "error"
+        ? "Unavailable"
+        : "";
   const quickCaptureMatches =
     !needle ||
     [
       "Open Quick Capture",
       "Works from any application. Configure in Preferences › Quick capture.",
-      quickCaptureShortcut ?? "Off",
+      quickCaptureSearchLabel,
       "Everywhere",
     ]
       .join(" ")
@@ -111,7 +125,11 @@ export function KeyboardShortcutsPage() {
                 description="Works from any application. Configure in Preferences › Quick capture."
                 trailing={
                   <span className="shortcut-keys">
-                    {quickCaptureTokens.length > 0 ? (
+                    {quickCaptureState.kind === "loading" ? (
+                      <span className="text-muted-foreground">Loading…</span>
+                    ) : quickCaptureState.kind === "error" ? (
+                      <span className="text-muted-foreground">Unavailable</span>
+                    ) : quickCaptureTokens.length > 0 ? (
                       <span className="ui-kbd-group">
                         {quickCaptureTokens.map((token) => (
                           <Kbd key={token}>{token}</Kbd>

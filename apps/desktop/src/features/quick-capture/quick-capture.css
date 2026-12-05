@@ -10,6 +10,7 @@ html.qc-window body {
 
 .qc-root {
   width: 100%;
+  max-height: 100vh;
   border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--foreground);
@@ -49,6 +50,8 @@ html.qc-window body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .qc-drop-active {
@@ -74,7 +77,9 @@ html.qc-window body {
 .qc-title-input:focus-visible,
 .qc-body-input:focus-visible {
   box-shadow: none;
-  outline: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-segment);
 }
 
 .qc-title-input::placeholder {
@@ -329,28 +334,6 @@ html.qc-window body {
   align-items: center;
   gap: 6px;
   flex: none;
-}
-
-.qc-lightbox-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 50;
-}
-
-.qc-lightbox-card {
-  width: 100%;
-  max-height: 100%;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
 }
 
 .qc-lightbox-head {

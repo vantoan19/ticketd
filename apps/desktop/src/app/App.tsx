@@ -878,13 +878,13 @@ function AppContent() {
       scopedProject && !scopedProject.archived ? scopedProject.id : null,
     onOpenTicket: (ref) => {
       void reportChange();
-      setSelected(ref);
-      openView("tickets");
+      openExternal(ref);
+      nav.openRecord("tickets", { key: ticketsKey, record: ref });
     },
     onOpenDocument: (id) => {
       void reportChange();
-      setDocumentTarget({ id, key: Date.now() });
-      openView("documents");
+      setDocumentTarget({ id, key: ++documentTargetKey.current });
+      nav.openRecord("documents", { record: id });
     },
     onOpenChats: () => {
       openView("chats");

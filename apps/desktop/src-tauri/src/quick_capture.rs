@@ -2,7 +2,7 @@
 //! Ticket / Document submission.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -52,10 +52,11 @@ pub struct QuickCaptureContext {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct OpenModePayload {
-    mode: Option<CaptureKind>,
-    start_screenshot: bool,
-    active_project_id: Option<String>,
+pub struct OpenModePayload {
+    pub seq: u64,
+    pub mode: Option<CaptureKind>,
+    pub start_screenshot: bool,
+    pub active_project_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -68,6 +69,8 @@ enum OpenRecordDestination {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagedImageInput {
+    #[serde(default)]
+    pub id: Option<String>,
     pub filename: String,
     pub data_base64: String,
 }
@@ -95,6 +98,7 @@ pub struct QuickCaptureSubmitResult {
     pub document_id: Option<String>,
     pub attachment_count: usize,
     pub queued_for_drive: bool,
+    pub warning: Option<String>,
 }
 
 pub struct QuickCaptureState {
@@ -102,6 +106,8 @@ pub struct QuickCaptureState {
     registered_shortcut: Mutex<Option<String>>,
     shortcut_status: Mutex<ShortcutStatus>,
     suppress_blur_hide: AtomicBool,
+    open_seq: AtomicU64,
+    pending_open: Mutex<Option<OpenModePayload>>,
 }
 
 impl Default for QuickCaptureState {
@@ -115,6 +121,8 @@ impl Default for QuickCaptureState {
                 error: None,
             }),
             suppress_blur_hide: AtomicBool::new(false),
+            open_seq: AtomicU64::new(0),
+            pending_open: Mutex::new(None),
         }
     }
 }
@@ -143,16 +151,46 @@ pub fn compose_markdown_body(body: &str, embeds: &[(String, String)]) -> String 
     }
 }
 
-/// Core offline-first submit routine: imports every staged image locally first,
-/// appends Markdown image embeds, creates the Ticket or Document, and returns any
-/// pending Google Drive background upload items if Settings › Files is Drive.
+/// Core offline-first submit routine: pre-validates capture inputs before importing
+/// images so invalid drafts do not create orphan local snapshots, imports every staged
+/// image using a stable per-image request ID, creates the Ticket or Document, and
+/// returns any pending Google Drive background upload items.
 pub fn persist_capture(
     workspace: &mut Workspace,
     input: &QuickCaptureSubmitInput,
-    decoded_images: &[(String, Vec<u8>)],
+    decoded_images: &[(String, String, Vec<u8>)],
 ) -> Result<(QuickCaptureSubmitResult, Vec<PendingDriveUpload>), ticketd_core::Error> {
+    if input.kind == CaptureKind::Ticket {
+        let trimmed_title = input.title.trim();
+        if trimmed_title.is_empty() {
+            return Err(ticketd_core::Error::EmptyTitle);
+        }
+        if trimmed_title.chars().count() > 1000 {
+            return Err(ticketd_core::Error::Attachment(
+                "Ticket title must be 1000 characters or fewer".into(),
+            ));
+        }
+    } else if input.title.trim().is_empty()
+        && input.body.trim().is_empty()
+        && decoded_images.is_empty()
+    {
+        return Err(ticketd_core::Error::Attachment(
+            "Add a title, note, or image to create a Document.".into(),
+        ));
+    }
+
+    if let Some(plan_id) = input.plan_id.as_deref().filter(|id| !id.trim().is_empty()) {
+        let view = workspace.show_plan_overview(plan_id)?;
+        if view.plan.archived {
+            return Err(ticketd_core::Error::Attachment(
+                "The selected Plan is archived. Clear or choose an active Plan and try again."
+                    .into(),
+            ));
+        }
+    }
+
     let limit = workspace.attachment_upload_limit()?;
-    for (_, bytes) in decoded_images {
+    for (_, _, bytes) in decoded_images {
         if bytes.len() as u64 > limit {
             return Err(ticketd_core::Error::UploadLimit { limit });
         }
@@ -165,17 +203,17 @@ pub fn persist_capture(
     };
 
     let mut imported = Vec::with_capacity(decoded_images.len());
-    for (index, (filename, bytes)) in decoded_images.iter().enumerate() {
-        let img_req_id = format!("{}-img-{index}", input.request_id);
+    for (image_key, filename, bytes) in decoded_images {
+        let img_req_id = format!("qc-img-{image_key}");
         let attachment =
             workspace.import_attachment_bytes(&img_req_id, filename, bytes, |_, _| true)?;
         let uri = format!("ticketd://attachment/{workspace_id}/{}", attachment.id);
-        imported.push((attachment, filename.clone(), uri));
+        imported.push((image_key.clone(), attachment, filename.clone(), uri));
     }
 
     let embeds: Vec<(String, String)> = imported
         .iter()
-        .map(|(_, filename, uri)| (filename.clone(), uri.clone()))
+        .map(|(_, _, filename, uri)| (filename.clone(), uri.clone()))
         .collect();
     let final_body = compose_markdown_body(&input.body, &embeds);
 
@@ -202,8 +240,8 @@ pub fn persist_capture(
                     ));
                 }
             };
-            for (index, (attachment, _, _)) in imported.iter().enumerate() {
-                let link_req = format!("{}-link-{index}", input.request_id);
+            for (image_key, attachment, _, _) in &imported {
+                let link_req = format!("qc-link-{}-{image_key}", input.request_id);
                 let _ = workspace.write(
                     Some(&link_req),
                     WriteRequest::SetTicketAttachment {
@@ -216,10 +254,9 @@ pub fn persist_capture(
             let queued: Vec<PendingDriveUpload> = match drive_destination {
                 Some(destination) => imported
                     .iter()
-                    .enumerate()
-                    .map(|(index, (attachment, filename, _))| PendingDriveUpload {
+                    .map(|(image_key, attachment, filename, _)| PendingDriveUpload {
                         id: uuid::Uuid::new_v4().to_string(),
-                        request_id: format!("{}-drive-{index}", input.request_id),
+                        request_id: format!("qc-drive-{image_key}"),
                         local_attachment_id: attachment.id.clone(),
                         workspace_id: workspace_id.clone(),
                         filename: filename.clone(),
@@ -227,6 +264,7 @@ pub fn persist_capture(
                             reference: ticket.reference.clone(),
                         },
                         destination: destination.clone(),
+                        uploaded_attachment_id: None,
                         attempts: 0,
                     })
                     .collect(),
@@ -237,7 +275,8 @@ pub fn persist_capture(
                 reference: Some(ticket.reference),
                 document_id: None,
                 attachment_count: imported.len(),
-                queued_for_drive: !queued.is_empty(),
+                queued_for_drive: false,
+                warning: None,
             };
             Ok((result, queued))
         }
@@ -263,24 +302,33 @@ pub fn persist_capture(
                     let _ = workspace.set_document_tag(&document.id, tag.trim(), true);
                 }
             }
+            let mut warning = None;
             if let Some(plan_id) = input.plan_id.as_deref().filter(|id| !id.trim().is_empty()) {
                 let plan_req = format!("{}-plan", input.request_id);
-                let _ = workspace.write(
+                if let Err(error) = workspace.write(
                     Some(&plan_req),
                     WriteRequest::SetPlanDocument {
                         plan_id: plan_id.to_owned(),
                         document_id: document.id.clone(),
                         present: true,
                     },
-                )?;
+                ) {
+                    tracing::warn!(
+                        error_kind = error.kind().code(),
+                        "created document in quick capture but could not link it to the selected plan"
+                    );
+                    warning = Some(
+                        "Document was created, but it could not be linked to the selected Plan."
+                            .to_owned(),
+                    );
+                }
             }
             let queued: Vec<PendingDriveUpload> = match drive_destination {
                 Some(destination) => imported
                     .iter()
-                    .enumerate()
-                    .map(|(index, (attachment, filename, _))| PendingDriveUpload {
+                    .map(|(image_key, attachment, filename, _)| PendingDriveUpload {
                         id: uuid::Uuid::new_v4().to_string(),
-                        request_id: format!("{}-drive-{index}", input.request_id),
+                        request_id: format!("qc-drive-{image_key}"),
                         local_attachment_id: attachment.id.clone(),
                         workspace_id: workspace_id.clone(),
                         filename: filename.clone(),
@@ -288,6 +336,7 @@ pub fn persist_capture(
                             id: document.id.clone(),
                         },
                         destination: destination.clone(),
+                        uploaded_attachment_id: None,
                         attempts: 0,
                     })
                     .collect(),
@@ -298,7 +347,8 @@ pub fn persist_capture(
                 reference: None,
                 document_id: Some(document.id),
                 attachment_count: imported.len(),
-                queued_for_drive: !queued.is_empty(),
+                queued_for_drive: false,
+                warning,
             };
             Ok((result, queued))
         }
@@ -320,6 +370,7 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .decorations(false)
     .transparent(true)
     .shadow(true)
+    .disable_drag_drop_handler()
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false);
@@ -374,17 +425,29 @@ pub fn show_window(app: &AppHandle, mode: Option<CaptureKind>, start_screenshot:
     center_on_active_monitor(app, &window);
     let _ = window.show();
     let _ = window.set_focus();
-    let active_project_id = app
+    let (seq, active_project_id) = app
         .try_state::<QuickCaptureState>()
-        .and_then(|state| state.active_project_id.lock().ok().and_then(|g| g.clone()));
+        .map(|state| {
+            let seq = state.open_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            let project_id = state.active_project_id.lock().ok().and_then(|g| g.clone());
+            (seq, project_id)
+        })
+        .unwrap_or((1, None));
+    let payload = OpenModePayload {
+        seq,
+        mode,
+        start_screenshot,
+        active_project_id,
+    };
+    if let Some(state) = app.try_state::<QuickCaptureState>()
+        && let Ok(mut pending) = state.pending_open.lock()
+    {
+        *pending = Some(payload.clone());
+    }
     let _ = app.emit_to(
         QUICK_CAPTURE_WINDOW_LABEL,
         QUICK_CAPTURE_MODE_EVENT,
-        OpenModePayload {
-            mode,
-            start_screenshot,
-            active_project_id,
-        },
+        payload,
     );
 }
 
@@ -520,8 +583,24 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
         {
             hide_window(app);
         }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == "main" => {
+            if let Some(qc) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL) {
+                let _ = qc.destroy();
+            }
+        }
         _ => {}
     }
+}
+
+#[tauri::command]
+pub fn quick_capture_take_pending_open(
+    state: State<'_, QuickCaptureState>,
+) -> Option<OpenModePayload> {
+    state.pending_open.lock().ok().and_then(|mut g| g.take())
 }
 
 #[tauri::command]
@@ -587,19 +666,27 @@ pub async fn quick_capture_submit(
     app: AppHandle,
     input: QuickCaptureSubmitInput,
 ) -> Result<QuickCaptureSubmitResult, BridgeFailure> {
-    let decoded_images: Vec<(String, Vec<u8>)> = input
+    let decoded_images: Vec<(String, String, Vec<u8>)> = input
         .images
         .iter()
-        .map(|img| {
+        .enumerate()
+        .map(|(index, img)| {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&img.data_base64)
                 .map_err(|_| BridgeFailure::plain("Could not decode image payload"))?;
-            Ok((img.filename.clone(), bytes))
+            let key = img
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{}-img-{index}", input.request_id));
+            Ok((key, img.filename.clone(), bytes))
         })
         .collect::<Result<Vec<_>, BridgeFailure>>()?;
 
     let input_for_task = input.clone();
-    let (result, queued) = tauri::async_runtime::spawn_blocking(move || {
+    let (mut result, queued) = tauri::async_runtime::spawn_blocking(move || {
         crate::open_workspace()
             .and_then(|mut workspace| {
                 persist_capture(&mut workspace, &input_for_task, &decoded_images)
@@ -610,7 +697,23 @@ pub async fn quick_capture_submit(
     .map_err(BridgeFailure::from)??;
 
     if !queued.is_empty() {
-        crate::quick_capture_uploads::enqueue(&app, queued);
+        match crate::quick_capture_uploads::enqueue(&app, queued) {
+            Ok(()) => {
+                result.queued_for_drive = true;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "local quick capture succeeded, but Drive retry queue could not be persisted"
+                );
+                result.queued_for_drive = false;
+                if result.warning.is_none() {
+                    result.warning = Some(
+                        "Saved locally, but the background Google Drive upload queue could not be persisted on this computer.".to_owned(),
+                    );
+                }
+            }
+        }
     }
 
     tracing::info!(
@@ -699,7 +802,7 @@ mod tests {
         let (ticket_res, queued) = persist_capture(
             &mut workspace,
             &ticket_input,
-            &[("shot.png".to_owned(), png_bytes.clone())],
+            &[("img-1".to_owned(), "shot.png".to_owned(), png_bytes.clone())],
         )
         .unwrap();
         assert_eq!(ticket_res.kind, CaptureKind::Ticket);
@@ -730,7 +833,7 @@ mod tests {
         let (doc_res, doc_queued) = persist_capture(
             &mut workspace,
             &doc_input,
-            &[("note.png".to_owned(), png_bytes)],
+            &[("img-2".to_owned(), "note.png".to_owned(), png_bytes)],
         )
         .unwrap();
         assert_eq!(doc_res.kind, CaptureKind::Document);
@@ -763,7 +866,7 @@ mod tests {
         let err = persist_capture(
             &mut workspace,
             &input,
-            &[("big.png".to_owned(), vec![0u8; 32])],
+            &[("img-over".to_owned(), "big.png".to_owned(), vec![0u8; 32])],
         )
         .unwrap_err();
         assert!(matches!(
@@ -771,5 +874,37 @@ mod tests {
             ticketd_core::Error::UploadLimit { limit: 10 }
         ));
         assert_eq!(workspace.workspace_info().unwrap().tickets, 0);
+    }
+
+    #[test]
+    fn persist_capture_rejects_archived_plan_before_creating_document_or_attachments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite")).unwrap();
+        let plan = workspace.create_plan("Old Plan").unwrap();
+        workspace.change_plan(&plan.id, None, Some(true)).unwrap();
+
+        let input = QuickCaptureSubmitInput {
+            kind: CaptureKind::Document,
+            title: "Should fail cleanly".to_owned(),
+            body: "No orphan".to_owned(),
+            project_id: None,
+            plan_id: Some(plan.id),
+            tags: Vec::new(),
+            images: Vec::new(),
+            follow: false,
+            open_after: false,
+            request_id: "req-archived-plan".to_owned(),
+        };
+        let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 1];
+        assert!(
+            persist_capture(
+                &mut workspace,
+                &input,
+                &[("img-arch".to_owned(), "shot.png".to_owned(), png_bytes)],
+            )
+            .is_err()
+        );
+        assert_eq!(workspace.workspace_info().unwrap().documents, 0);
+        assert!(workspace.attachments(50, 0).unwrap().is_empty());
     }
 }

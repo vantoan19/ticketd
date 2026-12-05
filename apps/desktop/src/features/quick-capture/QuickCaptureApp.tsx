@@ -11,6 +11,7 @@ import {
 import { Crop, Folder, Layers, Paperclip, Plus, Tag, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -23,6 +24,7 @@ import { loadPreferences } from "@/lib/preferences";
 import {
   defaultQuickCaptureClient,
   formatByteSize,
+  QuickCaptureOpenEventSchema,
   readFileAsBase64,
   type CaptureKind,
   type QuickCaptureClient,
@@ -64,10 +66,11 @@ export function QuickCaptureApp({
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [projectId, setProjectId] = useState<string>("");
-  const [projectTouched, setProjectTouched] = useState(false);
+  const projectTouchedRef = useRef(false);
   const [planId, setPlanId] = useState<string>("");
   const [tags, setTags] = useState<string[]>([]);
   const [images, setImages] = useState<StagedImage[]>([]);
+  const [pendingReads, setPendingReads] = useState(0);
   const [previewImage, setPreviewImage] = useState<StagedImage | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -83,6 +86,9 @@ export function QuickCaptureApp({
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef<string | null>(null);
+  const submittedFingerprintRef = useRef<string | null>(null);
+  const draftGenerationRef = useRef(0);
+  const lastOpenSeqRef = useRef(0);
   const submitLockRef = useRef(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -112,14 +118,14 @@ export function QuickCaptureApp({
         overrideActiveProject !== undefined
           ? overrideActiveProject
           : (ctx?.activeProjectId ?? null);
-      if (!projectTouched) {
+      if (!projectTouchedRef.current) {
         const valid = nextProjects.find(
           (p) => p.id === activeProject && !p.archived,
         );
         setProjectId(valid ? valid.id : "");
       }
     },
-    [client, projectTouched],
+    [client],
   );
 
   useEffect(() => {
@@ -139,7 +145,7 @@ export function QuickCaptureApp({
         setInteractiveCapture(ctx.interactiveCaptureSupported);
         setPlatform(ctx.platform);
       }
-      if (!projectTouched) {
+      if (!projectTouchedRef.current) {
         const valid = nextProjects.find(
           (p) => p.id === (ctx?.activeProjectId ?? null) && !p.archived,
         );
@@ -149,7 +155,7 @@ export function QuickCaptureApp({
     return () => {
       live = false;
     };
-  }, [client, projectTouched]);
+  }, [client]);
 
   // Keep theme in sync when changed in the main window.
   useEffect(() => {
@@ -183,6 +189,7 @@ export function QuickCaptureApp({
 
   const stageFiles = useCallback(
     async (files: Iterable<File>) => {
+      if (submitLockRef.current || submitting) return;
       const list = Array.from(files).filter(
         (file) =>
           file.type.startsWith("image/") ||
@@ -199,35 +206,49 @@ export function QuickCaptureApp({
         }
       }
 
+      const generation = draftGenerationRef.current;
       setError(null);
-      const additions: StagedImage[] = [];
-      for (const file of list) {
-        const dataBase64 = await readFileAsBase64(file);
-        const mimeType = file.type || "image/png";
-        const filename =
-          file.name && file.name.trim().length > 0
-            ? file.name
-            : `pasted-image-${Date.now()}.png`;
-        additions.push({
-          id: crypto.randomUUID(),
-          filename,
-          mimeType,
-          dataBase64,
-          previewUrl: `data:${mimeType};base64,${dataBase64}`,
-          byteSize: file.size,
-        });
+      setPendingReads((count) => count + 1);
+      try {
+        const additions: StagedImage[] = [];
+        for (const file of list) {
+          const dataBase64 = await readFileAsBase64(file);
+          if (draftGenerationRef.current !== generation) return;
+          const mimeType = file.type || "image/png";
+          const filename =
+            file.name && file.name.trim().length > 0
+              ? file.name
+              : `pasted-image-${Date.now()}.png`;
+          additions.push({
+            id: crypto.randomUUID(),
+            filename,
+            mimeType,
+            dataBase64,
+            previewUrl: `data:${mimeType};base64,${dataBase64}`,
+            byteSize: file.size,
+          });
+        }
+        if (draftGenerationRef.current !== generation) return;
+        setImages((prev) => [...prev, ...additions]);
+      } catch (reason) {
+        if (draftGenerationRef.current === generation) {
+          setError(failureText(reason, "read image"));
+        }
+      } finally {
+        setPendingReads((count) => Math.max(0, count - 1));
       }
-      setImages((prev) => [...prev, ...additions]);
     },
-    [uploadLimit],
+    [submitting, uploadLimit],
   );
 
   const runScreenshot = useCallback(async () => {
     if (capturing || submitting) return;
+    const generation = draftGenerationRef.current;
     setError(null);
     setCapturing(true);
     try {
       const result = await client.captureScreenshot();
+      if (draftGenerationRef.current !== generation) return;
       if (result.status === "captured") {
         setPermissionNeeded(false);
         setImages((prev) => [
@@ -247,42 +268,61 @@ export function QuickCaptureApp({
         setError(result.message);
       }
     } catch (reason) {
-      setError(failureText(reason, "capture screenshot"));
+      if (draftGenerationRef.current === generation) {
+        setError(failureText(reason, "capture screenshot"));
+      }
     } finally {
       setCapturing(false);
       titleRef.current?.focus();
     }
   }, [capturing, client, submitting]);
 
-  // Listen for tray / hotkey open events from Rust backend.
+  const applyOpenIntent = useCallback(
+    (payload: QuickCaptureOpenEvent) => {
+      if (payload.seq > 0 && payload.seq <= lastOpenSeqRef.current) return;
+      if (payload.seq > 0) lastOpenSeqRef.current = payload.seq;
+      syncDocumentTheme();
+      if (payload.mode) setMode(payload.mode);
+      void refreshMetadata(payload.activeProjectId);
+      if (payload.startScreenshot) {
+        void runScreenshot();
+      } else {
+        window.setTimeout(() => titleRef.current?.focus(), 0);
+      }
+    },
+    [refreshMetadata, runScreenshot],
+  );
+
+  // Listen for tray / hotkey open events and pull any pending first-open intent on mount.
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let active = true;
     let stop: (() => void) | undefined;
     void import("@tauri-apps/api/event")
       .then(({ listen }) =>
-        listen<QuickCaptureOpenEvent>("ticketd://quick-capture-open", (ev) => {
+        listen<unknown>("ticketd://quick-capture-open", (ev) => {
           if (!active) return;
-          syncDocumentTheme();
-          if (ev.payload.mode) setMode(ev.payload.mode);
-          void refreshMetadata(ev.payload.activeProjectId);
-          if (ev.payload.startScreenshot) {
-            void runScreenshot();
-          } else {
-            window.setTimeout(() => titleRef.current?.focus(), 0);
-          }
+          const parsed = QuickCaptureOpenEventSchema.safeParse(ev.payload);
+          if (!parsed.success) return;
+          applyOpenIntent(parsed.data);
         }),
       )
       .then((unlisten) => {
-        if (!active) unlisten();
-        else stop = unlisten;
+        if (!active) {
+          unlisten();
+          return;
+        }
+        stop = unlisten;
+        void client.takePendingOpen?.().then((pending) => {
+          if (active && pending) applyOpenIntent(pending);
+        });
       })
       .catch(() => {});
     return () => {
       active = false;
       stop?.();
     };
-  }, [refreshMetadata, runScreenshot]);
+  }, [applyOpenIntent, client]);
 
   const isDirty = Boolean(
     title.trim().length > 0 || body.trim().length > 0 || images.length > 0,
@@ -290,22 +330,26 @@ export function QuickCaptureApp({
   const canSubmit =
     !submitting &&
     !capturing &&
+    pendingReads === 0 &&
     (mode === "ticket"
       ? title.trim().length > 0
       : title.trim().length > 0 || body.trim().length > 0 || images.length > 0);
 
   const resetDraft = useCallback(() => {
+    if (submitting || pendingReads > 0) return;
+    draftGenerationRef.current += 1;
+    projectTouchedRef.current = false;
     setTitle("");
     setBody("");
     setImages([]);
     setTags([]);
     setPlanId("");
-    setProjectTouched(false);
     setError(null);
     setPreviewImage(null);
     requestIdRef.current = null;
+    submittedFingerprintRef.current = null;
     titleRef.current?.focus();
-  }, []);
+  }, [pendingReads, submitting]);
 
   const submit = useCallback(
     async (openAfter: boolean) => {
@@ -313,20 +357,39 @@ export function QuickCaptureApp({
       submitLockRef.current = true;
       setSubmitting(true);
       setError(null);
-      const requestId = requestIdRef.current ?? crypto.randomUUID();
+      const payload = {
+        kind: mode,
+        title: title.trim(),
+        body,
+        projectId: mode === "ticket" && projectId ? projectId : null,
+        planId: planId || null,
+        tags,
+        images: images.map((img) => ({
+          id: img.id,
+          filename: img.filename,
+          dataBase64: img.dataBase64,
+        })),
+      };
+      const fingerprint = JSON.stringify({
+        kind: payload.kind,
+        title: payload.title,
+        body: payload.body,
+        projectId: payload.projectId,
+        planId: payload.planId,
+        tags: payload.tags,
+        imageIds: payload.images.map((img) => img.id),
+      });
+      // Reuse the same request ID when retrying the identical payload; rotate it when the
+      // user edits the draft after an error while keeping per-image IDs stable.
+      const requestId =
+        requestIdRef.current && submittedFingerprintRef.current === fingerprint
+          ? requestIdRef.current
+          : crypto.randomUUID();
       requestIdRef.current = requestId;
+      submittedFingerprintRef.current = fingerprint;
       try {
         const result = await client.submit({
-          kind: mode,
-          title: title.trim(),
-          body,
-          projectId: mode === "ticket" && projectId ? projectId : null,
-          planId: planId || null,
-          tags,
-          images: images.map((img) => ({
-            filename: img.filename,
-            dataBase64: img.dataBase64,
-          })),
+          ...payload,
           follow: loadPreferences().followCreated,
           openAfter,
           requestId,
@@ -336,8 +399,9 @@ export function QuickCaptureApp({
           result.kind === "ticket"
             ? `Created ${result.reference ?? "ticket"}`
             : "Created Document";
-        const detail =
-          result.attachmentCount > 0
+        const detail = result.warning
+          ? result.warning
+          : result.attachmentCount > 0
             ? result.queuedForDrive
               ? `${result.attachmentCount} image${result.attachmentCount === 1 ? "" : "s"} saved locally and queued for Google Drive.`
               : `${result.attachmentCount} image${result.attachmentCount === 1 ? "" : "s"} attached.`
@@ -348,14 +412,16 @@ export function QuickCaptureApp({
         }
 
         // Clear in-session draft after confirmed creation.
+        draftGenerationRef.current += 1;
+        projectTouchedRef.current = false;
         setTitle("");
         setBody("");
         setImages([]);
         setTags([]);
         setPlanId("");
-        setProjectTouched(false);
         setPreviewImage(null);
         requestIdRef.current = null;
+        submittedFingerprintRef.current = null;
       } catch (reason) {
         setError(failureText(reason, `create ${mode}`));
       } finally {
@@ -368,12 +434,11 @@ export function QuickCaptureApp({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (previewImage) {
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
-      if (previewImage) {
-        setPreviewImage(null);
-        return;
-      }
       void client.hide();
       return;
     }
@@ -395,6 +460,7 @@ export function QuickCaptureApp({
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (submitting || submitLockRef.current) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     const pastedImages: File[] = [];
@@ -413,6 +479,7 @@ export function QuickCaptureApp({
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragOver(false);
+    if (submitting || submitLockRef.current) return;
     if (event.dataTransfer.files.length > 0) {
       void stageFiles(event.dataTransfer.files);
     }
@@ -515,7 +582,7 @@ export function QuickCaptureApp({
                 type="button"
                 variant="link"
                 size="inline"
-                disabled={submitting}
+                disabled={submitting || pendingReads > 0}
                 onClick={resetDraft}
               >
                 Discard
@@ -632,7 +699,7 @@ export function QuickCaptureApp({
                 disabled={submitting}
                 onSelect={(next) => {
                   setProjectId(next);
-                  setProjectTouched(true);
+                  projectTouchedRef.current = true;
                 }}
                 options={projectOptions}
               />
@@ -793,22 +860,26 @@ export function QuickCaptureApp({
         </section>
       )}
 
-      {previewImage && (
-        <div
-          className="qc-lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Preview ${previewImage.filename}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setPreviewImage(null);
-          }}
-        >
-          <div className="qc-lightbox-card">
+      <Dialog
+        open={previewImage !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewImage(null);
+        }}
+      >
+        {previewImage && (
+          <DialogContent
+            variant="flush"
+            size="sm"
+            showCloseButton={false}
+            aria-describedby={undefined}
+          >
             <div className="qc-lightbox-head">
-              <span className="qc-lightbox-name">
-                {previewImage.filename} ·{" "}
-                {formatByteSize(previewImage.byteSize)}
-              </span>
+              <DialogTitle>
+                <span className="qc-lightbox-name">
+                  {previewImage.filename} ·{" "}
+                  {formatByteSize(previewImage.byteSize)}
+                </span>
+              </DialogTitle>
               <Button
                 type="button"
                 variant="ghost"
@@ -825,9 +896,9 @@ export function QuickCaptureApp({
                 className="qc-lightbox-img"
               />
             </div>
-          </div>
-        </div>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }
