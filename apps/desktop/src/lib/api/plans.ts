@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ticketStatuses } from "@/lib/statuses";
 import { attachmentSchema } from "./attachments";
 import {
+  evidencePageSchema,
   evidenceSchema,
   graphSchema,
   ticketSchema,
@@ -252,6 +253,11 @@ export const plansClient = {
   },
   async record(planId: string): Promise<PlanRecord> {
     return planRecordSchema.parse(await invoke("plan_record", { planId }));
+  },
+  async evidencePage(planId: string, offset: number) {
+    return evidencePageSchema.parse(
+      await invoke("plan_evidence_page", { planId, offset }),
+    );
   },
   async recordFeed(
     planId: string,

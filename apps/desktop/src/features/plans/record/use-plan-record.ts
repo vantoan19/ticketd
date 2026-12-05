@@ -6,10 +6,13 @@ import {
 import { plansClient } from "@/lib/api/plans";
 import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 
 /** A loading state shows its skeleton only when the read is slower than this. */
 const SKELETON_DELAY_MS = 300;
 export const FEED_PAGE = 20;
+/** The most entries the backend returns for one read of the feed. */
+const FEED_READ_MAX = 100;
 
 /** True once `waiting` has been true for the delay: quick reads never flash a skeleton. */
 export function useSlow(waiting: boolean, delay = SKELETON_DELAY_MS) {
@@ -35,9 +38,11 @@ type Loaded<T> = {
  */
 export function usePlanRecord(planId: string) {
   const version = useWorkspaceChange();
+  const visible = useVisible();
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded<PlanRecord> | null>(null);
   useEffect(() => {
+    if (!visible) return;
     let current = true;
     plansClient.record(planId).then(
       (record) => {
@@ -55,7 +60,7 @@ export function usePlanRecord(planId: string) {
     return () => {
       current = false;
     };
-  }, [planId, version, attempt]);
+  }, [planId, version, attempt, visible]);
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
   const own = loaded?.key === planId ? loaded : null;
   return {
@@ -73,6 +78,7 @@ export function usePlanRecord(planId: string) {
  */
 export function usePlanFeed(planId: string, updatesOnly: boolean) {
   const version = useWorkspaceChange();
+  const visible = useVisible();
   const [attempt, setAttempt] = useState(0);
   const [limit, setLimit] = useState(FEED_PAGE);
   const key = `${planId}:${updatesOnly}`;
@@ -84,26 +90,40 @@ export function usePlanFeed(planId: string, updatesOnly: boolean) {
   }
   const requested = useRef(0);
   useEffect(() => {
+    if (!visible) return;
     let current = true;
     const turn = (requested.current += 1);
-    plansClient.recordFeed(planId, limit, 0, updatesOnly).then(
-      (entries) => {
-        if (current && turn === requested.current)
-          setLoaded({ key, value: entries, failure: null });
-      },
-      (reason: unknown) => {
-        if (current && turn === requested.current)
-          setLoaded((previous) => ({
-            key,
-            value: previous?.key === key ? previous.value : null,
-            failure: describeFailure(reason, "load this Plan's activity"),
-          }));
-      },
-    );
+    // Read in pages the backend accepts, so "Show more" can pass its 100-entry limit.
+    const pages: Promise<PlanFeedEntry[]>[] = [];
+    for (let offset = 0; offset < limit; offset += FEED_READ_MAX)
+      pages.push(
+        plansClient.recordFeed(
+          planId,
+          Math.min(FEED_READ_MAX, limit - offset),
+          offset,
+          updatesOnly,
+        ),
+      );
+    Promise.all(pages)
+      .then((chunks) => chunks.flat())
+      .then(
+        (entries) => {
+          if (current && turn === requested.current)
+            setLoaded({ key, value: entries, failure: null });
+        },
+        (reason: unknown) => {
+          if (current && turn === requested.current)
+            setLoaded((previous) => ({
+              key,
+              value: previous?.key === key ? previous.value : null,
+              failure: describeFailure(reason, "load this Plan's activity"),
+            }));
+        },
+      );
     return () => {
       current = false;
     };
-  }, [planId, updatesOnly, key, limit, version, attempt]);
+  }, [planId, updatesOnly, key, limit, version, attempt, visible]);
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
   const own = loaded?.key === key ? loaded : null;
   const entries = own?.value ?? null;
