@@ -1,20 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import {
   mainItems,
   subAgentLabel,
   subAgentSuffix,
 } from "@/features/chats/model";
 import { subAgentView } from "@/features/chats/sub-agents";
-import { SubAgentControl } from "@/features/chats/SubAgentView";
 import {
   antigravityChat,
   codexChat,
   subAgentFixtures,
 } from "@/features/chats/sub-agent-fixtures";
-
-afterEach(cleanup);
 
 const NOW = Date.parse("2026-11-27T12:00:00Z");
 const run = (over: Record<string, unknown>) => ({
@@ -33,6 +29,7 @@ const full = {
     end: true,
     stop: true,
     resume: true,
+    direct_message: false,
   },
 };
 
@@ -123,16 +120,4 @@ test("a resumed sub-agent's runs are split by a quiet line", () => {
     "divider",
     "turn",
   ]);
-});
-
-test("the control row says what the sub-agent is doing, and Stop asks to stop it by name", () => {
-  const { chat, items } = subAgentFixtures().running;
-  const view = subAgentView(chat, items ?? [], "sa-bypass")!;
-  const stop = vi.fn();
-  render(<SubAgentControl view={view} onStop={stop} />);
-  expect(screen.getByRole("status").textContent).toMatch(/^Working · 2m/);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Stop Find limiter bypasses" }),
-  );
-  expect(stop).toHaveBeenCalledTimes(1);
 });

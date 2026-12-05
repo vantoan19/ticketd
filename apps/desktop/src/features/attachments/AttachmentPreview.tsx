@@ -32,6 +32,7 @@ import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
 import type { HtmlStageCommands } from "./HtmlStage";
+import { openHtmlFindShortcut } from "./html-preview-keys";
 import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
@@ -76,27 +77,6 @@ function useCompact(): boolean {
       window.matchMedia(COMPACT).matches,
     () => false,
   );
-}
-
-function openHtmlFindShortcut(
-  event: React.KeyboardEvent,
-  commands: HtmlStageCommands | null,
-) {
-  if (
-    commands &&
-    !(
-      event.target instanceof HTMLElement &&
-      event.target.closest(
-        "[data-html-page-picker], [role='listbox'], [role='menu']",
-      )
-    ) &&
-    matchesShortcut(event, "attachments-html-find")
-  ) {
-    event.preventDefault();
-    commands.openFind();
-    return true;
-  }
-  return false;
 }
 
 /** The failure of the last action (open, export, rename, restore), in place. */

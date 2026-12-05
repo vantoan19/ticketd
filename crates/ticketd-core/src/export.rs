@@ -144,7 +144,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_messages",
-        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
     ),
     (
         "chat_submission_attempts",
@@ -168,7 +168,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_sub_agent_runs",
-        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id",
+        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
     ),
     ("automations", "id, name, definition, trashed, created_at"),
     (
@@ -464,6 +464,7 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
         "marked_unread",
         "what this device's person has read",
     ),
+    ("chats", "pinned", "this device's Chat list preference"),
     (
         "chats",
         "read_through",

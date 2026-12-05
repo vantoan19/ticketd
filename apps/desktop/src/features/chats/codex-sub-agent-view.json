@@ -48,6 +48,8 @@
         "status": "running",
         "started_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "steps_count": 0,
+        "files_changed": 0,
         "brief": {
           "source": "main_agent"
         },
@@ -56,9 +58,11 @@
           "text": true,
           "reasoning": false,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": false,
-          "resume": false
+          "resume": false,
+          "direct_message": false
         },
         "linked_tickets": []
       },
@@ -71,6 +75,9 @@
         "status": "running",
         "started_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "current_step": "Running npm test",
+        "steps_count": 1,
+        "files_changed": 0,
         "brief": {
           "source": "sub_agent"
         },
@@ -79,9 +86,11 @@
           "text": true,
           "reasoning": false,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": false,
-          "resume": false
+          "resume": false,
+          "direct_message": false
         },
         "linked_tickets": []
       }

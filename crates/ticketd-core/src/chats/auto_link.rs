@@ -1,5 +1,5 @@
 //! Autonomous Chat and sub-agent linking engine and deterministic observation
-//! materialization (format 123).
+//! materialization (format 126).
 
 use std::collections::{HashMap, HashSet};
 
@@ -324,7 +324,7 @@ pub(crate) fn resolve_cli_caller(
 
 fn has_running_sub_agent(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
+        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running' AND terminal_only = 0)",
         [chat_id],
         |row| row.get(0),
     )?)
@@ -990,7 +990,8 @@ pub(crate) fn resolve_summaries_links_in_memory(
     {
         let mut statement = connection.prepare_cached(
             "SELECT DISTINCT chat_id FROM chat_sub_agent_runs
-             WHERE state = 'running' AND chat_id IN (SELECT value FROM json_each(?1))",
+             WHERE state = 'running' AND terminal_only = 0
+               AND chat_id IN (SELECT value FROM json_each(?1))",
         )?;
         for row in statement.query_map([&pending_json], |row| row.get::<_, String>(0))? {
             active_sub_agents.insert(row?);

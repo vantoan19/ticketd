@@ -248,6 +248,52 @@ function patchCounts(hunks: unknown) {
   return { added, removed };
 }
 
+/** Keep a complete small patch. Larger edits can use the worktree diff. */
+function filePatch(hunks: unknown, created: string | null): string | undefined {
+  const maxBytes = 10 * 1024;
+  if (created !== null) {
+    if (created.length === 0 || created.length > maxBytes) return undefined;
+    const lines = created.replace(/\n$/, "").split("\n");
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+      ? patch
+      : undefined;
+  }
+  if (!Array.isArray(hunks) || hunks.length === 0) return undefined;
+  let patch = "";
+  for (const hunk of hunks) {
+    if (!isObject(hunk) || !Array.isArray(hunk.lines)) return undefined;
+    const coordinates = [
+      hunk.oldStart,
+      hunk.oldLines,
+      hunk.newStart,
+      hunk.newLines,
+    ];
+    if (
+      !coordinates.every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          value >= 0,
+      )
+    )
+      return undefined;
+    patch += `@@ -${String(hunk.oldStart)},${String(hunk.oldLines)} +${String(hunk.newStart)},${String(hunk.newLines)} @@\n`;
+    for (const line of hunk.lines) {
+      if (
+        typeof line !== "string" ||
+        line.includes("\n") ||
+        patch.length + line.length > maxBytes
+      )
+        return undefined;
+      patch += `${line}\n`;
+    }
+  }
+  return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+    ? patch
+    : undefined;
+}
+
 /**
  * The part of a tool's structured result the host shows, recognized by shape:
  * Edit/Write/MultiEdit report `filePath` and `structuredPatch`; the task tools
@@ -263,12 +309,17 @@ export function toolOutcome(result: Json): ToolOutcome | null {
       change === "create" && content !== null
         ? { added: lineCount(content), removed: 0 }
         : patchCounts(result.structuredPatch);
+    const patch = filePatch(
+      result.structuredPatch,
+      change === "create" ? content : null,
+    );
     return {
       kind: "file",
       path,
       change,
       added_lines: counts?.added ?? null,
       removed_lines: counts?.removed ?? null,
+      ...(patch === undefined ? {} : { patch }),
     };
   }
   const task = isObject(result.task) ? result.task : null;
@@ -1110,7 +1161,10 @@ export function createBridge(deps: BridgeDeps) {
         }
         if (message.subtype === "task_started")
           return subAgentStarted(current, message);
-        if (message.subtype === "task_updated")
+        if (
+          message.subtype === "task_updated" ||
+          message.subtype === "task_progress"
+        )
           return subAgentUpdated(current, message);
         if (message.subtype === "task_notification")
           return subAgentEnded(current, message);
@@ -1274,6 +1328,13 @@ export function createBridge(deps: BridgeDeps) {
     });
   }
 
+  function subAgentUsage(value: unknown) {
+    const total = isObject(value) ? number(value.total_tokens) : null;
+    return total !== null && Number.isSafeInteger(total) && total >= 0
+      ? { total_tokens: total }
+      : null;
+  }
+
   function subAgentUpdated(current: Session, message: Json) {
     const taskId = text(message.task_id);
     if (taskId === null || !current.subAgents.has(taskId)) {
@@ -1293,6 +1354,7 @@ export function createBridge(deps: BridgeDeps) {
           ? patch.is_backgrounded
           : null,
       error: text(patch.error),
+      usage: subAgentUsage(message.usage),
     });
   }
 
@@ -1315,6 +1377,7 @@ export function createBridge(deps: BridgeDeps) {
       status,
       reason: text(message.reason),
       summary: text(message.summary) ?? "",
+      usage: subAgentUsage(message.usage),
     });
   }
 

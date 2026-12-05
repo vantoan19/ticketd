@@ -20,6 +20,7 @@ const positions = new Map<string, number | "end">();
 export type Reading = {
   follows: () => boolean;
   keep: (element: Element) => void;
+  jump?: (element: HTMLElement, rect?: DOMRect) => void;
 };
 export const ReadingContext = createContext<Reading>({
   follows: () => true,
@@ -315,6 +316,20 @@ export function useTranscriptScroll(
     }
   };
 
+  /** Search and the Turn Outline are deliberate departures from the live edge. */
+  const jump = (element: HTMLElement, rect?: DOMRect) => {
+    const box = root.current;
+    if (!box?.contains(element)) return;
+    awaitingHistoryLayout.current = false;
+    setFollows(false);
+    const target = rect?.height ? rect : element.getBoundingClientRect();
+    box.scrollTop +=
+      target.top - box.getBoundingClientRect().top - box.clientHeight / 4;
+    lastTop.current = box.scrollTop;
+    remember(chatId, false, box);
+    read(box);
+  };
+
   /**
    * The reader opened or closed `element`: while they read further up it stays
    * where it is, so what they clicked does not move away from them. At the
@@ -337,7 +352,7 @@ export function useTranscriptScroll(
     content: setColumn,
     marker,
     following,
-    reading: { follows: () => follows.current, keep },
+    reading: { follows: () => follows.current, keep, jump },
     follow,
     onScroll,
   };

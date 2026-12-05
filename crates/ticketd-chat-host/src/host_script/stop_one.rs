@@ -320,6 +320,9 @@ mod codex {
 
         h.stop_sub_agent(&first).await;
         h.play_to("the first sub-agent began another turn").await;
+        let next = run(&h, &first);
+        assert_eq!(next.run, 2);
+        assert_eq!(next.state, ChatSubAgentState::Running);
         // The fixture holds no `thread/backgroundTerminals/clean`: finishing fails on any
         // frame it does not expect.
         h.finish().await;

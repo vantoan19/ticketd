@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chatSnapshotSchema } from "@/features/chats/client";
+import { chatSnapshotSchema, subAgentSchema } from "@/features/chats/client";
 
 /**
  * What the Rust host sends of a Claude Chat whose background sub-agents keep working after
@@ -34,6 +34,12 @@ describe("the host's view of background sub-agents", () => {
         ["Proofread the API docs", "completed"],
       ],
     );
+    expect(chat.sub_agents[1]).toMatchObject({
+      current_step: "Reading src/api/rate-limit.test.ts",
+      steps_count: 1,
+      files_changed: 0,
+    });
+    expect(chat.sub_agents[1]?.usage).toBeUndefined();
     // The turn that started them ended, and their own steps stay theirs.
     const turns = items.filter((item) => item.kind === "turn" && !item.owner);
     expect(turns).toHaveLength(1);
@@ -50,6 +56,16 @@ describe("the host's view of background sub-agents", () => {
     expect(
       items.filter((item) => item.kind === "steps" && item.owner),
     ).not.toHaveLength(0);
+  });
+
+  it("keeps a token count reported by the harness", () => {
+    const { chat } = view("working");
+    expect(
+      subAgentSchema.parse({
+        ...chat.sub_agents[1],
+        usage: { total_tokens: 1234 },
+      }).usage,
+    ).toEqual({ total_tokens: 1234 });
   });
 
   it("inside the turn that started them: the turn works, with a plan, and the strip's data is there too", () => {

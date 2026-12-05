@@ -2474,6 +2474,18 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
           title: "Discuss the first ticket",
           links: [link],
         }),
+        items: [
+          {
+            id: "sent-notes",
+            at: "2026-12-04T10:00:00Z",
+            kind: "user",
+            text: "Review notes",
+            delivery: "delivered",
+            attachments: [
+              { id: "notes", name: "notes.txt", media_type: "text/plain" },
+            ],
+          },
+        ],
       },
     ],
   });
@@ -2496,6 +2508,11 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
     /^Message /,
   )) as HTMLTextAreaElement;
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
   const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
   chip.focus();
   fireEvent.click(chip);
@@ -2507,6 +2524,9 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(chats.getAttribute("aria-current")).toBe("page");
   expect(chip.getAttribute("aria-current")).toBe("true");
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: false }),
+  ).toBeTruthy();
   // No Expand or Close on the Chat; no list position on the ticket.
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
@@ -2525,6 +2545,9 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   // The same Chat pane stays mounted: its draft was never lost.
   expect(draft.isConnected).toBe(true);
   expect(draft.value).toBe("Keep this draft");
+  expect(
+    screen.getByRole("tab", { name: "notes.txt", selected: false }),
+  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
 });
 
@@ -4285,6 +4308,8 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
               status: "running",
               started_at: "2026-11-10T09:00:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -4293,6 +4318,7 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
           ],
@@ -4309,6 +4335,8 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
               status: "running",
               started_at: "2026-11-10T09:05:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -4317,6 +4345,7 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
           ],
@@ -14702,6 +14731,65 @@ test("Capture saves before its exit, retains the closing editor and reopens empt
   }
 });
 
+test("narrowing the window keeps Main Chat and its open file tabs usable", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "resize-chat", title: "Review the example" }),
+        items: [
+          {
+            id: "sent-example",
+            at: "2026-12-04T10:00:00Z",
+            kind: "user",
+            text: "Review this file",
+            delivery: "delivered",
+            attachments: [
+              { id: "example", name: "example.html", media_type: "text/html" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Review the example/ }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "example.html" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
+
+  // The WebView can flush a render between media-query change callbacks.
+  narrowViewport = true;
+  for (const listener of [...viewportListeners]) act(listener);
+
+  expect(
+    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("tab", { name: "example.html", selected: false }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const sheet = screen.getByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Close navigation" }),
+  );
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "example.html" }));
+  expect(
+    screen.getByRole("tab", { name: "example.html", selected: true }),
+  ).toBeTruthy();
+});
+
 test("a responsive navigation sheet hands focus to the visible sidebar when its focused row unmounts", async () => {
   narrowViewport = true;
   bridge.invoke.mockImplementation(bridgeDefault);
@@ -18376,3 +18464,212 @@ test("Back and Forward step through a ticket opened from an Inbox Chat", async (
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
 });
+
+test("a linked ticket takes the Chat details slot and gives it back on Escape or Close", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  const { deepApprovalChat } =
+    await import("@/features/chats/sub-agent-part-fixtures");
+  const ticket = { ...bulkTicket(1), reference: "T-AX215" };
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "Linked ticket",
+    status: "Todo",
+  };
+  const chat = deepApprovalChat();
+  chat.chat.links.push(link);
+  chat.chat.turn_running = true;
+  const client = createMockChatClient({ records: [link], chats: [chat] });
+  const stop = vi.spyOn(client, "stop");
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  fireEvent.click(
+    within(rail).getByRole("button", {
+      name: "Collapse Review request scheduling",
+    }),
+  );
+  const conversation = screen.getByRole("region", { name: chat.chat.title });
+  const chip = within(conversation).getByRole("button", {
+    name: "Open T-AX215 Linked ticket",
+  });
+
+  for (const dismiss of [
+    () => {
+      chip.focus();
+      fireEvent.keyDown(chip, { key: "Escape" });
+    },
+    () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Close ticket details" }),
+      ),
+  ]) {
+    chip.focus();
+    fireEvent.click(chip);
+    await screen.findByRole("heading", { name: "T-AX215" });
+    expect(
+      screen.queryByRole("complementary", { name: "Chat details" }),
+    ).toBeNull();
+    dismiss();
+    expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
+    const restored = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    expect(
+      within(restored).getByRole("button", {
+        name: "Expand Review request scheduling",
+      }),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(chip);
+  }
+  expect(stop).not.toHaveBeenCalled();
+
+  chip.focus();
+  fireEvent.click(chip);
+  await screen.findByRole("heading", { name: "T-AX215" });
+  const composer = within(conversation).getByRole("textbox");
+  composer.focus();
+  fireEvent.keyDown(composer, { key: "Escape" });
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: "T-AX215" })).toBeTruthy();
+});
+
+test("Escape from the pinned Chat details returns to Main Chat after Tree Switch", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  const { deepApprovalChat } =
+    await import("@/features/chats/sub-agent-part-fixtures");
+  const chat = deepApprovalChat();
+  const client = createMockChatClient({ chats: [chat] });
+  const stop = vi.spyOn(client, "stop");
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(`^${chat.chat.title}`),
+    }),
+  );
+
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  const child = sidebar.getByRole("button", {
+    name: /^Check edge-case clock skew/,
+  });
+  fireEvent.click(child);
+  await screen.findByRole("heading", { name: "Check edge-case clock skew" });
+
+  const filter = sidebar.getByRole("radio", { name: "All" });
+  filter.focus();
+  fireEvent.keyDown(filter, { key: "Escape" });
+
+  expect(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(child);
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test.each([
+  { destination: "Chats", compact: false },
+  { destination: "Chats", compact: true },
+  { destination: "Inbox", compact: false },
+  { destination: "Inbox", compact: true },
+])(
+  "closing a ticket from Context restores its $destination chip (compact $compact)",
+  async ({ destination, compact }) => {
+    narrowViewport = compact;
+    const { ChatClientContext } = await import("@/features/chats/client");
+    const { createMockChatClient } =
+      await import("@/features/chats/mock-client");
+    const { deepApprovalChat } =
+      await import("@/features/chats/sub-agent-part-fixtures");
+    const ticket = { ...bulkTicket(1), reference: "T-AX215" };
+    const link = {
+      kind: "ticket" as const,
+      id: ticket.id,
+      reference: ticket.reference,
+      title: "Linked ticket",
+      status: "Todo",
+    };
+    const chat = deepApprovalChat();
+    chat.chat.links.push(link);
+    const client = createMockChatClient({ records: [link], chats: [chat] });
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      return bridgeDefault(command, args);
+    });
+    render(
+      <ChatClientContext value={client}>
+        <App />
+      </ChatClientContext>,
+    );
+    if (compact)
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Open navigation/ }),
+      );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: new RegExp(`^${destination}`),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: new RegExp(`^${chat.chat.title}`),
+      }),
+    );
+    if (compact)
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Show Chat details/ }),
+      );
+
+    const role = compact ? "dialog" : "complementary";
+    const sidebar = within(
+      await screen.findByRole(role, { name: "Chat details" }),
+    );
+    const context = sidebar.getByRole("button", { name: "Context" });
+    if (context.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(context);
+    const chip = await sidebar.findByRole("button", {
+      name: "Open T-AX215 Linked ticket",
+    });
+    chip.focus();
+    fireEvent.click(chip);
+
+    const ticketHeading = await screen.findByRole("heading", {
+      name: "T-AX215",
+    });
+    fireEvent.keyDown(ticketHeading, { key: "Escape" });
+    const restored = within(
+      await screen.findByRole(role, { name: "Chat details" }),
+    );
+    const restoredChip = await restored.findByRole("button", {
+      name: "Open T-AX215 Linked ticket",
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(restoredChip));
+  },
+);

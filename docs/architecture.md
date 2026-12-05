@@ -273,14 +273,27 @@ message said it.
 
 For Codex a sub-agent is a child thread of the Chat's thread, announced by a
 `subAgentActivity` item (multi-agent v2) or a `spawnAgent` call (v1). The adapter routes
-every notification by its `threadId`: a child's `turn/started` starts a run of its record
-(a later one is the next run), its `turn/completed` ends it as completed, failed or
-stopped, and none of it is a turn of the Chat or touches the thread's active turn. Codex
-children run on when their parent's turn ends or is interrupted, so they are background
+every notification by its `threadId`. A child's run opens with `turn/started` and its
+matching `turn/completed` reports the outcome. If the next start arrives first, the
+current run keeps its Steps and approvals through its end. The Main Chat follows its
+own turn lifecycle. Codex children run on when their parent's turn ends or is
+interrupted, so they are background
 sub-agents and Stop interrupts the Chat's turn and then each child's live turn through
-`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. A child's messages are
-owned assistant messages, as a Claude sub-agent's are, so nothing that reads the Chat's
-own messages takes them for the main agent's. Codex reports no brief.
+`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. The sub-agent owns its replies and any input sent directly
+to it. Codex reports no brief.
+
+For a known Codex sub-agent, ticketd reads the loaded thread's metadata with
+`thread/read` and enables direct input only when Codex explicitly reports
+`canAcceptDirectInput: true`. The grant lasts for that loaded thread in the current
+runtime. A message to an idle sub-agent starts a new run; a steer names the active
+child turn. Both use the native child thread and bypass the Main Chat queue. ticketd
+keeps delivery evidence in the child lane and associates accepted input with the run
+that received it. A run started this way has no spawning Main Chat turn. If Codex reports
+that run's end while another run is current, ticketd records the outcome once native
+evidence ties it to the input. The current run still owns the sub-agent's status, Steps,
+and approvals. If the person stops the whole Chat while a direct start is still
+unconfirmed, ticketd checks that the harness process exits, since it has no child turn
+to interrupt yet.
 
 A sub-agent's approval lives as long as the sub-agent that asked, not the turn it arrived
 in. Claude Code names the asker in `canUseTool`'s `agentID` (the task ID the bridge
@@ -496,8 +509,8 @@ device-local, because Chats do not sync: the interface's `credited_to` is filled
 only where the Chat is on the computer, and only for a sub-agent.
 `ticket_write_credits` and `ticket_writing_agents` read it.
 
-**Autonomous Chat and sub-agent linking (format 123).** Alongside write credit,
-format 123 adds four device-local tables in `crates/ticketd-core/src/chats.rs`
+**Autonomous Chat and sub-agent linking (format 126).** Alongside write credit,
+format 126 adds four device-local tables in `crates/ticketd-core/src/chats.rs`
 and `crates/ticketd-core/src/chats/auto_link.rs`: `chat_sub_agent_links`
 (`chat_id`, `sub_agent_id`, `ticket_id`) for durable sub-agent Ticket links
 retained across resumes and isolated from parent `chat_links`;

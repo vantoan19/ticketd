@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   chatSnapshotSchema,
   chatStateSchema,
+  subAgentCapabilitiesSchema,
   transcriptItemSchema,
 } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
@@ -61,8 +62,31 @@ describe("the sub-agent view-model contract", () => {
     });
     expect(chat.sub_agents[0]).toMatchObject({
       runs: 1,
-      capabilities: { brief: true, text: true, end: true, stop: false },
+      capabilities: {
+        brief: true,
+        text: true,
+        end: true,
+        stop: false,
+        direct_message: false,
+      },
     });
+  });
+
+  it("retains a live direct-input grant and child ownership on person-sent messages", () => {
+    expect(
+      subAgentCapabilitiesSchema.parse({ direct_message: true }).direct_message,
+    ).toBe(true);
+    expect(
+      transcriptItemSchema.parse({
+        id: "message-1",
+        at: "2026-11-27T10:00:00Z",
+        kind: "user",
+        text: "Check again",
+        owner: "sa-1",
+        turn_id: "sa-1:run-2",
+        delivery: "delivered",
+      }),
+    ).toMatchObject({ owner: "sa-1", turn_id: "sa-1:run-2" });
   });
 
   it("every fixture state is valid contract data and opens in the mock client", async () => {

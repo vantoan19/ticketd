@@ -7,6 +7,7 @@ mod automation_runner;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
+mod chat_drop;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
@@ -3185,6 +3186,7 @@ pub fn run() -> Result<(), tauri::Error> {
             automation_runner::start(runner.clone(), app.handle().clone());
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
+            tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
             usage_scheduler::start(app.handle());
@@ -3205,6 +3207,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .on_window_event(|window, event| {
             use tauri::Manager;
 
+            chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());
             }
@@ -3542,6 +3545,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_worktree_folders,
             chat_commands::chat_mark_unread,
             chat_commands::chat_set_muted,
+            chat_commands::chat_set_pinned,
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
             chat_commands::chat_harness_usage,
@@ -3555,19 +3559,24 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_close,
             chat_commands::chat_send,
             chat_commands::chat_capture_attachment,
+            chat_drop::chat_capture_dropped_file,
             chat_commands::chat_export_attachment,
+            chat_commands::chat_attachment_preview,
+            chat_commands::chat_attachment_pdf,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
             chat_commands::chat_dismiss_ticket_work,
             chat_commands::chat_files,
             chat_commands::chat_step_output,
             chat_commands::chat_remove_queued,
+            chat_commands::chat_reorder_queued,
             chat_commands::chat_confirm_queue_edit,
             chat_commands::chat_check_queue_edits,
             chat_commands::chat_resume_queue,
             chat_commands::chat_send_queued_now,
             chat_commands::chat_stop,
             chat_commands::chat_stop_sub_agent,
+            chat_commands::chat_send_sub_agent,
             chat_commands::chat_answer,
             chat_commands::chat_resolve_uncertain,
             chat_commands::chat_check_again,
@@ -3582,6 +3591,8 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_change_setting,
             chat_commands::chat_suggestions,
             chat_commands::chat_open_file,
+            chat_commands::chat_read_local_image,
+            chat_commands::chat_file_diff,
             chat_commands::chat_open_folder,
             worktree_storage_commands::worktree_storage_list,
             worktree_storage_commands::worktree_storage_measure,

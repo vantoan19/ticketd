@@ -11,6 +11,9 @@ running, and a ticket a sub-agent updated could not say who updated it.
 This decision gives a Chat a sub-agent lane beside its Turns. ticketd shows
 the sub-agents the harness starts; it does not start them.
 
+[ADR 0041](0041-allow-direct-input-when-codex-confirms-it.md) supersedes the
+read-only rule in decision 8 for supported Codex sub-agents.
+
 ## Decision
 
 ### Scope
@@ -112,7 +115,7 @@ the sub-agents the harness starts; it does not start them.
   Commands are never modified. Status changes and Activities are credited;
   evidence and Documents are not yet. Chats are not synced, so a sub-agent's
   name on a credited record is local to the device.
-  - _Extension (format 123 — autonomous linking):_ For autonomous linking, the
+  - _Extension (format 126 — autonomous linking):_ For autonomous linking, the
     same attribution model extends `chat_step_windows` with monotonic
     `link_obs_start` and `link_obs_end` boundaries bracketing
     `chat_link_observations`, and widens the host's planned-write classifier
@@ -123,7 +126,7 @@ the sub-agents the harness starts; it does not start them.
     the parent Chat's links.
 - (16) A sub-agent is linked to a ticket only through its credited writes. There
   is no "mentioned" link.
-  - _Extension (format 123 — autonomous linking):_ The strict prohibition
+  - _Extension (format 126 — autonomous linking):_ The strict prohibition
     against `"mentioned"` prompt/brief or prose scraping remains unchanged.
     Durable sub-agent Ticket links (`chat_sub_agent_links`, isolated from
     parent `chat_links` and retained across sub-agent resumes) are created in
@@ -141,7 +144,7 @@ the sub-agents the harness starts; it does not start them.
   agent's view. The label goes when the work ends. The model is the
   sub-agent's own `message.model` for Claude, `subAgentActivity.model` for
   Codex, and otherwise the harness name.
-  - _Extension (format 123 — autonomous linking):_ Running sub-agents linked to a
+  - _Extension (format 126 — autonomous linking):_ Running sub-agents linked to a
     ticket in `chat_sub_agent_links` also appear immediately in the ticket's
     working label (`ticket_agents`), even before a status move or Activity, and
     linked sub-agents remain durably listed in the ticket's unified **Chats**

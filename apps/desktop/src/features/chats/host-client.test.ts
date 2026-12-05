@@ -73,6 +73,73 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("reads attachment previews through their scoped metadata and binary paths", async () => {
+    const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
+    const pdf = stubBridge({
+      chat_attachment_preview: { kind: "pdf" },
+      chat_attachment_pdf: bytes.buffer,
+    });
+    expect(
+      await createHostChatClient(pdf.bridge).attachmentPreview("c1", "pdf1"),
+    ).toEqual({ kind: "pdf", bytes });
+    expect(pdf.invoke.mock.calls).toEqual([
+      ["chat_attachment_preview", { chatId: "c1", attachmentId: "pdf1" }],
+      ["chat_attachment_pdf", { chatId: "c1", attachmentId: "pdf1" }],
+    ]);
+
+    const text = stubBridge({
+      chat_attachment_preview: { kind: "text", text: "Saved notes" },
+    });
+    expect(
+      await createHostChatClient(text.bridge).attachmentPreview("c1", "text1"),
+    ).toEqual({ kind: "text", text: "Saved notes" });
+    expect(text.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a local image and a Step diff through the Chat's scoped commands", async () => {
+    const image = "data:image/png;base64,aW1hZ2U=";
+    const diff = {
+      path: "src/app.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 1,
+          lines: [
+            { kind: "remove", text: "old" },
+            { kind: "add", text: "new" },
+          ],
+        },
+      ],
+    };
+    const stub = stubBridge({
+      chat_read_local_image: image,
+      chat_file_diff: diff,
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.readLocalImage("c1", "diagram.png")).toBe(image);
+    expect(await client.fileDiff("c1", "src/app.ts", "step-1")).toEqual(diff);
+    expect(stub.invoke.mock.calls).toEqual([
+      ["chat_read_local_image", { chatId: "c1", path: "diagram.png" }],
+      [
+        "chat_file_diff",
+        { chatId: "c1", path: "src/app.ts", toolId: "step-1" },
+      ],
+    ]);
+  });
+
+  it("rejects an unrecognized image URL or malformed diff from the host", async () => {
+    const stub = stubBridge({
+      chat_read_local_image: "https://example.test/diagram.png",
+      chat_file_diff: { path: "src/app.ts", binary: false, hunks: ["bad"] },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await expect(client.readLocalImage("c1", "diagram.png")).rejects.toThrow();
+    await expect(client.fileDiff("c1", "src/app.ts")).rejects.toThrow();
+  });
+
   it("reads ticket work from the initial Chat overview and its updates", async () => {
     const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
     const agents = ticketAgentFixtures().subAgent;
@@ -317,6 +384,27 @@ describe("the desktop Chat client", () => {
     expect(stub.invoke).toHaveBeenCalledWith("chat_stop_sub_agent", {
       chatId: "c1",
       subAgent: "sa-bypass",
+    });
+  });
+
+  it("routes direct input through the sub-agent command and keeps the harness refusal", async () => {
+    const stub = stubBridge({
+      chat_send_sub_agent: {
+        code: "failed",
+        message: "The harness refused this message.",
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client.sendSubAgent("c1", "sa-bypass", "Check again"),
+    ).rejects.toEqual(
+      new ChatError("failed", "The harness refused this message."),
+    );
+    expect(stub.invoke).toHaveBeenCalledWith("chat_send_sub_agent", {
+      chatId: "c1",
+      subAgent: "sa-bypass",
+      text: "Check again",
     });
   });
 

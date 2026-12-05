@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Paperclip, RotateCcw, Square, X } from "lucide-react";
+import { File, Paperclip, RotateCcw, Square, X } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
@@ -301,13 +301,18 @@ export function Composer({
               className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-xs"
             >
               {item.state === "ready" &&
-                item.content.dataUrl.startsWith("data:image/") && (
+                (item.content.dataUrl.startsWith("data:image/") ? (
                   <img
                     className="h-12 w-16 rounded-sm object-contain"
                     src={item.content.dataUrl}
                     alt={item.name}
                   />
-                )}
+                ) : (
+                  <File
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden
+                  />
+                ))}
               <span className="truncate">{item.name}</span>
               {item.state === "capturing" && (
                 <span role="status">Capturing…</span>
@@ -328,6 +333,8 @@ export function Composer({
                     >
                       <RotateCcw aria-hidden />
                     </IconButton>
+                  ) : item.dropped ? (
+                    <span>Drop the file again to retry.</span>
                   ) : (
                     <span>Paste the screenshot again to retry.</span>
                   )}

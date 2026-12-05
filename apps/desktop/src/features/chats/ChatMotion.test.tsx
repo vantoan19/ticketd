@@ -292,19 +292,30 @@ test("queued messages open and close their own space; the queue leaves with its 
   );
 });
 
-// jsdom lays nothing out, so a box leaving from `auto` has no height to close
-// from. Report a size for every element.
-function withLayoutSize() {
-  const box = vi
-    .spyOn(Element.prototype, "getBoundingClientRect")
-    .mockReturnValue(new DOMRect(0, 0, 40, 40));
-  return () => box.mockRestore();
-}
-
 test("a removed queue card fades out, out of reach, as its space closes; the cards below glide up", async () => {
   const restoreTokens = applyTokens(rootTokens);
   const clock = freezeMotionClock();
-  const restoreLayout = withLayoutSize();
+  // Give Motion a natural height to measure in jsdom, while honoring the
+  // explicit height it writes to measure the other end of the animation.
+  const naturalHeight = 40;
+  const bounds = Element.prototype.getBoundingClientRect;
+  const layout = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
+      if (
+        this instanceof HTMLElement &&
+        this.classList.contains("chat-queue-card")
+      ) {
+        const height = Number.parseFloat(this.style.height);
+        return new DOMRect(
+          0,
+          0,
+          120,
+          Number.isNaN(height) ? naturalHeight : height,
+        );
+      }
+      return bounds.call(this);
+    });
   let clickTime = 0;
   const inputClock = vi
     .spyOn(performance, "now")
@@ -332,26 +343,31 @@ test("a removed queue card fades out, out of reach, as its space closes; the car
     fireEvent.click(
       screen.getAllByRole("button", { name: "Remove from queue" })[0]!,
     );
-    await clock.advance(10);
+    // Let Motion measure `auto` and 0 before sampling the animated height.
+    await clock.advance(0);
+    await clock.advance(30);
     // Still drawn, but nothing in it can be reached.
     const leaving = cards().find((card) => card.textContent === "first thing");
     expect(leaving).toBeTruthy();
-    expect(
-      leaving?.querySelector('[data-slot="appear"]')?.hasAttribute("inert"),
-    ).toBe(true);
+    const fade = leaving?.querySelector<HTMLElement>('[data-slot="appear"]');
+    expect(fade?.hasAttribute("inert")).toBe(true);
+    const opacity = Number.parseFloat(fade?.style.opacity ?? "");
+    expect(opacity).toBeGreaterThan(0);
+    expect(opacity).toBeLessThan(1);
     // Its own space closes with the fade, so the cards below move up as it
     // goes instead of jumping when it has gone.
     expect(leaving?.style.overflow).toBe("clip");
     const closing = () => Number.parseFloat(leaving?.style.height ?? "");
-    expect(closing()).toBeLessThan(40);
     const early = closing();
+    expect(early).toBeGreaterThan(0);
+    expect(early).toBeLessThan(naturalHeight);
     await clock.advance(60);
     expect(closing()).toBeLessThan(early);
     await clock.advance(500);
     expect(cards().map((card) => card.textContent)).toEqual(["second thing"]);
   } finally {
     inputClock.mockRestore();
-    restoreLayout();
+    layout.mockRestore();
     clock.restore();
     restoreTokens();
   }

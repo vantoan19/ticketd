@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useState } from "react";
+import { Fragment, memo, useContext, useId, useState } from "react";
 import { Bot, ChevronRight, LoaderCircle } from "lucide-react";
 import {
   Popover,
@@ -17,11 +17,11 @@ import {
   subAgentLabel,
   subAgentSuffix,
 } from "@/features/chats/model";
-import { RowLine } from "@/features/chats/Transcript";
 import { SubAgentsContext } from "@/features/chats/sub-agent-context";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { plural } from "@/lib/format";
 
 const STOPPERS = {
   person: "Stopped by you",
@@ -29,12 +29,11 @@ const STOPPERS = {
   main_agent: "Stopped by the main agent",
 } as const;
 
-/** What the row's tooltip says: "Sub-agent · Explore · Claude Haiku 5.5 · Stopped by you". */
+/** Additional context for the row, when the harness reported it. */
 function tooltipOf(row: ItemOf<"sub_agent">, record: SubAgent | undefined) {
   const parts = [
     "Sub-agent",
     record?.type,
-    record?.model,
     row.status === "stopped" && row.stopped_by && STOPPERS[row.stopped_by],
   ].filter(Boolean);
   return parts.length > 1 ? parts.join(" · ") : undefined;
@@ -143,9 +142,10 @@ export function SubAgentTicketAnchors({
 }
 
 /**
- * One run of a sub-agent as a step row: `[bot] Title · suffix ›`, paired with
- * sibling right-aligned Ticket anchors when Tickets are linked. The primary button
- * opens the sub-agent's view; Ticket anchors open their Ticket directly.
+ * One run of a sub-agent. Its current step or work totals sit under its title
+ * and outcome, paired with sibling right-aligned Ticket anchors when Tickets are
+ * linked. The primary button opens the sub-agent's view; Ticket anchors open
+ * their Ticket directly.
  */
 export const SubAgentRow = memo(function SubAgentRow({
   item,
@@ -155,15 +155,40 @@ export const SubAgentRow = memo(function SubAgentRow({
   onOpen:
     ((item: ItemOf<"sub_agent">, origin: HTMLElement) => void) | undefined;
 }) {
-  const record = useContext(SubAgentsContext).find(
-    (one) => one.id === item.sub_agent,
-  );
+  const branch = useContext(SubAgentsContext)(item.sub_agent);
+  const record = branch?.agent;
+  const detailId = useId();
   // A running sub-agent spins whether or not its parent turn has ended.
   const running = item.status === "running";
   const now = useNow(running);
   const title = record?.title ?? "Sub-agent";
   const suffix = subAgentSuffix(item, record, now);
   const linkedTickets = record?.linked_tickets ?? [];
+  const model = record?.capabilities.model ? record.model : undefined;
+  const nested = branch?.descendantCount ?? 0;
+  const latest = record?.runs === item.run;
+  const detail =
+    !record || !latest
+      ? undefined
+      : running
+        ? record.current_step
+        : [
+            record.steps_count > 0 && plural(record.steps_count, "step"),
+            record.files_changed > 0 &&
+              `${plural(record.files_changed, "file")} changed`,
+            record.runs > 1 &&
+              (record.steps_count > 0 || record.files_changed > 0) &&
+              `across ${plural(record.runs, "run")}`,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+  const description = [
+    model && `${detailId}-model`,
+    nested > 0 && `${detailId}-nested`,
+    detail && detailId,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div
       className="chat-subagent-row"
@@ -179,21 +204,44 @@ export const SubAgentRow = memo(function SubAgentRow({
           data-state={item.status}
           data-running={running ? "" : undefined}
           aria-label={subAgentLabel(title, item, record, now)}
+          aria-describedby={description || undefined}
           onClick={(event) => onOpen?.(item, event.currentTarget)}
         >
-          <RowLine line icon={<Bot size={16} />}>
-            <span className="chat-subagent-title">{title}</span>
-            <span className="chat-step-suffix">
-              {suffix.map((part) => (
-                <Fragment key={part.text}>
-                  <span aria-hidden> · </span>
-                  <span data-outcome={part.outcome ? "" : undefined}>
-                    {part.text}
-                  </span>
-                </Fragment>
-              ))}
+          <span className="chat-row-icon" aria-hidden="true">
+            <Bot size={16} />
+          </span>
+          <span className="chat-subagent-lines">
+            <span className="chat-step-words" data-line="">
+              <span className="chat-subagent-title">{title}</span>
+              {model && (
+                <span id={`${detailId}-model`} className="chat-subagent-model">
+                  <span aria-hidden>· </span>
+                  {model}
+                </span>
+              )}
+              <span className="chat-step-suffix">
+                {nested > 0 && (
+                  <>
+                    <span aria-hidden> · </span>
+                    <span id={`${detailId}-nested`}>{nested} nested</span>
+                  </>
+                )}
+                {suffix.map((part) => (
+                  <Fragment key={part.text}>
+                    <span aria-hidden> · </span>
+                    <span data-outcome={part.outcome ? "" : undefined}>
+                      {part.text}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
             </span>
-          </RowLine>
+            {detail && (
+              <span id={detailId} className="chat-subagent-detail">
+                {detail}
+              </span>
+            )}
+          </span>
           {running && (
             <span className="chat-row-icon" aria-hidden="true">
               <LoaderCircle size={12} className="chat-spin" />

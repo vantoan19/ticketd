@@ -104,6 +104,8 @@ describe("the ticket agents contract", () => {
                 started_at: "2026-11-10T10:00:00Z",
                 ended_at: "2026-11-10T10:02:00Z",
                 runs: 1,
+                steps_count: 0,
+                files_changed: 0,
                 capabilities: {
                   brief: true,
                   text: true,
@@ -112,6 +114,7 @@ describe("the ticket agents contract", () => {
                   end: true,
                   stop: true,
                   resume: true,
+                  direct_message: false,
                 },
               },
             ],
@@ -139,6 +142,8 @@ describe("the ticket agents contract", () => {
       started_at: "2026-11-10T10:00:00Z",
       ended_at: "2026-11-10T10:02:00Z",
       runs: 1,
+      steps_count: 0,
+      files_changed: 0,
       capabilities: {
         brief: true,
         text: true,
@@ -147,6 +152,7 @@ describe("the ticket agents contract", () => {
         end: true,
         stop: true,
         resume: true,
+        direct_message: false,
       },
     });
     const client = createMockChatClient({

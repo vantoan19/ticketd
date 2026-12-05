@@ -6,17 +6,21 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { closeBackLayer } from "@/lib/back-layers";
 import { ChatClientContext } from "@/features/chats/client";
+import { deepApprovalChat } from "@/features/chats/sub-agent-part-fixtures";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import {
+  chatState,
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
@@ -26,12 +30,36 @@ import {
 } from "@/features/chats/sub-agent-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const resizeListeners = new Map<Element, ResizeObserverCallback[]>();
 window.ResizeObserver = class {
-  observe() {}
+  constructor(private callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    const callbacks = resizeListeners.get(target) ?? [];
+    callbacks.push(this.callback);
+    resizeListeners.set(target, callbacks);
+  }
   unobserve() {}
   disconnect() {}
 };
-afterEach(cleanup);
+function resize(target: Element, width: number) {
+  Object.defineProperty(target, "clientWidth", {
+    configurable: true,
+    value: width,
+  });
+  act(() => {
+    for (const callback of resizeListeners.get(target) ?? []) {
+      callback(
+        [{ target, contentRect: { width } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    }
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  resizeListeners.clear();
+});
 
 /** Stands in for the ticket page: asks Chat to open an agent. */
 function Asker({
@@ -93,7 +121,7 @@ test("opening a sub-agent from outside lands in its view, and Back returns to th
     .getByRole("heading", { name: "Check limiter test coverage" })
     .closest("section") as HTMLElement;
   fireEvent.click(
-    within(pane).getByRole("button", { name: new RegExp(chat.chat.title) }),
+    within(pane).getByRole("button", { name: "Back to Main Chat" }),
   );
   const heading = await screen.findByRole("heading", { name: chat.chat.title });
   expect(heading).toBeTruthy();
@@ -214,9 +242,7 @@ test("opening a sub-agent from a Ticket shows a 1-click Back crumb to the Ticket
   const backToTicket = within(pane).getByRole("button", {
     name: "Back to T-KQ29",
   });
-  expect(
-    within(pane).getByRole("button", { name: new RegExp(chat.chat.title) }),
-  ).toBeTruthy();
+  expect(within(pane).getByRole("button", { name: /Main Chat/ })).toBeTruthy();
   fireEvent.click(backToTicket);
   expect(openTicket).toHaveBeenCalledWith("T-KQ29");
 });
@@ -287,4 +313,508 @@ test("the window's Back leaves a sub-agent's view to the ticket beside its Chat"
 
   rerender(tree(null));
   act(() => void expect(closeBackLayer()).toBe(true));
+});
+
+test("a deep approval remains visible when its completed ancestor is collapsed", async () => {
+  const chat = deepApprovalChat();
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  const leaf = sidebar.getByRole("button", {
+    name: /Check edge-case clock skew.*approval needed/i,
+  });
+  expect(within(leaf).getByText("L5")).toBeTruthy();
+  fireEvent.click(
+    sidebar.getByRole("button", { name: "Collapse Review request scheduling" }),
+  );
+
+  expect(
+    sidebar.queryByRole("button", { name: /Check edge-case clock skew/ }),
+  ).toBeNull();
+  const hiddenApproval = sidebar.getByRole("button", {
+    name: /Review request scheduling.*approval needed in this branch/i,
+  });
+  expect(hiddenApproval.querySelector('[data-tone="attention"]')).toBeTruthy();
+
+  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  const toggle = screen.getByRole("button", {
+    name: /Show Chat details.*approval needed/i,
+  });
+  expect(toggle.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", {
+        name: new RegExp(`^${chat.chat.title}.*Approval needed`),
+      })
+      .querySelector('[data-tone="attention"]'),
+  ).toBeTruthy();
+});
+
+test("Agents filters keep deep parents and the finished cap applies only to completed top-level branches", async () => {
+  const chat = deepApprovalChat();
+  const first = chat.chat.sub_agents[0]!;
+  chat.chat.sub_agents.push(
+    ...Array.from({ length: 7 }, (_, index) => ({
+      ...first,
+      id: `finished-${index}`,
+      title: `Finished review ${index + 1}`,
+      ended_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+    })),
+  );
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  expect(
+    sidebar.getAllByRole("button", { name: /^Finished review/ }),
+  ).toHaveLength(5);
+  expect(
+    sidebar.queryByRole("button", { name: /^Finished review 1,/ }),
+  ).toBeNull();
+  fireEvent.click(sidebar.getByRole("button", { name: "Show 2 earlier" }));
+  expect(
+    sidebar.getAllByRole("button", { name: /^Finished review/ }),
+  ).toHaveLength(7);
+
+  for (const filter of ["Live", "Attention"]) {
+    fireEvent.click(
+      sidebar.getByRole("radio", { name: new RegExp(`^${filter}`) }),
+    );
+    expect(
+      sidebar.queryByRole("button", { name: /^Finished review/ }),
+    ).toBeNull();
+    expect(
+      sidebar.getByRole("button", { name: /^Review request scheduling/ }),
+    ).toBeTruthy();
+    expect(
+      sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
+    ).toBeTruthy();
+  }
+});
+
+test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable and Escape returns to Main Chat", async () => {
+  const user = userEvent.setup();
+  const chat = deepApprovalChat();
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(
+    sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
+  );
+  const heading = await screen.findByRole("heading", {
+    name: "Check edge-case clock skew",
+  });
+  const breadcrumbs = screen.getByRole("navigation", {
+    name: "Conversation path",
+  });
+  const crumbs = within(breadcrumbs);
+  expect(
+    crumbs
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual([
+    "Back to Main Chat",
+    "Back to Review request scheduling",
+    "Back to Verify Retry-After headers",
+    "Back to Inspect fetch wrapper retries",
+    "Back to Patch retry jitter bounds",
+  ]);
+
+  resize(breadcrumbs, 290);
+  const overflow = crumbs.getByRole("button", { name: "Show 4 ancestors" });
+  fireEvent.keyDown(overflow, { key: "Enter" });
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem")[0]?.textContent).toBe(
+    "Main Chat",
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(heading.isConnected).toBe(true);
+
+  fireEvent.keyDown(overflow, { key: "Enter" });
+  fireEvent.click(
+    await within(await screen.findByRole("menu")).findByRole("menuitem", {
+      name: "Verify Retry-After headers",
+    }),
+  );
+  const ancestor = await screen.findByRole("heading", {
+    name: "Verify Retry-After headers",
+  });
+  expect(menu.isConnected).toBe(false);
+  fireEvent.keyDown(ancestor, { key: "Escape" });
+  expect(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  ).toBeTruthy();
+});
+
+test("Chat details opens as a drawer at 460 px, and Escape closes it before leaving the child", async () => {
+  const user = userEvent.setup();
+  const chat = deepApprovalChat();
+  show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: "review-5",
+  });
+  const workspace = document.querySelector(".plan-workspace")!;
+  resize(workspace, 460);
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: "Check edge-case clock skew" });
+  expect(
+    screen.queryByRole("complementary", { name: "Chat details" }),
+  ).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Chat details" })).toBeNull();
+
+  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  await user.click(toggle);
+  const drawer = await screen.findByRole("dialog", { name: "Chat details" });
+  expect(drawer.getAttribute("data-side")).toBe("right");
+  expect(
+    within(drawer)
+      .getByRole("button", { name: /^Check edge-case clock skew/ })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Chat details" })).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: "Check edge-case clock skew" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(toggle);
+  await user.keyboard("{Escape}");
+  expect(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  ).toBeTruthy();
+});
+
+test("opening a text preview from the Chat details drawer puts keyboard focus in the preview", async () => {
+  const user = userEvent.setup();
+  const chat = chatState({ id: "release", title: "Release notes" });
+  const client = show(
+    {
+      chat,
+      items: [
+        {
+          id: "sent-file",
+          kind: "user",
+          at: "2026-12-04T12:00:00Z",
+          text: "Read these notes",
+          delivery: "delivered",
+          attachments: [
+            { id: "notes", name: "notes.txt", media_type: "text/plain" },
+          ],
+        },
+      ],
+    },
+    { kind: "open", chatId: chat.id, retention: "active" },
+  );
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "Notes from the team",
+  });
+  resize(document.querySelector(".plan-workspace")!, 460);
+  await ask(chat.title);
+
+  const sentFile = await screen.findByRole("button", { name: "notes.txt" });
+  await user.click(sentFile);
+  await screen.findByText("Notes from the team");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(sentFile));
+
+  const toggle = screen.getByRole("button", { name: "Show Chat details" });
+  await user.click(toggle);
+  const drawer = await screen.findByRole("dialog", { name: "Chat details" });
+  await user.click(within(drawer).getByRole("button", { name: "notes.txt" }));
+  await waitFor(() => expect(drawer.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "notes.txt" }),
+  );
+  await user.keyboard("/");
+  expect(
+    screen.getByRole("textbox", { name: "Find in the text" }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}{Escape}");
+  expect(
+    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+});
+
+test("a simple Chat has only the lower dock and a manual collapse overrides new sub-agents", async () => {
+  const base = deepApprovalChat();
+  const chat: MockChat = {
+    chat: { ...base.chat, activity: "idle", sub_agents: [] },
+    items: [],
+  };
+  const client = show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+  });
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: chat.chat.title });
+  expect(
+    screen.queryByRole("complementary", { name: "Chat details" }),
+  ).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show Chat details" }));
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  expect(sidebar.queryByRole("region", { name: "Agents" })).toBeNull();
+  expect(sidebar.getByRole("button", { name: "Context" })).toBeTruthy();
+  expect(
+    sidebar.queryByRole("button", { name: /Files & attachments|Plan/ }),
+  ).toBeNull();
+
+  const at = new Date().toISOString();
+  act(() =>
+    client.push(chat.chat.id, {
+      id: "file-change",
+      kind: "files",
+      turn_id: "first-turn",
+      state: "ended",
+      at,
+      files: [
+        {
+          path: "limiter.ts",
+          open_path: "limiter.ts",
+          kind: "modified",
+          confirmed: true,
+        },
+      ],
+    }),
+  );
+  fireEvent.click(
+    await sidebar.findByRole("button", { name: /^Files & attachments/i }),
+  );
+  fireEvent.click(sidebar.getByRole("button", { name: /^Open limiter.ts/i }));
+  expect(
+    screen.getByRole("tab", { name: "limiter.ts", selected: true }),
+  ).toBeTruthy();
+  expect(client.openedFiles).toEqual([]);
+
+  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  act(() => client.patch(chat.chat.id, { sub_agents: base.chat.sub_agents }));
+  expect(
+    await screen.findByRole("button", { name: "Show Chat details" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("complementary", { name: "Chat details" }),
+  ).toBeNull();
+});
+
+test("Files & Attachments includes the distinct Workspace files linked in transcript Markdown", async () => {
+  const base = deepApprovalChat();
+  const uri = (id: string) => `ticketd://attachment/workspace/${id}`;
+  const at = new Date().toISOString();
+  const chat: MockChat = {
+    chat: { ...base.chat, activity: "idle", sub_agents: [] },
+    items: [
+      {
+        id: "files-reply",
+        kind: "response",
+        turn_id: "first-turn",
+        state: "complete",
+        at,
+        text: [
+          `[Proposal.html](${uri("proposal")})`,
+          "[Results.pdf][results]",
+          `![Diagram.png](${uri("diagram")})`,
+          `See [Raw files.zip](${uri("bundle")}) and [the proposal](${uri("proposal")}).`,
+          "```md",
+          `[Example.pdf](${uri("example")})`,
+          "```",
+          `[results]: ${uri("results")}`,
+        ].join("\n\n"),
+      },
+      {
+        id: "files-thinking",
+        kind: "reasoning",
+        state: "done",
+        turn_id: "first-turn",
+        at,
+        text: "![Sketch](art/sketch.png)\n\n![Outside](../outside.png)",
+      },
+    ],
+  };
+  const client = show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+  });
+  const readImage = vi
+    .spyOn(client, "readLocalImage")
+    .mockResolvedValue("data:image/png;base64,AAAA");
+  await ask(chat.chat.title);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show Chat details" }),
+  );
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  expect(
+    sidebar.getByRole("button", { name: /^Files & Attachments/ }),
+  ).toHaveProperty("ariaExpanded", "true");
+  expect(
+    sidebar.getAllByRole("listitem").map((row) => row.textContent?.trim()),
+  ).toEqual([
+    "Proposal.html",
+    "Results.pdf",
+    "Diagram.png",
+    "Raw files.zip",
+    "Sketch",
+  ]);
+  expect(readImage).not.toHaveBeenCalled();
+  fireEvent.click(sidebar.getByRole("button", { name: "Proposal.html" }));
+  expect(
+    screen.getByRole("tab", { name: "Proposal.html", selected: true }),
+  ).toBeTruthy();
+  fireEvent.click(sidebar.getByRole("button", { name: "Sketch" }));
+  expect(
+    screen.getByRole("tab", { name: "Sketch", selected: true }),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(readImage).toHaveBeenCalledExactlyOnceWith(
+      chat.chat.id,
+      "art/sketch.png",
+    ),
+  );
+});
+
+test("returning from a child with Chat details hidden focuses the Main Chat heading", async () => {
+  const chat = deepApprovalChat();
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+  const sidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(
+    sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
+  );
+  await screen.findByRole("heading", { name: "Check edge-case clock skew" });
+  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Main Chat" }));
+  expect(document.activeElement).toBe(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  );
+});
+
+test("file tabs persist across agents and Chats, and Escape returns focus before leaving the agent", async () => {
+  const user = userEvent.setup();
+  const chat = subAgentFixtures().running;
+  const other = {
+    ...subAgentFixtures().running,
+    chat: {
+      ...chat.chat,
+      id: "other-chat",
+      title: "Other conversation",
+      sub_agents: [],
+    },
+    items: [],
+  };
+  (chat.items ??= []).push({
+    kind: "user",
+    id: "sent-child-file",
+    at: "",
+    owner: "sa-tests",
+    text: "Child transcript",
+    delivery: "delivered",
+    attachments: [
+      { id: "child-file", name: "Child notes.txt", media_type: "text/plain" },
+    ],
+  });
+  const client = createMockChatClient({ chats: [chat, other] });
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "Previewed child notes",
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Asker
+          request={{
+            kind: "open",
+            chatId: chat.chat.id,
+            retention: "active",
+            subAgent: "sa-tests",
+          }}
+        />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check limiter test coverage",
+  });
+  const pane = within(heading.closest("section")!);
+  expect(
+    pane.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
+  const source = pane.getByRole("button", { name: "Child notes.txt" });
+  await user.click(source);
+  const preview = await pane.findByRole("tab", {
+    name: "Child notes.txt",
+    selected: true,
+  });
+  expect(client.attachmentPreview).toHaveBeenCalledWith(
+    chat.chat.id,
+    "child-file",
+  );
+  await screen.findByText("Previewed child notes");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      pane.getByRole("region", { name: "Child notes.txt" }),
+    ),
+  );
+  await user.keyboard("/");
+  expect(pane.getByRole("textbox", { name: "Find in the text" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(pane.queryByRole("textbox", { name: "Find in the text" })).toBeNull();
+  expect(
+    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(
+    pane.getByRole("tab", {
+      name: "Check limiter test coverage",
+      selected: true,
+    }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(source);
+  await user.keyboard("{Escape}");
+  expect(
+    pane.getByRole("tab", { name: "Main Chat", selected: true }),
+  ).toBeTruthy();
+  await user.click(pane.getByRole("tab", { name: "Child notes.txt" }));
+  expect(
+    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Other conversation/ }));
+  await screen.findByRole("heading", { name: "Other conversation" });
+  expect(
+    screen.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: new RegExp(`^${chat.chat.title}`) }),
+  );
+  await screen.findByRole("heading", { name: chat.chat.title });
+  expect(
+    screen.getByRole("tab", { name: "Child notes.txt", selected: true }),
+  ).toBeTruthy();
+  expect(preview.textContent).toContain("Child notes.txt");
+  await user.click(
+    screen.getByRole("button", { name: "Close Child notes.txt" }),
+  );
+  expect(
+    screen.queryByRole("tablist", { name: "Chat file previews" }),
+  ).toBeNull();
 });

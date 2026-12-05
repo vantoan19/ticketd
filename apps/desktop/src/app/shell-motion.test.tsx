@@ -223,6 +223,17 @@ it("the sheet's scrim leaves with the sheet, never after it", () => {
   expect(styles).not.toContain("overlay-enter");
 });
 
+it("keeps the sheet and scrim exit animations named when reduced motion starts", () => {
+  const reducedMotion = styles
+    .split("@media (prefers-reduced-motion: reduce) {")
+    .at(1)
+    ?.split("/* A held key")[0];
+  expect(reducedMotion).toContain("--dur-exit: 0ms");
+  expect(reducedMotion).toMatch(
+    /:where\(\s*:not\(:is\(\.ui-sheet, \[data-slot="sheet-overlay"\]\)\[data-state="closed"\]\)\s*\)[^{]*\{\s*animation: none !important/,
+  );
+});
+
 it("the collapsed sidebar fades its labels out and narrows on the smooth spring", () => {
   expect(styles).toMatch(
     /\.sidebar \{[^}]*transition:\s*width var\(--spring-smooth-t\) var\(--spring-smooth\)/,

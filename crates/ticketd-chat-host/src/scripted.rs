@@ -341,6 +341,53 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             start.background,
             start.native
         ),
+        EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+            format!("sub-agent-direct-input-refresh {}", sub_agent.0)
+        }
+        EventKind::SubAgentDirectInput {
+            sub_agent,
+            available,
+        } => {
+            format!("sub-agent-direct-input {} {available}", sub_agent.0)
+        }
+        EventKind::SubAgentStartInvalidated {
+            sub_agent,
+            submission,
+        } => {
+            format!(
+                "sub-agent-start-invalidated {} {}",
+                sub_agent.0, submission.0
+            )
+        }
+        EventKind::SubAgentInputAccepted {
+            sub_agent,
+            submission,
+            run,
+            ..
+        } => {
+            format!(
+                "sub-agent-input-accepted {} {} {}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputEnded {
+            sub_agent,
+            submission,
+            run,
+            outcome,
+            detail,
+        } => {
+            format!(
+                "sub-agent-input-ended {} {} {} {outcome:?} {detail:?}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputRejected {
+            sub_agent,
+            submission,
+        } => {
+            format!("sub-agent-input-rejected {} {}", sub_agent.0, submission.0)
+        }
         EventKind::SubAgentUpdated {
             sub_agent,
             run,

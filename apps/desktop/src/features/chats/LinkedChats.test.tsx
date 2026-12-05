@@ -183,6 +183,8 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
               status: "running",
               started_at: "2026-11-10T09:30:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -191,6 +193,7 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
             {
@@ -200,6 +203,8 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
               started_at: "2026-11-10T08:00:00Z",
               ended_at: "2026-11-10T08:15:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -208,6 +213,7 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
           ],
@@ -266,6 +272,8 @@ test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed
               status: "running",
               started_at: "2026-11-10T09:30:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -274,6 +282,7 @@ test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
             {
@@ -283,6 +292,8 @@ test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed
               started_at: "2026-11-10T08:00:00Z",
               ended_at: "2026-11-10T08:15:00Z",
               runs: 1,
+              steps_count: 0,
+              files_changed: 0,
               capabilities: {
                 brief: true,
                 text: true,
@@ -291,6 +302,7 @@ test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed
                 end: true,
                 stop: true,
                 resume: true,
+                direct_message: false,
               },
             },
           ],

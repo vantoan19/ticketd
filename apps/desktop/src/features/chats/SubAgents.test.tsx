@@ -122,17 +122,17 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   await open(subAgentFixtures().running);
   const running = row(/^Sub-agent Find limiter bypasses, working, 2m/);
   expect(running.getAttribute("data-running")).toBe("");
-  expect(running.textContent).toMatch(/Find limiter bypasses · 2m \d+s/);
+  expect(running.textContent).toMatch(/Find limiter bypasses.* · 2m \d+s/);
   cleanup();
   await open(subAgentFixtures().stopped);
-  expect(row(/^Sub-agent Find limiter bypasses, stopped/).textContent).toBe(
-    "Find limiter bypasses · Stopped",
+  expect(row(/^Sub-agent Find limiter bypasses, stopped/).textContent).toMatch(
+    /Find limiter bypasses.* · Stopped/,
   );
   cleanup();
   await open(subAgentFixtures().lost);
   expect(
     row(/^Sub-agent Find limiter bypasses, contact lost/).textContent,
-  ).toBe("Find limiter bypasses · Contact lost");
+  ).toMatch(/Find limiter bypasses.* · Contact lost/);
   cleanup();
   await open(subAgentFixtures().resumed);
   expect(
@@ -140,30 +140,49 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
       .getAllByRole("button", { name: /^Sub-agent Find limiter bypasses/ })
       .map((one) => one.textContent),
   ).toEqual([
-    "Find limiter bypasses · Contact lost",
-    expect.stringMatching(/^Find limiter bypasses · Resumed · \d+s$/),
+    expect.stringMatching(/^Find limiter bypasses.* · Contact lost$/),
+    expect.stringMatching(/^Find limiter bypasses.* · Resumed · \d+s$/),
   ]);
   cleanup();
   await open(failedChat());
-  expect(row(/^Sub-agent Review the retry backoff, failed/).textContent).toBe(
-    "Review the retry backoff · Failed",
-  );
+  expect(
+    row(/^Sub-agent Review the retry backoff, failed/).textContent,
+  ).toMatch(/Review the retry backoff.* · Failed/);
 });
 
 test("Antigravity's sub-agent ends with the turn", async () => {
   await open(antigravityChat());
   expect(
     row(/^Sub-agent Scan the session routes, ended with the turn/).textContent,
-  ).toBe("Scan the session routes · Ended with the turn");
+  ).toMatch(/Scan the session routes.* · Ended with the turn/);
 });
 
-test("only direct sub-agents are rows in the Chat", async () => {
-  await open(codexChat());
+test("only direct sub-agents are rows in Main Chat and their count includes every descendant", async () => {
+  const fixture = codexChat();
+  const nested = fixture.chat.sub_agents.find(
+    (agent) => agent.id === "sa-pay-tests",
+  )!;
+  await open({
+    ...fixture,
+    chat: {
+      ...fixture.chat,
+      sub_agents: [
+        ...fixture.chat.sub_agents,
+        {
+          ...nested,
+          id: "sa-fixtures",
+          parent: nested.id,
+          title: "Check refund fixtures",
+        },
+      ],
+    },
+  });
+  const refunds = row(/^Sub-agent Update the refund calls/);
+  expect(within(refunds).getByText("2 nested")).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: /^Sub-agent Update the refund calls/ }),
-  ).toBeTruthy();
-  expect(
-    screen.queryByRole("button", { name: /Run the payment tests/ }),
+    within(
+      screen.getByRole("region", { name: "Upgrade the payment client" }),
+    ).queryByRole("button", { name: /Run the payment tests/ }),
   ).toBeNull();
 });
 
@@ -175,7 +194,7 @@ test("Enter opens a sub-agent's view: the path back, the brief, its own work and
   });
   await waitFor(() => expect(document.activeElement).toBe(heading));
   expect(
-    screen.getByRole("button", { name: "Back to Review the rate limiter" }),
+    screen.getByRole("button", { name: "Back to Main Chat" }),
   ).toBeTruthy();
   expect(
     screen.getByText("Asked by the main agent · Explore · Claude Haiku 5.5"),
@@ -219,7 +238,7 @@ test("Back, Esc and Cmd+[ return to the Chat with the row focused, and Esc stops
   for (const leave of [
     () =>
       fireEvent.click(
-        screen.getByRole("button", { name: "Back to Review the rate limiter" }),
+        screen.getByRole("button", { name: "Back to Main Chat" }),
       ),
     () =>
       fireEvent.keyDown(document.activeElement ?? document.body, {
@@ -317,7 +336,7 @@ test("a nested sub-agent opens from its parent's view with the whole path back, 
     name: "Run the payment tests",
   });
   expect(
-    screen.getByRole("button", { name: "Back to Upgrade the payment client" }),
+    screen.getByRole("button", { name: "Back to Main Chat" }),
   ).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Back to Update the refund calls" }),
@@ -355,9 +374,19 @@ test("Antigravity's view says what ticketd cannot show", async () => {
   expect(
     screen.getByRole("button", { name: /^Ended with the turn after 2m/ }),
   ).toBeTruthy();
+  const footer = within(
+    screen.getByRole("region", { name: "Sub-agent status and actions" }),
+  );
+  expect(footer.getByRole("status").textContent).toBe("Ended with the turn");
+  expect(footer.queryByRole("textbox")).toBeNull();
+  expect(footer.queryByRole("button", { name: /^Stop/ })).toBeNull();
+  const details = within(
+    screen.getByRole("list", { name: "Sub-agent details" }),
+  );
+  expect(details.queryByText(/tokens|files changed/)).toBeNull();
 });
 
-test("a sub-agent just started says it is starting, and a running one has only its control row", async () => {
+test("a running read-only sub-agent shows Working and can be stopped", async () => {
   const states = subAgentFixtures();
   await open(states.running);
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
@@ -504,9 +533,7 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
   await screen.findByRole("heading", { name: "Check limiter test coverage" });
   expect(screen.queryByRole("group", { name: "Linked tickets" })).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Back to Review the rate limiter" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to Main Chat" }));
   await screen.findByRole("heading", { name: "Review the rate limiter" });
 
   // Agent with linked tickets shows all clickable chips + sibling × unlink buttons.
@@ -664,7 +691,11 @@ test("Main Chat linked chips render Plans and Tickets uniformly without auto bad
   };
   const client = await open(chat);
   const removeSpy = vi.spyOn(client, "removeLink");
-  const group = screen.getByRole("group", { name: "Linked records" });
+  const group = screen
+    .getAllByRole("group", { name: "Linked records" })
+    .find((element) => element.closest(".chat-linked"));
+  expect(group).toBeTruthy();
+  if (!group) throw new Error("expected header Linked records group");
   const planChip = within(group).getByRole("button", {
     name: "Open the Plan Autonomous linking",
   });
