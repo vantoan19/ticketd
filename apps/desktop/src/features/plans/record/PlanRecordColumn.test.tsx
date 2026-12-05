@@ -311,6 +311,18 @@ test("a seen latest update is a quiet well with no New dot and is not marked rea
 
 test("marks the latest update read once while visible, and not while hidden", async () => {
   midRun();
+  // The bridge stores the mark, as the backend does, so the column's re-read
+  // after marking sees it no matter how the two race.
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "mark_plan_updates_read")
+      record = {
+        ...record,
+        unread: false,
+        seen_through: "2026-12-02T10:00:00Z",
+      };
+    return answer(command, args);
+  });
   const { rerender } = render(<Column visible={false} />);
   await screen.findByRole("heading", { name: "Activity 2" });
   expect(written("mark_plan_updates_read")).toHaveLength(0);
@@ -324,7 +336,6 @@ test("marks the latest update read once while visible, and not while hidden", as
     ]),
   );
   // The re-read says it is read now: the card still shows this visit's New.
-  record = { ...record, unread: false, seen_through: "2026-12-02T10:00:00Z" };
   await waitFor(() => expect(onUnread).toHaveBeenLastCalledWith(false));
   expect(written("mark_plan_updates_read")).toHaveLength(1);
   expect(
