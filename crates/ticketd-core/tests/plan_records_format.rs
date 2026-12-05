@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+
 //! Format step 127 adds the Plan record tables without touching an existing row.
 
 use rusqlite::Connection;

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+
 //! A Plan's own updates, automatic events, Implementation evidence and files.
 
 use ticketd_core::{
