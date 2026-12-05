@@ -27,6 +27,8 @@ import {
   type SyncStatus,
 } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
+import { useChatClient } from "@/features/chats/client";
+import { drainSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 import { S3Setup } from "./S3Setup";
 import { UseAnotherAccountDialog } from "./UseAnotherAccountDialog";
 import { SyncFailure as Failure } from "./SyncFailure";
@@ -344,6 +346,7 @@ export function Choose({
 }) {
   const now = useNow();
   const { busy, failure, run } = useCommand();
+  const chatClient = useChatClient();
   const [options, setOptions] = useState<SyncSetupOptions | null>(null);
   const [readFailure, setReadFailure] = useState<FailureDescription | null>(
     null,
@@ -634,6 +637,7 @@ export function Choose({
           onSubmit={() => {
             setConfirming(false);
             void run(async () => {
+              await drainSubAgentLinkWrites(chatClient);
               const replaced = await syncApi.downloadWorkspace(
                 download.folder_id,
               );

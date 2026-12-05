@@ -465,10 +465,15 @@ each linked record, the command that returns it, the bundled `chat` guide, and
 the topics with instructions and their CLI commands. The first recorded
 submission freezes the active workflow guide, or its absence, for that Chat.
 The host carries the Markdown as ordinary message context, with the guide's title
-in the context Step and only the person's input in the transcript. When links
-change, the next new turn of a live session carries the context again, using the
-same guide. A resumed native session gets the context when it differs from what
-it was last given. Automation agent Chats take the same path. See
+in the context Step and only the person's input in the transcript. When a person
+edits Chat links from the desktop UI (`set_chat_link`), the desktop notifies the
+host via `ChatHost::links_changed`, so the next new turn of a live session
+carries refreshed context using the same guide. Agent-driven link changes
+(automatic linking from qualifying CLI writes and explicit `ticketd chat link` or
+`unlink`) do not invoke `links_changed`, avoiding redundant mid-session context
+re-injection on live sessions; freshly started or resumed native sessions always
+build context from the Chat's current `chat_links`. Automation agent Chats take
+the same path. See
 [ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
@@ -504,11 +509,62 @@ device-local, because Chats do not sync: the interface's `credited_to` is filled
 only where the Chat is on the computer, and only for a sub-agent.
 `ticket_write_credits` and `ticket_writing_agents` read it.
 
-**The ticket label.** The desktop command `chat_ticket_agents` answers who is at
+**Autonomous Chat and sub-agent linking (format 126).** Alongside write credit,
+format 126 adds four device-local tables in `crates/ticketd-core/src/chats.rs`
+and `crates/ticketd-core/src/chats/auto_link.rs`: `chat_sub_agent_links`
+(`chat_id`, `sub_agent_id`, `ticket_id`) for durable sub-agent Ticket links
+retained across resumes and isolated from parent `chat_links`;
+`chat_link_suppressions` (`chat_id`, `kind`, `target_id`) and
+`chat_sub_agent_link_suppressions` (`chat_id`, `sub_agent_id`, `ticket_id`) so
+explicit unlinks prevent future automatic re-linking until explicitly re-linked;
+and `chat_link_observations` (`seq`, `chat_id`, `call_id`, `action`, `kind`,
+`target_id`, `target_reference`, `in_plan_batch`, `plan_id`, `source`,
+`resolved`), a monotonic observation log written inside the CLI's write
+transaction when acting for `TICKETD_CHAT_ID`. `chat_step_windows` gains
+`link_obs_start` and `link_obs_end` columns to bracket `chat_link_observations.seq`
+alongside history and Activity bounds, while `crates/ticketd-chat-host/src/write_credit.rs`
+classifies shell Step commands (`Status`, `Activity`, `Work`, `TicketChange`,
+`Evidence`, `Plan`, `ChatLink`, `ChatUnlink`, `ChatLinks`, and `Other` for
+`create`/`batch`/`write`) and extracts Ticket or Plan references while ignoring
+reads, `trash`/`restore`, `plan remove`, tags, dependencies, relationships, and
+reminders.
+
+`AutoLinkEngine` (`crates/ticketd-core/src/chats/auto_link.rs`) defines the pure
+transition rules over `(Caller, AutoLinkEvent)` for `MainAgent`,
+`SubAgent(native_id)`, and `Ambiguous` callers:
+
+- **Attribution & ambiguity skipping:** Codex (`CODEX_TOOL_CALL_ID`) and
+  Antigravity (tool call ID in `ANTIGRAVITY_SOURCE_METADATA`) match `chat_tools.id`
+  directly (exact or `:<call_id>` suffix). Harnesses without a per-call env
+  variable (Claude Code) match `obs.seq` against `chat_step_windows`
+  (`link_obs_start`/`link_obs_end`) and disambiguate overlapping windows using
+  the Step's parsed `ChatPlannedWrite` kind and target reference. Unresolvable
+  overlaps (or explicit CLI calls with no open window while a sub-agent run is
+  active) resolve to `Caller::Ambiguous`, which skips auto-linking rather than
+  guessing or leaking a sub-agent write into `chat_links`.
+- **Write-time materialization and read-time overlay:** `auto_link::materialize_chat`
+  and `materialize_window` commit resolved observations into `chat_links` or
+  `chat_sub_agent_links` and emit `chat_changes` entries (`chat` or `sub_agent`)
+  during CLI writes and when shell Step windows close (`close_window`). Pending
+  observations whose `call_id` has not yet been recorded wait with `resolved = 0`
+  until the Step settles, and `&self` Workspace readers use read-time in-memory
+  overlays (`resolve_chat_links_in_memory`, `resolve_sub_agent_links_in_memory`,
+  `resolve_summaries_links_in_memory`) so reads stay consistent without writing
+  SQLite even if the desktop host was closed during a CLI write.
+
+**The ticket label and desktop bridge.** `SubAgentView.linked_tickets` carries
+each sub-agent's ordered `SubAgentLinkedTicket` list from
+`Surroundings.sub_agent_links` via `sub_agent_views_with_links`, and the Tauri
+command `chat_set_sub_agent_ticket_link` (`Chats::set_sub_agent_ticket_link`)
+mutates sub-agent Ticket links and suppressions from the UI. The desktop command
+`chat_ticket_agents` (backed by `apps/desktop/src-tauri/src/ticket_agents.rs`) answers who is at
 work on a ticket: the main agent of a Chat linked to the ticket while its turn
-runs (waiting for sub-agents or for the person counts as running), and any main
-agent or sub-agent with a credited write on the ticket while it runs, even from
-a Chat not linked to it. Finished, stopped and lost sub-agents and Chats at rest
+runs (waiting for sub-agents or for the person counts as running), any main
+agent or sub-agent with a credited write on the ticket while it runs (even from
+a Chat not linked to it), and any running sub-agent linked to the ticket in
+`chat_sub_agent_links` (`Workspace::ticket_linked_sub_agents` and
+`tickets_with_running_linked_sub_agents`), even before its first status move or
+Activity. Finished, stopped and lost sub-agents and Chats at rest
 never count. The list comes in the order the label reads it: an agent waiting for
 approval first, then Chat by Chat (the most recently active first), each Chat's
 main agent before its sub-agents, the oldest start first. A sub-agent's model is
@@ -519,8 +575,13 @@ agent's `doing` is its running Step in words, else "Waiting for N sub-agents". A
 `approval` is a pending request the host still holds, read by the agent that asked.
 The desktop's watcher compares every ticket's list with the last one it announced
 and fires the overview event when the set or a field changes, on a Chat's change
-and on a change of the Workspace (a credited write from the CLI), so a label
-appears, changes and goes without a refresh.
+and on a change of the Workspace (a credited write or sub-agent link from the CLI), so a label
+appears, changes and goes without a refresh. For Ticket detail's unified
+**Chats** list, `chat_linked_to` (`Chats::linked_to` in
+`apps/desktop/src-tauri/src/chats.rs`) combines directly linked Chats with
+linked sub-agent rows (`chat_view::sub_agent_summary`, carrying
+`sub_agent: Some(LinkedSubAgentView { id, title, status })`), deduplicated by
+`(chat_id, sub_agent_id)` and ranked by status and recency.
 
 A harness process started for an Automation run also gets the run's ID in
 `TICKETD_AUTOMATION_RUN_ID`. A CLI that inherits a non-blank value logs every ticket

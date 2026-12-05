@@ -337,7 +337,7 @@ fn deleting_a_chat_deletes_the_shell_windows_that_credit_its_writes() {
     };
     assert_eq!(windows(&workspace), 1);
 
-    delete_where(&workspace.connection, "1 = 1").unwrap();
+    delete_where(&workspace.connection, "1 = 1", &[]).unwrap();
 
     assert_eq!(windows(&workspace), 0);
 }
@@ -401,5 +401,259 @@ fn the_sub_agent_step_may_run_again_on_a_workspace_that_has_it() {
             )
             .unwrap();
         assert_eq!(columns, 1, "{table}.{column}");
+    }
+}
+
+#[test]
+fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    migrate_autonomous_linking(&workspace.connection).unwrap();
+    migrate_autonomous_linking(&workspace.connection).unwrap();
+
+    let ticket = workspace.create_ticket("Test ticket").unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let retained = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: "/work/retained".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    for c in [&chat, &retained] {
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_link_suppressions (chat_id, kind, target_id) VALUES (?1, 'ticket', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_sub_agent_link_suppressions (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source) VALUES (?1, 'auto_write', 'ticket', ?2, 'cli')",
+                params![c.id, ticket.id],
+            )
+            .unwrap();
+    }
+
+    for (table, column) in [
+        ("chats", "silent_link_change_seq"),
+        ("chat_step_windows", "link_obs_start"),
+        ("chat_step_windows", "link_obs_end"),
+    ] {
+        let count: i64 = workspace
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "{table}.{column}");
+    }
+
+    delete_where(&workspace.connection, "id = ?1", &[&chat.id]).unwrap();
+
+    for table in [
+        "chat_sub_agent_links",
+        "chat_link_suppressions",
+        "chat_sub_agent_link_suppressions",
+        "chat_link_observations",
+    ] {
+        let expired: i64 = workspace
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE chat_id = ?1"),
+                [&chat.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(expired, 0, "{table} should be empty for deleted Chat");
+        let survived: i64 = workspace
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE chat_id = ?1"),
+                [&retained.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(survived, 1, "{table} must preserve retained Chat rows");
+    }
+}
+
+#[test]
+fn chat_summaries_batches_pending_observation_resolution_in_constant_queries() {
+    use std::cell::Cell;
+
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+    thread_local! {
+        static EXECUTED_SELECTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn count_executed_select(event: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(stmt, _) = event {
+            let sql = stmt.sql();
+            let trimmed = sql.trim_start();
+            let is_select = trimmed
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("SELECT"))
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("WITH"));
+            if is_select {
+                EXECUTED_SELECTS.with(|count| count.set(count.get() + 1));
+            }
+        }
+    }
+
+    fn count_summary_selects(
+        chat_count: usize,
+        unmaterialized_main_write: bool,
+    ) -> (usize, Vec<ChatSummary>, Vec<(String, String)>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut setup = Workspace::open(&path).unwrap();
+        let mut pairs = Vec::with_capacity(chat_count);
+        for index in 0..chat_count {
+            let ticket = setup
+                .create_ticket(&format!("Batch target {index}"))
+                .unwrap();
+            let chat = setup
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: Some(format!("Batch chat {index}")),
+                        harness: "codex".into(),
+                        execution_folder: "/work/app".into(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            if unmaterialized_main_write {
+                setup
+                    .connection
+                    .execute(
+                        "INSERT INTO chat_link_observations
+                             (chat_id, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id, source, resolved)
+                         VALUES (?1, NULL, 'auto_write', 'ticket', ?2, ?3, 0, NULL, 'cli', 0)",
+                        params![chat.id, ticket.id, ticket.reference],
+                    )
+                    .unwrap();
+            } else {
+                setup
+                    .record_chat_observations(
+                        &chat.id,
+                        vec![ChatObservation::Tool {
+                            tool_id: format!("running-tool-{index}"),
+                            turn_id: None,
+                            owner: ChatOwner::Main,
+                            name: "Bash".into(),
+                            input: String::new(),
+                            state: ChatToolState::Running,
+                            output: None,
+                        }],
+                    )
+                    .unwrap();
+                let mut cli = Workspace::open(&path).unwrap();
+                cli.act_for_chat_call(&chat.id, Some(&format!("pending-call-{index}")))
+                    .unwrap();
+                cli.add_activity(&ticket.reference, "Pending note", None)
+                    .unwrap();
+            }
+            pairs.push((chat.id, ticket.id));
+        }
+        drop(setup);
+
+        let reader = Workspace::open(&path).unwrap();
+        reader.connection.set_prepared_statement_cache_capacity(0);
+        EXECUTED_SELECTS.with(|count| count.set(0));
+        reader.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(count_executed_select),
+        );
+        {
+            let mut probe = reader.connection.prepare("SELECT 1").unwrap();
+            for _ in 0..4 {
+                let value: i64 = probe.query_row([], |row| row.get(0)).unwrap();
+                assert_eq!(value, 1);
+            }
+        }
+        assert_eq!(
+            EXECUTED_SELECTS.with(Cell::get),
+            4,
+            "trace_v2 probe must count each execution of a reused prepared SELECT"
+        );
+        EXECUTED_SELECTS.with(|count| count.set(0));
+        let summaries = reader.chat_summaries(ChatListFilter::Active);
+        reader.connection.trace_v2(TraceEventCodes::empty(), None);
+        let summaries = summaries.unwrap();
+        (EXECUTED_SELECTS.with(Cell::get), summaries, pairs)
+    }
+
+    let (s1, pending_1, _) = count_summary_selects(1, false);
+    let (s4, pending_4, _) = count_summary_selects(4, false);
+    assert_eq!(pending_1.len(), 1);
+    assert_eq!(pending_4.len(), 4);
+    assert!(s1 > 0);
+    assert_eq!(
+        s1, s4,
+        "pending unresolved call observations must resolve in constant query count"
+    );
+
+    let (u1, resolved_1, pairs_1) = count_summary_selects(1, true);
+    let (u4, resolved_4, pairs_4) = count_summary_selects(4, true);
+    assert!(u1 > 0);
+    assert_eq!(
+        u1, u4,
+        "in-memory link materialization in chat_summaries must use constant query count"
+    );
+    for (summaries, pairs) in [(&resolved_1, &pairs_1), (&resolved_4, &pairs_4)] {
+        for (chat_id, ticket_id) in pairs {
+            let summary = summaries
+                .iter()
+                .find(|entry| entry.chat.id == *chat_id)
+                .unwrap();
+            assert!(
+                summary.chat.links.contains(&ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket_id.clone(),
+                }),
+                "missing in-memory resolved link for chat {chat_id}"
+            );
+        }
     }
 }

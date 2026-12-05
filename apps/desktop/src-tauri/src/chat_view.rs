@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use ticketd_chat_host::attention::{self, Asking, Facts, Status};
+use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
@@ -13,6 +13,7 @@ use ticketd_chat_host::{
     SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
     WebAction, read_tool_steps,
 };
+pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
     Chat, ChatAgentChange, ChatAttachment, ChatDelivery, ChatInputStanding, ChatInteraction,
@@ -635,6 +636,8 @@ pub struct SubAgentView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
     pub capabilities: SubAgentCapabilities,
+    #[serde(default)]
+    pub linked_tickets: Vec<SubAgentLinkedTicket>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
@@ -673,6 +676,13 @@ pub struct CommandView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkedSubAgentView {
+    pub id: String,
+    pub title: String,
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub id: String,
     pub title: String,
@@ -707,6 +717,8 @@ pub struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
     pub muted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_agent: Option<LinkedSubAgentView>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
 }
@@ -741,6 +753,8 @@ pub struct Surroundings {
     pub checked_turn: Option<String>,
     /// Ids of linked records now in the trash.
     pub trashed_links: Vec<String>,
+    /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
+    pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
 }
 
 /// What a view has to remember from the history it has seen, because a change names
@@ -940,7 +954,18 @@ impl Tracker {
     }
 
     /// The Chat's sub-agents as the screens read them.
+    #[cfg(test)]
     pub fn sub_agent_views(&self, chat: &Chat, live: &ChatLive) -> Vec<SubAgentView> {
+        self.sub_agent_views_with_links(chat, live, &HashMap::new())
+    }
+
+    /// The Chat's sub-agents with their linked Tickets populated in link insertion order.
+    pub fn sub_agent_views_with_links(
+        &self,
+        chat: &Chat,
+        live: &ChatLive,
+        linked_tickets: &HashMap<String, Vec<SubAgentLinkedTicket>>,
+    ) -> Vec<SubAgentView> {
         let mut tools_by_owner: HashMap<&str, Vec<&ChatTool>> = HashMap::new();
         for tool in self.sub_agent_tools.values().chain(
             self.older_sub_agent_tools
@@ -954,7 +979,11 @@ impl Tracker {
         self.sub_agents
             .iter()
             .filter_map(|record| {
-                let mut view = sub_agent_view(record, chat, live)?;
+                let tickets = linked_tickets
+                    .get(&record.native_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let mut view = sub_agent_view(record, chat, live, tickets)?;
                 if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
                     self.note_sub_agent_telemetry(chat, record, tools, &mut view);
                 }
@@ -2456,7 +2485,12 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 }
 
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
-fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option<SubAgentView> {
+fn sub_agent_view(
+    record: &ChatSubAgent,
+    chat: &Chat,
+    live: &ChatLive,
+    linked_tickets: &[SubAgentLinkedTicket],
+) -> Option<SubAgentView> {
     let latest = record.latest()?;
     let support = descriptor(&chat.harness).map(|descriptor| descriptor.sub_agents);
     let capabilities = support.map_or(
@@ -2524,6 +2558,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             },
         }),
         capabilities,
+        linked_tickets: linked_tickets.to_vec(),
     })
 }
 
@@ -2988,7 +3023,7 @@ pub fn chat_state(
                 description: command.description.clone(),
             })
             .collect(),
-        sub_agents: tracker.sub_agent_views(chat, live),
+        sub_agents: tracker.sub_agent_views_with_links(chat, live, &around.sub_agent_links),
     }
 }
 
@@ -3150,8 +3185,101 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         status,
         current_step,
         muted: chat.muted,
+        sub_agent: None,
         pinned: chat.pinned,
     }
+}
+
+/// Builds a Ticket-detail `Summary` row for one sub-agent linked to that Ticket,
+/// carrying its parent Chat's metadata while reflecting the sub-agent's own state.
+pub fn sub_agent_summary<'a>(
+    parent: &Summary,
+    live: &ChatLive,
+    sub_agent: &ChatSubAgent,
+    items: impl IntoIterator<Item = &'a ChatItem>,
+) -> Option<Summary> {
+    let latest = sub_agent.latest()?;
+    let mut row = parent.clone();
+    row.sub_agent = Some(LinkedSubAgentView {
+        id: sub_agent.native_id.clone(),
+        title: sub_agent.title(),
+        status: status_word(latest.state),
+    });
+    row.turn_running = false;
+    row.tracked_main_turn = false;
+    row.legacy_ticket_request = None;
+    row.interruption = None;
+    row.problem = None;
+    row.problem_past = false;
+    row.status.unseen = false;
+    row.status.detail = None;
+
+    if latest.state == ChatSubAgentState::Running {
+        let pending_kind = items.into_iter().find_map(|item| match item {
+            ChatItem::Interaction(interaction)
+                if interaction.state == ChatInteractionState::Pending
+                    && matches!(
+                        &interaction.owner,
+                        ChatOwner::SubAgent { native_id } if native_id == &sub_agent.native_id
+                    )
+                    && live
+                        .interactions
+                        .iter()
+                        .any(|asked| asked.interaction_id == interaction.id) =>
+            {
+                Some(interaction.kind)
+            }
+            _ => None,
+        });
+        match pending_kind {
+            Some(ChatInteractionKind::Approval) => {
+                row.status.rank = Rank::Approval;
+                row.status.word = "Approval needed".to_owned();
+                row.status.label = "Approval needed".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            Some(ChatInteractionKind::Question) => {
+                row.status.rank = Rank::Question;
+                row.status.word = "Question".to_owned();
+                row.status.label = "Question".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            None => {
+                row.status.rank = Rank::Working;
+                row.status.word = "Working".to_owned();
+                row.status.label = "Working".to_owned();
+                row.needs_you = false;
+                row.activity = "working";
+            }
+        }
+        if !latest.started_at.is_empty() && row.updated_at < latest.started_at {
+            row.updated_at = latest.started_at.clone();
+        }
+    } else {
+        let word = match latest.state {
+            ChatSubAgentState::Completed => "Completed",
+            ChatSubAgentState::Failed => "Failed",
+            ChatSubAgentState::Stopped => "Stopped",
+            ChatSubAgentState::Lost => "Contact lost",
+            ChatSubAgentState::Running => unreachable!(),
+        };
+        row.status.rank = Rank::Idle;
+        row.status.word = word.to_owned();
+        row.status.label = word.to_owned();
+        row.needs_you = false;
+        row.activity = "idle";
+        let at = latest
+            .ended_at
+            .as_deref()
+            .filter(|at| !at.is_empty())
+            .unwrap_or(latest.started_at.as_str());
+        if !at.is_empty() {
+            row.updated_at = at.to_owned();
+        }
+    }
+    Some(row)
 }
 
 #[cfg(test)]

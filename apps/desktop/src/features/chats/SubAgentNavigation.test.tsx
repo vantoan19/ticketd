@@ -17,6 +17,7 @@ import { deepApprovalChat } from "@/features/chats/sub-agent-part-fixtures";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { useChatFeature } from "@/features/chats/use-chats";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import {
   chatState,
@@ -209,6 +210,43 @@ test("a sub-agent the Chat does not know leaves the Chat open", async () => {
   ).toBeTruthy();
 });
 
+test("opening a sub-agent from a Ticket shows a 1-click Back crumb to the Ticket before the Chat crumb", async () => {
+  const chat = subAgentFixtures().running;
+  const openTicket = vi.fn();
+  const client = createMockChatClient({ chats: [chat] });
+  render(
+    <TicketNavigation.Provider value={openTicket}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <Asker
+            request={{
+              kind: "open",
+              chatId: chat.chat.id,
+              retention: "active",
+              from: "T-KQ29",
+              subAgent: "sa-tests",
+            }}
+          />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>
+    </TicketNavigation.Provider>,
+  );
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check limiter test coverage",
+  });
+  const pane = heading.closest("section") as HTMLElement;
+  const backToTicket = within(pane).getByRole("button", {
+    name: "Back to T-KQ29",
+  });
+  expect(within(pane).getByRole("button", { name: /Main Chat/ })).toBeTruthy();
+  fireEvent.click(backToTicket);
+  expect(openTicket).toHaveBeenCalledWith("T-KQ29");
+});
+
 test("the window's Back closes a sub-agent's view only while the Chat is on screen", async () => {
   const chat = subAgentFixtures().running;
   const client = createMockChatClient({ chats: [chat] });
@@ -356,6 +394,60 @@ test("Agents filters keep deep parents and the finished cap applies only to comp
       sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
     ).toBeTruthy();
   }
+});
+
+test("ChatBreadcrumbs reserves space for a leading Ticket crumb when checking ancestor overflow", async () => {
+  const base = deepApprovalChat();
+  // deepApprovalChat's `review-2` has 1 ancestor (`review-1`, "Review request scheduling").
+  show(base, {
+    kind: "open",
+    chatId: base.chat.id,
+    retention: "active",
+    from: "T-KQ29",
+    subAgent: "review-2",
+  });
+  await ask(base.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+  const breadcrumbs = screen.getByRole("navigation", {
+    name: "Conversation path",
+  });
+  expect(
+    within(breadcrumbs).getByRole("button", {
+      name: "Back to T-KQ29",
+    }),
+  ).toBeTruthy();
+
+  // At 300px without a Ticket crumb, 1 ancestor stays expanded (300 >= 180 + 86);
+  // with a Ticket crumb reserving space, the ancestor collapses cleanly.
+  resize(breadcrumbs, 300);
+  expect(
+    within(breadcrumbs).getByRole("button", { name: "Show 1 ancestor" }),
+  ).toBeTruthy();
+  expect(
+    within(breadcrumbs).queryByRole("button", {
+      name: "Back to Review request scheduling",
+    }),
+  ).toBeNull();
+
+  // Re-check 300px without `from` using a separate render so contrast is explicit.
+  cleanup();
+  show(base, {
+    kind: "open",
+    chatId: base.chat.id,
+    retention: "active",
+    subAgent: "review-2",
+  });
+  await ask(base.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+  const plainBreadcrumbs = screen.getByRole("navigation", {
+    name: "Conversation path",
+  });
+  resize(plainBreadcrumbs, 300);
+  expect(
+    within(plainBreadcrumbs).getByRole("button", {
+      name: "Back to Review request scheduling",
+    }),
+  ).toBeTruthy();
 });
 
 test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable and Escape returns to Main Chat", async () => {

@@ -3613,6 +3613,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_set_retention,
             chat_commands::chat_search_records,
             chat_commands::chat_set_link,
+            chat_commands::chat_set_sub_agent_ticket_link,
             chat_commands::chat_resume,
             chat_commands::chat_save_as_document,
             chat_commands::chat_change_setting,

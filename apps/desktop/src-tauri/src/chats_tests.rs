@@ -4262,6 +4262,162 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_ticket_lists_linked_sub_agents_durably_without_polluting_parent_chat_links() {
+    let f = Fixture::new().await;
+    let plan = f.core().create_plan("Auth plan").unwrap();
+    let ticket = f.core().create_ticket("PKCE callback").unwrap();
+    let link = || LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    };
+    let mut input = f.input("Plan & implement Auth");
+    input.links = vec![LinkRef {
+        kind: LinkKind::Plan,
+        id: plan.id.clone(),
+    }];
+    let chat = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+
+    f.start_sub_agent("sa-pkce", json!({ "description": "Check PKCE callback" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&chat, "sa-pkce", &ticket.id, true)
+        .unwrap();
+
+    // While running, the sub-agent appears in linked_to with status "running".
+    let live_linked = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(live_linked.len(), 1);
+    assert_eq!(live_linked[0].id, chat);
+    assert_eq!(
+        live_linked[0].sub_agent.as_ref().map(|sub| (
+            sub.id.as_str(),
+            sub.title.as_str(),
+            sub.status
+        )),
+        Some(("sa-pkce", "Check PKCE callback", "running"))
+    );
+
+    // After finishing, the sub-agent entry stays durably in linked_to, even though
+    // the parent Chat links only to the Plan.
+    f.end_sub_agent("sa-pkce").await;
+    f.end_turn().await;
+    let durable = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(durable.len(), 1);
+    assert_eq!(durable[0].id, chat);
+    assert_eq!(durable[0].title, "Plan & implement Auth");
+    assert_eq!(
+        durable[0]
+            .sub_agent
+            .as_ref()
+            .map(|sub| (sub.id.as_str(), sub.title.as_str(), sub.status)),
+        Some(("sa-pkce", "Check PKCE callback", "completed"))
+    );
+    assert_eq!(
+        f.core().chat(&chat).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        }],
+        "parent chat links must stay free of sub-agent ticket links"
+    );
+
+    // Archiving the parent Chat keeps the entry with archived retention; trashing hides it.
+    f.chats
+        .set_retention(&chat, Retention::Archive)
+        .await
+        .unwrap();
+    let archived = f.chats.linked_to(&link()).unwrap();
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].retention, "archived");
+    assert_eq!(
+        archived[0].sub_agent.as_ref().map(|sub| sub.id.as_str()),
+        Some("sa-pkce")
+    );
+
+    f.chats
+        .set_retention(&chat, Retention::Trash)
+        .await
+        .unwrap();
+    assert!(f.chats.linked_to(&link()).unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn linked_to_skips_unrelated_chat_snapshots() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Linked lookup scope").unwrap();
+    let other_ticket = f.core().create_ticket("Unlinked lookup scope").unwrap();
+
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let harness = f.fake.harness().key.as_str().to_owned();
+    let mut workspace = f.core();
+    let unrelated_active = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated active".into()),
+                harness: harness.clone(),
+                execution_folder: folder.clone(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let unrelated_archived = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated archived".into()),
+                harness,
+                execution_folder: folder,
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    drop(workspace);
+    assert_ne!(unrelated_active, unrelated_archived);
+
+    f.chats
+        .set_retention(&unrelated_archived, Retention::Archive)
+        .await
+        .unwrap();
+    let parent_chat = f.chat().await;
+    f.start_sub_agent("sa-linked", json!({ "description": "Inspect target" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&parent_chat, "sa-linked", &ticket.id, true)
+        .unwrap();
+
+    // Unlinked record builds zero Chat summaries even when active and archived Chats exist.
+    let before_unlinked = f.chats.rows_built.load(Ordering::SeqCst);
+    assert!(
+        f.chats
+            .linked_to(&LinkRef {
+                kind: LinkKind::Ticket,
+                id: other_ticket.id,
+            })
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst), before_unlinked);
+
+    // Linked sub-agent builds a summary only for its parent Chat.
+    let before_linked = f.chats.rows_built.load(Ordering::SeqCst);
+    let rows = f
+        .chats
+        .linked_to(&LinkRef {
+            kind: LinkKind::Ticket,
+            id: ticket.id,
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, parent_chat);
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - before_linked, 1);
+}
+
 #[test]
 fn a_program_or_script_is_shown_in_its_folder_instead_of_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -5000,6 +5156,66 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
     let question = worker.question.as_ref().unwrap();
     assert_eq!(question.summary, prompt);
     assert!(!question.id.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_running_linked_sub_agent_appears_immediately_on_the_ticket_before_any_write() {
+    let f = Fixture::new().await;
+    let plan = f.core().create_plan("Auth plan").unwrap();
+    let ticket = f.core().create_ticket("Review PKCE schema").unwrap();
+    let mut input = f.input("first");
+    input.links = vec![LinkRef {
+        kind: LinkKind::Plan,
+        id: plan.id.clone(),
+    }];
+    let chat = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+    f.start_sub_agent(
+        "sa-review",
+        json!({
+            "description": "Review PKCE schema diff",
+            "model": "claude-haiku-4-5",
+            "model_name": "Claude Haiku 4.5",
+        }),
+    )
+    .await;
+
+    assert!(f.agents(&ticket.id).is_empty());
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+
+    f.core()
+        .set_sub_agent_ticket_link(&chat, "sa-review", &ticket.id, true)
+        .unwrap();
+
+    let agents = f.agents(&ticket.id);
+    assert_eq!(agents.len(), 1, "expected linked sub-agent: {agents:?}");
+    assert_eq!(agents[0].chat_id, chat);
+    assert_eq!(agents[0].sub_agent.as_deref(), Some("sa-review"));
+    assert_eq!(agents[0].title, "Review PKCE schema diff");
+    assert_eq!(agents[0].model.as_deref(), Some("Claude Haiku 4.5"));
+    assert_eq!(
+        f.chats.ticket_agents_digest().unwrap(),
+        [(ticket.id.clone(), agents.clone())],
+        "the digest immediately surfaces the running linked sub-agent"
+    );
+
+    // Credited writes and pending requests deduplicate cleanly with the link.
+    f.sub_agent_writes(&chat, "sa-review", &ticket.reference);
+    assert_eq!(f.agents(&ticket.id).len(), 1);
+
+    // Parent Chat links remain untouched.
+    assert_eq!(
+        f.core().chat(&chat).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        }]
+    );
+
+    // Once finished, the sub-agent leaves the live working bar and digest.
+    f.end_sub_agent("sa-review").await;
+    assert!(f.agents(&ticket.id).is_empty());
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -6148,6 +6364,247 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }
 
+#[tokio::test(start_paused = true)]
+async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_suppression() {
+    use crate::chat_view::SubAgentLinkedTicket;
+
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let t1 = workspace.create_ticket("First sub-agent ticket").unwrap();
+    let t2 = workspace.create_ticket("Trashed sub-agent ticket").unwrap();
+    let t3 = workspace.create_ticket("Third sub-agent ticket").unwrap();
+    workspace.set_trashed(&t2.reference, true, None).unwrap();
+
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-links",
+        json!({ "description": "Investigate linked tickets" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t2.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t3.id, true)
+            .await
+            .unwrap()
+    );
+    // Re-linking an already linked Ticket is idempotent.
+    assert!(
+        !f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    let (opened, changes) = f.open(&chat_id).await;
+    let agent = opened
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .expect("sa-links in sub_agents");
+    assert_eq!(
+        agent.linked_tickets,
+        vec![
+            SubAgentLinkedTicket {
+                id: t1.id.clone(),
+                reference: t1.reference.clone(),
+                title: t1.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+            SubAgentLinkedTicket {
+                id: t2.id.clone(),
+                reference: t2.reference.clone(),
+                title: t2.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: true,
+            },
+            SubAgentLinkedTicket {
+                id: t3.id.clone(),
+                reference: t3.reference.clone(),
+                title: t3.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+        ]
+    );
+    // Sub-agent links never leak into the parent Chat's links.
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    // Unlinking emits a resync on open views and records suppression.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, false)
+            .await
+            .unwrap()
+    );
+    settle().await;
+    {
+        let recorded = lock(&changes);
+        assert!(
+            recorded.iter().any(|change| change["kind"] == "resync"),
+            "expected resync after unlink: {recorded:?}"
+        );
+    }
+
+    // Subsequent agent write to the unlinked Ticket remains suppressed.
+    f.sub_agent_writes(&chat_id, "sa-links", &t1.reference);
+    let (after_write, _) = f.open(&chat_id).await;
+    let agent = after_write
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str()]
+    );
+
+    // Explicit Undo (re-link with present=true) clears suppression and restores the Ticket.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    let (after_undo, _) = f.open(&chat_id).await;
+    let agent = after_undo
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str(), t1.id.as_str()]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_sub_agent_ticket_link_reports_committed_write_when_host_notification_fails() {
+    let f = Fixture::new().await;
+    let t1 = f
+        .core()
+        .create_ticket("Ticket kept linked on notify failure")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-notify-fail",
+        json!({ "description": "Sub-agent link survives host shutdown" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    // Turning off the host forces `host.notify_changed` to fail after SQLite commits.
+    let host = f.chats.started_host().expect("started host");
+    host.turn_off().await;
+
+    let unlinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, false)
+        .await
+        .expect("committed unlink must not fail on host notification error");
+    assert!(unlinked);
+    assert!(
+        f.core()
+            .ticket_linked_sub_agents(&t1.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    let relinked = f
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, "sa-notify-fail", &t1.id, true)
+        .await
+        .expect("committed relink must not fail on host notification error");
+    assert!(relinked);
+    assert_eq!(
+        f.core().ticket_linked_sub_agents(&t1.id).unwrap(),
+        vec![ticketd_core::TicketLinkedSubAgent {
+            chat_id,
+            sub_agent_id: "sa-notify-fail".to_owned(),
+        }]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_sub_agent_ticket_link_updates_sub_agent_link_digest_for_completed_sub_agent() {
+    let f = Fixture::new().await;
+    let ticket = f
+        .core()
+        .create_ticket("Completed sub-agent link ticket")
+        .unwrap();
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-digest",
+        json!({ "description": "Sub-agent completes with linked ticket" }),
+    )
+    .await;
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, true)
+            .await
+            .unwrap()
+    );
+    f.end_sub_agent("sa-digest").await;
+
+    let before_overview = f.chats.overview_digest().unwrap().1;
+    let before_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        before_digest,
+        vec![(chat_id.clone(), "sa-digest".to_owned(), ticket.id.clone())]
+    );
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-digest", &ticket.id, false)
+            .await
+            .unwrap()
+    );
+
+    let after_overview = f.chats.overview_digest().unwrap().1;
+    let after_digest = f.chats.sub_agent_link_digest().unwrap();
+    assert_eq!(
+        after_overview, before_overview,
+        "removing a sub-agent link need not change parent Chat summaries"
+    );
+    assert!(
+        after_digest.is_empty(),
+        "sub_agent_link_digest must change so chat-overview refreshes Ticket linked Chats"
+    );
+}
+
 #[tokio::test]
 async fn a_chat_reads_only_bounded_passive_images_inside_its_folder() {
     let f = Fixture::new().await;
@@ -6659,4 +7116,47 @@ async fn a_chat_previews_its_saved_html_text_and_pdf_snapshots_in_memory() {
     assert!(f.chats.attachment_pdf(&id, &html.id).is_err());
     assert!(f.chats.attachment_pdf(&id, &text.id).is_err());
     assert!(f.chats.attachment_pdf(&other, &report.id).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn sub_agent_ticket_link_write_is_refused_while_workspace_restore_is_replacing() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let ticket = f.core().create_ticket("Before restore").unwrap();
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    let live = f.dir.path().join("workspace.sqlite3");
+
+    let (started, replacing) = oneshot::channel();
+    let (finish, finishing) = oneshot::channel();
+    let restore = tokio::spawn({
+        let chats = f.chats.clone();
+        let backup = backup.clone();
+        let live = live.clone();
+        async move {
+            chats
+                .restore(backup, move |backup| {
+                    started.send(()).unwrap();
+                    finishing.blocking_recv().unwrap();
+                    ticketd_core::WorkspaceSession::for_file(live)
+                        .and_then(|session| {
+                            session.exclusive(|path| Workspace::restore(path, backup))
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .await
+        }
+    });
+    replacing.await.unwrap();
+
+    let err = f
+        .chats
+        .set_sub_agent_ticket_link(&id, "sa-1", &ticket.id, true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+
+    finish.send(()).unwrap();
+    restore.await.unwrap().unwrap();
+    assert!(f.core().sub_agent_linked_tickets(&id).unwrap().is_empty());
 }

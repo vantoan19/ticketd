@@ -128,6 +128,12 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, workflow_guide, title_is_custom",
     ),
     ("chat_links", "chat_id, kind, target_id"),
+    ("chat_sub_agent_links", "chat_id, sub_agent_id, ticket_id"),
+    ("chat_link_suppressions", "chat_id, kind, target_id"),
+    (
+        "chat_sub_agent_link_suppressions",
+        "chat_id, sub_agent_id, ticket_id",
+    ),
     (
         "chat_sessions",
         "id, chat_id, position, native_session_id, origin, started_at",
@@ -239,6 +245,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "chat_changes",
         "a change feed the interface polls, not content",
+    ),
+    (
+        "chat_link_observations",
+        "device-local write-link observation log materialized into Chat and sub-agent links",
     ),
     (
         "chat_record_writes",
@@ -443,6 +453,11 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
         "chats",
         "changes_trimmed_through",
         "bookkeeping of the Chat change feed",
+    ),
+    (
+        "chats",
+        "silent_link_change_seq",
+        "bookkeeping of silent Chat link changes for live session context",
     ),
     (
         "chats",

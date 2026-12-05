@@ -125,7 +125,7 @@ pub(crate) fn edit(
     ticket: &str,
     id: &str,
     patch: ActivityPatch,
-) -> Result<Activity, Error> {
+) -> Result<(Activity, bool), Error> {
     if patch
         .brief
         .as_ref()
@@ -136,13 +136,14 @@ pub(crate) fn edit(
     let editing_agent = crate::history::clean_agent(patch.editing_agent.as_deref());
     // Saving what is already stored changes nothing, so it must not move `updated_at` either.
     let current = get(conn, ticket, id)?;
-    if patch
+    let brief_changed = patch
         .brief
         .as_ref()
-        .is_none_or(|brief| *brief == current.brief)
+        .is_some_and(|brief| *brief != current.brief);
+    if !brief_changed
         && editing_agent.is_none_or(|agent| current.editing_agent.as_deref() == Some(agent))
     {
-        return Ok(current);
+        return Ok((current, false));
     }
     let changed = conn.execute("UPDATE activities SET brief = COALESCE(?1, brief), editing_agent = COALESCE(?2, editing_agent), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticket_id = ?3 AND id = ?4", params![patch.brief,editing_agent,ticket,id])?;
     if changed == 0 {
@@ -150,7 +151,7 @@ pub(crate) fn edit(
     }
     let activity = get(conn, ticket, id)?;
     crate::document_links::index_activity(conn, id, &activity.brief)?;
-    Ok(activity)
+    Ok((activity, brief_changed))
 }
 pub(crate) fn delete(conn: &Connection, ticket: &str, id: &str) -> Result<(), Error> {
     if conn.execute(

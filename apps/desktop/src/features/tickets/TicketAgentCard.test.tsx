@@ -804,3 +804,20 @@ test("tracked work opens the exact worker and a dismissed interruption returns f
     id: "attempt-a",
   });
 });
+
+test("clicking Open Chat on a running linked sub-agent opens SubAgentView directly", async () => {
+  const subAgent = ticketAgentFixtures().subAgent[0]!;
+  agents = [subAgent];
+  open({ ...ticket, status: "In progress" });
+  const card = within(
+    await screen.findByRole("region", { name: "Agents on this ticket" }),
+  );
+  fireEvent.click(card.getByRole("button", { name: "Open Chat" }));
+  expect(requestChat).toHaveBeenLastCalledWith({
+    kind: "open",
+    chatId: subAgent.chat_id,
+    retention: "active",
+    from: ticket.reference,
+    subAgent: subAgent.sub_agent,
+  });
+});

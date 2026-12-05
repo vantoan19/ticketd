@@ -67,7 +67,8 @@
           "stop": true,
           "resume": true,
           "direct_message": false
-        }
+        },
+        "linked_tickets": []
       },
       {
         "id": "task_b",
@@ -93,7 +94,8 @@
           "stop": true,
           "resume": true,
           "direct_message": false
-        }
+        },
+        "linked_tickets": []
       },
       {
         "id": "task_c",
@@ -121,7 +123,8 @@
           "stop": false,
           "resume": true,
           "direct_message": false
-        }
+        },
+        "linked_tickets": []
       }
     ]
   },

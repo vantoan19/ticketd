@@ -508,6 +508,13 @@ export function createHostChatClient(
       run("chat_set_link", { chatId: id, link, present: true }),
     removeLink: (id, link) =>
       run("chat_set_link", { chatId: id, link, present: false }),
+    setSubAgentTicketLink: (chatId, subAgentId, ticketId, present) =>
+      run("chat_set_sub_agent_ticket_link", {
+        chatId,
+        subAgentId,
+        ticketId,
+        present,
+      }),
     resume: (id, history) => run("chat_resume", { chatId: id, history }),
     changeSetting: async (id, setting, value) =>
       settingChangeSchema.parse(

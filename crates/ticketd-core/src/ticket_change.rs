@@ -207,13 +207,21 @@ pub(crate) fn create(
     read_ticket(scope, &reference)
 }
 
+/// Effective field changes observed by [`edit`] for autonomous Chat linking.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct PatchAutoLinkDelta {
+    pub(crate) status_changed: bool,
+    pub(crate) other_ticket_field_changed: bool,
+    pub(crate) added_to_plan: Option<String>,
+}
+
 /// Change a ticket's content, status, project or Plan.
 pub(crate) fn edit(
     scope: &WriteScope<'_>,
     reference: &str,
     patch: &TicketPatch,
     mode: Mode,
-) -> Result<(), Error> {
+) -> Result<PatchAutoLinkDelta, Error> {
     if mode == Mode::Bulk {
         refuse_leaving_duplicate(scope, reference, patch.status)?;
     }
@@ -267,6 +275,21 @@ pub(crate) fn edit(
         )?;
     }
     let status = patch.status.unwrap_or(ticket.status);
+    let delta = PatchAutoLinkDelta {
+        status_changed: status != ticket.status,
+        other_ticket_field_changed: title.is_some_and(|new| new != ticket.title)
+            || patch.body.as_deref().is_some_and(|new| new != ticket.body)
+            || patch
+                .project_id
+                .as_ref()
+                .is_some_and(|new| new.as_deref() != ticket.project_id.as_deref()),
+        added_to_plan: patch
+            .plan_id
+            .as_ref()
+            .and_then(|new| new.as_deref())
+            .filter(|new| Some(*new) != ticket.plan_id.as_deref())
+            .map(str::to_owned),
+    };
     if status != ticket.status {
         if status == Status::Duplicate {
             return Err(Error::DuplicateNeedsCanonical);
@@ -293,7 +316,7 @@ pub(crate) fn edit(
             patch.editing_agent.as_deref(),
         )?;
     }
-    Ok(())
+    Ok(delta)
 }
 
 fn set_plan(
@@ -452,7 +475,7 @@ pub(crate) fn send_back(
     expected_status_history_number: i64,
 ) -> Result<SendBackOutcome, Error> {
     write_scope::run(connection, |scope| {
-        edit(
+        let _ = edit(
             scope,
             reference,
             &TicketPatch {
@@ -518,7 +541,7 @@ pub(crate) fn undo_send_back(
         if !send_back_is_current(scope, reference, &sent)? {
             return Err(Error::TicketChanged(reference.into()));
         }
-        edit(
+        let _ = edit(
             scope,
             reference,
             &TicketPatch {
@@ -544,9 +567,9 @@ pub(crate) fn apply(
     change: TicketChange,
     names: &Names,
     deadline: &Deadline,
-) -> Result<Ticket, Error> {
+) -> Result<(Ticket, PatchAutoLinkDelta), Error> {
     let agent = change.patch.editing_agent.as_deref();
-    edit(scope, reference, &change.patch, Mode::Bulk)?;
+    let delta = edit(scope, reference, &change.patch, Mode::Bulk)?;
     for note in &change.activities {
         deadline.check()?;
         post_update(scope, reference, note, agent)?;
@@ -578,7 +601,46 @@ pub(crate) fn apply(
         deadline.check()?;
         relationships::add_dependency(scope, &resolve(names, blocker)?, reference, agent)?;
     }
-    read_ticket(scope, reference)
+    Ok((read_ticket(scope, reference)?, delta))
+}
+
+/// Emit auto-link observations for effective Ticket or Plan changes on an existing Ticket.
+pub(crate) fn record_patch_auto_link(
+    scope: &WriteScope<'_>,
+    ticket: &Ticket,
+    delta: &PatchAutoLinkDelta,
+    has_status_flag: bool,
+    has_activities: bool,
+) -> Result<(), Error> {
+    if delta.status_changed || delta.other_ticket_field_changed || has_activities {
+        // Plan-batch restraint applies to creating Plan member Tickets, not qualifying edits to existing Tickets.
+        let op = if has_status_flag {
+            crate::chats::auto_link::AutoWriteOp::Status
+        } else {
+            crate::chats::auto_link::AutoWriteOp::TicketChange
+        };
+        crate::chats::auto_link::record_write(
+            scope,
+            crate::ChatLinkKind::Ticket,
+            &ticket.id,
+            Some(&ticket.reference),
+            op,
+            false,
+            None,
+        )?;
+    }
+    if let Some(plan_id) = delta.added_to_plan.as_deref() {
+        crate::chats::auto_link::record_write(
+            scope,
+            crate::ChatLinkKind::Plan,
+            plan_id,
+            None,
+            crate::chats::auto_link::AutoWriteOp::Plan,
+            false,
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 impl Workspace {
@@ -618,15 +680,28 @@ impl Workspace {
     ) -> Result<Ticket, Error> {
         non_empty_title(title)?;
         write_scope::run(&self.connection, |scope| {
-            create(scope, title, project_id, plan_id)
+            let ticket = create(scope, title, project_id, plan_id)?;
+            crate::chats::auto_link::record_write(
+                scope,
+                crate::ChatLinkKind::Ticket,
+                &ticket.id,
+                Some(&ticket.reference),
+                crate::chats::auto_link::AutoWriteOp::Any,
+                plan_id.is_some(),
+                plan_id,
+            )?;
+            Ok(ticket)
         })
     }
 
     /// Change a ticket on its own. Leaving Duplicate clears the duplicate link.
     pub fn change_ticket(&mut self, reference: &str, patch: TicketPatch) -> Result<Ticket, Error> {
         patch.title.as_deref().map(non_empty_title).transpose()?;
-        commit(&self.connection, reference, |scope| {
-            edit(scope, reference, &patch, Mode::Single)
+        write_scope::run(&self.connection, |scope| {
+            let delta = edit(scope, reference, &patch, Mode::Single)?;
+            let ticket = read_ticket(scope, reference)?;
+            record_patch_auto_link(scope, &ticket, &delta, patch.status.is_some(), false)?;
+            Ok(ticket)
         })
     }
 
@@ -637,7 +712,15 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
-            post_update(scope, reference, content, agent)
+            let activity = post_update(scope, reference, content, agent)?;
+            crate::chats::auto_link::record_ticket_write(
+                scope,
+                &activity.ticket_id,
+                crate::chats::auto_link::AutoWriteOp::Activity,
+                false,
+                None,
+            )?;
+            Ok(activity)
         })
     }
 }

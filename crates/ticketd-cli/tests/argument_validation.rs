@@ -163,3 +163,39 @@ fn markdown_list_bodies_starting_with_a_hyphen_are_accepted() {
         serde_json::from_slice(&run(&workspace, &["show", "T-KQ1"], "").stdout).unwrap();
     assert_eq!(ticket["body"], "- [ ] first");
 }
+
+#[test]
+fn chat_link_and_unlink_require_exactly_one_non_blank_target_with_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    for args in [
+        &["chat", "link"][..],
+        &["chat", "unlink"][..],
+        &["chat", "link", "T-KQ1", "--plan", "p1"][..],
+        &["chat", "unlink", "--plan", "p1", "--project", "pr1"][..],
+        &["chat", "link", "   "][..],
+        &["chat", "unlink", "--document", ""][..],
+    ] {
+        let output = run(&workspace, args, "");
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    for help_args in [
+        &["chat", "link", "--help"][..],
+        &["chat", "unlink", "--help"][..],
+        &["chat", "links", "--help"][..],
+    ] {
+        let output = run(&workspace, help_args, "");
+        assert!(
+            output.status.success(),
+            "{help_args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert!(!workspace.exists());
+}
