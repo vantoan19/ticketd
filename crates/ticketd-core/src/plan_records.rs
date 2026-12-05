@@ -10,9 +10,9 @@ use crate::{
     activities::{self, RecordOwner},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
     chats::auto_link::{AutoWriteOp, record_write},
-    evidence, plans, read_scope,
+    evidence, plans,
     pull_requests::group_linked_evidence,
-    write_scope,
+    read_scope, write_scope,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -215,9 +215,7 @@ pub(crate) fn record_event(
     agent: Option<&str>,
 ) -> Result<(), Error> {
     let (kind, from, to, evidence_kind) = match change {
-        PlanEventChange::PlanRenamed { from, to } => {
-            ("plan_renamed", Some(from), Some(to), None)
-        }
+        PlanEventChange::PlanRenamed { from, to } => ("plan_renamed", Some(from), Some(to), None),
         PlanEventChange::PlanPurposeChanged => ("plan_purpose_changed", None, None, None),
         PlanEventChange::PlanSpecChanged { from, to, .. } => ("plan_spec_changed", from, to, None),
         PlanEventChange::PlanArchivedOrReactivated { archived } => {

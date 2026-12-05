@@ -138,8 +138,8 @@ pub use ticket_tag_moves::{
 };
 mod write_scope;
 pub use plans::{
-    Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
-    PlanContextFile, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
+    Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
+    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
 };
 
 use std::{
