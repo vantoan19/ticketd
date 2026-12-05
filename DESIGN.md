@@ -154,19 +154,20 @@ The Sync status control carries a 6px dot in its upper corner. Use `--status-rea
 
 ### Next-generation surface roles
 
-| Token             | Light     | Dark      |
-| ----------------- | --------- | --------- |
-| `--card`          | `#FFFFFF` | `#1F1F1F` |
-| `--card-hover`    | `#FBFBFB` | `#242424` |
-| `--well`          | `#F5F5F5` | `#1B1B1B` |
-| `--track`         | `#E8E8E8` | `#2E2E2E` |
-| `--faint`         | `#8F8F8F` | `#5C5C5C` |
-| `--seg-done`      | `#171717` | `#EDEDED` |
-| `--seg-review`    | `#707070` | `#8F8F8F` |
-| `--seg-progress`  | `#B8B8B8` | `#4F4F4F` |
-| `--primary-hover` | `#383838` | `#D4D4D4` |
-| `--icon-positive` | `#18794E` | `#5CD675` |
-| `--icon-caution`  | `#A15200` | `#F5B14C` |
+| Token             | Light       | Dark        |
+| ----------------- | ----------- | ----------- |
+| `--card`          | `#FFFFFF`   | `#1F1F1F`   |
+| `--card-hover`    | `#FBFBFB`   | `#242424`   |
+| `--well`          | `#F5F5F5`   | `#1B1B1B`   |
+| `--track`         | `#E8E8E8`   | `#2E2E2E`   |
+| `--faint`         | `#8F8F8F`   | `#5C5C5C`   |
+| `--seg-done`      | `#171717`   | `#EDEDED`   |
+| `--seg-review`    | `#707070`   | `#8F8F8F`   |
+| `--seg-progress`  | `#B8B8B8`   | `#4F4F4F`   |
+| `--primary-hover` | `#383838`   | `#D4D4D4`   |
+| `--icon-positive` | `#18794E`   | `#5CD675`   |
+| `--icon-caution`  | `#A15200`   | `#F5B14C`   |
+| `--ctx-target`    | `#0072F512` | `#0072F52E` |
 
 `--icon-positive` (approve, done, ready, verified pull request/check icons) and `--icon-caution` (reminder, snooze, retry, attention, star icons) are verified at ≥ 4.5:1 contrast against `--card`, `--surface`, `--popover`, and `--recessed` in both themes, and map to Tailwind's `text-icon-positive` and `text-icon-caution` utilities via `@theme inline`. Faint is decorative only, never necessary text. Dark layers rise from panel through well to card and popover. Light wells sink below white cards. Segment colours describe Plan progress. Existing hover, dark popover, tooltip and destructive values stay as specified above. A blocking theme bootstrap reads the stored choice before module loading. The native window starts hidden and shows after its theme and window/webview background requests finish, including startup recovery. An independent native watchdog reveals a still-hidden window after five seconds if module loading or native painting stalls. The first successful frontend reveal cancels the watchdog, so later actions to hide the app are respected. When no application has rendered, it shows “Couldn’t start ticketd” with a quit-and-reopen step on its own theme-matched canvas, independent of application CSS.
 
@@ -1003,7 +1004,7 @@ What the shared pieces do and which variants exist; each has a JSDoc summary in 
 
 ### Tokens
 
-Primitive values, such as hex colors and pixel sizes, belong only in the token blocks of `apps/desktop/src/styles.css`. Components use the semantic tokens of sections 2–4, such as `background`, `surface`, `recessed`, `foreground`, `muted-foreground`, `accent`, `border`, `group-hairline`, `link-foreground`, `error-surface`, `status-ready`, `icon-positive`, `icon-caution`, `text-ui`, `radius-panel`, `shadow-menu`, and `focus-ring`. Component tokens exist only where a part needs its own role (`sidebar-*`). Light values sit on `:root` and dark values on `:root[data-theme="dark"]`. `[data-theme-preview="light"|"dark"]` on any element applies that theme's tokens, derived ones included, to its subtree, so a preview, such as Appearance showing both themes, uses tokens and no raw colors; inside it use tokens, not `dark:` utilities. Tailwind's theme maps the color tokens to utilities such as `bg-accent` and `text-icon-positive`; spacing and control sizes use Tailwind's 4px steps with the values in section 4.
+Primitive values, such as hex colors and pixel sizes, belong only in the token blocks of `apps/desktop/src/styles.css`. Components use the semantic tokens of sections 2–4, such as `background`, `surface`, `recessed`, `foreground`, `muted-foreground`, `accent`, `border`, `group-hairline`, `link-foreground`, `error-surface`, `status-ready`, `icon-positive`, `icon-caution`, `text-ui`, `radius-panel`, `shadow-menu`, `ctx-target`, and `focus-ring`. Component tokens exist only where a part needs its own role (`sidebar-*`). Light values sit on `:root` and dark values on `:root[data-theme="dark"]`. `[data-theme-preview="light"|"dark"]` on any element applies that theme's tokens, derived ones included, to its subtree, so a preview, such as Appearance showing both themes, uses tokens and no raw colors; inside it use tokens, not `dark:` utilities. Tailwind's theme maps the color tokens to utilities such as `bg-accent` and `text-icon-positive`; spacing and control sizes use Tailwind's 4px steps with the values in section 4.
 
 ### Rules that keep the system small
 
@@ -1082,6 +1083,23 @@ Popups, dialogs, sheets, floating prompts, and actionable or summary cards share
 - **Search and empty:** a 36px search row with a group hairline underneath in searchable pickers, a quiet "No matches" row, and "Create “x”" at the bottom when creation is allowed and the query has no exact match. Visible result groups keep their muted heading and separating hairline during search. Record pickers say "Search {things} by title or reference".
 - **Pickers:** TicketPicker looks an exact reference up first, waits 150ms after typing, and shows a fixed list of six 36px rows (three in the compact Link a ticket dialog; StatusIcon, reference, title, a caption such as "Linked") with "No tickets match “x”"; its multi-pick form checks rows and its dialog puts the count in the note slot. RecordPicker groups tickets, Documents, Plans and Projects as "Linked to this …", "Recent" and results for `#` mentions, Link popovers, Plan context and the editor's Link.
 
+#### Right-click menus (ContextMenu)
+
+Right-click opens the menu of the record under the pointer, built from the same shared rows as that record's ⋯ DropdownMenu (`useMenuParts`), so the two cannot drift. Records opt in with `ContextMenuTarget`; the surface, rows, highlight, hairlines, disabled reasons and destructive rows are the dropdown's, with these differences.
+
+- **Grid:** every menu and submenu is one column grid, `[14px icon] 8 [label] [key or value] 8 [14px chevron or check]`. A level with any chevron or check keeps that last column on every row, so keys and values end at the same edge; section labels start at the label column. The ⋯ menus use the same grid.
+- **Size:** 256px wide for every right-click menu and submenu; long names truncate. Height follows the window with 16px clearance and scrolls inside, with no 320px cap (a ticket's menu is 13 rows); dropdowns keep 320px.
+- **Order:** Open · Change · Act · Copy · Danger, with hairlines between groups. A group of one row sits only at the top or the bottom.
+- **Right column:** a key in mono only where pressing it on the focused record does the same thing (S, P, L, T, H, E, ⌘⇧C, ↵); a value in sans (a time, "2 of 3"). Never a key that does nothing there.
+- **Icons and words:** neutral icons, red only on destructive rows, one icon per verb (Copy, Link2, Pencil, Trash2, Unlink, Archive). One label per verb across records (Open in graph, Mark as read, Show in Finder). "…" only when a dialog or picker opens first. Toggles swap their label (Follow and Unfollow, Pin and Unpin); checks mark choices only.
+- **Placement:** at the pointer, flipping left or up near an edge. Shift+F10 or the ContextMenu key opens it under the focused record (icons under the row's status icon) with the first row ready.
+- **Smart Bulk:** on a checked row the menu acts on the checked set ("N tickets selected", counts such as "2 of 3", "Move 3 tickets to Trash"). On an unchecked row it acts on that row only and the checks stay.
+- **Feedback:** reversible actions act at once and offer Undo in the pane's StatusLine (bulk Move to Trash included). Irreversible ones confirm in an anchored ConfirmPopover with Cancel focused, or in DialogShell `sm` where the app already confirms in a dialog.
+
+##### Context Ring
+
+While a record's menu is open, `data-ctx-target` marks it: a 1px `--ring` outline over a `--ctx-target` tint (light `#0072F512`, dark `#0072F52E`). It never marks the open ticket or checked rows, which already read as selected. Nothing else moves: the detail pane, scroll position and drafts stay as they are. The mark clears when the menu closes (`body[data-ctx-open]` is set meanwhile).
+
 ### Dialogs
 
 - **One component:** DialogShell, in three sizes: `sm` 480 for a confirm, `md` 640 for a form or picker, `lg` 920 for review and compare. A multi-step flow keeps one size. New ticket starts at 560px and expands to 760px, bounded by the viewport, while keeping the draft and the same top anchor. Modal Capture opens at 760px over `--scrim-soft`, with a backdrop blur of `--scrim-blur` (8px). The attachment and diagram previews use the `viewer` size, top 40px, min(1200px, 100vw − 48) by 100dvh − 64 (12px from every edge under 880px). Full-window gives the Attachment viewer 12px margins on all sides. At compact widths the Attachment viewer keeps its home and file name above the toolbar when space is tight. These previews have no footer. A review with nothing to confirm (an empty Clean up) leaves the primary out and keeps one dismissing button. A view switch inside a dialog (Attach file's Upload, Existing files, Google Drive) sits under the header in the `tabs` slot and keeps the dialog's height.
@@ -1123,6 +1141,21 @@ Empty states follow one copy registry (`lib/empty-copy.ts`): "No {things} yet", 
 | Source unavailable              | Last synced content stays readable; notice with Retry and Take ownership |
 
 Counts remain unknown until their own read succeeds. Initial failures retain an unknown count and expose the read's Retry; a known empty answer is distinct from pending or failed reads. Background failures retain observed content and counts. Document Trash applies only its latest read: a pre-Restore response cannot replace post-Restore rows or consume that action’s focus. Focus moves to the remaining Restore row (or Open when empty) only after the latest post-Restore read and only while the person has not moved focus elsewhere. Plans reads are independent of ticket-list reads and use still card-shaped placeholders after 300ms. Document reader opens keep their target and failure independently of navigator reads, so a successful Recent/Pinned refresh cannot dismiss an open failure or redirect Retry.
+
+### Right-click and context menus
+
+Right-click is resolved in this order; the first that applies wins.
+
+1. An isolated HTML or ZIP preview keeps its own menu.
+2. Editable text keeps the system menu (cut, paste, spelling).
+3. Shift+right-click in a development build gives the WebView menu with Inspect Element.
+4. Selected read-only text gives ticketd's selection menu: Copy, Copy as Markdown quote · Add to chat, Create ticket from selection…. The ticket starts in the source ticket's project with an empty title; nothing saves until Create.
+5. A record gives its menu (section 11).
+6. Empty space and window chrome give nothing: no Reload, Back or Inspect.
+
+- **Floating bar:** the Add to chat bar steps aside while any right-click menu is open and returns when it closes.
+- **Narrow windows:** below 560px a submenu opens in place of its menu under a back row.
+- **Keyboard:** Shift+F10 and the ContextMenu key match right-click. Single-key shortcuts (S, P, L, T, H, E and the like) pause while a menu is open. Escape closes the top level, returns focus to the record, and does not take focus from a surface opened after the menu.
 
 ### Review decisions
 
@@ -1225,7 +1258,7 @@ Support text selection and copying of references, paths, evidence, and errors. A
 
 ## 13. Implementation boundaries
 
-`apps/desktop/src/styles.css` is the shared token source. Map every semantic role used by Tailwind and shadcn, including popover background/foreground and focus roles. Components use those tokens instead of their own hex values. Theme changes apply at the root so portaled content follows the same palette.
+`apps/desktop/src/styles.css` is the shared token source. Map every semantic role used by Tailwind and shadcn, including popover background/foreground and focus roles. Components use those tokens instead of their own hex values. Shared menu surfaces are `DropdownMenu` and `ContextMenu` (with `ContextMenuTarget` for records and rows from `useMenuParts`); new record menus use them rather than a bespoke popup or the WebView menu. Theme changes apply at the root so portaled content follows the same palette.
 
 Keep component-specific layout rules with their feature. Change shared control appearance through its variants, not repeated descendant overrides such as “all buttons inside ticket details.” Avoid appending a new stylesheet patch for every screen; reconcile the rule that owns the behavior. A control must not change its appearance merely because it moved into a portal.
 

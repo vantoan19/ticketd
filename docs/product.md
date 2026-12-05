@@ -558,6 +558,37 @@ leaves other groups and ordinary tags in place and records the change in each
 ticket's history. Each bulk edit applies atomically to every selected ticket or
 to none.
 
+### Right-click menus
+
+Right-clicking a record acts on it where it is. The menu shows the same rows,
+icons, and keys as the record's ⋯ menu, and a thin blue ring marks the record it
+acts on while the menu is open. Nothing moves, so the open ticket, scroll
+position, and drafts stay as they are.
+
+- **Where.** Tickets (rows and Board cards), Board columns, Documents, Chats and
+  their linked records, responses, queued messages, and file tabs, Plans, projects,
+  ticket files, Activity updates and evidence, blockers and subtickets, Inbox
+  entries, sidebar items, ticket references, links, Graph nodes and canvas,
+  Automations, runs, and steps.
+- **Rows.** Groups run Open, Change, Act, Copy, then a destructive row last. A
+  ticket offers Open, Open in graph, Status, Project, Plan, Tags, Remind me,
+  Follow, Chat about this ticket, Copy reference, Copy for an agent, and Move to
+  Trash. Submenus open beside the menu, or in place of it in a narrow window.
+- **Smart Bulk.** Right-click a checked ticket to change or copy the whole
+  selection ("3 tickets selected", counts such as "2 of 3"). Right-click an
+  unchecked ticket to act on that ticket only; the checks stay.
+- **Selected text.** Selecting read-only text and right-clicking offers Copy,
+  Copy as Markdown quote, Add to chat, and Create ticket from selection…, which
+  opens New ticket in the source ticket's project with an empty title and saves
+  nothing until Create. Editable text keeps the system menu, and empty space has
+  no menu.
+- **Open beside.** On a ticket reference, Open beside opens the ticket in a new
+  pane next to the one being read; Back closes it.
+- **Undo.** Reversible changes apply at once with Undo in the status line;
+  irreversible ones ask first.
+- **Keyboard.** Shift+F10 or the ContextMenu key opens the menu under the focused
+  record, with the first row ready.
+
 ### Reminders
 
 A person has at most one reminder per ticket, with reschedule, snooze, and dismiss.
