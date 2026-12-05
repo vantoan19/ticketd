@@ -8071,3 +8071,126 @@ async fn sub_agent_ticket_link_write_is_refused_while_workspace_restore_is_repla
     restore.await.unwrap().unwrap();
     assert!(f.core().sub_agent_linked_tickets(&id).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacement_unseen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+
+    let fake = FakeAdapter::codex();
+    let holder: Arc<std::sync::OnceLock<std::sync::Weak<Chats>>> =
+        Arc::new(std::sync::OnceLock::new());
+    let bump_during_attach = Arc::new(AtomicBool::new(false));
+    let bump_during_checkout = Arc::new(AtomicBool::new(false));
+    let checkout_base = Arc::new(AtomicU64::new(0));
+    let chats = Chats::new(
+        Arc::new({
+            let path = path.clone();
+            let holder = Arc::clone(&holder);
+            let bump_during_attach = Arc::clone(&bump_during_attach);
+            let bump_during_checkout = Arc::clone(&bump_during_checkout);
+            let checkout_base = Arc::clone(&checkout_base);
+            move || {
+                if let Some(chats) = holder.get().and_then(std::sync::Weak::upgrade)
+                    && (bump_during_attach.swap(false, Ordering::SeqCst)
+                        || (chats.workspace_uses.load(Ordering::SeqCst)
+                            > checkout_base.load(Ordering::SeqCst)
+                            && bump_during_checkout.swap(false, Ordering::SeqCst)))
+                {
+                    lock(&chats.restore_state).generation += 1;
+                }
+                ticketd_core::WorkspaceSession::for_file(&path)?.workspace()
+            }
+        }),
+        vec![Arc::new(fake.clone())],
+        vec![(
+            "claude-code",
+            "Claude Code is unavailable: the bridge is missing.".to_owned(),
+        )],
+        None,
+    );
+    holder.set(Arc::downgrade(&chats)).unwrap();
+
+    let created = chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            harness_id: fake.harness().key.as_str().to_owned(),
+            folder: Some(dir.path().to_string_lossy().into_owned()),
+            new_worktree: None,
+            worktree_id: None,
+            links: Vec::new(),
+            message: "first".to_owned(),
+            attachments: Vec::new(),
+            model: None,
+            effort: None,
+            permission: None,
+        })
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(created.send_error, None);
+    let id = created.chat_id;
+
+    let core = Workspace::open(&path).unwrap();
+    wait_until("the first Turn starts", || {
+        core.chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|t| t.state == ChatTurnState::Active)
+    })
+    .await;
+    assert!(
+        fake.emit(EventKind::TurnEnded {
+            turn: turn(),
+            outcome: TurnOutcome::Completed,
+            submissions: Vec::new(),
+        })
+        .await
+    );
+    settle().await;
+    wait_until("the first Turn completes", || {
+        core.chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|t| t.state == ChatTurnState::Completed)
+    })
+    .await;
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+
+    // Case 1: restore completes while `attach_with_history` is awaiting, before `self.workspace()`.
+    let uses_before_attach = chats.workspace_uses.load(Ordering::SeqCst);
+    bump_during_attach.store(true, Ordering::SeqCst);
+    let Err(err) = chats.open(&id, None, false, Arc::new(|_| true)).await else {
+        panic!("stale attach snapshot must be refused after restore");
+    };
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+    assert_eq!(
+        chats.workspace_uses.load(Ordering::SeqCst),
+        uses_before_attach
+    );
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    assert!(lock(&chats.feeds).is_empty());
+
+    // Case 2: restore completes during the post-attach `self.workspace()` checkout before `try_mark_seen`.
+    let uses_before_checkout = chats.workspace_uses.load(Ordering::SeqCst);
+    checkout_base.store(uses_before_checkout, Ordering::SeqCst);
+    bump_during_checkout.store(true, Ordering::SeqCst);
+    let Err(err) = chats.open(&id, None, false, Arc::new(|_| true)).await else {
+        panic!("post-checkout open must be refused after restore");
+    };
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+    assert_eq!(
+        chats.workspace_uses.load(Ordering::SeqCst),
+        uses_before_checkout + 1
+    );
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    assert!(lock(&chats.feeds).is_empty());
+
+    // Without an intervening restore, opening succeeds and marks the Chat seen.
+    let opened = chats
+        .open(&id, None, false, Arc::new(|_| true))
+        .await
+        .unwrap();
+    assert!(!opened.snapshot.chat.unseen);
+    assert!(core.chat(&id).unwrap().seen_through > 0);
+    chats.close(opened.subscription);
+}

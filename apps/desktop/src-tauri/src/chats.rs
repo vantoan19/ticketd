@@ -1226,21 +1226,39 @@ impl Chats {
 
     /// The one host of this process, started on first use.
     fn host(&self) -> Outcome<ChatHost> {
-        self.automation_host().map_err(|error| match error {
-            HostError::Restoring => failed(RESTORING_WORKSPACE),
-            error => error.into(),
-        })
+        self.host_with_generation().map(|(host, _)| host)
+    }
+
+    fn host_with_generation(&self) -> Outcome<(ChatHost, u64)> {
+        self.automation_host_with_generation()
+            .map_err(|error| match error {
+                HostError::Restoring => failed(RESTORING_WORKSPACE),
+                error => error.into(),
+            })
+    }
+
+    fn check_restore_generation(&self, generation: u64) -> Outcome<()> {
+        let restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        Ok(())
     }
 
     /// The one host, started if it has not been yet.
     pub fn automation_host(&self) -> Result<ChatHost, HostError> {
+        self.automation_host_with_generation().map(|(host, _)| host)
+    }
+
+    fn automation_host_with_generation(&self) -> Result<(ChatHost, u64), HostError> {
         let restore = lock(&self.restore_state);
         if restore.replacing {
             return Err(HostError::Restoring);
         }
+        let generation = restore.generation;
         let mut host = lock(&self.host);
         if let Some(host) = host.as_ref() {
-            return Ok(host.clone());
+            return Ok((host.clone(), generation));
         }
         let started = ChatHost::with_context(
             self.open_workspace.clone(),
@@ -1250,7 +1268,7 @@ impl Chats {
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
-        Ok(started)
+        Ok((started, generation))
     }
 
     /// Hold through a New Chat's write, so a restore cannot start across the check.
@@ -2451,17 +2469,19 @@ impl Chats {
         load_earlier: bool,
         sink: Sink,
     ) -> Outcome<Opened> {
-        let host = self.host()?;
+        let (host, restore_generation) = self.host_with_generation()?;
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
+        self.check_restore_generation(restore_generation)?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
         let mut chat = attached.snapshot.chat;
         let mut workspace = self.workspace();
+        self.check_restore_generation(restore_generation)?;
         let stored = match &workspace {
             Ok(workspace) => Some(workspace),
             Err(failure)
@@ -2525,6 +2545,7 @@ impl Chats {
             .collect();
         let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
         let (resync, resynced) = oneshot::channel();
+        self.check_restore_generation(restore_generation)?;
         let (seen, seen_pending) = {
             let mut feeds = lock(&self.feeds);
             // Opening always marks the Chat seen. Any retry is registered with the
