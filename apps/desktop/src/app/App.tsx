@@ -19,6 +19,7 @@ import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
+import { useContextMenuGuard } from "./use-context-menu-guard";
 import {
   ContextGraphNavigation,
   DocumentNavigation,
@@ -367,6 +368,7 @@ function AppContent() {
   >(null);
   useThemeSync();
   useInputModality();
+  useContextMenuGuard();
   usePrefetch();
   // Settings replaces the sidebar; its way back returns to the view it left.
   // Evidence recovery returns to the same Inbox reading position.

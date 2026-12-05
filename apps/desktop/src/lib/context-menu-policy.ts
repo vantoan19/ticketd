@@ -13,3 +13,138 @@ export type ContextMenuRoute =
   | { kind: "selection"; text: string }
   | { kind: "record" }
   | { kind: "suppress" };
+
+/** Plain data for one right-click (or ContextMenu key), so the policy stays pure. */
+export type ContextMenuInput = {
+  /** The element under the pointer; null when the event had no element target. */
+  target: Element | null;
+  shiftKey: boolean;
+  /** `import.meta.env.DEV`: Shift+Right-click reaches the WebView's Inspect Element. */
+  dev: boolean;
+  /**
+   * The text of a non-collapsed, read-only prose selection that the click
+   * landed on (see `selectedProse`); empty when there is none.
+   */
+  selectionText?: string;
+  /** The click is inside a ContextMenuTarget that has a menu. */
+  record?: boolean;
+};
+
+/** Text-entry inputs; buttons, checkboxes and the like have no native edit menu. */
+const NON_TEXT_INPUT =
+  "button, checkbox, radio, submit, reset, image, file, range, color";
+/** Editable text: native inputs, contenteditable, PlateJS and CodeMirror. */
+const EDITABLE =
+  "textarea, [contenteditable]:not([contenteditable=false]), [role=textbox], [data-slate-editor], .cm-editor";
+/** Sandboxed preview frames render their own page and keep their own menu. */
+const PREVIEW = "iframe, embed, object, webview";
+
+function isTextInput(element: Element) {
+  return (
+    element.tagName === "INPUT" &&
+    !NON_TEXT_INPUT.split(", ").includes(
+      (element.getAttribute("type") ?? "text").toLowerCase(),
+    )
+  );
+}
+
+/** Whether the element is, or sits inside, editable text that keeps the system menu. */
+export function isEditableTarget(target: Element | null) {
+  const input = target?.closest("input");
+  if (input && isTextInput(input)) return true;
+  return Boolean(target?.closest(EDITABLE));
+}
+
+/**
+ * The first rule that applies wins (see the header): preview, native-edit,
+ * dev-inspect, selection, record, then suppress. Pure: no DOM reads beyond the
+ * given element's ancestry.
+ */
+export function routeContextMenu(input: ContextMenuInput): ContextMenuRoute {
+  const { target, shiftKey, dev, selectionText = "", record = false } = input;
+  if (target?.closest(PREVIEW)) return { kind: "preview" };
+  if (isEditableTarget(target)) return { kind: "native-edit" };
+  if (dev && shiftKey) return { kind: "dev-inspect" };
+  if (selectionText.trim()) return { kind: "selection", text: selectionText };
+  if (record) return { kind: "record" };
+  return { kind: "suppress" };
+}
+
+/**
+ * The selected text a right-click on `target` should offer the selection menu
+ * for: non-collapsed, outside editable text, and touching the clicked element.
+ * Empty string otherwise.
+ */
+export function selectedProse(
+  selection: Selection | null,
+  target: Element | null,
+) {
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+    return "";
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  const parent = (node: Node | null) =>
+    node instanceof Element ? node : (node?.parentElement ?? null);
+  if (isEditableTarget(parent(anchor)) || isEditableTarget(parent(focus)))
+    return "";
+  if (target) {
+    let touches = false;
+    for (let i = 0; i < selection.rangeCount; i++)
+      touches ||= selection.getRangeAt(i).intersectsNode(target);
+    if (!touches) return "";
+  }
+  return selection.toString();
+}
+
+export type SelectionMenuHandler = (event: MouseEvent, text: string) => void;
+
+let selectionHandler: SelectionMenuHandler | null = null;
+
+/**
+ * Registers the selection menu (the right-click menu for selected read-only
+ * text). The shell guard and ContextMenuTarget call it after `preventDefault()`
+ * when the route is "selection", with the right-click event (for its pointer
+ * position) and the selected text. Pass null to unregister. One handler at a
+ * time: the last registration wins, and its cleanup should pass null.
+ */
+export function setSelectionMenuHandler(handler: SelectionMenuHandler | null) {
+  selectionHandler = handler;
+}
+
+/** Hands a "selection" route to the registered handler; false when none is registered. */
+export function openSelectionMenu(event: MouseEvent, text: string) {
+  if (!selectionHandler) return false;
+  selectionHandler(event, text);
+  return true;
+}
+
+/** The `data-` attribute ContextMenuTarget puts on its record element. */
+export const RECORD_ATTRIBUTE = "data-context-menu-target";
+
+/**
+ * The window-level guard (install once in the shell, bubble phase): runs after
+ * every handler, so a ContextMenuTarget that opened its menu has already
+ * prevented the event. What is left is blank chrome (suppress) or a selection
+ * outside any target.
+ */
+export function guardContextMenu(event: MouseEvent, dev: boolean) {
+  if (event.defaultPrevented) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const route = routeContextMenu({
+    target,
+    shiftKey: event.shiftKey,
+    dev,
+    selectionText: selectedProse(window.getSelection(), target),
+  });
+  if (route.kind === "selection") {
+    event.preventDefault();
+    openSelectionMenu(event, route.text);
+  } else if (route.kind === "suppress") {
+    event.preventDefault();
+  }
+}
+
+/** Whether a selection menu is registered (otherwise a selection falls through to the record). */
+export function hasSelectionMenuHandler() {
+  return selectionHandler !== null;
+}

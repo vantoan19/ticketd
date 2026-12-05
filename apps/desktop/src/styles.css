@@ -171,6 +171,8 @@
   /* Outlines and empty tracks of controls (switch, progress): 3:1 on the page. */
   --control-boundary: #8f8f8f;
   --ring: #0072f5;
+  /* The tint under the Context Ring: the record a right-click menu acts on (context-menu.css). */
+  --ctx-target: #0072f512;
   --input-focus: #005fcc;
   --interactive: #0072f5;
   --link-foreground: #005fcc;
@@ -480,6 +482,7 @@
   --seg-done: #ededed;
   --seg-review: #8f8f8f;
   --seg-progress: #4f4f4f;
+  --ctx-target: #0072f52e;
   --shadow-panel: 0 0 0 1px #ffffff17;
   --shadow-card: 0 0 0 1px #ffffff12, 0 1px 2px #00000066;
   --shadow-card-lift:

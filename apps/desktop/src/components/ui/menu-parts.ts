@@ -70,13 +70,6 @@ export type MenuParts = {
   SubContent: React.ComponentType<Children & { indicators?: boolean }>;
 };
 
-/** Dropdown submenus take no `indicators` yet; the grid lands with T-UB617. */
-function DropdownSubContent(props: Children & { indicators?: boolean }) {
-  const { indicators, ...rest } = props;
-  void indicators;
-  return React.createElement(DropdownMenuSubContent, rest);
-}
-
 export const dropdownParts: MenuParts = {
   kind: "dropdown",
   Item: DropdownMenuItem,
@@ -89,7 +82,7 @@ export const dropdownParts: MenuParts = {
   Meta: DropdownMenuMeta,
   Sub: DropdownMenuSub,
   SubTrigger: DropdownMenuSubTrigger,
-  SubContent: DropdownSubContent,
+  SubContent: DropdownMenuSubContent,
 };
 
 export const contextParts: MenuParts = {

@@ -444,11 +444,8 @@ test("F follows the ticket while a scheduled reminder stays in the context line"
   });
   expect(
     await screen.findByRole(
-      "menuitemcheckbox",
-      {
-        name: "Follow",
-        checked: true,
-      },
+      "menuitem",
+      { name: "Unfollow" },
       { timeout: 1500 },
     ),
   ).toBeTruthy();
