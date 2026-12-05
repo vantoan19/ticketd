@@ -33,7 +33,12 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { canSteer, changeLine, stepWords } from "@/features/chats/model";
+import {
+  canSteer,
+  changeLine,
+  joinResponseText,
+  stepWords,
+} from "@/features/chats/model";
 import {
   ticketAgentsSchema,
   type TicketAgent,
@@ -1984,20 +1989,53 @@ export function createMockChatClient(
       client.openedFiles.push(path);
     },
     async saveAsDocument(id, itemId, title, selection) {
-      const item = get(id).items.find((item) => item.id === itemId);
-      if (
-        item?.kind !== selection.kind ||
-        (item.kind === "response" &&
-          selection.kind === "response" &&
-          (item.state !== "complete" || item.text !== selection.text)) ||
-        (item.kind === "plan" &&
-          selection.kind === "plan" &&
-          planChecklist(item) !== planChecklist(selection))
-      )
-        throw new ChatError(
-          "document_source_not_saved",
-          "Wait for Chat history to save.",
-        );
+      const items = get(id).items;
+      if (selection.kind === "response") {
+        const ids =
+          selection.sourceIds && selection.sourceIds.length > 0
+            ? selection.sourceIds
+            : [itemId];
+        if (ids[0] !== itemId || new Set(ids).size !== ids.length)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+        let assembled = "";
+        let previousIndex = -1;
+        let previousTurn: string | null | undefined;
+        for (const sourceId of ids) {
+          const index = items.findIndex((item) => item.id === sourceId);
+          const item = index >= 0 ? items[index] : undefined;
+          if (
+            item?.kind !== "response" ||
+            item.state !== "complete" ||
+            index <= previousIndex ||
+            (previousTurn != null && item.turn_id !== previousTurn)
+          )
+            throw new ChatError(
+              "document_source_not_saved",
+              "Wait for Chat history to save.",
+            );
+          assembled = joinResponseText(assembled, item.text);
+          previousIndex = index;
+          previousTurn = item.turn_id;
+        }
+        if (assembled !== selection.text)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      } else {
+        const item = items.find((item) => item.id === itemId);
+        if (
+          item?.kind !== "plan" ||
+          planChecklist(item) !== planChecklist(selection)
+        )
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      }
       client.savedDocuments.push(title);
       return `document-${client.savedDocuments.length}`;
     },

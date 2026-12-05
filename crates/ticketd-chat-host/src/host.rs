@@ -326,6 +326,14 @@ pub(crate) struct Closed {
     unconfirmed: Option<String>,
 }
 
+/// Outcome of calling [`ChatHost::end_owned_unattended`], preserving whether this
+/// caller started cleanup separately from the shared close outcome.
+#[derive(Clone)]
+pub(crate) struct OwnedClose {
+    pub(crate) started: bool,
+    pub(crate) closed: Option<Closed>,
+}
+
 #[derive(Clone)]
 pub struct ChatHost {
     inner: Arc<Inner>,
@@ -1352,7 +1360,7 @@ impl ChatHost {
             let committing = host.commit_live_stop(&chat_id, generation);
             // Poll the close first: it detaches exactly this owner before the
             // run's waiter can report another outcome.
-            let (closed, run) = tokio::join!(biased; closing, committing);
+            let (close, run) = tokio::join!(biased; closing, committing);
             drop(prompt);
             let run = run?;
             let sibling_unconfirmed = if let Some(run) = run {
@@ -1385,7 +1393,11 @@ impl ChatHost {
                 )
                 .await;
             }
-            if sibling_unconfirmed || closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+            if sibling_unconfirmed
+                || close
+                    .closed
+                    .is_some_and(|closed| closed.unconfirmed.is_some())
+            {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
             Ok(Some(()))
@@ -1408,7 +1420,7 @@ impl ChatHost {
         let chat_id = chat_id.to_owned();
         let agent_chat = agent_chat.to_owned();
         tokio::spawn(async move {
-            let closed = host
+            let close = host
                 .end_owned_unattended(&agent_chat, &owner, StopReason::TakenOver)
                 .await;
             host.wait_for_takeover(&chat_id, generation).await;
@@ -1433,7 +1445,10 @@ impl ChatHost {
                 )
                 .await;
             }
-            if closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+            if close
+                .closed
+                .is_some_and(|closed| closed.unconfirmed.is_some())
+            {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
             Ok(Some(()))
@@ -1503,13 +1518,17 @@ impl ChatHost {
                 // A reply or Stop holds the run's gate, perhaps behind a locked
                 // Workspace. Interrupt the Harness now and leave the run to the
                 // caller's usual workflow once the holder settles.
-                let closed = self
+                let close = self
                     .end_owned_unattended(&chat_id, &owner, StopReason::RunEnded)
                     .await;
-                if closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+                if close
+                    .closed
+                    .is_some_and(|closed| closed.unconfirmed.is_some())
+                {
                     tracing::warn!(chat_id, "the agent in a Chat may still be running");
                 }
                 self.wait_for_takeover(&chat_id, generation).await;
+                self.check_route_workspace(generation)?;
                 return Ok(None);
             }
             gate => gate?,
@@ -1535,14 +1554,17 @@ impl ChatHost {
                 })
                 .await
             };
-            let (closed, stopped) = tokio::join!(biased; closing, committing);
+            let (close, stopped) = tokio::join!(biased; closing, committing);
             let (run, chats) = stopped?;
             {
                 let _routes = host.chats();
                 host.check_route_workspace(generation)?;
                 gate.cover_steps(&run);
             }
-            if closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+            if close
+                .closed
+                .is_some_and(|closed| closed.unconfirmed.is_some())
+            {
                 tracing::warn!(chat_id, "the agent in a Chat may still be running");
             }
             for unconfirmed in host.end_run_agents_for(&chats, Some(generation)).await {
@@ -2235,11 +2257,11 @@ impl ChatHost {
         chat_id: &str,
         owner: &Arc<UnattendedChat>,
         why: StopReason,
-    ) -> Option<Closed> {
-        let (started, result) = self
+    ) -> OwnedClose {
+        let (started, closed) = self
             .close_agent_for(chat_id, why, Some(owner), Some(owner.workspace_generation))
             .await;
-        started.then_some(result).flatten()
+        OwnedClose { started, closed }
     }
 
     async fn close_agent_for(
@@ -2698,11 +2720,10 @@ mod tests {
             host.unattended_sender(&chat_id, &old),
             Err(HostError::Restoring)
         ));
-        assert!(
-            host.end_owned_unattended(&chat_id, &old, StopReason::RunEnded)
-                .await
-                .is_none()
-        );
+        let close = host
+            .end_owned_unattended(&chat_id, &old, StopReason::RunEnded)
+            .await;
+        assert!(!close.started && close.closed.is_none());
         assert!(
             host.unattended_sender(&chat_id, &current)
                 .unwrap()
@@ -2960,5 +2981,82 @@ mod tests {
         // Shutdown can cancel the scheduling acknowledgement after the input was saved.
         drop(reply);
         assert_eq!(sending.await.unwrap().unwrap(), queue[0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joining_an_unconfirmed_unattended_close_preserves_the_cleanup_error() {
+        let (_dir, host, run_id, chat_id) = running_automation(1);
+        let owner = agent(&host, &run_id);
+        assert!(host.register_unattended(&chat_id, owner.clone()).unwrap());
+        let (route, mut mailbox) = mpsc::channel(1);
+        host.chats().insert(chat_id.clone(), route);
+
+        // Hold `prompt_fence` so the first Stop acquires the takeover gate while `owner`
+        // is still registered, letting the second Stop capture the same `owner` and
+        // enter `stop_behind_takeover` to start the shared close first.
+        let prompt = owner.prompt_fence.clone().lock_owned().await;
+
+        let first = tokio::spawn({
+            let host = host.clone();
+            let chat_id = chat_id.clone();
+            async move { host.stop(&chat_id).await }
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        let second = tokio::spawn({
+            let host = host.clone();
+            let chat_id = chat_id.clone();
+            async move { host.stop(&chat_id).await }
+        });
+        let Some(Command::Shutdown(StopReason::TakenOver, first_reply)) =
+            tokio::time::timeout(Duration::from_secs(1), mailbox.recv())
+                .await
+                .unwrap()
+        else {
+            panic!("the second Stop did not ask the unattended supervisor to close");
+        };
+
+        // Release `prompt_fence` so the first Stop wakes, joins the still-pending close,
+        // and both callers observe the unconfirmed exit once shutdown replies.
+        drop(prompt);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(host.closing_agents().contains_key(&chat_id));
+
+        first_reply
+            .send(Some("the harness did not confirm exit".to_owned()))
+            .unwrap();
+
+        assert!(matches!(
+            first.await.unwrap(),
+            Err(HostError::PermissionRestartCleanupUnconfirmed)
+        ));
+        assert!(matches!(
+            second.await.unwrap(),
+            Err(HostError::PermissionRestartCleanupUnconfirmed)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_live_automation_run_after_takeover_wait_rejects_a_replaced_workspace() {
+        let (_dir, host, run_id, chat_id) = running_automation(1);
+        register_agent(&host, &run_id, &chat_id);
+        let generation = host.workspace_generation();
+        let gate = host.begin_take_over(&chat_id, &run_id, generation).unwrap();
+
+        let stopping = tokio::spawn({
+            let host = host.clone();
+            let run_id = run_id.clone();
+            async move { host.stop_live_automation_run(&run_id).await }
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(!stopping.is_finished());
+
+        host.inner
+            .lifecycle
+            .workspace_generation
+            .fetch_add(1, Ordering::SeqCst);
+        drop(gate);
+
+        assert!(matches!(stopping.await.unwrap(), Err(HostError::Restoring)));
     }
 }

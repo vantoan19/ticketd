@@ -549,7 +549,13 @@ export function createHostChatClient(
           title,
           selection:
             selection.kind === "response"
-              ? { kind: selection.kind, text: selection.text }
+              ? {
+                  kind: selection.kind,
+                  text: selection.text,
+                  ...(selection.sourceIds && {
+                    source_ids: [...selection.sourceIds],
+                  }),
+                }
               : {
                   kind: selection.kind,
                   steps: selection.steps,

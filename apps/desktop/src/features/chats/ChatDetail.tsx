@@ -86,6 +86,7 @@ import {
   type ItemOf,
   type SubAgent,
   type TranscriptItem,
+  type ViewResponse,
 } from "@/features/chats/client";
 import { ChatFileTabs } from "./ChatFileTabs";
 import { createChatFileTabs, type OpenChatFile } from "./chat-file-tabs";
@@ -522,7 +523,7 @@ function Conversation({
   useEffect(() => void arrivals.delete(id), [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
-  const [saving, setSaving] = useState<ItemOf<"response" | "plan"> | null>(
+  const [saving, setSaving] = useState<ViewResponse | ItemOf<"plan"> | null>(
     null,
   );
   // A save as a Document is said in the pane's status line, with Open (CH-33).

@@ -2168,6 +2168,7 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
             "Release plan",
             DocumentSelection::Response {
                 text: "The plan is ready.".into(),
+                source_ids: Vec::new(),
             },
         )
         .unwrap();
@@ -2182,7 +2183,8 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
                 &user,
                 "Mine",
                 DocumentSelection::Response {
-                    text: "first".into()
+                    text: "first".into(),
+                    source_ids: Vec::new(),
                 },
             )
             .is_err()
@@ -2527,6 +2529,7 @@ async fn saving_a_response_waits_until_its_selected_text_is_committed() {
             "Release plan",
             DocumentSelection::Response {
                 text: selected.into(),
+                source_ids: Vec::new(),
             },
         )
     };
@@ -2554,6 +2557,105 @@ async fn saving_a_response_waits_until_its_selected_text_is_committed() {
 
     let document = save().unwrap();
     assert_eq!(core.show_document(&document).unwrap().body, selected);
+}
+
+#[tokio::test]
+async fn saving_a_merged_response_validates_all_source_messages() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let core = f.core();
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("m1"),
+        text: "First part.".into(),
+    })
+    .await;
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("m2"),
+        text: "Second part".into(),
+    })
+    .await;
+    wait_until("both response messages are checkpointed", || {
+        let msgs = messages(&core, &id).unwrap();
+        msgs.iter()
+            .any(|message| message.text == "First part." && message.complete)
+            && msgs
+                .iter()
+                .any(|message| message.text == "Second part" && !message.complete)
+    })
+    .await;
+    let msgs = messages(&core, &id).unwrap();
+    let first = msgs.iter().find(|m| m.text == "First part.").unwrap();
+    let second = msgs.iter().find(|m| m.text == "Second part").unwrap();
+
+    let save_merged = || {
+        f.chats.save_as_document(
+            &id,
+            &first.id,
+            "Merged response",
+            DocumentSelection::Response {
+                text: "First part.\n\nSecond part.".into(),
+                source_ids: vec![first.id.clone(), second.id.clone()],
+            },
+        )
+    };
+    // While the second source message is incomplete, Save as Document rejects it.
+    assert_eq!(save_merged().unwrap_err().code, "document_source_not_saved");
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("m2"),
+        text: "Second part.".into(),
+    })
+    .await;
+    wait_until("the second response is committed", || {
+        matches!(
+            core.chat_history_item(&id, &second.id).unwrap(),
+            Some(ChatItem::Message(message)) if message.complete && message.text == "Second part."
+        )
+    })
+    .await;
+
+    // Duplicate IDs or wrong leading item_id still fail.
+    assert_eq!(
+        f.chats
+            .save_as_document(
+                &id,
+                &first.id,
+                "Merged response",
+                DocumentSelection::Response {
+                    text: "First part.\n\nSecond part.".into(),
+                    source_ids: vec![first.id.clone(), first.id.clone()],
+                },
+            )
+            .unwrap_err()
+            .code,
+        "document_source_not_saved"
+    );
+    assert_eq!(
+        f.chats
+            .save_as_document(
+                &id,
+                &second.id,
+                "Merged response",
+                DocumentSelection::Response {
+                    text: "First part.\n\nSecond part.".into(),
+                    source_ids: vec![first.id.clone(), second.id.clone()],
+                },
+            )
+            .unwrap_err()
+            .code,
+        "document_source_not_saved"
+    );
+
+    let document = save_merged().unwrap();
+    assert_eq!(
+        core.show_document(&document).unwrap().body,
+        "First part.\n\nSecond part."
+    );
 }
 
 #[tokio::test]
@@ -2728,6 +2830,59 @@ async fn a_saving_status_update_keeps_previously_streamed_text_in_the_feed() {
         })
     })
     .await;
+}
+
+#[tokio::test]
+async fn an_open_chat_refreshes_the_queue_while_journal_history_waits_to_save() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let (opened, seen) = f.open(&id).await;
+    assert!(!opened.snapshot.chat.saving_history);
+    assert!(opened.snapshot.chat.queue.is_empty());
+
+    // Hold a write lock on the local journal sidecar alone so live.saving stays true
+    // while the Workspace itself remains readable and writable for Queue input.
+    let sidecar = f.dir.path().join("workspace.sqlite3.chat-journal.sqlite3");
+    let sidecar_writer = rusqlite::Connection::open(&sidecar).unwrap();
+    sidecar_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("streaming"),
+        text: "Streaming while sidecar is busy".into(),
+    })
+    .await;
+    wait_until("the attached view is told history is saving", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true)
+    })
+    .await;
+
+    f.chats
+        .send(&id, "Queued while journal busy", SendMode::Queue)
+        .await
+        .unwrap();
+    wait_until(
+        "the open feed refreshes the queue before the sidecar releases",
+        || {
+            seen.lock().unwrap().iter().any(|update| {
+                update["kind"] == "chat"
+                    && update["chat"]["saving_history"] == true
+                    && update["chat"]["queue"][0]["text"] == "Queued while journal busy"
+            })
+        },
+    )
+    .await;
+
+    sidecar_writer.execute_batch("COMMIT").unwrap();
+    drop(sidecar_writer);
 }
 
 #[tokio::test]
@@ -8184,6 +8339,16 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
     );
     assert_eq!(core.chat(&id).unwrap().seen_through, 0);
     assert!(lock(&chats.feeds).is_empty());
+
+    // Case 3: an active restore starting right before feed registration also refuses registration.
+    lock(&chats.restore_state).replacing = true;
+    let Err(err) = chats.open(&id, None, false, Arc::new(|_| true)).await else {
+        panic!("open during active restore must be refused before registering a feed");
+    };
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+    assert_eq!(core.chat(&id).unwrap().seen_through, 0);
+    assert!(lock(&chats.feeds).is_empty());
+    lock(&chats.restore_state).replacing = false;
 
     // Without an intervening restore, opening succeeds and marks the Chat seen.
     let opened = chats

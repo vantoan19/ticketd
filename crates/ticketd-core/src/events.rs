@@ -338,13 +338,19 @@ impl Workspace {
             "DELETE FROM workspace_events WHERE at < ?1",
             [cutoff(&self.connection, &now, RETENTION_DAYS)?],
         )?;
+        if !crate::automation_runs::has_expired(&self.connection, &now)? {
+            return Ok(());
+        }
         // A Chat with unsaved journal history must outlive its run until the
         // history is saved, or the replay would have nowhere to go.
-        match crate::chats::journal::pending_chat_ids(self) {
-            Ok(pending) => crate::automation_runs::expire(&self.connection, &now, &pending)?,
-            Err(error) => {
+        match crate::chats::journal::with_pending_chat_ids(self, |workspace, pending| {
+            crate::automation_runs::expire(&mut workspace.connection, &now, pending)
+        }) {
+            Ok(()) => {}
+            Err(crate::chats::journal::UpkeepJournalError::Journal(error)) => {
                 tracing::warn!(%error, "kept Automation runs because the Chat journal could not be read");
             }
+            Err(crate::chats::journal::UpkeepJournalError::Workspace(error)) => return Err(error),
         }
         Ok(())
     }

@@ -967,6 +967,13 @@ async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
 
     Workspace::restore_at_cutoff(&f.path, &copy, &safety_cutoff).unwrap();
     locked.store(false, Ordering::SeqCst);
+    eventually(|| {
+        matches!(
+            f.host.live().get(&f.chat.id).and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { detail }) if detail.contains("Workspace was replaced")
+        )
+    })
+    .await;
     let (restored, _) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(restored.snapshot.items.is_empty());
     assert!(f.queued().is_empty());
@@ -8710,4 +8717,223 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
             "after second resume".to_owned(),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = chat_host_with_durable_pending_bytes(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone())],
+        2048,
+    )
+    .unwrap();
+    f.send("first").await;
+    let queued = f.queue("Original queued text").await;
+    f.host
+        .prepare_queue_edit(&f.chat.id, &queued.id)
+        .await
+        .unwrap();
+    f.host
+        .confirm_queue_edit(&f.chat.id, &queued.id, "edit")
+        .await
+        .unwrap();
+    let saved = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Edited queued text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id.clone()],
+        )
+        .await
+        .unwrap();
+
+    // Fail shared journal admission so storage recovery inside Command::Send fails for new writes.
+    f.emit(EventKind::TextDelta {
+        turn: turn_1(),
+        item: NativeItemId::new("big"),
+        text: "x".repeat(4096),
+    })
+    .await;
+    eventually(|| {
+        matches!(
+            f.host
+                .live()
+                .get(&f.chat.id)
+                .and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { .. })
+        )
+    })
+    .await;
+
+    // Hold a sidecar read snapshot so check_writable() cannot clear the storage failure yet.
+    let sidecar = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let sidecar_reader =
+        rusqlite::Connection::open_with_flags(&sidecar, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    sidecar_reader
+        .execute_batch("BEGIN; SELECT count(*) FROM chat_pending_journals;")
+        .unwrap();
+
+    let new_write = f
+        .host
+        .send(
+            &f.chat.id,
+            Some("fresh-cmd"),
+            "Fresh write",
+            SendMode::Queue,
+        )
+        .await;
+    assert!(matches!(new_write, Err(HostError::StorageFailed(_))));
+
+    // Replaying the already saved queue edit returns its receipt without hitting recovery.
+    let replayed = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Edited queued text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id.clone()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, saved);
+
+    // Reusing the same command_id with changed content still fails with a conflict.
+    let conflict = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Different text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id],
+        )
+        .await;
+    assert!(conflict.is_err());
+    sidecar_reader.execute_batch("COMMIT").unwrap();
+    drop(sidecar_reader);
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_sub_agent_input_is_blocked_after_another_chats_storage_failure() {
+    let mut f = Fixture::new(FakeAdapter::claude());
+    let codex = FakeAdapter::codex();
+    let second = new_chat(&mut f.core(), codex.harness().key.as_str(), f._dir.path());
+    f.host = chat_host_with_durable_pending_bytes(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone()), Arc::new(codex.clone())],
+        2048,
+    )
+    .unwrap();
+
+    // Start Chat A and Chat B; enable direct sub-agent input on Chat B.
+    f.send("chat A start").await;
+    let first_b = f
+        .host
+        .send(&second.id, None, "chat B start", SendMode::Auto)
+        .await
+        .unwrap();
+    codex.wait_for_submissions(1).await;
+    codex
+        .emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+    codex
+        .emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+                run: Some("child-run".into()),
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Worker"}),
+            },
+        ))
+        .await;
+    codex
+        .emit(EventKind::SubAgentDirectInput {
+            sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+            available: true,
+        })
+        .await;
+    eventually(|| {
+        f.host
+            .live()
+            .get(&second.id)
+            .is_some_and(|live| live.sub_agent_direct_input.contains("child"))
+    })
+    .await;
+
+    // Chat A hits a shared journal admission failure; Chat B sees the shared problem too.
+    f.emit(EventKind::TextDelta {
+        turn: turn_1(),
+        item: NativeItemId::new("big"),
+        text: "x".repeat(4096),
+    })
+    .await;
+    eventually(|| {
+        matches!(
+            f.host
+                .live()
+                .get(&second.id)
+                .and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { .. })
+        )
+    })
+    .await;
+
+    let before_messages = f
+        .core()
+        .chat_snapshot(&second.id, 50)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| matches!(item, ChatItem::Message(_)))
+        .count();
+    let denied = f
+        .host
+        .send_sub_agent(
+            &second.id,
+            "child",
+            "Must not bypass shared storage failure",
+        )
+        .await;
+    assert!(matches!(denied, Err(HostError::StorageFailed(_))));
+    let after_messages = f
+        .core()
+        .chat_snapshot(&second.id, 50)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| matches!(item, ChatItem::Message(_)))
+        .count();
+    assert_eq!(after_messages, before_messages);
+    assert_eq!(first_b.text, "chat B start");
+    assert!(
+        codex
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_)))
+    );
+
+    // Stop still reaches the live harness, and storage recovery remains available on Chat B.
+    let _ = f.host.stop(&second.id).await;
+    eventually(|| {
+        codex
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Interrupt(_)))
+    })
+    .await;
+    assert!(f.host.recover_storage(&second.id).await.is_ok());
 }

@@ -812,12 +812,9 @@ impl HostScript {
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut spins = 0u32;
-        while self
-            .host
-            .live()
-            .get(&self.chat.id)
-            .is_some_and(|live| live.saving && live.problem.is_none())
-        {
+        while self.host.live().get(&self.chat.id).is_some_and(|live| {
+            live.saving && !matches!(live.problem, Some(crate::ChatProblem::StorageFailed { .. }))
+        }) {
             if std::time::Instant::now() >= deadline {
                 break;
             }

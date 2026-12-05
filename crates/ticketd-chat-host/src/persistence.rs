@@ -80,6 +80,10 @@ pub(crate) trait PendingStore: Send {
         Ok(true)
     }
 
+    fn verify_admission_target(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn rebind(&mut self, _workspace: &Workspace) -> Result<(), Error> {
         Ok(())
     }
@@ -133,6 +137,10 @@ impl PendingStore for DurableStore {
 
     fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
         workspace.matches_chat_journal(&self.journal)
+    }
+
+    fn verify_admission_target(&self) -> Result<(), Error> {
+        self.journal.verify_admission_target()
     }
 
     fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
@@ -377,6 +385,12 @@ impl Persistence {
             {
                 return Err(error.clone());
             }
+        }
+        if let Err(error) = store.verify_admission_target() {
+            if error.kind() == FailureKind::WorkspaceLocked {
+                return Ok(Admission::Busy);
+            }
+            return Err(self.fail_admission(batch, &error));
         }
         let position = match store.accept(generation, batch) {
             Ok(position) => position,
@@ -980,5 +994,84 @@ mod tests {
 
         let journal = ChatJournal::open(&workspace, MAX_PENDING_BYTES).unwrap();
         assert_eq!(journal.first().unwrap().unwrap().position(), position);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn try_accept_rejects_an_externally_replaced_directory_before_generation_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let staged = dir.path().join("staged");
+        let retired = dir.path().join("retired");
+        std::fs::create_dir(&live).unwrap();
+        std::fs::create_dir(&staged).unwrap();
+
+        let path = live.join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let store = DurableStore::open(&workspace, MAX_PENDING_BYTES, None).unwrap();
+        drop(workspace);
+
+        let staged_path = staged.join("workspace.sqlite3");
+        let replacement = Workspace::open(&staged_path).unwrap();
+        ChatJournal::open(&replacement, MAX_PENDING_BYTES).unwrap();
+        drop(replacement);
+        let receipt_reader = WorkspaceSession::for_file(&staged_path)
+            .unwrap()
+            .workspace()
+            .unwrap()
+            .chat_receipt_reader();
+        std::fs::rename(&live, &retired).unwrap();
+        std::fs::rename(&staged, &live).unwrap();
+
+        let persistence = Persistence::new(
+            Arc::new({
+                let path = path.clone();
+                move || WorkspaceSession::for_file(&path)?.workspace()
+            }),
+            Arc::new(HostLifecycle::default()),
+            receipt_reader,
+            Box::new(store),
+        );
+        let batch = ChatObservationBatch::new(
+            chat.id,
+            vec![ChatObservation::Notice {
+                notice_id: "after-swap".into(),
+                text: "Must not land in retired sidecar".into(),
+                from_harness: true,
+            }],
+        );
+        // Workspace generation has not been refreshed yet; try_accept must still refuse it.
+        let error = persistence.try_accept(0, &batch).unwrap_err();
+        assert!(error.contains("local Chat journal"), "{error}");
+        assert!(
+            persistence
+                .confirmations()
+                .borrow()
+                .admission_failure
+                .is_some()
+        );
+        assert_eq!(ChatJournalCutoff::capture(&path).unwrap().accepted(), 0);
+        let retired_sidecar =
+            Connection::open(retired.join("workspace.sqlite3.chat-journal.sqlite3")).unwrap();
+        let retired_rows: i64 = retired_sidecar
+            .query_row(
+                "SELECT count(*) FROM chat_pending_observations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retired_rows, 0);
     }
 }

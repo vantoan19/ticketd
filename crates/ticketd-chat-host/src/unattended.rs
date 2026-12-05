@@ -120,10 +120,10 @@ impl ChatHost {
             Ok(TurnEnd::TimeLimitReached) => StopReason::TimeLimit,
             _ => StopReason::RunEnded,
         };
-        if self
+        if !self
             .end_owned_unattended(chat_id, &unattended, why)
             .await
-            .is_none()
+            .started
         {
             return Ok(TurnEnd::TakenOver);
         }

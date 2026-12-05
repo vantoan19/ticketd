@@ -792,7 +792,9 @@ impl Supervisor {
                         }
                         let keep_automation_recovery = why == StopReason::RunEnded
                             && self.unattended.is_some()
-                            && (self.pending_ending.is_some() || !self.deferred.is_empty());
+                            && (self.pending_runtime_loss.is_some()
+                                || self.pending_ending.is_some()
+                                || !self.deferred.is_empty());
                         if keep_automation_recovery {
                             // The run has stopped. Keep its retained observations
                             // available to Retry storage after releasing unattended settings.
@@ -1375,15 +1377,36 @@ impl Supervisor {
                 change,
                 reply,
             } => {
-                let result = self.recover_pending_storage().await.and_then(|()| {
-                    self.send(
-                        command_id.as_deref(),
-                        &text,
-                        mode,
-                        &attachments,
-                        change.as_ref(),
-                    )
-                });
+                // Check an already saved queue edit before storage recovery so a
+                // transient storage failure cannot hide the original receipt.
+                let saved_edit = match (change.as_ref(), command_id.as_deref()) {
+                    (Some(change), Some(command_id)) => {
+                        let chat = self.chat_id.clone();
+                        self.core(|core| {
+                            core.replay_chat_input_with_change(
+                                command_id,
+                                &chat,
+                                &text,
+                                &attachments,
+                                Some(change),
+                            )
+                        })
+                    }
+                    _ => Ok(None),
+                };
+                let result = match saved_edit {
+                    Ok(Some(saved)) => Ok(saved),
+                    Ok(None) => self.recover_pending_storage().await.and_then(|()| {
+                        self.send(
+                            command_id.as_deref(),
+                            &text,
+                            mode,
+                            &attachments,
+                            change.as_ref(),
+                        )
+                    }),
+                    Err(error) => Err(error.into()),
+                };
                 let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
@@ -2801,6 +2824,16 @@ impl Supervisor {
         native_id: String,
         text: String,
     ) -> Result<(Arc<dyn HarnessRuntime>, SendSubAgentRequest), HostError> {
+        let shared_failure = {
+            let report = self.confirmations.borrow();
+            report
+                .failure
+                .clone()
+                .or_else(|| report.admission_failure.clone())
+        };
+        if let Some(detail) = shared_failure {
+            return Err(HostError::StorageFailed(detail));
+        }
         self.recover_storage()?;
         let unsupported = HostError::SubAgentInputRefused(Refusal::Unsupported);
         if self.unattended.is_some()
@@ -8444,6 +8477,160 @@ mod tests {
         assert_eq!(
             latest_run(&path, &chat, "child"),
             (ChatSubAgentState::Lost, None)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_ended_keeps_runtime_loss_recovery_when_journal_rejects_it() {
+        use ticketd_core::{
+            AutomationAgentSettings, AutomationDefinition, RunAction, Step, StepAction, Trigger,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let agent = workspace
+            .create_automation_agent(AutomationAgentSettings::default())
+            .unwrap();
+        let automation = workspace
+            .create_automation(AutomationDefinition {
+                name: "Triage".into(),
+                trigger: Some(Trigger::TagAdded {
+                    tag: "triage".into(),
+                }),
+                conditions: Vec::new(),
+                steps: vec![Step {
+                    id: "agent".into(),
+                    action: StepAction::RunAgent {
+                        agent_id: Some(agent.id.clone()),
+                        execution_folder: Some(dir.path().to_string_lossy().into_owned()),
+                        on_failure: None,
+                    },
+                }],
+            })
+            .unwrap();
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+        let ticket = workspace.create_ticket("Recover runtime loss").unwrap();
+        workspace.add_tag(&ticket.reference, "triage").unwrap();
+        workspace.queue_automation_runs().unwrap();
+        let run = workspace.start_automation_runs(1).unwrap().remove(0);
+        let RunAction::RunAgent(start) = workspace.advance_automation_run(&run.id, None).unwrap()
+        else {
+            panic!("the run did not start its agent");
+        };
+        drop(workspace);
+
+        let fake = FakeAdapter::claude();
+        let host = crate::testing::chat_host_with_durable_pending_bytes(
+            Arc::new({
+                let path = path.clone();
+                move || WorkspaceSession::for_file(&path)?.workspace()
+            }),
+            vec![Arc::new(fake.clone())],
+            2048,
+        )
+        .unwrap();
+        let settings = crate::Unattended {
+            run_id: run.id.clone(),
+            model: None,
+            tools: agent.settings.tools,
+            turn_limit: 1,
+        };
+        let run_handle = tokio::spawn({
+            let host = host.clone();
+            let chat_id = start.chat_id.clone();
+            async move {
+                host.run_unattended(&chat_id, "Inspect T-1", settings, Duration::from_secs(600))
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(10), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        fake.emit(EventKind::TurnStarted {
+            turn: NativeTurnId::new("turn-1"),
+            origin: None,
+        })
+        .await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while host
+                .workspace()
+                .unwrap()
+                .chat(&start.chat_id)
+                .unwrap()
+                .active_turn
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Fail journal admission cleanly while the turn is active without queueing deferred batches:
+        // emit an oversized delta (rejected on admission) and end the run cleanly before TurnEnded.
+        let _ = fake
+            .emit(EventKind::TextDelta {
+                turn: NativeTurnId::new("turn-1"),
+                item: NativeItemId::new("big"),
+                text: "x".repeat(4096),
+            })
+            .await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !matches!(
+                host.live()
+                    .get(&start.chat_id)
+                    .and_then(|live| live.problem.as_ref()),
+                Some(ChatProblem::StorageFailed { .. })
+            ) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let _ = host
+            .end_run_agents(std::slice::from_ref(&start.chat_id))
+            .await;
+        let _ = run_handle.await;
+
+        assert!(matches!(
+            host.live()
+                .get(&start.chat_id)
+                .and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { .. })
+        ));
+        assert!(
+            host.workspace()
+                .unwrap()
+                .chat(&start.chat_id)
+                .unwrap()
+                .active_turn
+                .is_some()
+        );
+
+        // Retry storage recovers the kept runtime-loss record and closes the active Turn.
+        host.recover_storage(&start.chat_id).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while host
+                .workspace()
+                .unwrap()
+                .chat(&start.chat_id)
+                .unwrap()
+                .active_turn
+                .is_some()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            host.live()
+                .get(&start.chat_id)
+                .is_none_or(|live| live.problem.is_none())
         );
     }
 }

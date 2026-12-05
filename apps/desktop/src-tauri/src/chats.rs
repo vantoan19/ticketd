@@ -166,7 +166,11 @@ pub(crate) type Outcome<T> = Result<T, ChatFailure>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DocumentSelection {
-    Response { text: String },
+    Response {
+        text: String,
+        #[serde(default)]
+        source_ids: Vec<String>,
+    },
     Plan(ticketd_chat_host::records::PlanRecord),
 }
 
@@ -1020,6 +1024,35 @@ impl Feed {
 
 fn seen_workspace_locked(failure: &ChatFailure) -> bool {
     failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
+}
+
+fn join_response_text(first: &str, next: &str) -> String {
+    if first.is_empty() {
+        return next.to_owned();
+    }
+    if next.is_empty() {
+        return first.to_owned();
+    }
+    let trailing = if first.ends_with("\n\n") {
+        2
+    } else if first.ends_with('\n') {
+        1
+    } else {
+        0
+    };
+    let leading = if next.starts_with("\n\n") {
+        2
+    } else if next.starts_with('\n') {
+        1
+    } else {
+        0
+    };
+    let gap = match trailing + leading {
+        0 => "\n\n",
+        1 => "\n",
+        _ => "",
+    };
+    format!("{first}{gap}{next}")
 }
 
 /// What a view's feed remembers between updates.
@@ -2434,11 +2467,16 @@ impl Chats {
         }
     }
 
-    fn state(&self, view: &mut View, lent: &mut Option<WorkspaceGuard>) -> ChatState {
+    fn state(
+        &self,
+        view: &mut View,
+        lent: &mut Option<WorkspaceGuard>,
+        refresh_while_saving: bool,
+    ) -> ChatState {
         // Retain the last surroundings if a pending refresh cannot read the Workspace.
         // Live controls and storage status still need to reach the attached view.
         if view.around_stale
-            && !view.live.saving
+            && (!view.live.saving || refresh_while_saving)
             && let Ok(around) = self.lend(lent).and_then(|workspace| {
                 let mut around = surroundings(
                     workspace,
@@ -2545,8 +2583,11 @@ impl Chats {
             .collect();
         let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
         let (resync, resynced) = oneshot::channel();
-        self.check_restore_generation(restore_generation)?;
         let (seen, seen_pending) = {
+            let restore = lock(&self.restore_state);
+            if restore.replacing || restore.generation != restore_generation {
+                return Err(failed(RESTORING_WORKSPACE));
+            }
             let mut feeds = lock(&self.feeds);
             // Opening always marks the Chat seen. Any retry is registered with the
             // feed before an explicit read-state change can cancel it.
@@ -2664,6 +2705,7 @@ impl Chats {
             // A Step the view shows that its sub-agent's row now replaces: a change
             // cannot remove it, so the view reads the history again.
             let mut hidden = false;
+            let mut refresh_while_saving = false;
             let records = match update {
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
@@ -2673,6 +2715,7 @@ impl Chats {
                 Update::Workspace => {
                     // Autonomous links can change what surrounds the Chat.
                     view.around_stale = true;
+                    refresh_while_saving = true;
                     Vec::new()
                 }
                 Update::Chat(Some(ChatUpdate::Changes(changes))) => {
@@ -2683,6 +2726,7 @@ impl Chats {
                         if let ChatRecord::SubAgent(record) = &change.record {
                             view.tracker.note_sub_agent(record);
                             view.around_stale = true;
+                            refresh_while_saving = true;
                             hidden |= std::iter::once(record.tool_id.as_deref())
                                 .chain(record.runs.iter().map(|run| run.tool_id.as_deref()))
                                 .flatten()
@@ -2696,6 +2740,7 @@ impl Chats {
                             ChatRecord::Chat(chat) => {
                                 view.chat = chat;
                                 view.around_stale = true;
+                                refresh_while_saving = true;
                             }
                             ChatRecord::Item(mut item) => {
                                 // A turn starting or ending changes no Chat record, so the
@@ -2714,6 +2759,7 @@ impl Chats {
                                 // turns and the rest can move the queue or the branch.
                                 if !matches!(item, ChatItem::Tool(_)) {
                                     view.around_stale = true;
+                                    refresh_while_saving = true;
                                 }
                                 view.tracker.note_for_feed(&mut item);
                                 // A run that moved changes how the Steps it ran read.
@@ -2873,7 +2919,7 @@ impl Chats {
             if hidden {
                 break;
             }
-            let state = self.state(&mut view, &mut lent);
+            let state = self.state(&mut view, &mut lent, refresh_while_saving);
             if state != view.state {
                 view.state = state;
                 let change = json!({ "kind": "chat", "chat": view.state });
@@ -3803,20 +3849,48 @@ impl Chats {
             ),
             prepared_worktree: None,
         };
-        let item = workspace.chat_history_item(chat_id, item_id)?;
         let text = match selection {
-            DocumentSelection::Response { text } => match item {
-                Some(ChatItem::Message(message))
-                    if message.role == ChatRole::Assistant
-                        && message.complete
-                        && message.text == text =>
-                {
-                    message.text
+            DocumentSelection::Response { text, source_ids } => {
+                let ids: Vec<&str> = if source_ids.is_empty() {
+                    vec![item_id]
+                } else {
+                    if source_ids.first().map(String::as_str) != Some(item_id) {
+                        return Err(not_saved("response"));
+                    }
+                    let mut seen = HashSet::with_capacity(source_ids.len());
+                    if !source_ids.iter().all(|id| seen.insert(id.as_str())) {
+                        return Err(not_saved("response"));
+                    }
+                    source_ids.iter().map(String::as_str).collect()
+                };
+                let mut assembled = String::new();
+                let mut previous: Option<(i64, Option<String>)> = None;
+                for source_id in ids {
+                    let Some(ChatItem::Message(message)) =
+                        workspace.chat_history_item(chat_id, source_id)?
+                    else {
+                        return Err(not_saved("response"));
+                    };
+                    if message.role != ChatRole::Assistant || !message.complete {
+                        return Err(not_saved("response"));
+                    }
+                    if let Some((prev_pos, prev_turn)) = &previous
+                        && (message.position <= *prev_pos
+                            || (prev_turn.is_some() && message.turn_id != *prev_turn))
+                    {
+                        return Err(not_saved("response"));
+                    }
+                    assembled = join_response_text(&assembled, &message.text);
+                    previous = Some((message.position, message.turn_id));
                 }
-                _ => return Err(not_saved("response")),
-            },
+                if assembled != text {
+                    return Err(not_saved("response"));
+                }
+                assembled
+            }
             DocumentSelection::Plan(selected) => {
-                let Some(ChatItem::Tool(tool)) = item else {
+                let Some(ChatItem::Tool(tool)) = workspace.chat_history_item(chat_id, item_id)?
+                else {
                     return Err(not_saved("plan"));
                 };
                 let plan = chat_reports::plan_record(&tool).ok_or_else(|| not_saved("plan"))?;

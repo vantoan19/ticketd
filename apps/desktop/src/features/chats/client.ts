@@ -806,6 +806,10 @@ export type ItemOf<K extends TranscriptItem["kind"]> = Extract<
   TranscriptItem,
   { kind: K }
 >;
+/** Response item rendered in the transcript; consecutive responses carry all merged source IDs. */
+export type ViewResponse = ItemOf<"response"> & {
+  sourceIds?: readonly string[];
+};
 
 const contextSchema = z.object({
   /** Tokens in use. */
@@ -1138,7 +1142,9 @@ export class ChatError extends Error {
 }
 
 export type DocumentSelection =
-  | Pick<ItemOf<"response">, "kind" | "text">
+  | (Pick<ItemOf<"response">, "kind" | "text"> & {
+      sourceIds?: readonly string[];
+    })
   | Pick<ItemOf<"plan">, "kind" | "steps" | "explanation">;
 
 export type QueueEditSave = { commandId: string; messageIds: string[] };

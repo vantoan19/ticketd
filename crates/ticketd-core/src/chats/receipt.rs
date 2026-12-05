@@ -351,7 +351,7 @@ pub(super) fn read_changes(
     let mut earliest_exact_submission: Option<(FeedHeads, String)> = None;
     let mut first_unavailable_start = observed_start.clone();
     let mut submissions = connection.prepare(
-        "SELECT a.recorded_at, w.history_number
+        "SELECT a.recorded_at, w.history_number, a.intent
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
          LEFT JOIN chat_record_writes w ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
          WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2
@@ -361,8 +361,12 @@ pub(super) fn read_changes(
     while let Some(row) = rows.next()? {
         let at: String = row.get(0)?;
         let payload: Option<String> = row.get(1)?;
+        let intent: String = row.get(2)?;
+        // Only the submission that began the Turn can anchor its start cutoff; steers
+        // arrive mid-turn after earlier work may already have committed.
+        let starts_turn = intent != "steer";
         match decode_boundary(payload.as_deref())? {
-            Some(BoundaryHeads { feeds: heads, .. }) => {
+            Some(BoundaryHeads { feeds: heads, .. }) if starts_turn => {
                 // Both feeds only advance, so the smaller pair precedes the other.
                 start = start.map(|other| other.min(heads));
                 if missing_start {
@@ -373,7 +377,8 @@ pub(super) fn read_changes(
                     });
                 }
             }
-            None if at <= observed_start => {
+            Some(_) => {}
+            None if starts_turn && at <= observed_start => {
                 start = None;
                 first_unavailable_start = first_unavailable_start.min(at.clone());
             }
@@ -755,6 +760,110 @@ mod tests {
                 "Turn observed at {observed_at}, steer recorded at {steer_at:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_steer_with_an_earlier_clock_does_not_anchor_a_missing_turn_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Referenced").unwrap();
+        let input = workspace.save_chat_input(None, &chat.id, "Go").unwrap();
+        workspace
+            .record_chat_submission(
+                &chat.id,
+                &input.id,
+                "attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE chat_submission_attempts SET recorded_at = '2026-01-01T00:00:01.000Z' WHERE id = 'attempt'",
+                [],
+            )
+            .unwrap();
+        // Simulate an unavailable submission head while keeping the submission attempt.
+        workspace
+            .connection
+            .execute(
+                "DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = CAST(?2 AS BLOB)",
+                params![chat.id, "submission:attempt"],
+            )
+            .unwrap();
+
+        workspace.act_for_chat(&chat.id).unwrap();
+        let between = workspace
+            .add_activity(&ticket.reference, "Before the steer", None)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE activities SET reported_at = '2026-01-01T00:00:01.500Z' WHERE id = ?1",
+                [&between.id],
+            )
+            .unwrap();
+
+        let steer = workspace
+            .save_chat_input(None, &chat.id, "Follow-up")
+            .unwrap();
+        workspace
+            .record_chat_submission(&chat.id, &steer.id, "steer", ChatSubmissionIntent::Steer)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE chat_submission_attempts SET recorded_at = '2026-01-01T00:00:00.000Z' WHERE id = 'steer'",
+                [],
+            )
+            .unwrap();
+
+        let mut batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "steer".into(),
+                    turn_id: "turn".into(),
+                },
+            ],
+        );
+        batch.turn_start = Some(ChatTurnReceipt {
+            turn_id: "turn".into(),
+            end: Some(EndBoundary {
+                at: "2026-01-01T00:00:02.000Z".into(),
+                feed_heads: None,
+            }),
+        });
+        workspace.apply_chat_observation_batch(&batch).unwrap();
+
+        assert_eq!(
+            workspace.chat_turn_agent_changes(&chat.id, "turn").unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Before the steer".into(),
+            }]
+        );
     }
 
     fn capture_boundary(workspace: &Workspace, turn: &str, at: &str) -> ChatTurnReceipt {

@@ -281,36 +281,90 @@ fn read_cutoff(journal: &Path, key: &JournalKey) -> Result<Option<(String, u64)>
     })
 }
 
-/// The Chats whose history this device's journal accepted but has not saved.
-///
-/// Reads every generation so a Workspace never forgets a Chat that an older
-/// owner of the same file may still replay into it.
-pub(crate) fn pending_chat_ids(workspace: &Workspace) -> Result<Vec<String>, Error> {
+struct JournalSnapshotFence(Connection);
+
+impl Drop for JournalSnapshotFence {
+    fn drop(&mut self) {
+        let _ = self.0.execute_batch("ROLLBACK");
+    }
+}
+
+fn open_fenced_pending_snapshot(
+    journal: &Path,
+) -> Result<(JournalSnapshotFence, Vec<String>), Error> {
     #[derive(serde::Deserialize)]
     struct PendingChat {
         chat_id: String,
     }
 
-    let Some(path) = workspace.connection.path().filter(|path| !path.is_empty()) else {
-        return Ok(Vec::new());
-    };
-    let journal = journal_path(&backup::resolve(Path::new(path))?);
-    if !journal.try_exists()? {
-        return Ok(Vec::new());
-    }
-    read_backup_journal(&journal, |snapshot| {
-        if state_table(snapshot)?.is_none() {
-            return Ok(Vec::new());
+    let read_once = |flags| -> Result<(JournalSnapshotFence, Vec<String>), Error> {
+        let connection = open_sqlite(journal, flags)?;
+        connection.execute_batch("BEGIN DEFERRED")?;
+        let fence = JournalSnapshotFence(connection);
+        if state_table(&fence.0)?.is_none() {
+            return Ok((fence, Vec::new()));
         }
-        let mut statement = snapshot.prepare("SELECT payload FROM chat_pending_observations")?;
-        let mut ids = statement
-            .query_map([], |row| row.get::<_, Vec<u8>>(0))?
-            .map(|payload| Ok(serde_json::from_slice::<PendingChat>(&payload?)?.chat_id))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let mut ids = {
+            let mut statement = fence
+                .0
+                .prepare("SELECT payload FROM chat_pending_observations")?;
+            statement
+                .query_map([], |row| row.get::<_, Vec<u8>>(0))?
+                .map(|payload| Ok(serde_json::from_slice::<PendingChat>(&payload?)?.chat_id))
+                .collect::<Result<Vec<_>, Error>>()?
+        };
         ids.sort();
         ids.dedup();
-        Ok(ids)
-    })
+        Ok((fence, ids))
+    };
+
+    match read_once(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(error) if needs_rollback(&error) => read_once(OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|source| match source {
+                Error::ChatJournal(_) => source,
+                source => Error::ChatJournalBackupRecovery {
+                    source: Box::new(source),
+                },
+            }),
+        result => result,
+    }
+}
+
+pub(crate) enum UpkeepJournalError {
+    Journal(Error),
+    Workspace(Error),
+}
+
+/// Runs `action` with the Chats whose history this device's journal accepted
+/// but has not saved, while holding a SQLite snapshot lock on the sidecar so
+/// concurrent journal admission cannot admit a deleted Chat undetected.
+///
+/// Reads every generation so a Workspace never forgets a Chat that an older
+/// owner of the same file may still replay into it.
+pub(crate) fn with_pending_chat_ids<T>(
+    workspace: &mut Workspace,
+    action: impl FnOnce(&mut Workspace, &[String]) -> Result<T, Error>,
+) -> Result<T, UpkeepJournalError> {
+    let journal = match workspace.connection.path().filter(|path| !path.is_empty()) {
+        Some(path) => match backup::resolve(Path::new(path)) {
+            Ok(resolved) => Some(journal_path(&resolved)),
+            Err(error) => return Err(UpkeepJournalError::Journal(error)),
+        },
+        None => None,
+    };
+    let Some(journal) = journal else {
+        return action(workspace, &[]).map_err(UpkeepJournalError::Workspace);
+    };
+    match journal.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return action(workspace, &[]).map_err(UpkeepJournalError::Workspace),
+        Err(error) => return Err(UpkeepJournalError::Journal(error.into())),
+    }
+    let (fence, pending) =
+        open_fenced_pending_snapshot(&journal).map_err(UpkeepJournalError::Journal)?;
+    let result = action(workspace, &pending);
+    drop(fence);
+    result.map_err(UpkeepJournalError::Workspace)
 }
 
 /// The accepted position at one complete backup or replacement request.
@@ -788,13 +842,42 @@ impl ChatJournal {
     }
 
     fn verify_files_at_path(&self) -> Result<(), Error> {
-        if file_identity(&owner_path(&self.workspace.path))?.as_ref() != Some(&self.owner_file)
-            || file_identity(&journal_path(&self.workspace.path))?.as_ref()
-                != Some(&self.sidecar_file)
+        Self::verify_files(&self.workspace, &self.owner_file, &self.sidecar_file)
+    }
+
+    fn verify_files(
+        workspace: &JournalWorkspace,
+        owner_file: &FileIdentity,
+        sidecar_file: &FileIdentity,
+    ) -> Result<(), Error> {
+        if file_identity(&owner_path(&workspace.path))?.as_ref() != Some(owner_file)
+            || file_identity(&journal_path(&workspace.path))?.as_ref() != Some(sidecar_file)
         {
             return Err(journal_error(JOURNAL_REPLACED));
         }
         Ok(())
+    }
+
+    fn verify_target(
+        workspace: &JournalWorkspace,
+        owner_file: &FileIdentity,
+        sidecar_file: &FileIdentity,
+    ) -> Result<(), Error> {
+        Self::verify_files(workspace, owner_file, sidecar_file)?;
+        if crate::restore::pending(&workspace.path) {
+            return Err(Error::RestoreLock {
+                source: fs2::lock_contended_error(),
+            });
+        }
+        if !workspace.still_at_path()? {
+            return Err(journal_error(WORKSPACE_REPLACED));
+        }
+        Ok(())
+    }
+
+    /// Confirms that this journal owner and its bound Workspace still live at the path.
+    pub fn verify_admission_target(&self) -> Result<(), Error> {
+        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)
     }
 
     /// Associates this owner with a replacement at the same path. Existing pending data
@@ -820,9 +903,11 @@ impl ChatJournal {
     }
 
     fn check_admission(&mut self) -> Result<(), Error> {
+        self.verify_admission_target()?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
         Self::ensure_generation(&transaction, &self.key)?;
         // Touch a page on every probe without advancing the cutoff.
@@ -835,6 +920,7 @@ impl ChatJournal {
             ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
         )?;
         transaction.commit()?;
+        self.verify_admission_target()?;
         Ok(())
     }
 
@@ -844,9 +930,11 @@ impl ChatJournal {
 
     fn append(&mut self, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let payload = serde_json::to_vec(batch)?;
+        self.verify_admission_target()?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, payload.len())?;
         Self::ensure_generation(&transaction, &self.key)?;
         let position: u64 = transaction.query_row(
@@ -860,6 +948,7 @@ impl ChatJournal {
             params![self.key, position],
         )?;
         transaction.commit()?;
+        self.verify_admission_target()?;
         Ok(position)
     }
 
@@ -1380,9 +1469,116 @@ mod tests {
             Err(Error::ChatJournal(detail)) if detail == JOURNAL_REPLACED
         ));
         assert_eq!(owner.first().unwrap().unwrap().position(), position);
+        assert!(matches!(
+            owner.verify_admission_target(),
+            Err(Error::ChatJournal(detail)) if detail == JOURNAL_REPLACED
+        ));
+        assert!(matches!(
+            owner.accept(ChatObservationBatch::new(
+                "after-exchange".into(),
+                vec![ChatObservation::Notice {
+                    notice_id: "rejected-notice".into(),
+                    text: "Must not accept after directory exchange".into(),
+                    from_harness: true,
+                }],
+            )),
+            Err(Error::ChatJournal(detail)) if detail == JOURNAL_REPLACED
+        ));
+        assert!(matches!(
+            owner.check_writable(),
+            Err(Error::ChatJournal(detail)) if detail == JOURNAL_REPLACED
+        ));
+        // Neither the retired owner nor the replacement sidecar accepted anything new.
+        let retired_rows: i64 = owner
+            .connection
+            .query_row(
+                "SELECT count(*) FROM chat_pending_observations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retired_rows, 1);
+        assert_eq!(owner.first().unwrap().unwrap().position(), position);
         assert_eq!(ChatJournalCutoff::capture(&path).unwrap().accepted(), 0);
         let replacement_owner = ChatJournal::open(&replacement, 1024 * 1024).unwrap();
         assert!(replacement_owner.first().unwrap().is_none());
+    }
+
+    #[test]
+    fn accept_fences_restore_locks_and_rejects_a_replaced_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let (workspace, chat) = workspace_with_chat(&path);
+        workspace.backup(&backup).unwrap();
+        let mut journal = ChatJournal::open_without_busy_wait(&workspace, 1024 * 1024).unwrap();
+        let safety_cutoff = ChatJournalCutoff::capture(&path)
+            .unwrap()
+            .wait_for_settlement(|| {})
+            .unwrap();
+        drop(workspace);
+
+        let restore_marker = sibling(&path, ".restore.json");
+        std::fs::write(&restore_marker, b"{}").unwrap();
+        let locked_error = journal.accept(notice_batch(chat.clone())).unwrap_err();
+        assert_eq!(locked_error.kind(), FailureKind::WorkspaceLocked);
+        let probe_error = journal.check_writable().unwrap_err();
+        assert_eq!(probe_error.kind(), FailureKind::WorkspaceLocked);
+        std::fs::remove_file(&restore_marker).unwrap();
+
+        assert!(journal.first().unwrap().is_none());
+        assert_eq!(ChatJournalCutoff::capture(&path).unwrap().accepted(), 0);
+
+        Workspace::restore_at_cutoff(&path, &backup, &safety_cutoff).unwrap();
+        assert!(matches!(
+            journal.verify_admission_target(),
+            Err(Error::ChatJournal(detail)) if detail == WORKSPACE_REPLACED
+        ));
+        assert!(matches!(
+            journal.accept(notice_batch(chat)),
+            Err(Error::ChatJournal(detail)) if detail == WORKSPACE_REPLACED
+        ));
+        assert!(matches!(
+            journal.check_writable(),
+            Err(Error::ChatJournal(detail)) if detail == WORKSPACE_REPLACED
+        ));
+        assert!(journal.first().unwrap().is_none());
+    }
+
+    #[test]
+    fn upkeep_snapshot_fence_blocks_concurrent_journal_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut workspace, chat) = workspace_with_chat(&path);
+        let mut journal = ChatJournal::open_without_busy_wait(&workspace, 1024 * 1024).unwrap();
+        let before = journal
+            .accept(ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::Notice {
+                    notice_id: "before-upkeep".into(),
+                    text: "Already accepted".into(),
+                    from_harness: true,
+                }],
+            ))
+            .unwrap();
+        let batch = ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![ChatObservation::Notice {
+                notice_id: "during-upkeep".into(),
+                text: "Must wait until expiry finishes".into(),
+                from_harness: true,
+            }],
+        );
+        let observed = with_pending_chat_ids(&mut workspace, |_, pending| {
+            assert_eq!(pending, [chat.id.as_str()]);
+            let during = journal.accept(batch.clone()).unwrap_err();
+            assert_eq!(during.kind(), FailureKind::WorkspaceLocked);
+            Ok(pending.to_vec())
+        });
+        assert_eq!(observed.ok().as_deref(), Some(&[chat.id.clone()][..]));
+
+        let after = journal.accept(batch).unwrap();
+        assert_eq!(after, before + 1);
     }
 
     #[test]

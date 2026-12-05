@@ -76,6 +76,44 @@ test("saving a plan in the mock requires the selected checklist to match", async
   expect(client.savedDocuments).toEqual([title]);
 });
 
+test("saving a merged response in the mock requires all complete source messages to match", async () => {
+  const first: ItemOf<"response"> = {
+    id: "r1",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "First part.",
+    state: "complete",
+  };
+  const second: ItemOf<"response"> = {
+    id: "r2",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "Second part",
+    state: "streaming",
+  };
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c1", title: "Release" }), items: [first, second] },
+    ],
+  });
+  const save = () =>
+    client.saveAsDocument("c1", first.id, "Merged notes", {
+      kind: "response",
+      text: "First part.\n\nSecond part.",
+      sourceIds: [first.id, second.id],
+    });
+
+  await expect(save()).rejects.toMatchObject({
+    code: "document_source_not_saved",
+  });
+
+  client.push("c1", { ...second, text: "Second part.", state: "complete" });
+  await expect(save()).resolves.toBe("document-1");
+  expect(client.savedDocuments).toEqual(["Merged notes"]);
+});
+
 test("renaming a preview Chat follows the native title rules", async () => {
   const client = working();
   for (const title of [
