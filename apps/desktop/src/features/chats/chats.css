@@ -152,6 +152,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The quiet count of monitors and long-running tasks beside a Done or Idle Chat. */
+.chat-row-sub > .chat-row-quiet {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  max-width: none;
+  font-family: var(--font-mono);
+}
 /* The harness's official mark, 14px in a 16px box (#368). */
 .harness-mark {
   display: inline-flex;
@@ -2291,4 +2300,75 @@
 
 .chat-tree-row-detail {
   display: block;
+}
+
+/* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
+   sub-agent list's 32px rows. */
+.chat-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+}
+.chat-task-total {
+  margin-left: auto;
+}
+.chat-task-groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-task-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 4px 0 0;
+  padding: 0 8px;
+}
+.chat-task-group-item:first-child > .chat-task-group {
+  margin-top: 0;
+}
+.chat-task-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-task-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.chat-task-depth {
+  flex: none;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-segment);
+}
+.chat-task-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-subagent-item .chat-task-name {
+  flex: 1 1 auto;
+}
+.chat-task-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px -4px -4px;
+  padding: 10px 12px;
+}
+.chat-task-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* A single task's long title gives way before its clock. */
+.chat-task-pill .chat-plan-pill-count.chat-task-name {
+  flex: 0 1 auto;
 }

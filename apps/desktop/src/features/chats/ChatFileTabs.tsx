@@ -21,6 +21,7 @@ const icons = {
   diff: FileDiff,
   image: Image,
   output: Terminal,
+  "background-task": Terminal,
 } satisfies Record<ChatFileTarget["kind"], typeof File>;
 const tabClass =
   "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-sm px-2 text-muted-foreground hover:text-foreground data-[state=active]:bg-(--surface) data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-(--ring)";

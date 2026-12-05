@@ -9,6 +9,7 @@ export type ChatFileTarget = { title: string } & (
   | { kind: "image"; path: string; src?: string }
   | { kind: "diff"; path: string; toolId?: string }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
+  | { kind: "background-task"; taskId: string }
 );
 
 export type OpenChatFile = (
@@ -40,6 +41,8 @@ function keyFor(file: ChatFileTarget) {
       return JSON.stringify([file.kind, file.path, file.toolId]);
     case "output":
       return JSON.stringify([file.kind, file.id]);
+    case "background-task":
+      return JSON.stringify([file.kind, file.taskId]);
   }
 }
 

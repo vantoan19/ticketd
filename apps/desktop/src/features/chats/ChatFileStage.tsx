@@ -446,6 +446,9 @@ export const ChatFileStage = memo(function ChatFileStage({
       return <DiffStage key={tab.key} chatId={chatId} tab={tab} />;
     case "output":
       return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
+    case "background-task":
+      // The task's log tab is drawn by the Log & Details ticket.
+      return null;
     case "image":
       return tab.src ? (
         <InsetStage key={tab.key}>
