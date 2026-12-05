@@ -438,9 +438,14 @@ pub(crate) fn context_evidence(conn: &Connection, plan_id: &str) -> Result<Vec<E
 
 /// Direct Plan files, for `plan context`: at most 21, so the caller can tell more exist.
 pub(crate) fn context_files(conn: &Connection, plan_id: &str) -> Result<Vec<Attachment>, Error> {
-    let mut all = files(conn, plan_id)?;
-    all.truncate(21);
-    Ok(all)
+    let mut statement = conn.prepare(&format!(
+        "SELECT {ATTACHMENT_COLUMNS} FROM attachments a
+         JOIN plan_attachments p ON p.attachment_id = a.id
+         WHERE p.plan_id = ?1 ORDER BY a.rowid LIMIT 21"
+    ))?;
+    Ok(statement
+        .query_map([plan_id], attachment_row)?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 pub(crate) fn context_latest(

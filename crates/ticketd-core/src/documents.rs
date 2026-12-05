@@ -427,7 +427,7 @@ impl Workspace {
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
         self.connection
             .query_row(
-                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, (SELECT brief FROM activities WHERE id = d.originating_activity_id), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role FROM documents d WHERE d.id = ?1"),
+                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, COALESCE((SELECT brief FROM activities WHERE id = d.originating_activity_id), (SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role FROM documents d WHERE d.id = ?1"),
                 [id],
                 |row| {
                     Ok(Document {
