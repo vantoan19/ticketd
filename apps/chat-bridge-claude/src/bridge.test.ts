@@ -2338,6 +2338,125 @@ describe("background tasks", () => {
     ).toEqual(types.map(([type, kind]) => [type ?? null, kind]));
   });
 
+  const toolUse = (id: string, name: string) => ({
+    type: "assistant",
+    uuid: `a-${id}`,
+    message: {
+      id: `m-${id}`,
+      model: "m",
+      content: [{ type: "tool_use", id, name, input: {} }],
+    },
+  });
+
+  it("classifies a task started by the Monitor tool as a monitor, whatever its task_type", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(toolUse("toolu_mon", "Monitor"));
+    fake.push(toolUse("toolu_bash", "Bash"));
+    fake.push(
+      frame("task_started", {
+        task_id: "mon-1",
+        task_type: "local_bash",
+        tool_use_id: "toolu_mon",
+      }),
+    );
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-1",
+        task_type: "local_bash",
+        tool_use_id: "toolu_bash",
+      }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          {
+            task_id: "mon-1",
+            task_type: "local_bash",
+            tool_use_id: "toolu_mon",
+          },
+          {
+            task_id: "mon-2",
+            task_type: "local_bash",
+            tool_use_id: "toolu_mon",
+          },
+        ],
+      }),
+    );
+    await settle();
+    expect(
+      h.named("background_task_started").map((e) => [e.task_id, e.kind]),
+    ).toEqual([
+      ["mon-1", "monitor"],
+      ["sh-1", "command"],
+    ]);
+    expect(
+      (
+        h.named("background_tasks_snapshot")[0]?.running as { kind: string }[]
+      ).map((r) => r.kind),
+    ).toEqual(["monitor", "monitor"]);
+  });
+
+  it("holds a foreground task back until it moves to the background", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "fg-1",
+        task_type: "local_bash",
+        is_backgrounded: false,
+        description: "Count",
+      }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          { task_id: "fg-1", task_type: "local_bash", is_backgrounded: false },
+        ],
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-gone", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_tasks_snapshot")[0]?.running).toEqual([]);
+    fake.push(
+      frame("task_updated", {
+        task_id: "fg-1",
+        patch: { is_backgrounded: true },
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-1", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toMatchObject([
+      { task_id: "fg-1", kind: "command", description: "Count" },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      { task_id: "fg-1", status: "completed" },
+    ]);
+  });
+
+  it("never reports a foreground task that ends in the foreground", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "fg-2",
+        task_type: "local_bash",
+        is_backgrounded: false,
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-2", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_task_ended")).toHaveLength(0);
+  });
+
   it("keeps sub-agents on their own events", async () => {
     const h = harness();
     const fake = await h.open();

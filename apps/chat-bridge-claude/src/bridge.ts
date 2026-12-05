@@ -125,6 +125,13 @@ interface SessionState {
   backgroundTasks: Set<string>;
   /** Ambient or transcript-less tasks: their later frames are dropped too. */
   excludedTasks: Set<string>;
+  /**
+   * Tasks that started in the foreground (`is_backgrounded: false`) by task id, with their
+   * start frame. They are not background tasks until a `task_updated` moves them.
+   */
+  foregroundTasks: Map<string, Json>;
+  /** The tool name of every tool_use block seen, by tool_use id (to tell Monitor apart). */
+  toolNames: Map<string, string>;
   ended: boolean;
 }
 
@@ -630,6 +637,8 @@ export function createBridge(deps: BridgeDeps) {
       subAgents: new Set(),
       backgroundTasks: new Set(),
       excludedTasks: new Set(),
+      foregroundTasks: new Map(),
+      toolNames: new Map(),
       ended: false,
     };
     const managed = command.managed_process_markers
@@ -1305,6 +1314,12 @@ export function createBridge(deps: BridgeDeps) {
       case "assistant": {
         noteProcessing(current, message);
         const inner = isObject(message.message) ? message.message : {};
+        for (const block of blocks(inner.content)) {
+          const id = text(block.id);
+          const name = text(block.name);
+          if (block.type === "tool_use" && id !== null && name !== null)
+            current.toolNames.set(id, name);
+        }
         return emit({
           event: "assistant_content",
           generation,
@@ -1375,15 +1390,26 @@ export function createBridge(deps: BridgeDeps) {
       (kind === null &&
         (text(message.subagent_type) !== null ||
           text(message.prompt) !== null));
-    return agent
-      ? subAgentStarted(current, message, taskId)
-      : backgroundTaskStarted(current, message, taskId, kind);
+    if (agent) return subAgentStarted(current, message, taskId);
+    if (kind === "local_bash" && message.is_backgrounded === false) {
+      current.foregroundTasks.set(taskId, message);
+      return unmapped(current, message);
+    }
+    return backgroundTaskStarted(current, message, taskId, kind);
   }
 
   function taskUpdated(current: Session, message: Json) {
     const taskId = text(message.task_id);
     if (taskId !== null && current.subAgents.has(taskId))
       return subAgentUpdated(current, message);
+    if (taskId !== null && current.foregroundTasks.has(taskId)) {
+      const patch = isObject(message.patch) ? message.patch : {};
+      if (patch.is_backgrounded !== true) return unmapped(current, message);
+      // The task just moved to the background: it starts being one now.
+      const start = current.foregroundTasks.get(taskId) ?? message;
+      current.foregroundTasks.delete(taskId);
+      backgroundTaskStarted(current, start, taskId, text(start.task_type));
+    }
     if (taskId !== null && current.backgroundTasks.has(taskId))
       return backgroundTaskUpdated(current, message, taskId);
     return unmapped(current, message);
@@ -1394,6 +1420,8 @@ export function createBridge(deps: BridgeDeps) {
     if (taskId !== null && current.subAgents.has(taskId))
       return subAgentEnded(current, message);
     const status = text(message.status);
+    if (taskId !== null && current.foregroundTasks.delete(taskId))
+      return unmapped(current, message);
     if (
       taskId === null ||
       !current.backgroundTasks.has(taskId) ||
@@ -1433,7 +1461,12 @@ export function createBridge(deps: BridgeDeps) {
    *
    * `monitor` is tested before `mcp` so a Monitor over an MCP server stays a monitor.
    */
-  function classifyTask(taskType: string | null): BackgroundTaskKind {
+  function classifyTask(
+    taskType: string | null,
+    toolName: string | null = null,
+  ): BackgroundTaskKind {
+    // Claude Code runs a Monitor as a shell-typed task; only its tool_use says what it is.
+    if (toolName === "Monitor") return "monitor";
     const type = taskType?.toLowerCase() ?? "";
     if (type.includes("monitor")) return "monitor";
     if (type.includes("bash") || type.includes("shell")) return "command";
@@ -1442,6 +1475,11 @@ export function createBridge(deps: BridgeDeps) {
     if (type.includes("daemon")) return "daemon";
     return "other";
   }
+
+  const toolNameOf = (current: Session, toolUseId: unknown) => {
+    const id = text(toolUseId);
+    return id === null ? null : (current.toolNames.get(id) ?? null);
+  };
 
   function backgroundTaskStarted(
     current: Session,
@@ -1456,7 +1494,7 @@ export function createBridge(deps: BridgeDeps) {
       task_id: taskId,
       run_id: text(message.run_id),
       task_type: taskType,
-      kind: classifyTask(taskType),
+      kind: classifyTask(taskType, toolNameOf(current, message.tool_use_id)),
       parent_task_id: text(message.parent_task_id),
       tool_use_id: text(message.tool_use_id),
       description: text(message.description),
@@ -1516,6 +1554,15 @@ export function createBridge(deps: BridgeDeps) {
         ) {
           return [];
         }
+        if (current.foregroundTasks.has(taskId)) {
+          if (entry.is_backgrounded !== true) return [];
+          current.foregroundTasks.delete(taskId);
+        } else if (
+          taskType === "local_bash" &&
+          entry.is_backgrounded === false
+        ) {
+          return [];
+        }
         // A task first seen here is still ours to follow: later updates and its end
         // must map, not drop as unknown.
         current.backgroundTasks.add(taskId);
@@ -1523,7 +1570,10 @@ export function createBridge(deps: BridgeDeps) {
           {
             task_id: taskId,
             run_id: text(entry.run_id),
-            kind: classifyTask(taskType),
+            kind: classifyTask(
+              taskType,
+              toolNameOf(current, entry.tool_use_id),
+            ),
             parent_task_id: text(entry.parent_task_id),
             tool_use_id: text(entry.tool_use_id),
             description: text(entry.description),
