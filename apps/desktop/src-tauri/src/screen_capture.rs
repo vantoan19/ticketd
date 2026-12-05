@@ -17,9 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(any(target_os = "macos", test))]
 use base64::Engine;
 use serde::Serialize;
-#[cfg(target_os = "macos")]
-use tauri::Manager;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 #[cfg(target_os = "macos")]
 use tauri_plugin_opener::OpenerExt;
 
