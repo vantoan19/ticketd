@@ -620,8 +620,10 @@ Plan's evidence (newest 20, `evidence_omitted`) and its files (up to 20,
 ### Report on the Plan
 
 Record run-level progress on the Plan itself, never on a master ticket. `--plan
-PLAN_ID` replaces the ticket reference on every `activity`, `evidence` and
-`attachment` command. Giving both a ticket and `--plan`, or neither where one is
+PLAN_ID` replaces the ticket reference on `activity`, `evidence` and the
+`attachment add|list|link|detach` commands (not `attachment tags`, `drive-add` or
+`drive-upload`; import a Drive file first, then `attachment link FILE_ID --plan
+PLAN_ID`). Giving both a ticket and `--plan`, or neither where one is
 required, is a usage error with exit code 2.
 
 ```sh
