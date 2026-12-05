@@ -130,6 +130,7 @@ export function RightChatSidebar({
     filter: "all",
     showEarlier: false,
     expanded: new Map(),
+    earlierTasks: new Set(),
   }));
   const { files, attachments, images, links } = useMemo(
     () => conversationFiles(items),
@@ -163,6 +164,7 @@ export function RightChatSidebar({
     previewFromDrawer.current = drawerHost !== null;
     onPreview(file, opener);
   };
+  const hasActivity = !!(branches.length || chat.background_tasks.length);
   const plan = runningPlan(items);
   const hasPlan = !!plan?.steps.length;
   const hasContext = !!(chat.folder.path || chat.links.length || chat.context);
@@ -224,12 +226,13 @@ export function RightChatSidebar({
           <X aria-hidden />
         </IconButton>
       </div>
-      {!!branches.length && (
+      {hasActivity && (
         <SubAgentTree
           chat={chat}
           branches={branches}
           selected={selected}
           select={select}
+          openFile={openPreview}
           state={tree}
           setState={setTree}
         />
@@ -237,7 +240,7 @@ export function RightChatSidebar({
       {!!(fileCount || hasPlan || hasContext) && (
         <div
           className="chat-details-dock"
-          data-full-height={branches.length === 0 || undefined}
+          data-full-height={!hasActivity || undefined}
         >
           {fileCount > 0 && (
             <Disclosure
