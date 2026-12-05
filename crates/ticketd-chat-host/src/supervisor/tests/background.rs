@@ -4,7 +4,7 @@ use super::*;
 use crate::testing::Written;
 use crate::{
     BackgroundTaskEnd, BackgroundTaskOutcome, BackgroundTaskStart, BackgroundTaskStopper as Who,
-    BackgroundTasksSnapshot, StopBackgroundTaskOutcome,
+    StopBackgroundTaskOutcome,
 };
 use ticketd_core::{BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper};
 
