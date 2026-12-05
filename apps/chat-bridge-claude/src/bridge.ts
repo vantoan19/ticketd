@@ -27,6 +27,7 @@ import {
   type ModelOption,
   type PermissionMode,
   type RejectionCode,
+  type BackgroundTaskKind,
   type SubAgentTaskStatus,
   type ToolOutcome,
   type UsageReport,
@@ -54,6 +55,14 @@ export interface SdkQuery extends AsyncIterable<unknown> {
   close(): void;
   /** Stops one running task; a `task_notification` with status `stopped` follows. */
   stopTask?(taskId: string): Promise<void>;
+  /**
+   * The SDK's control-request sender. It is not in the SDK's typings (`stopTask` and the
+   * other `Query` methods call it), but `get_task_output` has no public method, so the
+   * bridge calls it for that one request. Absent on a handle that lacks it.
+   */
+  request?(inner: { subtype: "get_task_output"; task_id: string }): Promise<{
+    response?: unknown;
+  }>;
   // Settings and context, from SDK 0.3.322's `Query`.
   setModel?(model?: string): Promise<void>;
   setPermissionMode?(mode: PermissionMode): Promise<void>;
@@ -112,6 +121,10 @@ interface SessionState {
    * `task_notification` do not say what kind of task they are about.
    */
   subAgents: Set<string>;
+  /** Non-agent background tasks forwarded as `background_task_started`, by task id. */
+  backgroundTasks: Set<string>;
+  /** Ambient or transcript-less tasks: their later frames are dropped too. */
+  excludedTasks: Set<string>;
   ended: boolean;
 }
 
@@ -432,6 +445,8 @@ export function createBridge(deps: BridgeDeps) {
             return interrupt(current, command);
           case "stop_task":
             return void stopTask(current, command);
+          case "task_output":
+            return void taskOutput(current, command);
           case "set_setting":
             return void setSetting(current, command);
           case "close":
@@ -613,6 +628,8 @@ export function createBridge(deps: BridgeDeps) {
       requests: new Map(),
       thinking: new Set(),
       subAgents: new Set(),
+      backgroundTasks: new Set(),
+      excludedTasks: new Set(),
       ended: false,
     };
     const managed = command.managed_process_markers
@@ -1026,6 +1043,53 @@ export function createBridge(deps: BridgeDeps) {
     }
   }
 
+  async function taskOutput(
+    current: Session,
+    command: Extract<Command, { cmd: "task_output" }>,
+  ) {
+    const { query } = current;
+    const answer = (
+      result: {
+        output: string;
+        total_bytes: number;
+        truncated: boolean;
+      } | null,
+      message: string | null,
+    ) =>
+      emit({
+        event: "task_output_result",
+        id: command.id,
+        generation: current.generation,
+        task_id: command.task_id,
+        outcome: result ? "ok" : "refused",
+        output: result?.output ?? "",
+        total_bytes: result?.total_bytes ?? 0,
+        truncated: result?.truncated ?? false,
+        message,
+      });
+    if (!query.request) {
+      return answer(null, "this Claude Agent SDK cannot read a task's output");
+    }
+    try {
+      const { response } = await query.request({
+        subtype: "get_task_output",
+        task_id: command.task_id,
+      });
+      const body = isObject(response) ? response : {};
+      const output = text(body.output);
+      const total = number(body.total_bytes);
+      if (output === null || total === null) {
+        return answer(null, "Claude Code sent no output for this task");
+      }
+      answer(
+        { output, total_bytes: total, truncated: body.truncated === true },
+        null,
+      );
+    } catch (error) {
+      answer(null, errorInfo(error).message);
+    }
+  }
+
   async function setSetting(
     current: Session,
     command: Extract<Command, { cmd: "set_setting" }>,
@@ -1160,14 +1224,16 @@ export function createBridge(deps: BridgeDeps) {
           return reportContextUsage(current);
         }
         if (message.subtype === "task_started")
-          return subAgentStarted(current, message);
+          return taskStarted(current, message);
         if (
           message.subtype === "task_updated" ||
           message.subtype === "task_progress"
         )
-          return subAgentUpdated(current, message);
+          return taskUpdated(current, message);
         if (message.subtype === "task_notification")
-          return subAgentEnded(current, message);
+          return taskEnded(current, message);
+        if (message.subtype === "background_tasks_changed")
+          return backgroundTasksSnapshot(current, message);
         if (message.subtype !== "init") return unmapped(current, message);
         return emit({
           event: "session_info",
@@ -1290,25 +1356,182 @@ export function createBridge(deps: BridgeDeps) {
 
   /**
    * A task is a sub-agent when it is an agent-kind task a person would read: not a
-   * shell or monitor (they stay Steps), and not an ambient or transcript-less task.
-   * A frame with no task type is taken for one only when it names a sub-agent type or
-   * carries the prompt it was given, which a shell or monitor never does.
+   * shell or monitor, and not an ambient or transcript-less task. A frame with no task
+   * type is taken for one only when it names a sub-agent type or carries the prompt it
+   * was given, which a shell or monitor never does. Every other non-ambient task is a
+   * background task; ambient and transcript-less ones stay unmapped, as do their
+   * later frames.
    */
-  function subAgentStarted(current: Session, message: Json) {
+  function taskStarted(current: Session, message: Json) {
     const taskId = text(message.task_id);
+    if (taskId === null) return unmapped(current, message);
+    if (message.ambient === true || message.skip_transcript === true) {
+      current.excludedTasks.add(taskId);
+      return unmapped(current, message);
+    }
     const kind = text(message.task_type);
-    const type = text(message.subagent_type);
     const agent =
       kind === "local_agent" ||
-      (kind === null && (type !== null || text(message.prompt) !== null));
+      (kind === null &&
+        (text(message.subagent_type) !== null ||
+          text(message.prompt) !== null));
+    return agent
+      ? subAgentStarted(current, message, taskId)
+      : backgroundTaskStarted(current, message, taskId, kind);
+  }
+
+  function taskUpdated(current: Session, message: Json) {
+    const taskId = text(message.task_id);
+    if (taskId !== null && current.subAgents.has(taskId))
+      return subAgentUpdated(current, message);
+    if (taskId !== null && current.backgroundTasks.has(taskId))
+      return backgroundTaskUpdated(current, message, taskId);
+    return unmapped(current, message);
+  }
+
+  function taskEnded(current: Session, message: Json) {
+    const taskId = text(message.task_id);
+    if (taskId !== null && current.subAgents.has(taskId))
+      return subAgentEnded(current, message);
+    const status = text(message.status);
     if (
       taskId === null ||
-      !agent ||
+      !current.backgroundTasks.has(taskId) ||
       message.ambient === true ||
-      message.skip_transcript === true
+      message.skip_transcript === true ||
+      (status !== "completed" && status !== "failed" && status !== "stopped")
     ) {
       return unmapped(current, message);
     }
+    current.backgroundTasks.delete(taskId);
+    return emit({
+      event: "background_task_ended",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      tool_use_id: text(message.tool_use_id),
+      status,
+      reason: text(message.reason),
+      summary: text(message.summary),
+      output_file: text(message.output_file),
+      // The SDK's typings carry no exit code; read one if a Claude Code version adds it.
+      exit_code: number(message.exit_code),
+    });
+  }
+
+  /**
+   * The kind of a background task, from the SDK's `task_type` (a free string):
+   *
+   * | `task_type`                              | kind       |
+   * | ---------------------------------------- | ---------- |
+   * | `local_bash`, or contains `bash`/`shell` | `command`  |
+   * | contains `monitor`                       | `monitor`  |
+   * | `mcp_task`, or contains `mcp`            | `mcp_task` |
+   * | `local_workflow`, contains `workflow`    | `workflow` |
+   * | contains `daemon`                        | `daemon`   |
+   * | anything else, or no type                | `other`    |
+   *
+   * `monitor` is tested before `mcp` so a Monitor over an MCP server stays a monitor.
+   */
+  function classifyTask(taskType: string | null): BackgroundTaskKind {
+    const type = taskType?.toLowerCase() ?? "";
+    if (type.includes("monitor")) return "monitor";
+    if (type.includes("bash") || type.includes("shell")) return "command";
+    if (type.includes("mcp")) return "mcp_task";
+    if (type.includes("workflow")) return "workflow";
+    if (type.includes("daemon")) return "daemon";
+    return "other";
+  }
+
+  function backgroundTaskStarted(
+    current: Session,
+    message: Json,
+    taskId: string,
+    taskType: string | null,
+  ) {
+    current.backgroundTasks.add(taskId);
+    return emit({
+      event: "background_task_started",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      task_type: taskType,
+      kind: classifyTask(taskType),
+      parent_task_id: text(message.parent_task_id),
+      tool_use_id: text(message.tool_use_id),
+      description: text(message.description),
+      command: text(message.command),
+    });
+  }
+
+  function backgroundTaskUpdated(
+    current: Session,
+    message: Json,
+    taskId: string,
+  ) {
+    const patch = isObject(message.patch) ? message.patch : {};
+    const usage = isObject(message.usage) ? message.usage : null;
+    const total = usage ? number(usage.total_tokens) : null;
+    return emit({
+      event: "background_task_updated",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      description: text(patch.description) ?? text(message.description),
+      summary: text(message.summary),
+      tool_use_id: text(message.tool_use_id),
+      background:
+        typeof patch.is_backgrounded === "boolean"
+          ? patch.is_backgrounded
+          : null,
+      usage:
+        total !== null && usage
+          ? {
+              total_tokens: total,
+              tool_uses: number(usage.tool_uses),
+              duration_ms: number(usage.duration_ms),
+            }
+          : null,
+    });
+  }
+
+  /** The level signal: agents and ambient tasks never appear in `running`. */
+  function backgroundTasksSnapshot(current: Session, message: Json) {
+    const entries = Array.isArray(message.tasks)
+      ? message.tasks.filter(isObject)
+      : [];
+    return emit({
+      event: "background_tasks_snapshot",
+      generation: current.generation,
+      running: entries.flatMap((entry) => {
+        const taskId = text(entry.task_id);
+        const taskType = text(entry.task_type);
+        if (
+          taskId === null ||
+          entry.ambient === true ||
+          entry.skip_transcript === true ||
+          taskType === "local_agent" ||
+          current.excludedTasks.has(taskId)
+        ) {
+          return [];
+        }
+        return [
+          {
+            task_id: taskId,
+            run_id: text(entry.run_id),
+            kind: classifyTask(taskType),
+            parent_task_id: text(entry.parent_task_id),
+            tool_use_id: text(entry.tool_use_id),
+            description: text(entry.description),
+            command: text(entry.command),
+          },
+        ];
+      }),
+    });
+  }
+
+  function subAgentStarted(current: Session, message: Json, taskId: string) {
+    const type = text(message.subagent_type);
     current.subAgents.add(taskId);
     const prompt = text(message.prompt);
     return emit({
