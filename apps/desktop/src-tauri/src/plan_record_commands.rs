@@ -57,9 +57,11 @@ pub(crate) fn add_update(
             .map_err(BridgeFailure::from)?,
     )?;
     // Writing an update is seeing it: the author's own update is never "new".
-    workspace
-        .mark_plan_updates_read(&plan_id, &update.reported_at)
-        .map_err(BridgeFailure::from)?;
+    // The update is already committed: a failed marker must not make the post look failed.
+    // The column marks it read the next time the Plan is viewed.
+    if let Err(error) = workspace.mark_plan_updates_read(&plan_id, &update.reported_at) {
+        tracing::warn!(%error, "could not mark a posted Plan update read");
+    }
     Ok(update)
 }
 
@@ -67,6 +69,17 @@ pub(crate) fn add_update(
 pub fn plan_record(plan_id: String) -> Result<PlanRecord, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.plan_record(&plan_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The Plan's ordinary Implementation evidence from `offset` on, for "show the rest".
+#[tauri::command(async)]
+pub fn plan_evidence_page(
+    plan_id: String,
+    offset: u32,
+) -> Result<ticketd_core::EvidenceViewPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.plan_evidence_view_page(&plan_id, 100, offset))
         .map_err(BridgeFailure::from)
 }
 
