@@ -175,8 +175,11 @@ export function PlanActivity({
     void documents
       .show(support)
       .then((document) => {
-        if (current)
-          setSupportTitle(document.title || document.heading || "Document");
+        if (!current) return;
+        setSupportTitle(document.title || document.heading || "Document");
+        setSupportFailure((failure) =>
+          failure?.id === support ? null : failure,
+        );
       })
       .catch((reason: unknown) => {
         if (current)
@@ -215,8 +218,10 @@ export function PlanActivity({
         showDetails ? detailsValue : null,
         support || null,
       );
-      // Text typed while the post was in flight stays as the next draft.
-      if (savedRef.current === submitted) {
+      // Text typed while the post was in flight stays as the next draft,
+      // including text typed into a composer that replaced this one.
+      const shared = drafts.get(planId) ?? emptyDraft;
+      if (savedRef.current === submitted && shared === submitted) {
         updateDraft(emptyDraft);
         setComposing(false);
       }

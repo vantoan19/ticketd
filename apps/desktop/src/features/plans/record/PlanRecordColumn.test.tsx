@@ -668,3 +668,36 @@ test("expanding the evidence reads the records past the first page", async () =>
   expect(await screen.findByText("Record 7")).toBeTruthy();
   expect(screen.getByText("Record 6")).toBeTruthy();
 });
+
+test("a failed read of the remaining evidence says so and Retry reads again", async () => {
+  const item = (n: number) => ({
+    ...branch,
+    id: `ev-${n}`,
+    name: `Record ${n}`,
+  });
+  restOfEvidence = [item(6), item(7)];
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 7,
+      ordinary_total: 7,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  const answer = bridge.invoke.getMockImplementation()!;
+  let failNext = true;
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "plan_evidence_page" && failNext) {
+      failNext = false;
+      throw new Error("disk busy");
+    }
+    return answer(command, args);
+  });
+  render(<Column />);
+  await screen.findByText("Record 1");
+  fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Record 7")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});

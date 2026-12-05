@@ -111,6 +111,10 @@ export function PlanEvidence({
     source: PlanRecord["evidence"];
     items: PlanRecord["evidence"]["items"];
   } | null>(null);
+  const [pageFailure, setPageFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [pageAttempt, setPageAttempt] = useState(0);
   useEffect(() => {
     const total = evidence.ordinary_total ?? evidence.items.length;
     if (!expanded || evidence.items.length >= total) return;
@@ -125,12 +129,19 @@ export function PlanEvidence({
         if (page.items.length === 0) break;
         more.push(...page.items);
       }
-      if (current) setRest({ source: evidence, items: more });
-    })().catch(() => {});
+      if (!current) return;
+      setRest({ source: evidence, items: more });
+      setPageFailure(null);
+    })().catch((reason: unknown) => {
+      if (current)
+        setPageFailure(
+          describeFailure(reason, "load the rest of the evidence"),
+        );
+    });
     return () => {
       current = false;
     };
-  }, [expanded, evidence, planId]);
+  }, [expanded, evidence, planId, pageAttempt]);
   const items =
     rest?.source === evidence
       ? [...evidence.items, ...rest.items]
@@ -434,6 +445,16 @@ export function PlanEvidence({
                 <ol className="evidence-list" start={shown + 1}>
                   {hidden.map(row)}
                 </ol>
+              )}
+              {expanded && pageFailure && (
+                <FailureAlert
+                  size="compact"
+                  failure={pageFailure}
+                  onRetry={() => {
+                    setPageFailure(null);
+                    setPageAttempt((count) => count + 1);
+                  }}
+                />
               )}
             </Disclosure>
           )}
