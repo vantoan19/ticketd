@@ -442,14 +442,25 @@ const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Removes finished runs created more than 90 days before `now`, with the Chats they
 /// still own. A Chat the person took over is no longer owned and stays.
-pub(crate) fn expire(connection: &Connection, now: &str) -> Result<(), Error> {
+/// Deletes finished runs past retention, except runs whose Chats are in `pending_chats`.
+pub(crate) fn expire(
+    connection: &Connection,
+    now: &str,
+    pending_chats: &[String],
+) -> Result<(), Error> {
     connection.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
     connection.execute(
         "INSERT INTO expired_runs SELECT id FROM automation_runs
-         WHERE status NOT IN ('queued', 'running') AND created_at < ?1",
-        [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
+         WHERE status NOT IN ('queued', 'running') AND created_at < ?1
+         AND id NOT IN (SELECT automation_run_id FROM chats
+                        WHERE automation_run_id IS NOT NULL
+                        AND id IN (SELECT value FROM json_each(?2)))",
+        params![
+            crate::events::cutoff(connection, now, RETENTION_DAYS)?,
+            serde_json::to_string(pending_chats)?
+        ],
     )?;
     crate::chats::delete_where(
         connection,

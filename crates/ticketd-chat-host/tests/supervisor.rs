@@ -550,9 +550,27 @@ async fn save_chat_history_then_exit() {
         TurnOutcome::Completed
     };
     fake.emit(turn_ended(turn_1(), outcome)).await;
+    let journal = path.with_extension("sqlite3.chat-journal.sqlite3");
+    // Idle and saving also hold while the ending waits in memory. Exit only
+    // once the journal holds it, so startup has the ending to replay.
+    let ending_journaled = || {
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|journal| {
+                journal.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chat_pending_observations
+                     WHERE json_extract(CAST(payload AS TEXT), '$.turn_end') IS NOT NULL)",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap_or(false)
+    };
     eventually(|| {
         let live = &host.live()[&chat.id];
-        live.activity == Activity::Idle && live.saving && live.problem.is_none()
+        live.activity == Activity::Idle
+            && live.saving
+            && live.problem.is_none()
+            && ending_journaled()
     })
     .await;
     if after_commit {
@@ -2837,6 +2855,41 @@ async fn a_storage_failure_stops_admission_and_the_runtime_until_storage_returns
     );
     assert_eq!(f.submits()[1].text, "again");
     assert_eq!(f.live().await.problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_drain_shows_and_retries_in_a_chat_with_nothing_pending() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let other = new_chat(&mut f.core(), "codex", f._dir.path());
+    f.host.attach(&other.id).await.unwrap();
+    f.send("first").await;
+
+    f.storage_up.store(false, Ordering::SeqCst);
+    assert!(f.fake.emit(text_delta("lost")).await);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    // The other Chat saved nothing, but its next save would queue behind the failure.
+    assert!(matches!(
+        f.host.live()[&other.id].problem,
+        Some(ChatProblem::StorageFailed { .. })
+    ));
+
+    f.storage_up.store(true, Ordering::SeqCst);
+    f.host.recover_storage(&other.id).await.unwrap();
+    assert_eq!(f.host.attach(&other.id).await.unwrap().0.live.problem, None);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !f
+            .core()
+            .chat_snapshot(&f.chat.id, 50)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(message) if message.text.contains("lost")))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the restarted drain saves the first Chat's history");
 }
 
 #[tokio::test(start_paused = true)]
@@ -6683,6 +6736,34 @@ async fn an_idle_pick_that_cannot_be_saved_is_refused() {
     ));
     let shown = live.settings.unwrap().reported.permission.unwrap();
     assert_eq!(shown.current.as_deref(), Some("full"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_permission_pick_behind_a_busy_journal_is_held() {
+    let f = chat_with_saved_full_access().await;
+    f.fake.lose_process().await;
+    eventually(|| !f.host.live()[&f.chat.id].running).await;
+
+    let journal =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let picked = f
+        .host
+        .change_setting(&f.chat.id, SettingKey::Permission, "ask")
+        .await
+        .unwrap();
+    assert_eq!(picked, SettingChangeState::Held);
+
+    journal.execute_batch("COMMIT").unwrap();
+    eventually(|| {
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
 }
 
 /// A runtime closed for an explicit resume while a permission change waits for its turn

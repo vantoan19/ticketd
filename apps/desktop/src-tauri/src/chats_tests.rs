@@ -6211,7 +6211,12 @@ fn reviewed_by(fixture: &Fixture, chat: Option<&str>) -> ticketd_core::Ticket {
 
 async fn review_chat(fixture: &Fixture) -> String {
     let chat = fixture.chat().await;
-    fixture.fake.wait_for_submissions(1).await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        fixture.fake.wait_for_submissions(1),
+    )
+    .await
+    .expect("the review Chat's first input reaches the harness");
     fixture
         .emit(EventKind::SessionIdentified {
             native_session: NativeSessionId::new("review-session"),

@@ -1234,6 +1234,16 @@ impl ChatHost {
     /// person's Stop and nothing else: when ticketd closes an agent because its run
     /// ended, it uses `end_run_agents`.
     pub async fn stop(&self, chat_id: &str) -> Result<(), HostError> {
+        loop {
+            if let Some(stopped) = self.stop_attempt(chat_id).await.transpose() {
+                return stopped;
+            }
+        }
+    }
+
+    /// One pass of Stop. `None` asks for another pass after a takeover holder
+    /// settled without taking the run over.
+    async fn stop_attempt(&self, chat_id: &str) -> Result<Option<()>, HostError> {
         // An ordinary running Chat already has a supervisor that owns its
         // generation. Its Stop must not require a Workspace checkout.
         let ordinary = {
@@ -1254,7 +1264,7 @@ impl ChatHost {
                 .await
                 .map_err(|_| HostError::Quitting)?;
             if stopped.await.map_err(|_| HostError::Quitting)?? {
-                return Ok(());
+                return Ok(Some(()));
             }
         }
         if let Some(owner) = self.settings(chat_id) {
@@ -1298,7 +1308,7 @@ impl ChatHost {
                     return if unconfirmed {
                         Err(HostError::PermissionRestartCleanupUnconfirmed)
                     } else {
-                        Ok(())
+                        Ok(Some(()))
                     };
                 }
                 sibling_cleanup_unconfirmed = unconfirmed;
@@ -1311,7 +1321,7 @@ impl ChatHost {
         {
             return Err(HostError::PermissionRestartCleanupUnconfirmed);
         }
-        Ok(())
+        Ok(Some(()))
     }
 
     /// Stop has a live owner, so its generation can be closed before storage is
@@ -1321,9 +1331,14 @@ impl ChatHost {
         chat_id: &str,
         agent_chat: &str,
         owner: Arc<UnattendedChat>,
-    ) -> Result<(), HostError> {
+    ) -> Result<Option<()>, HostError> {
         let generation = owner.workspace_generation;
-        let gate = self.begin_take_over(chat_id, &owner.settings.run_id, generation)?;
+        let gate = match self.begin_take_over(chat_id, &owner.settings.run_id, generation) {
+            Err(HostError::Working) => {
+                return self.stop_behind_takeover(chat_id, agent_chat, owner).await;
+            }
+            gate => gate?,
+        };
         let prompt = self
             .wait_for_prompt_write(&owner.settings.run_id, generation)
             .await?;
@@ -1373,7 +1388,55 @@ impl ChatHost {
             if sibling_unconfirmed || closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
-            Ok(())
+            Ok(Some(()))
+        })
+        .await
+        .map_err(|_| HostError::Quitting)?
+    }
+
+    /// A reply or another Stop holds the takeover gate, perhaps while it waits
+    /// for a locked Workspace. Stop still interrupts the live Harness now, then
+    /// lets the holder settle the run and finishes whatever it left.
+    async fn stop_behind_takeover(
+        &self,
+        chat_id: &str,
+        agent_chat: &str,
+        owner: Arc<UnattendedChat>,
+    ) -> Result<Option<()>, HostError> {
+        let generation = owner.workspace_generation;
+        let host = self.clone();
+        let chat_id = chat_id.to_owned();
+        let agent_chat = agent_chat.to_owned();
+        tokio::spawn(async move {
+            let closed = host
+                .end_owned_unattended(&agent_chat, &owner, StopReason::TakenOver)
+                .await;
+            host.wait_for_takeover(&chat_id, generation).await;
+            host.wait_for_takeover(&agent_chat, generation).await;
+            host.check_route_workspace(generation)?;
+            if host
+                .workspace()?
+                .automation_chat_run_id(&chat_id)?
+                .is_some()
+            {
+                // The holder ended without taking the run over.
+                return Ok(None);
+            }
+            if agent_chat != chat_id
+                && let Some(message_id) = owner.first_message.get()
+            {
+                host.set_aside_first_prompt(
+                    &agent_chat,
+                    message_id,
+                    StopReason::TakenOver,
+                    generation,
+                )
+                .await;
+            }
+            if closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+                return Err(HostError::PermissionRestartCleanupUnconfirmed);
+            }
+            Ok(Some(()))
         })
         .await
         .map_err(|_| HostError::Quitting)?
@@ -1435,7 +1498,22 @@ impl ChatHost {
         let Some((chat_id, owner)) = live else {
             return Ok(None);
         };
-        let gate = self.begin_take_over(&chat_id, run_id, generation)?;
+        let gate = match self.begin_take_over(&chat_id, run_id, generation) {
+            Err(HostError::Working) => {
+                // A reply or Stop holds the run's gate, perhaps behind a locked
+                // Workspace. Interrupt the Harness now and leave the run to the
+                // caller's usual workflow once the holder settles.
+                let closed = self
+                    .end_owned_unattended(&chat_id, &owner, StopReason::RunEnded)
+                    .await;
+                if closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
+                    tracing::warn!(chat_id, "the agent in a Chat may still be running");
+                }
+                self.wait_for_takeover(&chat_id, generation).await;
+                return Ok(None);
+            }
+            gate => gate?,
+        };
         let host = self.clone();
         let run_id = run_id.to_owned();
         tokio::spawn(async move {

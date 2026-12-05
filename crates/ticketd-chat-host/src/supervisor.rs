@@ -1508,10 +1508,13 @@ impl Supervisor {
                         && !self.deferred.is_empty()
                     {
                         // An idle permission pick should survive a restart before
-                        // the person sends the next message.
-                        timeout(CLOSE_TIMEOUT, self.wait_for_admission())
-                            .await
-                            .map_err(|_| HostError::Working)??;
+                        // the person sends the next message. A busy journal keeps
+                        // it held: the admission retry saves it without another pick.
+                        if let Ok(admitted) =
+                            timeout(CLOSE_TIMEOUT, self.wait_for_admission()).await
+                        {
+                            admitted?;
+                        }
                     }
                     Ok(state)
                 }
@@ -2190,6 +2193,11 @@ impl Supervisor {
 
     async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
         if self.storage_failed.is_none() {
+            if self.confirmations.borrow().failure.is_some() {
+                // Another Chat's entry stopped the shared drain. Restart it from
+                // that entry so this Chat's next save is not queued behind it.
+                self.persistence.retry();
+            }
             self.persistence
                 .retry_admission()
                 .map_err(HostError::StorageFailed)?;
@@ -5891,6 +5899,13 @@ impl Supervisor {
     }
 
     fn live(&mut self) -> ChatLive {
+        let shared_failure = {
+            let report = self.confirmations.borrow();
+            report
+                .admission_failure
+                .clone()
+                .or_else(|| report.failure.clone())
+        };
         self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
         let can_retry_stop = self.retired_cleanup.is_some();
         let sub_agent_starting = self.has_pending_sub_agent_start();
@@ -5946,12 +5961,9 @@ impl Supervisor {
                 .collect(),
             stop: self.stop,
             can_retry_stop,
-            problem: match self.storage_failed.as_ref().or(self
-                .confirmations
-                .borrow()
-                .admission_failure
-                .as_ref())
-            {
+            // A failed drain blocks every Chat behind it, including one with
+            // nothing of its own waiting to be saved.
+            problem: match self.storage_failed.as_ref().or(shared_failure.as_ref()) {
                 Some(detail) => Some(ChatProblem::StorageFailed {
                     detail: match &self.problem {
                         Some(ChatProblem::CleanupUnconfirmed { reason }) => format!(

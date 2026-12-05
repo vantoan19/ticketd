@@ -281,6 +281,38 @@ fn read_cutoff(journal: &Path, key: &JournalKey) -> Result<Option<(String, u64)>
     })
 }
 
+/// The Chats whose history this device's journal accepted but has not saved.
+///
+/// Reads every generation so a Workspace never forgets a Chat that an older
+/// owner of the same file may still replay into it.
+pub(crate) fn pending_chat_ids(workspace: &Workspace) -> Result<Vec<String>, Error> {
+    #[derive(serde::Deserialize)]
+    struct PendingChat {
+        chat_id: String,
+    }
+
+    let Some(path) = workspace.connection.path().filter(|path| !path.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let journal = journal_path(&backup::resolve(Path::new(path))?);
+    if !journal.try_exists()? {
+        return Ok(Vec::new());
+    }
+    read_backup_journal(&journal, |snapshot| {
+        if state_table(snapshot)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut statement = snapshot.prepare("SELECT payload FROM chat_pending_observations")?;
+        let mut ids = statement
+            .query_map([], |row| row.get::<_, Vec<u8>>(0))?
+            .map(|payload| Ok(serde_json::from_slice::<PendingChat>(&payload?)?.chat_id))
+            .collect::<Result<Vec<_>, Error>>()?;
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    })
+}
+
 /// The accepted position at one complete backup or replacement request.
 pub struct ChatJournalCutoff {
     path: PathBuf,

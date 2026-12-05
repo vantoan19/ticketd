@@ -2572,6 +2572,50 @@ async fn a_reply_waiting_to_take_over_holds_a_finishing_runs_next_step() {
 }
 
 #[tokio::test]
+async fn stop_reaches_the_harness_while_a_reply_waits_to_take_over() {
+    let f = Fixture::new();
+    f.agent_working().await;
+    let chat = f.chat();
+    eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+
+    let writer = hold_workspace_writer(&f);
+    let mut reply = Box::pin({
+        let host = f.host.clone();
+        let chat = chat.clone();
+        async move {
+            host.send(&chat, Some("takeover"), "I will finish", SendMode::Queue)
+                .await
+        }
+    });
+    // The first poll takes the gate and finds the Workspace locked.
+    std::future::poll_fn(|cx| {
+        assert!(reply.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    let reply = tokio::spawn(reply);
+    let stop = tokio::spawn({
+        let host = f.host.clone();
+        let chat = chat.clone();
+        async move { host.stop(&chat).await }
+    });
+    eventually(|| interrupted(&f)).await;
+    f.end_turn(TurnOutcome::Interrupted).await;
+    assert!(!reply.is_finished());
+    assert!(!stop.is_finished());
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+
+    writer.execute_batch("COMMIT").unwrap();
+    reply.await.unwrap().unwrap();
+    stop.await.unwrap().unwrap();
+    assert_eq!(
+        f.first_turn_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::TakenOver))
+    );
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::TakenOver);
+}
+
+#[tokio::test]
 async fn delayed_chat_takeover_cannot_change_a_replaced_workspace() {
     for stop in [false, true] {
         let f = Fixture::new();

@@ -459,6 +459,30 @@ test("a replacement that cannot load offers its safety backup and keeps the unde
   await revealFailureDetails(failure);
   expect(failure.textContent).toContain("disk error");
   expect(failure.textContent).toContain(safetyBackup);
+  // The old Workspace is gone, so its view resets as after any replacement.
+  expect(onReplaced).toHaveBeenCalledTimes(1);
+});
+
+test("a download that fails before installing leaves the Workspace view alone", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.downloadWorkspace.mockImplementation(real.downloadWorkspace);
+  vi.mocked(invoke).mockRejectedValue({
+    code: "workspace_locked",
+    index: null,
+    message: "The Workspace is busy.",
+  });
+  const onReplaced = vi.fn(async () => {});
+  show(onReplaced);
+
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+
+  await screen.findByRole("alert");
   expect(onReplaced).not.toHaveBeenCalled();
 });
 

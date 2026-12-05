@@ -19,6 +19,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { attachments } from "@/lib/api/attachments";
+import { toFailure } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
   syncApi,
@@ -633,9 +634,18 @@ export function Choose({
           onSubmit={() => {
             setConfirming(false);
             void run(async () => {
-              const replaced = await syncApi.downloadWorkspace(
-                download.folder_id,
-              );
+              let replaced;
+              try {
+                replaced = await syncApi.downloadWorkspace(download.folder_id);
+              } catch (reason) {
+                // The replacement is installed even though it could not load,
+                // so nothing from the old Workspace may stay on screen.
+                if (
+                  toFailure(reason).code === "installed_workspace_unavailable"
+                )
+                  void onReplaced();
+                throw reason;
+              }
               onDownloaded(replaced.safety_backup, replaced.sync_warning);
               void onReplaced();
               return replaced;
