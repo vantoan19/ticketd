@@ -264,6 +264,8 @@ beforeEach(() => {
         return [];
       case "count_tickets":
       case "plan_flow":
+      case "plan_record":
+      case "plan_record_feed":
         return bridgeDefault(command);
       default:
         return [];
@@ -739,11 +741,13 @@ test("the progress strip has one Tab stop and opens the focused ticket beside it
     name: /T-KQ2.*In review/,
   });
   const ready = within(strip).getByRole("button", { name: /T-KQ3.*Ready/ });
-  const purpose = within(context()).getByRole("button", {
-    name: "Add purpose",
-  });
 
-  act(() => purpose.focus());
+  // The Plan record column now precedes the rail, so enter the strip from
+  // the stop just before it instead of from the Purpose editor.
+  act(() => done.focus());
+  await user.tab({ shift: true });
+  const before = document.activeElement;
+  expect(strip.contains(before)).toBe(false);
   await user.tab();
   expect(document.activeElement).toBe(done);
   await user.tab();
@@ -764,7 +768,7 @@ test("the progress strip has one Tab stop and opens the focused ticket beside it
   expect(document.activeElement).toBe(done);
   await user.keyboard("{End}");
   await user.tab({ shift: true });
-  expect(document.activeElement).toBe(purpose);
+  expect(document.activeElement).toBe(before);
   await user.tab();
   expect(document.activeElement).toBe(done);
   await user.keyboard("{ArrowRight}{Enter}");
