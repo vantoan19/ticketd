@@ -418,6 +418,8 @@ pub enum Refusal {
     UnknownRequest,
     /// No sub-agent with this identity runs now.
     UnknownSubAgent,
+    /// No background task with this identity runs now.
+    UnknownBackgroundTask,
     /// The effective capabilities do not include this operation.
     Unsupported,
     /// The active harness or model explicitly excludes image input.
@@ -443,6 +445,7 @@ impl Refusal {
             Self::StartUnconfirmed => "the harness has not confirmed the previous message",
             Self::UnknownRequest => "the request was no longer open",
             Self::UnknownSubAgent => "the sub-agent was no longer running",
+            Self::UnknownBackgroundTask => "the background task was no longer running",
             Self::Unsupported => "the harness can't do that here",
             Self::ImageInputUnsupported => "image input is unavailable for this Chat",
             Self::ImageInputTooLarge => "an attached image is too large for the harness",

@@ -61,6 +61,9 @@ impl StopReason {
             | HostError::InteractionExpired
             | HostError::SubAgentGone
             | HostError::SubAgentNotStopped(_)
+            | HostError::BackgroundTaskGone
+            | HostError::BackgroundTaskNotStopped(_)
+            | HostError::BackgroundTaskUnconfirmed
             | HostError::SubAgentInputRefused(_)
             | HostError::SubAgentInputRejected(_)
             | HostError::SubAgentInputUnconfirmed
