@@ -3070,3 +3070,337 @@ fn poll_with_delta_limit_caps_emitted_deltas_without_losing_unread_lines() {
     let expected: Vec<String> = (1..=20).map(|step| format!("item-{step}")).collect();
     assert_eq!(messages, expected);
 }
+
+#[test]
+fn inline_idle_retirement_preserves_confirmed_stop_outcome() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-stop-idle");
+    setup_session(&root, "child-stop-idle");
+
+    let root_tx = transcript_path(&root, "root-stop-idle").unwrap();
+    write_subagent_meta(
+        &root,
+        "root-stop-idle",
+        "child-stop-idle",
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+
+    let mut observer = BrainObserver::new("root-stop-idle".to_owned(), root, false);
+    observer.activate();
+    assert_eq!(observer.poll(PollMode::Live).len(), 1);
+
+    // ACP confirms kill AND parent transcript also contains an idle notice in the same poll.
+    observer.note_acp_kill_confirmed(&json!({
+        "Action": "kill",
+        "ConversationIds": ["child-stop-idle"]
+    }));
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 3,
+            "content": "Subagent child-stop-idle has gone idle."
+        }),
+    );
+
+    let deltas = observer.poll(PollMode::Live);
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            outcome: BrainChildOutcome::StoppedByMainAgent,
+            ..
+        } if child_id == "child-stop-idle"
+    )));
+    assert!(!deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            outcome: BrainChildOutcome::Completed,
+            ..
+        } if child_id == "child-stop-idle"
+    )));
+}
+
+#[test]
+fn nonterminal_child_tool_result_does_not_suppress_later_error() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-tool-nonterm");
+    setup_session(&root, "child-tool-nonterm");
+
+    write_subagent_meta(
+        &root,
+        "root-tool-nonterm",
+        "child-tool-nonterm",
+        "Runner",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let child_tx = transcript_path(&root, "child-tool-nonterm").unwrap();
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "run_command",
+                "args": { "CommandLine": "\"false\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "RUNNING",
+            "content": "running..."
+        }),
+    );
+
+    let mut observer = BrainObserver::new("root-tool-nonterm".to_owned(), root, false);
+    observer.activate();
+    let first = observer.poll(PollMode::Live);
+    assert!(
+        !first
+            .iter()
+            .any(|d| matches!(d, BrainDelta::ToolResult { .. })),
+        "nonterminal RUNNING row must not emit ToolResult: {first:?}"
+    );
+
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 6,
+            "status": "ERROR",
+            "content": "exit status 1"
+        }),
+    );
+    let second = observer.poll(PollMode::Live);
+    assert!(second.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolResult {
+            child_id,
+            step_index: 6,
+            output,
+            failed: true,
+            ..
+        } if child_id == "child-tool-nonterm" && output == "exit status 1"
+    )));
+}
+
+#[test]
+fn per_child_dedup_sets_stay_bounded_on_long_lived_children() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-dedup-cap");
+    setup_session(&root, "child-dedup-cap");
+
+    write_subagent_meta(
+        &root,
+        "root-dedup-cap",
+        "child-dedup-cap",
+        "LongLived",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+    let child_tx = transcript_path(&root, "child-dedup-cap").unwrap();
+    for i in 0u64..600 {
+        let step = i * 2 + 1;
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": step,
+                "status": "DONE",
+                "content": format!("msg-{i}"),
+                "tool_calls": [{
+                    "name": "read_file",
+                    "args": { "Path": "\"README.md\"" }
+                }]
+            }),
+        );
+        append_jsonl(
+            &child_tx,
+            &json!({
+                "type": "GENERIC",
+                "step_index": step + 1,
+                "status": "DONE",
+                "content": "ok"
+            }),
+        );
+    }
+
+    let mut observer = BrainObserver::new("root-dedup-cap".to_owned(), root, false);
+    observer.activate();
+    let deltas = observer.poll(PollMode::Live);
+    let msg_count = deltas
+        .iter()
+        .filter(|d| matches!(d, BrainDelta::Message { .. }))
+        .count();
+    assert_eq!(msg_count, 600);
+    let (msgs, calls, results) = observer
+        .dedup_set_lens_for("child-dedup-cap")
+        .expect("child tracked");
+    assert!(msgs <= 512, "emitted_messages exceeded bound: {msgs}");
+    assert!(calls <= 512, "emitted_tool_calls exceeded bound: {calls}");
+    assert!(
+        results <= 512,
+        "emitted_tool_results exceeded bound: {results}"
+    );
+}
+
+#[test]
+fn confirmed_kill_applies_to_child_discovered_in_same_poll() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-kill-before-scan");
+    setup_session(&root, "child-kill-before-scan");
+
+    write_subagent_meta(
+        &root,
+        "root-kill-before-scan",
+        "child-kill-before-scan",
+        "Worker",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        2,
+    );
+
+    let mut observer = BrainObserver::new("root-kill-before-scan".to_owned(), root, false);
+    // ACP confirms kill before observer has ever polled or discovered child-kill-before-scan.
+    observer.note_acp_kill_confirmed(&json!({
+        "Action": "kill",
+        "ConversationIds": ["child-kill-before-scan"]
+    }));
+
+    let deltas = observer.poll(PollMode::TurnCompleted);
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            outcome: BrainChildOutcome::StoppedByMainAgent,
+            ..
+        } if child_id == "child-kill-before-scan"
+    )));
+    assert_eq!(observer.active_len(), 0);
+}
+
+#[test]
+fn capped_poll_does_not_retire_undrained_child_before_final_message() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-cap-retire");
+    setup_session(&root, "child-b");
+    setup_session(&root, "child-c");
+
+    let root_tx = transcript_path(&root, "root-cap-retire").unwrap();
+    let child_b_tx = transcript_path(&root, "child-b").unwrap();
+
+    write_subagent_meta(
+        &root,
+        "root-cap-retire",
+        "child-b",
+        "B",
+        "self",
+        "SUBAGENT_STATE_ALIVE",
+        1,
+    );
+    let mut observer = BrainObserver::new("root-cap-retire".to_owned(), root, false);
+    observer.activate();
+    assert_eq!(observer.poll(PollMode::Live).len(), 1);
+
+    // Child B writes a final message, ACP confirms kill for B, and root spawns C consuming the
+    // single remaining delta slot in a max_deltas=1 poll.
+    append_jsonl(
+        &child_b_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "content": "Child B final message before stop",
+            "tool_calls": []
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "Created the following subagent:\n{\"conversationId\":\"child-c\"}"
+        }),
+    );
+    observer.note_acp_kill_confirmed(&json!({
+        "Action": "kill",
+        "ConversationIds": ["child-b"]
+    }));
+
+    let p1 = observer.poll_with_delta_limit(PollMode::Live, 1);
+    assert!(
+        !p1.iter()
+            .any(|d| matches!(d, BrainDelta::Ended { child_id, .. } if child_id == "child-b")),
+        "child B must not retire in a poll that skipped draining it: {p1:?}"
+    );
+
+    let p2 = observer.poll(PollMode::Live);
+    let msg_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Message { child_id, text, .. }
+                if child_id == "child-b" && text == "Child B final message before stop"
+        )
+    });
+    let end_pos = p2.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Ended { child_id, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
+                if child_id == "child-b"
+        )
+    });
+    assert!(
+        matches!((msg_pos, end_pos), (Some(m), Some(e)) if m < e),
+        "child B's final message must emit before StoppedByMainAgent: {p2:?}"
+    );
+}
+
+#[test]
+fn unfinished_subagents_discovery_keeps_has_pending_foreground_work_true() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    setup_session(&root, "root-disc-pending");
+
+    for i in 0..300 {
+        write_subagent_meta(
+            &root,
+            "root-disc-pending",
+            &format!("old-{i:03}"),
+            "Old",
+            "self",
+            "SUBAGENT_STATE_COMPLETED",
+            i as u64 + 1,
+        );
+    }
+    let mut observer = BrainObserver::new("root-disc-pending".to_owned(), root, true);
+    // Resume seeding must stay bounded to MAX_RETIRED_CURSORS.
+    assert_eq!(observer.retired_len(), MAX_RETIRED_CURSORS);
+    observer.activate();
+
+    let _ = observer.poll(PollMode::Live);
+    assert!(
+        observer.has_pending_foreground_work(),
+        "unfinished subagents/ directory pagination must report pending foreground work"
+    );
+    // Second poll finishes the remaining slice and clears the offset.
+    let _ = observer.poll(PollMode::Live);
+    assert!(!observer.has_pending_foreground_work());
+}

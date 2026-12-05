@@ -340,7 +340,8 @@ fn scan_subagent_dir_slice(
 
 /// Lists all valid child conversation IDs from `<root>/<parentId>/.system_generated/subagents/*.json`.
 ///
-/// Used for one-time resume seeding and tests; steady-state polling uses [`list_subagent_ids_bounded`].
+/// Used in tests; both resume seeding and steady-state polling use [`list_subagent_ids_bounded`].
+#[cfg(test)]
 pub(crate) fn list_subagent_ids(root: &Path, parent_id: &str) -> Vec<String> {
     let Some(dir) = subagents_dir(root, parent_id) else {
         return Vec::new();

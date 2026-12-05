@@ -12,7 +12,7 @@ use super::codec::{
 };
 use super::paths::{
     MAX_SUBAGENT_CANDIDATES_PER_POLL, MAX_SUBAGENT_DIR_ENTRIES_PER_POLL, MAX_SUBAGENT_META_BYTES,
-    MAX_SWARM_MEMBERS_BYTES, is_safe_regular_file, is_valid_conversation_id, list_subagent_ids,
+    MAX_SWARM_MEMBERS_BYTES, is_safe_regular_file, is_valid_conversation_id,
     list_subagent_ids_bounded, read_bounded_file, subagent_meta_path, swarm_members_path,
     transcript_path,
 };
@@ -25,6 +25,8 @@ pub(crate) const MAX_RETIRED_CURSORS: usize = 256;
 pub(crate) const MAX_PENDING_LAUNCHES_PER_PARENT: usize = 64;
 /// Maximum recent reasoning step signatures retained per conversation for deduplication.
 const MAX_RETAINED_THINKING_STEPS: usize = 16;
+/// Maximum recent step keys retained per deduplication set before advancing the floor watermark.
+const MAX_RETAINED_DEDUP_KEYS: usize = 512;
 
 /// Antigravity tool names that activate local `brain/` observation.
 pub(crate) const TRIGGER_TOOLS: &[&str] = &[
@@ -145,8 +147,11 @@ struct ConversationLogState {
     last_planner_had_tool_calls: bool,
     last_planner_running: bool,
     pending_tool_steps: BTreeSet<u64>,
+    emitted_tool_calls_floor: Option<(u64, usize)>,
     emitted_tool_calls: BTreeSet<(u64, usize)>,
+    emitted_tool_results_floor: Option<u64>,
     emitted_tool_results: BTreeSet<u64>,
+    emitted_messages_floor: Option<u64>,
     emitted_messages: BTreeSet<u64>,
     /// Bounded `(fnv1a_64_hash, byte_len, is_done)` signatures keyed by `step_index`.
     emitted_thinking: BTreeMap<u64, (u64, usize, bool)>,
@@ -162,10 +167,76 @@ impl ConversationLogState {
         self.last_planner_had_tool_calls = false;
         self.last_planner_running = false;
         self.pending_tool_steps.clear();
+        self.emitted_tool_calls_floor = None;
         self.emitted_tool_calls.clear();
+        self.emitted_tool_results_floor = None;
         self.emitted_tool_results.clear();
+        self.emitted_messages_floor = None;
         self.emitted_messages.clear();
         self.emitted_thinking.clear();
+    }
+
+    fn record_emitted_message(&mut self, step: u64) -> bool {
+        if self
+            .emitted_messages_floor
+            .is_some_and(|floor| step <= floor)
+        {
+            return false;
+        }
+        if !self.emitted_messages.insert(step) {
+            return false;
+        }
+        while self.emitted_messages.len() > MAX_RETAINED_DEDUP_KEYS {
+            if let Some(oldest) = self.emitted_messages.pop_first() {
+                self.emitted_messages_floor = Some(
+                    self.emitted_messages_floor
+                        .map_or(oldest, |floor| floor.max(oldest)),
+                );
+            }
+        }
+        true
+    }
+
+    fn record_emitted_tool_call(&mut self, key: (u64, usize)) -> bool {
+        if self
+            .emitted_tool_calls_floor
+            .is_some_and(|floor| key <= floor)
+        {
+            return false;
+        }
+        if !self.emitted_tool_calls.insert(key) {
+            return false;
+        }
+        while self.emitted_tool_calls.len() > MAX_RETAINED_DEDUP_KEYS {
+            if let Some(oldest) = self.emitted_tool_calls.pop_first() {
+                self.emitted_tool_calls_floor = Some(
+                    self.emitted_tool_calls_floor
+                        .map_or(oldest, |floor| floor.max(oldest)),
+                );
+            }
+        }
+        true
+    }
+
+    fn record_emitted_tool_result(&mut self, step: u64) -> bool {
+        if self
+            .emitted_tool_results_floor
+            .is_some_and(|floor| step <= floor)
+        {
+            return false;
+        }
+        if !self.emitted_tool_results.insert(step) {
+            return false;
+        }
+        while self.emitted_tool_results.len() > MAX_RETAINED_DEDUP_KEYS {
+            if let Some(oldest) = self.emitted_tool_results.pop_first() {
+                self.emitted_tool_results_floor = Some(
+                    self.emitted_tool_results_floor
+                        .map_or(oldest, |floor| floor.max(oldest)),
+                );
+            }
+        }
+        true
     }
 
     fn reset_run_boundary(&mut self) {
@@ -318,6 +389,8 @@ struct ActiveChild {
     is_swarm: bool,
     log: ConversationLogState,
     last_hit_tick_cap: bool,
+    /// True once `drain_one_child` has executed for this child during the current poll tick.
+    drained_in_current_poll: bool,
     /// True once the current run encountered the next run's parent wake `SYSTEM_MESSAGE` and
     /// pushed it back into `buffered_lines`, allowing run 1 to retire even if the read was capped.
     reached_run_boundary: bool,
@@ -457,8 +530,24 @@ impl BrainObserver {
         if let Some(path) = transcript_path(&self.brain_root, &self.root_session_id) {
             self.root_log.tailer.seed_eof(&self.brain_root, &path);
         }
-        for child_id in list_subagent_ids(&self.brain_root, &self.root_session_id) {
+        // Bound startup seeding to `MAX_RETIRED_CURSORS` so session resume never opens an
+        // unbounded historical directory; if more entries exist on disk, mark the root parent as
+        // having unstepped historical entries so stale completed metadata cannot replay later.
+        let (seeded_ids, next_offset) = list_subagent_ids_bounded(
+            &self.brain_root,
+            &self.root_session_id,
+            0,
+            MAX_RETIRED_CURSORS,
+            MAX_RETIRED_CURSORS,
+            |_| false,
+        );
+        for child_id in seeded_ids {
             self.seed_retired_child(&child_id, None, false);
+        }
+        if next_offset != 0 {
+            self.evicted_parents.insert(self.root_session_id.clone());
+            self.evicted_unstepped_parents
+                .insert(self.root_session_id.clone());
         }
         if let Some(members_path) = swarm_members_path(&self.brain_root, &self.root_session_id)
             && let Some(raw) =
@@ -527,6 +616,7 @@ impl BrainObserver {
         if self.root_hit_tick_cap
             || !self.root_log.buffered_lines.is_empty()
             || !self.pending_reactivations.is_empty()
+            || !self.subagent_scan_offsets.is_empty()
         {
             return true;
         }
@@ -618,6 +708,9 @@ impl BrainObserver {
         if !self.is_active() || max_deltas == 0 {
             return Vec::new();
         }
+        for child in self.active_children.values_mut() {
+            child.drained_in_current_poll = false;
+        }
         let mut deltas = Vec::new();
         let mut budgets: HashMap<String, usize> = HashMap::new();
 
@@ -629,12 +722,18 @@ impl BrainObserver {
             self.reactivate_if_retired(&child_id, false, &mut budgets, max_deltas, &mut deltas);
         }
         let queued_kills: Vec<String> = self.pending_kills.drain().collect();
-        for target in queued_kills {
-            self.mark_subtree_outcome(&target, BrainChildOutcome::StoppedByMainAgent);
-        }
         let queued_kill_parents: Vec<String> = self.pending_kill_all_parents.drain().collect();
-        for parent in queued_kill_parents {
-            self.mark_direct_children_stopped(&parent);
+        // If ACP confirmed `kill_all` before the first scan discovered existing children on disk,
+        // discover them first so `kill_all` covers already-existing children without touching any
+        // launches parsed later from the root transcript.
+        if !queued_kill_parents.is_empty() && deltas.len() < max_deltas {
+            self.scan_subagents_tree(max_deltas, &mut deltas);
+        }
+        for target in &queued_kills {
+            self.mark_subtree_outcome(target, BrainChildOutcome::StoppedByMainAgent);
+        }
+        for parent in &queued_kill_parents {
+            self.mark_direct_children_stopped(parent);
         }
 
         // 1. Poll the root conversation transcript cleanly (including inline retire + wakeup ordering).
@@ -705,13 +804,19 @@ impl BrainObserver {
             }
         }
 
+        // Re-apply targeted confirmed kills after discovery so a kill confirmed before a child's
+        // first scan still stops that child and its subtree in the same poll.
+        for target in &queued_kills {
+            self.mark_subtree_outcome(target, BrainChildOutcome::StoppedByMainAgent);
+        }
+
         // 5. Finalize ended/killed children and handle Turn end cleanup.
         if mode != PollMode::Live && !self.has_pending_foreground_work() {
             self.root_log.pending_launches.clear();
             self.root_log.pending_kills.clear();
             self.acp_seen_children.clear();
         }
-        self.retire_finished_children(mode, &mut deltas);
+        self.retire_finished_children(mode, max_deltas, &mut deltas);
 
         // If retiring a capped run 1 released a deferred `send_message` wakeup, open run 2 now
         // (and drain it within the remaining budget) so the wake is never dropped.
@@ -728,7 +833,7 @@ impl BrainObserver {
             if deltas.len() < max_deltas {
                 self.drain_active_children(&mut budgets, max_deltas, &mut deltas);
             }
-            self.retire_finished_children(mode, &mut deltas);
+            self.retire_finished_children(mode, max_deltas, &mut deltas);
         }
 
         deltas
@@ -861,37 +966,29 @@ impl BrainObserver {
                     .log_mut(parent_conv_id, parent_is_root)
                     .is_some_and(|log| log.has_pending_kill_at(*step_index));
                 if has_pending_kill {
-                    let is_terminal_failure = status.as_deref().is_some_and(|st| {
-                        st.eq_ignore_ascii_case("ERROR")
-                            || st.eq_ignore_ascii_case("FAILED")
-                            || st.eq_ignore_ascii_case("CANCELLED")
-                            || st.eq_ignore_ascii_case("CANCELED")
-                            || st.eq_ignore_ascii_case("REJECTED")
-                    });
-                    let is_terminal_success = status.as_deref().is_some_and(|st| {
-                        st.eq_ignore_ascii_case("DONE")
-                            || st.eq_ignore_ascii_case("COMPLETED")
-                            || st.eq_ignore_ascii_case("SUCCESS")
-                            || st.eq_ignore_ascii_case("SUCCEEDED")
-                    });
-                    if is_terminal_failure {
-                        let _ = self
-                            .log_mut(parent_conv_id, parent_is_root)
-                            .and_then(|log| log.take_pending_kill(*step_index));
-                    } else if is_terminal_success
-                        && let Some(pending_kill) = self
-                            .log_mut(parent_conv_id, parent_is_root)
-                            .and_then(|log| log.take_pending_kill(*step_index))
-                    {
-                        for target in pending_kill.targets {
-                            self.mark_subtree_outcome(
-                                &target,
-                                BrainChildOutcome::StoppedByMainAgent,
-                            );
+                    match classify_generic_status(status.as_deref()) {
+                        GenericStatus::TerminalFailure => {
+                            let _ = self
+                                .log_mut(parent_conv_id, parent_is_root)
+                                .and_then(|log| log.take_pending_kill(*step_index));
                         }
-                        if let Some(parent) = pending_kill.kill_all_parent {
-                            self.mark_direct_children_stopped(&parent);
+                        GenericStatus::TerminalSuccess => {
+                            if let Some(pending_kill) = self
+                                .log_mut(parent_conv_id, parent_is_root)
+                                .and_then(|log| log.take_pending_kill(*step_index))
+                            {
+                                for target in pending_kill.targets {
+                                    self.mark_subtree_outcome(
+                                        &target,
+                                        BrainChildOutcome::StoppedByMainAgent,
+                                    );
+                                }
+                                if let Some(parent) = pending_kill.kill_all_parent {
+                                    self.mark_direct_children_stopped(&parent);
+                                }
+                            }
                         }
+                        GenericStatus::NonTerminal => {}
                     }
                     return;
                 }
@@ -938,12 +1035,13 @@ impl BrainObserver {
                             child.pending_idle_end = true;
                         }
                         self.drain_one_child(&idle_child, budgets, max_deltas, deltas);
-                        if self
+                        if let Some(outcome) = self
                             .active_children
                             .get(&idle_child)
-                            .is_some_and(ActiveChild::ready_to_complete)
+                            .filter(|child| child.ready_to_complete())
+                            .map(inline_retire_outcome)
                         {
-                            self.retire_child(&idle_child, BrainChildOutcome::Completed, deltas);
+                            self.retire_child(&idle_child, outcome, deltas);
                         }
                     } else if !self.active_children.contains_key(&idle_child)
                         && !self.retired.contains_key(&idle_child)
@@ -963,12 +1061,13 @@ impl BrainObserver {
                             child.pending_message_end = true;
                         }
                         self.drain_one_child(&sender_id, budgets, max_deltas, deltas);
-                        if self
+                        if let Some(outcome) = self
                             .active_children
                             .get(&sender_id)
-                            .is_some_and(ActiveChild::ready_to_complete)
+                            .filter(|child| child.ready_to_complete())
+                            .map(inline_retire_outcome)
                         {
-                            self.retire_child(&sender_id, BrainChildOutcome::Completed, deltas);
+                            self.retire_child(&sender_id, outcome, deltas);
                         }
                     } else if sender_id != self.root_session_id
                         && sender_id != parent_conv_id
@@ -1281,12 +1380,13 @@ impl BrainObserver {
                             deltas.push(meta_updated_delta(child));
                         }
                         self.drain_one_child(&id, budgets, max_deltas, deltas);
-                        if self
+                        if let Some(outcome) = self
                             .active_children
                             .get(&id)
-                            .is_some_and(|child| !child.last_hit_tick_cap)
+                            .filter(|child| !child.last_hit_tick_cap)
+                            .map(inline_retire_outcome)
                         {
-                            self.retire_child(&id, BrainChildOutcome::Completed, deltas);
+                            self.retire_child(&id, outcome, deltas);
                         }
                     } else if let Some(cursor) = self.retired.get_mut(&id) {
                         if !cursor.permanently_killed {
@@ -1315,12 +1415,13 @@ impl BrainObserver {
                             deltas,
                         ) {
                             self.drain_one_child(&id, budgets, max_deltas, deltas);
-                            if self
+                            if let Some(outcome) = self
                                 .active_children
                                 .get(&id)
-                                .is_some_and(|child| !child.last_hit_tick_cap)
+                                .filter(|child| !child.last_hit_tick_cap)
+                                .map(inline_retire_outcome)
                             {
-                                self.retire_child(&id, BrainChildOutcome::Completed, deltas);
+                                self.retire_child(&id, outcome, deltas);
                             }
                         }
                     }
@@ -1430,10 +1531,13 @@ impl BrainObserver {
                         child.reached_run_boundary = false;
                     }
                     child.last_hit_tick_cap = tail.hit_tick_cap;
+                    child.drained_in_current_poll = true;
                     if tail.file_missing || tail.lines.is_empty() {
                         break;
                     }
                     child.log.buffered_lines.extend(tail.lines);
+                } else {
+                    child.drained_in_current_poll = true;
                 }
                 child.log.buffered_lines.pop_front()
             };
@@ -1528,7 +1632,7 @@ impl BrainObserver {
 
                         if let Some(message) = content
                             && !message.trim().is_empty()
-                            && child.log.emitted_messages.insert(*step_index)
+                            && child.log.record_emitted_message(*step_index)
                         {
                             deltas.push(BrainDelta::Message {
                                 child_id: child.id.clone(),
@@ -1541,8 +1645,7 @@ impl BrainObserver {
                         for (tool_index, call) in tool_calls.iter().enumerate() {
                             if child
                                 .log
-                                .emitted_tool_calls
-                                .insert((*step_index, tool_index))
+                                .record_emitted_tool_call((*step_index, tool_index))
                             {
                                 let expected_result_step = step_index
                                     .saturating_add(1)
@@ -1574,13 +1677,15 @@ impl BrainObserver {
                             return;
                         };
                         child.log.has_seen_run_activity = true;
-                        if let Some(step) = step_index {
+                        let generic_status = classify_generic_status(status.as_deref());
+                        let is_terminal = matches!(
+                            generic_status,
+                            GenericStatus::TerminalSuccess | GenericStatus::TerminalFailure
+                        );
+                        if is_terminal && let Some(step) = step_index {
                             child.log.pending_tool_steps.remove(step);
-                            if child.log.emitted_tool_results.insert(*step) {
-                                let failed = status.as_deref().is_some_and(|st| {
-                                    st.eq_ignore_ascii_case("ERROR")
-                                        || st.eq_ignore_ascii_case("FAILED")
-                                });
+                            if child.log.record_emitted_tool_result(*step) {
+                                let failed = generic_status == GenericStatus::TerminalFailure;
                                 deltas.push(BrainDelta::ToolResult {
                                     child_id: child.id.clone(),
                                     run,
@@ -1615,16 +1720,25 @@ impl BrainObserver {
         }
     }
 
-    fn retire_finished_children(&mut self, mode: PollMode, deltas: &mut Vec<BrainDelta>) {
+    fn retire_finished_children(
+        &mut self,
+        mode: PollMode,
+        max_deltas: usize,
+        deltas: &mut Vec<BrainDelta>,
+    ) {
+        if deltas.len() >= max_deltas {
+            return;
+        }
         let candidates: Vec<(String, Option<BrainChildOutcome>, bool)> = self
             .active_children
             .iter()
             .filter_map(|(id, child)| {
-                let finished_reading = child.reached_run_boundary || !child.last_hit_tick_cap;
+                let finished_reading = child.reached_run_boundary
+                    || (child.drained_in_current_poll && !child.last_hit_tick_cap);
                 if let Some(outcome) = child.pending_outcome {
                     return Some((id.clone(), Some(outcome), finished_reading));
                 }
-                if child.ready_to_complete() {
+                if finished_reading && child.ready_to_complete() {
                     return Some((id.clone(), Some(BrainChildOutcome::Completed), true));
                 }
                 if !child.is_swarm && finished_reading {
@@ -1643,6 +1757,9 @@ impl BrainObserver {
             .collect();
 
         for (id, outcome, can_retire) in candidates {
+            if deltas.len() >= max_deltas {
+                break;
+            }
             if can_retire {
                 // Keep every ended/killed/aborted child in `retired` so `subagents/<id>.json`
                 // files left on disk cannot resurrect the child without an explicit wakeup.
@@ -1744,6 +1861,7 @@ impl BrainObserver {
                     is_swarm: cursor.is_swarm,
                     log: cursor.log,
                     last_hit_tick_cap: false,
+                    drained_in_current_poll: false,
                     reached_run_boundary: false,
                     awaiting_wakeup_boundary,
                     metadata_confirmed_alive: false,
@@ -1811,6 +1929,7 @@ impl BrainObserver {
                 is_swarm,
                 log,
                 last_hit_tick_cap: false,
+                drained_in_current_poll: false,
                 reached_run_boundary: false,
                 awaiting_wakeup_boundary: false,
                 metadata_confirmed_alive: true,
@@ -1843,10 +1962,16 @@ impl BrainObserver {
             })
         {
             self.drain_one_child(child_id, budgets, max_deltas, deltas);
-            if self.active_children.get(child_id).is_some_and(|child| {
-                child.ready_to_complete() || (child.pending_message_end && !child.last_hit_tick_cap)
-            }) {
-                self.retire_child(child_id, BrainChildOutcome::Completed, deltas);
+            if let Some(outcome) = self
+                .active_children
+                .get(child_id)
+                .filter(|child| {
+                    child.ready_to_complete()
+                        || (child.pending_message_end && !child.last_hit_tick_cap)
+                })
+                .map(inline_retire_outcome)
+            {
+                self.retire_child(child_id, outcome, deltas);
             } else if let Some(child) = self.active_children.get_mut(child_id) {
                 // Run 1 still has unread output beyond the shared tick budget; keep the wake
                 // pending so run 2 opens once run 1 finishes draining and retires.
@@ -2022,6 +2147,63 @@ impl BrainObserver {
                     .map(|cursor| cursor.log.emitted_thinking.len())
             })
     }
+
+    #[cfg(test)]
+    pub(crate) fn dedup_set_lens_for(&self, child_id: &str) -> Option<(usize, usize, usize)> {
+        self.active_children
+            .get(child_id)
+            .map(|child| {
+                (
+                    child.log.emitted_messages.len(),
+                    child.log.emitted_tool_calls.len(),
+                    child.log.emitted_tool_results.len(),
+                )
+            })
+            .or_else(|| {
+                self.retired.get(child_id).map(|cursor| {
+                    (
+                        cursor.log.emitted_messages.len(),
+                        cursor.log.emitted_tool_calls.len(),
+                        cursor.log.emitted_tool_results.len(),
+                    )
+                })
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GenericStatus {
+    TerminalSuccess,
+    TerminalFailure,
+    NonTerminal,
+}
+
+fn classify_generic_status(status: Option<&str>) -> GenericStatus {
+    let Some(st) = status else {
+        return GenericStatus::NonTerminal;
+    };
+    if st.eq_ignore_ascii_case("DONE")
+        || st.eq_ignore_ascii_case("COMPLETED")
+        || st.eq_ignore_ascii_case("SUCCESS")
+        || st.eq_ignore_ascii_case("SUCCEEDED")
+    {
+        GenericStatus::TerminalSuccess
+    } else if st.eq_ignore_ascii_case("ERROR")
+        || st.eq_ignore_ascii_case("FAILED")
+        || st.eq_ignore_ascii_case("CANCELLED")
+        || st.eq_ignore_ascii_case("CANCELED")
+        || st.eq_ignore_ascii_case("REJECTED")
+    {
+        GenericStatus::TerminalFailure
+    } else {
+        GenericStatus::NonTerminal
+    }
+}
+
+fn inline_retire_outcome(child: &ActiveChild) -> BrainChildOutcome {
+    child
+        .pending_outcome
+        .unwrap_or(BrainChildOutcome::Completed)
 }
 
 fn remaining_budget(budgets: &HashMap<String, usize>, conversation_id: &str) -> usize {

@@ -1928,6 +1928,25 @@ impl Peer for Session {
     }
 
     fn retain_on_loss(&mut self, events: &mut Vec<EventKind>) {
+        if !self.native_subagents
+            && let Some(brain) = self.brain.clone()
+        {
+            let staged = brain.take_staged_bounded(usize::MAX);
+            if !staged.is_empty() {
+                let poll_seq = self.advance_poll_seq();
+                let mut converted = Vec::new();
+                apply_brain_deltas_into(
+                    &mut converted,
+                    &self.id,
+                    &self.permission_policy,
+                    poll_seq,
+                    &mut self.prompt,
+                    &mut self.children,
+                    staged,
+                );
+                self.pending_brain_events.extend(converted);
+            }
+        }
         if !self.pending_brain_events.is_empty() {
             let mut queued: Vec<EventKind> = self.pending_brain_events.drain(..).collect();
             queued.append(events);
@@ -2892,5 +2911,50 @@ mod brain_sync_tests {
             sync.take_staged_bounded(100).is_empty(),
             "no child delta may remain staged after drain_turn_end"
         );
+    }
+
+    #[test]
+    fn retain_on_loss_flushes_staged_brain_deltas_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("brain");
+        write_meta(&root, "sess-loss", "child-loss");
+        append_tx(
+            &root,
+            "child-loss",
+            &json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 1,
+                "status": "DONE",
+                "content": "Observed right before EOF.",
+                "tool_calls": []
+            }),
+        );
+
+        let sync = Arc::new(BrainSync::new(BrainObserver::new(
+            "sess-loss".to_owned(),
+            root,
+            false,
+        )));
+        sync.enqueue_trigger("invoke_subagent", None);
+        assert!(sync.poll_blocking(PollMode::Live, 100));
+
+        let mut session = Session {
+            id: Some(acp::SessionId::new("sess-loss")),
+            brain: Some(Arc::clone(&sync)),
+            ..Default::default()
+        };
+        let mut tail = Vec::new();
+        session.retain_on_loss(&mut tail);
+
+        assert!(tail.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentStarted(start) if start.sub_agent.0 == "child-loss"
+        )));
+        assert!(tail.iter().any(|kind| matches!(
+            kind,
+            EventKind::SubAgentMessage { sub_agent, text, .. }
+                if sub_agent.0 == "child-loss" && text == "Observed right before EOF."
+        )));
+        assert!(sync.take_staged_bounded(100).is_empty());
     }
 }
