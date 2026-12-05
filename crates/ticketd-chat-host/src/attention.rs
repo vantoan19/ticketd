@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use crate::conditions::ChatProblemKind;
 use crate::{ChatLive, InteractionKind, ProblemKind, TurnEnding};
 use serde::Serialize;
-use ticketd_core::{Chat, ChatAgentChange, ChatTurn, ChatTurnState};
+use ticketd_core::{
+    BackgroundTaskKind, BackgroundTaskState, Chat, ChatAgentChange, ChatBackgroundTask, ChatTurn,
+    ChatTurnState,
+};
 
 /// How long "Done" waits before it notifies, so a turn that continues at once does not.
 pub const QUIET_WINDOW: Duration = Duration::from_millis(1500);
@@ -24,7 +27,7 @@ pub enum Rank {
     /// Shown until seen; a seen failure is Idle.
     Failed,
     /// The turn and sub-agents ended cleanly while finite background tasks (shell,
-    /// MCP task, workflow) still run; it never blocks Send. Not produced yet (T-UB611).
+    /// MCP task, workflow) still run; it never blocks Send. Done waits until they settle.
     Monitoring,
     /// Shown until seen.
     Done,
@@ -51,6 +54,10 @@ pub struct Status {
     pub label: String,
     /// What it is about; truncated first.
     pub detail: Option<String>,
+    /// Running monitors and long-running processes: a quiet count beside Done or Idle,
+    /// never a reason to hold Done or to show Monitoring. Zero is omitted when serialised.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub quiet_tasks: usize,
     /// What a notification says in place of `line()`, when that is something else: a
     /// sub-agent's approval says its card's title, which names it and what it would do.
     #[serde(skip)]
@@ -103,6 +110,32 @@ pub struct Facts<'a> {
     /// Who asked each request a sub-agent asked, by its interaction ID. A request not
     /// listed is the main agent's.
     pub asking: &'a [Asking],
+    /// The Chat's background tasks, as stored.
+    pub background_tasks: &'a [ChatBackgroundTask],
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// "1 background task", "2 background tasks".
+fn tasks_line(count: usize) -> String {
+    let noun = if count == 1 { "task" } else { "tasks" };
+    format!("{count} background {noun}")
+}
+
+/// Running monitors and daemons: counted quietly, never holding anything back.
+pub fn quiet_tasks(tasks: &[ChatBackgroundTask]) -> usize {
+    tasks
+        .iter()
+        .filter(|task| {
+            task.state == BackgroundTaskState::Running
+                && matches!(
+                    task.kind,
+                    BackgroundTaskKind::Monitor | BackgroundTaskKind::Daemon
+                )
+        })
+        .count()
 }
 
 /// A request a sub-agent asked, as the Chat view words it.
@@ -241,12 +274,14 @@ pub fn status(facts: &Facts<'_>) -> Status {
     // Only an outcome the person has not seen ranks as Failed or Done; a Chat they
     // marked unread keeps the words it had, with the blue dot, and never notifies.
     let unseen = ended.is_some_and(|turn| facts.chat.unseen(turn));
+    let quiet = quiet_tasks(facts.background_tasks);
     let labelled = |rank, word: &str, label: &str, detail: Option<String>| Status {
         rank,
         unseen: unseen || facts.chat.marked_unread,
         word: word.to_owned(),
         label: label.to_owned(),
         detail,
+        quiet_tasks: quiet,
         announcement: None,
     };
     let make = |rank, word: &str, detail: Option<String>| labelled(rank, word, word, detail);
@@ -315,6 +350,17 @@ pub fn status(facts: &Facts<'_>) -> Status {
     if facts.problem == Some((ChatProblemKind::Failed, false)) {
         return make(Rank::Failed, "Failed", facts.failure.map(str::to_owned));
     }
+    // The turn ended cleanly and so did its sub-agents (Working above would have taken
+    // them), but finite background tasks still run: calm, never blocking Send. Done waits
+    // for them. A failed or stopped turn is not masked: it falls through to its own words.
+    let finite = facts
+        .background_tasks
+        .iter()
+        .filter(|task| task.state == BackgroundTaskState::Running && task.kind.holds_monitoring())
+        .count();
+    if finite > 0 && matches!(ended.and_then(TurnEnding::of), Some(TurnEnding::Completed)) {
+        return make(Rank::Monitoring, "Monitoring", Some(tasks_line(finite)));
+    }
     if let Some(count) = facts.stopped_sub_agents.filter(|count| *count > 0) {
         let noun = if count == 1 {
             "sub-agent"
@@ -325,7 +371,26 @@ pub fn status(facts: &Facts<'_>) -> Status {
     }
     // What the turn did, by what is worth most: a record it changed, the files it
     // changed, then the first words of its reply.
+    // A background task that failed after the turn began is said first: the turn itself
+    // was fine, and nothing else on the row would tell.
+    let failed_tasks = ended.map_or(0, |turn| {
+        facts
+            .background_tasks
+            .iter()
+            .filter(|task| {
+                task.state == BackgroundTaskState::Failed
+                    && task
+                        .ended_at
+                        .as_deref()
+                        .is_some_and(|at| at >= turn.started_at.as_str())
+            })
+            .count()
+    });
     let done = || {
+        if failed_tasks > 0 {
+            let noun = if failed_tasks == 1 { "task" } else { "tasks" };
+            return Some(format!("{failed_tasks} background {noun} failed"));
+        }
         facts
             .first_change
             .map(change_line)

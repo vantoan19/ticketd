@@ -3124,6 +3124,8 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         files_changed: tracker.files_changed(),
         last_response: tracker.last_response.as_deref(),
         stopped_sub_agents: tracker.stopped_sub_agents(),
+        // T-UB627: the Tracker keeps the Chat's tasks and passes them here.
+        background_tasks: &[],
     });
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
         _ if activity != "interrupted" => None,

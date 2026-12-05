@@ -5,6 +5,8 @@
 //! their own tasks and report back as messages, so runtime events and commands keep
 //! being handled while they are pending. Every durable write goes through the core.
 
+mod background_tasks;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
 use std::path::PathBuf;
@@ -109,6 +111,11 @@ pub(crate) enum Command {
     Stop(Reply<()>),
     /// The person's Stop for one sub-agent.
     StopSubAgent {
+        native_id: String,
+        reply: Reply<()>,
+    },
+    /// The person's Stop for one background task.
+    StopBackgroundTask {
         native_id: String,
         reply: Reply<()>,
     },
@@ -466,6 +473,10 @@ pub(crate) struct Supervisor {
     wake_until: Option<Instant>,
     /// What the Chat remembers of this session's sub-agents, by native ID.
     sub_agent_notes: HashMap<String, SubAgentNote>,
+    /// The background tasks running in this runtime, by native ID.
+    background_tasks: HashMap<String, background_tasks::LiveTask>,
+    /// Task output not written yet: (task, run, text), in order.
+    task_output: Vec<(String, Option<String>, String)>,
     /// Direct sub-agents that finished with no turn running and have not been told to the
     /// main agent, for a harness that never resumes it by itself.
     unreported: Vec<Finished>,
@@ -676,6 +687,8 @@ impl Supervisor {
             sub_agent_runs: HashMap::new(),
             wake_until: None,
             sub_agent_notes: HashMap::new(),
+            background_tasks: HashMap::new(),
+            task_output: Vec::new(),
             unreported: Vec::new(),
             wake_after: None,
             wake_polled: Instant::now(),
@@ -798,6 +811,7 @@ impl Supervisor {
             self.queue_read_retry_at,
             self.wake_until,
             self.wake_after.filter(|at| *at > self.wake_polled),
+            self.stale_tasks_due(),
             self.context_retry_at(),
         ]
         .into_iter()
@@ -876,6 +890,7 @@ impl Supervisor {
             }
         }
         batch.extend(self.pending_tools.drain(..).map(|(_, tool)| tool));
+        batch.extend(self.drain_task_output());
         batch.append(&mut observations);
         self.checkpoint_at = None;
         batch
@@ -1069,6 +1084,9 @@ impl Supervisor {
             }
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
+            }
+            Command::StopBackgroundTask { native_id, reply } => {
+                let _ = reply.send(self.stop_background_task(&native_id).await);
             }
             Command::SendSubAgent {
                 native_id,
@@ -1833,6 +1851,7 @@ impl Supervisor {
     fn stop_finds_it_working_at_rest(&self) -> bool {
         let chat = self.chat_id.clone();
         (!self.sub_agents.is_empty()
+            || !self.background_tasks.is_empty()
             || self.has_pending_sub_agent_start()
             || self.lifecycle.has_retired_permission_runtime(&self.chat_id)
             || self.wake_after.is_some()
@@ -2345,7 +2364,12 @@ impl Supervisor {
             sub_agent: NativeSubAgentId::new(native_id),
         };
         match self.drive(handle.stop_sub_agent(request)).await {
-            StopSubAgentOutcome::Asked => Ok(()),
+            StopSubAgentOutcome::Asked => {
+                // What it started stops with it.
+                let tasks = self.stop_tasks_of_sub_agent(native_id);
+                self.send_task_stops(tasks).await;
+                Ok(())
+            }
             StopSubAgentOutcome::NotRunning => Err(HostError::SubAgentGone),
             StopSubAgentOutcome::Unsupported => Err(HostError::SubAgentNotStopped(
                 "this harness cannot stop one sub-agent alone".to_owned(),
@@ -2375,7 +2399,16 @@ impl Supervisor {
             return self.confirm_permission_restart_cleanup().await;
         }
         if self.sub_agents.is_empty() && !pending_child {
-            return Ok(());
+            if self.background_tasks.is_empty() {
+                return Ok(());
+            }
+            // Only tasks run. Each is asked to stop when the harness can, and the harness
+            // runs on; one it cannot stop alone ends with the harness, closed below.
+            if self.tasks_all_stoppable() {
+                let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
+                self.send_task_stops(tasks).await;
+                return Ok(());
+            }
         }
         let running = if main_at_rest {
             self.sub_agents.len()
@@ -2469,6 +2502,9 @@ impl Supervisor {
         };
         self.stop = Some(StopState::Requested);
         self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
+        // Stop reaches the tasks the harness can stop one by one too: they run on past
+        // their turn otherwise.
+        let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
         tokio::spawn(async move {
             let outcome = handle.interrupt(request).await;
             let _ = done.send(Done::Interrupted {
@@ -2478,6 +2514,9 @@ impl Supervisor {
             // The sub-agents run on when their parent's turn is interrupted (Codex): ask
             // each to stop too, after the turn, in one order.
             handle.interrupt_sub_agents(generation).await;
+            for task in tasks {
+                let _ = handle.stop_background_task(task).await;
+            }
         });
     }
 
@@ -3016,6 +3055,17 @@ impl Supervisor {
                 ))
                 .await;
         }
+        // Tasks the harness can stop are asked to before it closes, so what they ran
+        // winds down cleanly; its end is theirs to report meanwhile.
+        if why != StopReason::StorageFailed {
+            let by = if self.stopping_for_person.is_some() {
+                background_tasks::TaskStop::Person
+            } else {
+                background_tasks::TaskStop::Ticketd(why.marker())
+            };
+            let tasks = self.stop_requests_for(None, by);
+            self.send_task_stops(tasks).await;
+        }
         if let Some(active) = &self.active {
             let request = InterruptRequest {
                 generation,
@@ -3054,6 +3104,7 @@ impl Supervisor {
             (None, _) => TurnEnding::StoppedByTicketd(why),
         };
         if unconfirmed.is_none() {
+            self.end_tasks_by_ticketd(why, self.stopping_for_person.is_some());
             self.end_sub_agents_by_ticketd(why);
         }
         self.runtime_gone(ending, false);
@@ -3100,6 +3151,8 @@ impl Supervisor {
 
     /// Nothing more will be observed from the runtime: settle what it left open.
     fn runtime_gone(&mut self, ending: TurnEnding, pause_queue: bool) {
+        // Output still held is written before the loss marks what ran as lost contact.
+        self.forget_tasks();
         let active = self.active.take();
         self.pending_runtime_loss
             .get_or_insert_with(|| PendingRuntimeLoss {
@@ -3725,10 +3778,15 @@ impl Supervisor {
             return Ok(None);
         }
         let chat = self.chat_id.clone();
-        let Ok(lost) = self.core(|core| core.chat_restart_notice(&chat)) else {
+        let Ok((lost, lost_tasks)) = self.core(|core| {
+            Ok((
+                core.chat_restart_notice(&chat)?,
+                core.chat_background_restart_notice(&chat)?,
+            ))
+        }) else {
             return Ok(None);
         };
-        if lost.is_empty() {
+        if lost.is_empty() && lost_tasks.is_empty() {
             return Ok(None);
         }
         let resume = self
@@ -3736,11 +3794,27 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
         let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
+        let task_labels: Vec<String> = lost_tasks
+            .iter()
+            .map(background_tasks::task_label)
+            .collect();
+        // Sub-agents first; a note about both says both, one line each.
+        let mut lines = Vec::new();
+        if !lost.is_empty() {
+            lines.push(lost_sub_agents_text(&titles, resume));
+        }
+        if !lost_tasks.is_empty() {
+            lines.push(background_tasks::lost_background_tasks_text(&task_labels));
+        }
         let note = ChatMessageNote {
-            kind: ChatMessageNoteKind::LostSubAgents,
+            kind: if lost.is_empty() {
+                ChatMessageNoteKind::LostBackgroundTasks
+            } else {
+                ChatMessageNoteKind::LostSubAgents
+            },
             sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
-            background_tasks: Vec::new(),
-            text: lost_sub_agents_text(&titles, resume),
+            background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
+            text: lines.join("\n"),
         };
         // Told with this message, whether or not it gets through: a resend carries the
         // stored note again.
@@ -4559,13 +4633,12 @@ impl Supervisor {
                     ChatToolState::Completed,
                 );
             }
-            // Background tasks are contract only for now; T-UB611 records them.
-            EventKind::BackgroundTaskStarted(_)
-            | EventKind::BackgroundTaskUpdated(_)
-            | EventKind::BackgroundTaskProgress(_)
-            | EventKind::BackgroundTaskOutputDelta(_)
-            | EventKind::BackgroundTaskEnded(_)
-            | EventKind::BackgroundTasksSnapshot(_) => {}
+            EventKind::BackgroundTaskStarted(start) => self.task_started(start, &run),
+            EventKind::BackgroundTaskUpdated(update) => self.task_updated(update, &run),
+            EventKind::BackgroundTaskProgress(progress) => self.task_progress(progress),
+            EventKind::BackgroundTaskOutputDelta(delta) => self.task_output(delta),
+            EventKind::BackgroundTaskEnded(end) => self.task_ended(end),
+            EventKind::BackgroundTasksSnapshot(snapshot) => self.task_snapshot(snapshot, &run),
             EventKind::SubAgentDirectInput {
                 sub_agent,
                 available,
@@ -5221,6 +5294,9 @@ impl Supervisor {
         if self.checkpoint_at.is_some_and(|at| at <= now) {
             self.record(Vec::new());
         }
+        if self.stale_tasks_due().is_some_and(|at| at <= now) {
+            self.settle_stale_tasks(now);
+        }
         if self.wake_until.is_some_and(|at| at <= now) {
             // The main agent did not resume: the Chat is quiet.
             self.wake_until = None;
@@ -5317,6 +5393,7 @@ impl Supervisor {
             },
             running: self.runtime.is_some(),
             sub_agents: self.sub_agents.len(),
+            background_tasks: self.background_tasks.len(),
             sub_agent_starting,
             sub_agent_direct_input: self.runtime.as_ref().map_or_else(HashSet::new, |runtime| {
                 runtime.sub_agent_direct_input.clone()
@@ -5486,6 +5563,8 @@ mod tests {
     use crate::testing::FakeAdapter;
     use std::path::Path;
     use ticketd_core::{NewChat, WorkspaceSession};
+
+    mod background;
 
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
