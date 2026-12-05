@@ -20,15 +20,17 @@ use ticketd_chat_host::{
 };
 use ticketd_core::harnesses::ResumePolicy;
 use ticketd_core::{
-    BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent, ChatCreationReplay, ChatDelivery,
-    ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner,
-    ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
-    MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
-    Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
+    BackgroundTaskState, BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent,
+    ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatInputStanding, ChatItem, ChatLink,
+    ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner, ChatQueueEdit, ChatRecord, ChatRole,
+    ChatStartPicks, ChatSubmissionIntent, ChatTurnState, MAX_BACKUP_FILE_BYTES, ManagedWorktree,
+    NewChat, NewManagedWorktree, Project, ReviewHandoff, Workspace, WorkspaceGuard,
+    WorktreeAvailability, WorktreeBranchChoices,
 };
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
+use crate::background_task_output::{self, Source as OutputSource, TaskOutput};
 use crate::chat_reports::{self, HarnessOptionsView, SettingChangeView};
 use crate::chat_view::HarnessFound;
 use crate::chat_view::{
@@ -861,7 +863,13 @@ fn surroundings(
         .filter(|record| record.trashed)
         .map(|record| record.id)
         .collect();
+    let background_restart_notice = workspace
+        .chat_background_restart_notice(&chat.id)?
+        .into_iter()
+        .map(|task| task.id)
+        .collect();
     Ok(Surroundings {
+        background_restart_notice,
         trashed_links,
         workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
@@ -1543,7 +1551,8 @@ impl Chats {
         self.rows_built.fetch_add(1, Ordering::SeqCst);
         let snapshot = workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?;
         // The sub-agents too: a row names the one that asks for approval.
-        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents);
+        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
+            .with_background_tasks(&snapshot.background_tasks);
         // A request still waiting keeps its asker, however much history came after it.
         for request in live_requests_outside(workspace, &chat.id, live, &snapshot.items)? {
             tracker.note(&request);
@@ -2309,7 +2318,8 @@ impl Chats {
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let workspace = self.workspace()?;
         let mut tracker =
-            Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
+            Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents)
+                .with_background_tasks(&attached.snapshot.background_tasks);
         if let Some(before) = history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()) {
             tracker.older_sub_agent_tools =
                 workspace.chat_sub_agent_tools_before(chat_id, before)?;
@@ -2464,8 +2474,14 @@ impl Chats {
                         match change.record {
                             // Read above; what shows of it is told with the Chat's state.
                             ChatRecord::SubAgent(_) => {}
-                            // Told with the Chat's state once the bridge fills it (T-UB627).
-                            ChatRecord::BackgroundTask(_) => {}
+                            // Told with the Chat's state, which is read again after every update.
+                            ChatRecord::BackgroundTask(record) => {
+                                // A task that lost contact joins the notice read from the store.
+                                if record.state == BackgroundTaskState::Lost {
+                                    view.around = None;
+                                }
+                                view.tracker.note_background_task(&record);
+                            }
                             ChatRecord::Chat(chat) => {
                                 view.chat = chat;
                                 view.around = None;
@@ -3000,6 +3016,49 @@ impl Chats {
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
     /// running is a stale view, not a failure.
+    /// The Chat's task `task_id` (`BackgroundTaskView::id`) and its harness.
+    fn background_task(
+        &self,
+        chat_id: &str,
+        task_id: &str,
+    ) -> Outcome<(ChatBackgroundTask, String)> {
+        let workspace = self.workspace()?;
+        let chat = workspace.chat(chat_id)?;
+        let task = workspace
+            .chat_background_tasks(chat_id)?
+            .into_iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| stale("This background task no longer exists."))?;
+        Ok((task, chat.harness))
+    }
+
+    /// One read of a task's log: the text ticketd stored, or for a Claude Code task that
+    /// ended, the exact file the harness recorded for it (never a path from the caller).
+    /// A task with no output yet reads as empty text; a recorded file that is gone reads as
+    /// empty and complete; a file that is not safe to read is `failed`.
+    pub async fn background_task_output(
+        &self,
+        chat_id: &str,
+        task_id: &str,
+        offset: Option<u64>,
+    ) -> Outcome<TaskOutput> {
+        let (task, harness) = self.background_task(chat_id, task_id)?;
+        let ended = task.state != BackgroundTaskState::Running;
+        match background_task_output::source(&task, &harness).0 {
+            OutputSource::Rpc => Ok(background_task_output::stored(&task, offset)),
+            OutputSource::None => Ok(TaskOutput::empty(ended)),
+            OutputSource::File => {
+                let recorded = task.output_file;
+                tokio::task::spawn_blocking(move || {
+                    background_task_output::from_file(recorded.as_deref(), offset)
+                })
+                .await
+                .map_err(|_| failed("The log could not be read."))?
+                .map_err(|error| failed(error.message()))
+            }
+        }
+    }
+
     pub async fn stop_sub_agent(&self, chat_id: &str, sub_agent: &str) -> Outcome<()> {
         Ok(self.host()?.stop_sub_agent(chat_id, sub_agent).await?)
     }

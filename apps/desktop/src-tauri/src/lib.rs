@@ -4,6 +4,7 @@ mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
 mod automation_runner;
+mod background_task_output;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
@@ -3576,6 +3577,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_send_queued_now,
             chat_commands::chat_stop,
             chat_commands::chat_stop_sub_agent,
+            chat_commands::chat_background_task_output,
             chat_commands::chat_send_sub_agent,
             chat_commands::chat_answer,
             chat_commands::chat_resolve_uncertain,

@@ -952,6 +952,20 @@ pub async fn chat_stop_sub_agent(
     bridge.chats.stop_sub_agent(&chat_id, &sub_agent).await
 }
 
+/// One read of a background task's log, from `offset` (a byte offset into the whole log).
+#[tauri::command]
+pub async fn chat_background_task_output(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    task_id: String,
+    offset: Option<u64>,
+) -> Outcome<crate::background_task_output::TaskOutput> {
+    bridge
+        .chats
+        .background_task_output(&chat_id, &task_id, offset)
+        .await
+}
+
 #[tauri::command]
 pub async fn chat_answer(
     bridge: State<'_, ChatBridge>,

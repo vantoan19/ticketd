@@ -15,13 +15,15 @@ use ticketd_chat_host::{
 };
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
-    Chat, ChatAgentChange, ChatAttachment, ChatDelivery, ChatInputStanding, ChatInteraction,
+    BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, Chat, ChatAgentChange,
+    ChatAttachment, ChatBackgroundTask, ChatDelivery, ChatInputStanding, ChatInteraction,
     ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner,
     ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState,
     ChatSubAgentStopper, ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn,
     ChatTurnStarter, ChatTurnState, SuggestedTicket,
 };
 
+use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
@@ -636,6 +638,12 @@ pub struct BackgroundTaskView {
     pub output_available: bool,
     /// `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
     pub output_source: &'static str,
+    /// Claude's recorded log path: shown in the log footer, never read through this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_file: Option<String>,
+    /// The exit code the harness reported, when it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// The sub-agents that lost contact when ticketd quit, until the person's next message
@@ -643,6 +651,9 @@ pub struct BackgroundTaskView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
+    /// `BackgroundTaskView::id`s that lost contact; absent when none did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<String>,
     pub resume: bool,
 }
 
@@ -754,6 +765,13 @@ pub struct Summary {
     pub muted: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub quiet_tasks: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The history a fresh session was started with. It is known only for the run of
@@ -786,6 +804,9 @@ pub struct Surroundings {
     pub checked_turn: Option<String>,
     /// Ids of linked records now in the trash.
     pub trashed_links: Vec<String>,
+    /// Ids of the background tasks that lost contact when ticketd quit and that no message
+    /// has told the harness about yet.
+    pub background_restart_notice: Vec<String>,
 }
 
 /// What a view has to remember from the history it has seen, because a change names
@@ -831,6 +852,8 @@ pub struct Tracker {
     /// Every sub-agent of the Chat with its runs, oldest first. A run row names its
     /// sub-agent here, and a Step finds the run it ran in by where it was recorded.
     sub_agents: Vec<ChatSubAgent>,
+    /// Every background task of the Chat, oldest first.
+    background_tasks: Vec<ChatBackgroundTask>,
     /// The Steps sub-agents ran, by tool id: they are kept apart from the main agent's
     /// turn, and read again when their run ends.
     sub_agent_tools: HashMap<String, ChatTool>,
@@ -892,6 +915,46 @@ impl Tracker {
         let mut tracker = Self::from_items(items);
         tracker.sub_agents = sub_agents.to_vec();
         tracker
+    }
+
+    /// Starts from every background task of the Chat.
+    pub fn with_background_tasks(mut self, tasks: &[ChatBackgroundTask]) -> Self {
+        self.background_tasks = tasks.to_vec();
+        self
+    }
+
+    /// A background task's record changed.
+    pub fn note_background_task(&mut self, record: &ChatBackgroundTask) {
+        match self
+            .background_tasks
+            .iter_mut()
+            .find(|kept| kept.id == record.id)
+        {
+            Some(kept) => *kept = record.clone(),
+            None => {
+                self.background_tasks.push(record.clone());
+                self.background_tasks.sort_by_key(|task| task.position);
+            }
+        }
+    }
+
+    /// The Chat's background tasks as the screens read them.
+    pub fn background_task_views(&self, chat: &Chat) -> Vec<BackgroundTaskView> {
+        background_task_views(&self.background_tasks, chat, chrono::Utc::now())
+    }
+
+    /// Running monitor and daemon tasks.
+    pub fn quiet_tasks(&self) -> usize {
+        self.background_tasks
+            .iter()
+            .filter(|task| {
+                task.state == BackgroundTaskState::Running
+                    && matches!(
+                        task.kind,
+                        BackgroundTaskKind::Monitor | BackgroundTaskKind::Daemon
+                    )
+            })
+            .count()
     }
 
     /// A sub-agent's record changed.
@@ -2971,8 +3034,11 @@ pub fn chat_state(
             && live.sending.is_empty()
             && (live.sub_agents > 0 || live.sub_agent_starting || live.waking))
             .then_some(false),
-        restart_notice: (!chat.restart_notice.is_empty()).then(|| RestartNotice {
+        restart_notice: (!chat.restart_notice.is_empty()
+            || !around.background_restart_notice.is_empty())
+        .then(|| RestartNotice {
             sub_agents: chat.restart_notice.clone(),
+            background_tasks: around.background_restart_notice.clone(),
             resume: descriptor(&chat.harness)
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
@@ -3034,9 +3100,77 @@ pub fn chat_state(
             })
             .collect(),
         sub_agents: tracker.sub_agent_views(chat, live),
-        // Filled by the background task view (T-UB627).
-        background_tasks: Vec::new(),
+        background_tasks: tracker.background_task_views(chat),
     }
+}
+
+fn background_stopper_word(stopper: BackgroundTaskStopper) -> &'static str {
+    match stopper {
+        BackgroundTaskStopper::Person => "person",
+        BackgroundTaskStopper::Ticketd => "ticketd",
+        BackgroundTaskStopper::MainAgent => "main_agent",
+        BackgroundTaskStopper::Harness => "harness",
+    }
+}
+
+/// Whether the harness can stop one task alone and this one still runs.
+pub fn background_task_stoppable(task: &ChatBackgroundTask, harness: &str) -> bool {
+    task.state == BackgroundTaskState::Running
+        && descriptor(harness).is_some_and(|descriptor| {
+            descriptor.background_tasks.supported && descriptor.background_tasks.stop
+        })
+}
+
+/// A Chat's background tasks, oldest first, as the screens read them at `now`.
+fn background_task_views(
+    tasks: &[ChatBackgroundTask],
+    chat: &Chat,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<BackgroundTaskView> {
+    let moment = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .ok()
+            .map(|at| at.with_timezone(&chrono::Utc))
+    };
+    tasks
+        .iter()
+        .map(|task| {
+            let running = task.state == BackgroundTaskState::Running;
+            let (source, available) = background_task_output::source(task, &chat.harness);
+            let elapsed = moment(&task.started_at).and_then(|started| {
+                let until = if running {
+                    Some(now)
+                } else {
+                    task.ended_at.as_deref().and_then(moment)
+                }?;
+                u64::try_from((until - started).num_milliseconds()).ok()
+            });
+            BackgroundTaskView {
+                id: task.id.clone(),
+                native_id: task.native_id.clone(),
+                kind: task.kind.as_str(),
+                state: task.state.as_str(),
+                owner: task.owner.clone(),
+                tool_id: task.tool_id.clone(),
+                title: task.title.clone().unwrap_or_default(),
+                command: task.command.clone(),
+                summary: task.summary.clone(),
+                stopped_by: task
+                    .stopped_by
+                    .filter(|_| task.state == BackgroundTaskState::Stopped)
+                    .map(background_stopper_word),
+                stop_reason: task.stop_reason.clone(),
+                started_at: task.started_at.clone(),
+                ended_at: task.ended_at.clone(),
+                elapsed_ms: elapsed,
+                stoppable: background_task_stoppable(task, &chat.harness),
+                output_available: available,
+                output_source: source.word(),
+                output_file: task.output_file.clone(),
+                exit_code: task.exit_code,
+            }
+        })
+        .collect()
 }
 
 /// Work the host reports as waiting on a session that has not started a turn yet is
@@ -3198,18 +3332,22 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         current_step,
         muted: chat.muted,
         pinned: chat.pinned,
+        quiet_tasks: tracker.quiet_tasks(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Chat, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool,
+        BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask,
+        ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool,
         ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings, Tracker,
-        chat_state, items, opening, request, steps,
+        background_task_stoppable, background_task_views, chat_state, items, opening, request,
+        steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
+    use ticketd_chat_host::attention;
     use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
     use ticketd_core::ChatSessionOrigin;
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
@@ -5121,6 +5259,180 @@ mod tests {
         }
         tracker.note(&later);
         assert_eq!(tracker.stopped_sub_agents(), None);
+    }
+
+    fn bg_task(
+        id: &str,
+        kind: BackgroundTaskKind,
+        state: BackgroundTaskState,
+        edit: impl FnOnce(&mut ChatBackgroundTask),
+    ) -> ChatBackgroundTask {
+        let mut task = ChatBackgroundTask {
+            id: format!("bt-{id}"),
+            native_id: format!("toolu_{id}"),
+            run_id: None,
+            kind,
+            owner: None,
+            tool_id: None,
+            turn_id: None,
+            state,
+            stopped_by: None,
+            stop_reason: None,
+            title: Some(format!("Task {id}")),
+            command: None,
+            summary: None,
+            output_file: None,
+            output_preview: String::new(),
+            detail: None,
+            exit_code: None,
+            payload: "{}".to_owned(),
+            position: 1,
+            started_at: "2026-12-05T10:00:00Z".to_owned(),
+            ended_at: None,
+            updated_at: "2026-12-05T10:00:00Z".to_owned(),
+        };
+        edit(&mut task);
+        task
+    }
+
+    /// The pinned shape of `ChatState.background_tasks`; the frontend test parses the same file.
+    #[test]
+    fn background_task_views_match_the_pinned_fixture_the_frontend_parses() {
+        use BackgroundTaskKind::*;
+        use BackgroundTaskState::*;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-05T10:05:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let claude = claude_chat(None);
+        let claude_tasks = vec![
+            bg_task("run", Command, Running, |task| {
+                task.owner = Some("sa-tests".into());
+                task.tool_id = Some("tool-bt-run".into());
+                task.command = Some("npm test".into());
+                task.summary = Some("12 of 40 tests".into());
+                task.output_preview = "ok\n".into();
+            }),
+            bg_task("watch", Monitor, Running, |task| task.position = 2),
+            bg_task("done", Command, Completed, |task| {
+                task.position = 3;
+                task.ended_at = Some("2026-12-05T10:02:00Z".into());
+                task.output_file = Some("/tmp/claude/tasks/done.output".into());
+            }),
+            bg_task("stop", Command, Stopped, |task| {
+                task.position = 4;
+                task.stopped_by = Some(BackgroundTaskStopper::Person);
+                task.stop_reason = Some("turned_off".into());
+                task.ended_at = Some("2026-12-05T10:01:00Z".into());
+                task.output_file = Some("/tmp/claude/tasks/stop.output".into());
+            }),
+            bg_task("lost", Workflow, Lost, |task| {
+                task.position = 5;
+                task.ended_at = Some("2026-12-05T10:03:00Z".into());
+            }),
+        ];
+        let codex = chat(None);
+        let codex_tasks = vec![
+            bg_task("failed", Command, Failed, |task| {
+                task.command = Some("cargo build".into());
+                task.exit_code = Some(1);
+                task.ended_at = Some("2026-12-05T10:01:30Z".into());
+                task.output_preview = "error[E0425]\n".into();
+                task.payload = "{\"output_bytes\":13}".into();
+            }),
+            bg_task("serve", Daemon, Running, |task| task.position = 2),
+        ];
+        let sent = json!({
+            "claude-code": background_task_views(&claude_tasks, &claude, now),
+            "codex": background_task_views(&codex_tasks, &codex, now),
+        });
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../src/features/chats/background-tasks-view.fixture.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            sent,
+            expected,
+            "the view now sends:\n{}",
+            serde_json::to_string_pretty(&sent).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_task_is_stoppable_only_while_it_runs_and_its_harness_can_stop_one() {
+        use BackgroundTaskKind::Command;
+        let running = bg_task("a", Command, BackgroundTaskState::Running, |_| {});
+        let ended = bg_task("b", Command, BackgroundTaskState::Completed, |_| {});
+        assert!(background_task_stoppable(&running, "claude-code"));
+        assert!(background_task_stoppable(&running, "codex"));
+        assert!(!background_task_stoppable(&running, "antigravity"));
+        assert!(!background_task_stoppable(&ended, "claude-code"));
+        assert!(!background_task_stoppable(&running, "unknown"));
+    }
+
+    #[test]
+    fn a_chat_state_has_no_tasks_key_until_one_exists_and_names_lost_ones_in_the_notice() {
+        let chat = claude_chat(None);
+        let live = ChatLive::idle();
+        let around = Surroundings::default();
+        let none =
+            serde_json::to_value(chat_state(&chat, &live, &Tracker::default(), &around)).unwrap();
+        assert!(none.get("background_tasks").is_none());
+        assert!(none.get("restart_notice").is_none());
+
+        let task = bg_task(
+            "x",
+            BackgroundTaskKind::Command,
+            BackgroundTaskState::Lost,
+            |_| {},
+        );
+        let tracker = Tracker::default().with_background_tasks(std::slice::from_ref(&task));
+        let around = Surroundings {
+            background_restart_notice: vec!["bt-x".to_owned()],
+            ..Surroundings::default()
+        };
+        let state = serde_json::to_value(chat_state(&chat, &live, &tracker, &around)).unwrap();
+        assert_eq!(state["background_tasks"][0]["state"], "lost");
+        assert_eq!(
+            state["restart_notice"],
+            json!({"sub_agents": [], "background_tasks": ["bt-x"], "resume": true})
+        );
+    }
+
+    #[test]
+    fn a_noted_task_replaces_its_record_and_the_quiet_count_is_running_monitors_and_daemons() {
+        use BackgroundTaskKind::*;
+        let mut tracker = Tracker::default().with_background_tasks(&[
+            bg_task("m", Monitor, BackgroundTaskState::Running, |_| {}),
+            bg_task("c", Command, BackgroundTaskState::Running, |task| {
+                task.position = 2
+            }),
+        ]);
+        assert_eq!(tracker.quiet_tasks(), 1);
+        tracker.note_background_task(&bg_task(
+            "d",
+            Daemon,
+            BackgroundTaskState::Running,
+            |task| {
+                task.position = 3;
+            },
+        ));
+        assert_eq!(tracker.quiet_tasks(), 2);
+        tracker.note_background_task(&bg_task("m", Monitor, BackgroundTaskState::Stopped, |_| {}));
+        assert_eq!(tracker.quiet_tasks(), 1);
+        let ids: Vec<_> = tracker
+            .background_task_views(&claude_chat(None))
+            .into_iter()
+            .map(|view| view.id)
+            .collect();
+        assert_eq!(ids, ["bt-m", "bt-c", "bt-d"]);
+    }
+
+    #[test]
+    fn the_monitoring_rank_serialises_in_snake_case() {
+        assert_eq!(
+            serde_json::to_value(attention::Rank::Monitoring).unwrap(),
+            json!("monitoring")
+        );
     }
 
     #[test]
