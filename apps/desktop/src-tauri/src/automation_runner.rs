@@ -9,7 +9,7 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 use ticketd_automation_runner::{Notifier, Runner};
-use ticketd_chat_host::WorkspaceOpener;
+use ticketd_chat_host::{HostError, WorkspaceOpener};
 use ticketd_core::Error;
 
 use crate::chats::Chats;
@@ -107,6 +107,12 @@ impl AutomationRunner {
         if let Some(runner) = slot.as_ref() {
             return Ok(runner.clone());
         }
+        // Chat startup replays its accepted observations before the runner
+        // reconciles abandoned runs from the previous process.
+        self.chats.automation_host().map_err(|error| match error {
+            HostError::Core(error) => error,
+            error => Error::AutomationRun(error.to_string()),
+        })?;
         let chats = Arc::clone(&self.chats);
         let runner = Runner::new(
             Arc::clone(&self.open_workspace),
@@ -166,11 +172,11 @@ pub(crate) async fn run(runner: AutomationRunner) {
     let _ = STARTED.set(());
     let mut seen = 0;
     loop {
-        let busy = runner.host_available() && {
+        let busy = {
             let runner = runner.clone();
-            // The pass reads SQLite and may run the CLI: off the async threads.
-            // It starts its runs on this runtime, which a blocking thread is in.
-            tauri::async_runtime::spawn_blocking(move || runner.pass())
+            // Host recovery and the pass use SQLite: keep both off the async threads.
+            // The pass starts its runs on this runtime, which a blocking thread is in.
+            tauri::async_runtime::spawn_blocking(move || runner.host_available() && runner.pass())
                 .await
                 .unwrap_or(true)
         };

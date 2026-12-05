@@ -67,6 +67,8 @@ pub(crate) struct BridgeFailure {
     /// For `batch_operation`, the kind of the rejected operation's failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safety_backup: Option<String>,
     message: String,
 }
 
@@ -80,6 +82,7 @@ impl BridgeFailure {
             code,
             index: None,
             cause: None,
+            safety_backup: None,
             message,
         }
     }
@@ -141,7 +144,12 @@ impl From<ticketd_core::Error> for BridgeFailure {
                 code: "batch_operation",
                 index: Some(index),
                 cause: Some(source.kind().code()),
+                safety_backup: None,
                 message: source.to_string(),
+            },
+            ticketd_core::Error::InstalledWorkspaceUnavailable { ref safety, .. } => Self {
+                safety_backup: Some(safety.display().to_string()),
+                ..Self::coded(error.kind().code(), error.to_string())
             },
             ticketd_core::Error::DependencyReviewChanged
             | ticketd_core::Error::SyncReviewChanged

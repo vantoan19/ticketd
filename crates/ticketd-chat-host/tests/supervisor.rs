@@ -11,15 +11,18 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
+use ticketd_chat_host::testing::{
+    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
+    chat_host_with_durable_pending_bytes, chat_host_with_memory,
+};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
     DELIVERY_CONFIRMATION_TIMEOUT, DeliveryEvidence, EventKind, HarnessAdapter, HostError,
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
-    InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
-    NoticeKind, Problem, ProblemKind, ProviderDetail, QuestionAnswer, ResumeMode,
-    RuntimeGeneration, SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState,
+    InteractionResolution, InterruptOutcome, NativeItemId, NativeRequestId, NativeSessionId,
+    NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer,
+    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState,
     Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
     UnconfirmedCleanup, WorkspaceOpener, problem_kind,
@@ -30,11 +33,11 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition, Chat,
-    ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision, ChatInteractionState, ChatItem,
-    ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin,
-    ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step,
-    StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
+    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
+    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
+    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
+    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 
 #[path = "../../ticketd-core/tests/support/worktree_git.rs"]
@@ -267,17 +270,32 @@ fn start_host(
     storage_up: &Arc<AtomicBool>,
     fake: &FakeAdapter,
 ) -> ChatHost {
+    chat_host_with_memory(
+        workspace_opener(path, storage_up),
+        vec![Arc::new(fake.clone())],
+    )
+    .unwrap()
+}
+
+fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
     let (path, storage_up) = (path.to_owned(), storage_up.clone());
-    let opener: WorkspaceOpener = Arc::new(move || {
+    Arc::new(move || {
         if storage_up.load(Ordering::SeqCst) {
             WorkspaceSession::for_file(&path)?.workspace()
         } else {
             Err(Error::NoDataDirectory)
         }
-    });
+    })
+}
+
+fn start_durable_host(
+    path: &std::path::Path,
+    storage_up: &Arc<AtomicBool>,
+    fake: &FakeAdapter,
+) -> ChatHost {
     ChatHost::new(
-        opener,
-        vec![Arc::new(fake.clone()) as Arc<dyn HarnessAdapter>],
+        workspace_opener(path, storage_up),
+        vec![Arc::new(fake.clone())],
     )
     .unwrap()
 }
@@ -319,6 +337,1170 @@ fn text_delta(text: &str) -> EventKind {
 
 fn approve(decision: ApprovalDecision) -> InteractionAnswer {
     InteractionAnswer::Approval(decision)
+}
+
+async fn eventually(check: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !check() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the Chat did not reach the expected state"));
+}
+
+fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let path = f.path.clone();
+    let locked = Arc::new(AtomicBool::new(false));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let gate = locked.clone();
+    let retries = attempts.clone();
+    f.host = ChatHost::new(
+        Arc::new(move || {
+            if gate.load(Ordering::SeqCst) {
+                retries.fetch_add(1, Ordering::SeqCst);
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        vec![Arc::new(f.fake.clone())],
+    )
+    .unwrap();
+    (locked, attempts)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn normal_startup_recovers_a_turn_accepted_before_workspace_commit() {
+    recover_after_exit(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn normal_startup_reuses_the_receipt_after_workspace_commit_before_cleanup() {
+    recover_after_exit(true).await;
+}
+
+async fn recover_after_exit(after_commit: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "save_chat_history_then_exit"])
+        .env("TICKETD_CHAT_RECOVERY_TEST_DIRECTORY", dir.path());
+    if after_commit {
+        command.env("TICKETD_CHAT_RECOVERY_TEST_AFTER_COMMIT", "1");
+    }
+    let child = command.output().unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(if after_commit { 24 } else { 23 }),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+
+    let path = dir.path().join("workspace.sqlite3");
+    let chat_id = std::fs::read_to_string(dir.path().join("chat-id")).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let previous = workspace.chat_latest_turn(&chat_id).unwrap().unwrap();
+    let expected = if after_commit {
+        ChatTurnState::Interrupted
+    } else {
+        ChatTurnState::Completed
+    };
+    assert_eq!(
+        previous.state,
+        if after_commit {
+            expected
+        } else {
+            ChatTurnState::Active
+        }
+    );
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&path).unwrap();
+    assert!(cutoff.accepted() > 0);
+    assert!(!cutoff.settled().unwrap());
+    let original_position = workspace.chat_change_sequence().unwrap();
+    let ticket = std::fs::read_to_string(dir.path().join("ticket-reference")).unwrap();
+    workspace.act_for_chat(&chat_id).unwrap();
+    workspace
+        .add_activity(&ticket, "After the ending", Some("codex"))
+        .unwrap();
+    drop(workspace);
+
+    let fake = FakeAdapter::codex();
+    let host = start_durable_host(&path, &Arc::new(AtomicBool::new(true)), &fake);
+    let (view, _) = host.attach(&chat_id).await.unwrap();
+    assert_eq!(
+        view.snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(
+                item, ChatItem::Message(message) if message.role == ChatRole::Assistant
+                    && message.text == "The build passed." && message.complete
+            ))
+            .count(),
+        1
+    );
+    assert!(view.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Started 🦀 and finished." && message.complete
+    )));
+    assert_eq!(
+        view.snapshot.items.iter().filter(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.name == "Build check" && tool.output.as_deref() == Some("Passed")
+        )).count(),
+        1
+    );
+    let workspace = Workspace::open(&path).unwrap();
+    let recovered = workspace.chat_latest_turn(&chat_id).unwrap().unwrap();
+    assert_eq!(recovered.id, previous.id);
+    assert_eq!(recovered.state, expected);
+    if after_commit {
+        assert_eq!(workspace.chat_change_sequence().unwrap(), original_position);
+    } else {
+        assert!(workspace.chat_change_sequence().unwrap() > original_position);
+    }
+    assert!(cutoff.settled().unwrap());
+    let receipt = workspace
+        .chat_latest_tool_input(&chat_id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ticketd_core::ChatAgentChange>>(&receipt).unwrap(),
+        [ticketd_core::ChatAgentChange::Update {
+            reference: ticket,
+            excerpt: "Before the ending".into()
+        }],
+    );
+    assert!(fake.opens().is_empty());
+    assert!(fake.written().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn save_chat_history_then_exit() {
+    let Some(dir) = std::env::var_os("TICKETD_CHAT_RECOVERY_TEST_DIRECTORY") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let path = dir.join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let fake = FakeAdapter::codex();
+    let chat = new_chat(&mut workspace, fake.harness().key.as_str(), &dir);
+    let ticket = workspace.create_ticket("Record the build").unwrap();
+    drop(workspace);
+    std::fs::write(dir.join("chat-id"), &chat.id).unwrap();
+    std::fs::write(dir.join("ticket-reference"), &ticket.reference).unwrap();
+    let after_commit = std::env::var_os("TICKETD_CHAT_RECOVERY_TEST_AFTER_COMMIT").is_some();
+    let storage_up = Arc::new(AtomicBool::new(true));
+    let host = if after_commit {
+        chat_host_before_journal_cleanup(
+            workspace_opener(&path, &storage_up),
+            vec![Arc::new(fake.clone())],
+            |batch| {
+                if batch.turn_end.is_some() {
+                    std::process::exit(24);
+                }
+            },
+        )
+        .unwrap()
+    } else {
+        start_durable_host(&path, &storage_up, &fake)
+    };
+    host.send(&chat.id, None, "Check the build", SendMode::Auto)
+        .await
+        .unwrap();
+    eventually(|| {
+        Workspace::open(&path)
+            .unwrap()
+            .chat(&chat.id)
+            .unwrap()
+            .active_turn
+            .is_some()
+    })
+    .await;
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace.act_for_chat(&chat.id).unwrap();
+    workspace
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+    drop(workspace);
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(fake.emit(text_delta("Started 🦀")).await);
+    fake.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("build"),
+        title: "Build check".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Passed".into()),
+        detail: None,
+    })
+    .await;
+    assert!(fake.emit(text_delta(" and finished.")).await);
+    fake.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("final"),
+        text: "The build passed.".into(),
+    })
+    .await;
+    let outcome = if after_commit {
+        TurnOutcome::Interrupted
+    } else {
+        TurnOutcome::Completed
+    };
+    fake.emit(turn_ended(turn_1(), outcome)).await;
+    let journal = path.with_extension("sqlite3.chat-journal.sqlite3");
+    // Idle and saving also hold while the ending waits in memory. Exit only
+    // once the journal holds it, so startup has the ending to replay.
+    let ending_journaled = || {
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|journal| {
+                journal.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chat_pending_observations
+                     WHERE json_extract(CAST(payload AS TEXT), '$.turn_end') IS NOT NULL)",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap_or(false)
+    };
+    eventually(|| {
+        let live = &host.live()[&chat.id];
+        live.activity == Activity::Idle
+            && live.saving
+            && live.problem.is_none()
+            && ending_journaled()
+    })
+    .await;
+    if after_commit {
+        writer.execute_batch("COMMIT").unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        panic!("the ending committed without stopping at cleanup");
+    }
+    std::process::exit(23);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_chat_drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock() {
+    live_chat_drains_ordered_history(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_durable_chat_drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock() {
+    live_chat_drains_ordered_history(true).await;
+}
+
+async fn live_chat_drains_ordered_history(durable: bool) {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    if durable {
+        f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    }
+    f.send("first").await;
+    f.queue("next").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let (_, mut view) = f.host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let locked_at = tokio::time::Instant::now();
+    f.emit(text_delta("Checking the build.")).await;
+    f.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("build"),
+        title: "Build check".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Passed".into()),
+        detail: None,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta == "Checking the build.") {}
+    })
+    .await
+    .unwrap_or_else(|_| panic!("live text should reach the view before the write lock clears"));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Preview(items) if items.iter().any(|item| matches!(item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")))) {}
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the Step result should reach the view before the write lock clears"));
+    let (reopened, _) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(reopened.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Checking the build."
+    )));
+    assert!(reopened.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")
+    )));
+    let interaction = tokio::time::timeout(Duration::from_secs(2), f.request_approval())
+        .await
+        .unwrap_or_else(|_| {
+            panic!("the live Harness should keep reporting requests under the write lock")
+        });
+    f.host
+        .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow))
+        .await
+        .unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("final"),
+        text: "The build passed.".into(),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    tokio::time::sleep_until(locked_at + Duration::from_secs(32)).await;
+    let live = &f.host.live()[&f.chat.id];
+    assert!(live.running);
+    assert!(live.saving);
+    assert!(live.problem.is_none());
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+    assert_eq!(f.submits().len(), 1);
+
+    let cutoff = durable.then(|| ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap());
+    if let Some(cutoff) = &cutoff {
+        assert!(cutoff.accepted() > 0);
+        assert!(!cutoff.settled().unwrap());
+    }
+
+    writer.execute_batch("COMMIT").unwrap();
+    f.wait_for_submissions(2).await;
+    if let Some(cutoff) = &cutoff {
+        assert!(cutoff.settled().unwrap());
+    }
+    assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
+    let history: Vec<_> = f
+        .items()
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message.text),
+            ChatItem::Tool(tool) if tool.name == "Build check" => tool.output,
+            ChatItem::Interaction(interaction) => Some(format!("{:?}", interaction.state)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        history,
+        [
+            "Checking the build.",
+            "Passed",
+            "Answered",
+            "The build passed."
+        ]
+    );
+    assert_eq!(f.submits().len(), 2);
+    assert_eq!(f.submits()[1].text, "next");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    locked.store(true, Ordering::SeqCst);
+    f.emit(text_delta("Before Stop.")).await;
+    eventually(|| attempts.load(Ordering::SeqCst) > 0).await;
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
+        .await
+        .unwrap_or_else(|_| {
+            panic!("Stop should reach the running Harness before checkout succeeds")
+        })
+        .unwrap();
+    eventually(|| {
+        f.fake.written().iter().any(|written| {
+        matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
+    })
+    })
+    .await;
+    assert!(f.host.live()[&f.chat.id].stop.is_some());
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    locked.store(false, Ordering::SeqCst);
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| f.turns()[0].state == ChatTurnState::Interrupted).await;
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_unavailable() {
+    use ticketd_core::ChatAgentChange;
+
+    for missing in [false, true] {
+        let mut f = Fixture::new(FakeAdapter::codex());
+        let (locked, attempts) = checkout_gate(&mut f);
+        let ticket = f.core().create_ticket("Reset email").unwrap();
+        // Keep the WAL open as a warm Workspace does, without taking the file lock
+        // used to make the end boundary unavailable in one variant.
+        let database = rusqlite::Connection::open(&f.path).unwrap();
+        assert_eq!(
+            database
+                .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+                .unwrap(),
+            "wal"
+        );
+        database
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        f.send("Update the ticket").await;
+        eventually(|| {
+            f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        })
+        .await;
+        let before = {
+            let mut writer = f.core();
+            writer.act_for_chat(&f.chat.id).unwrap();
+            writer
+                .add_activity(&ticket.reference, "Before the end", Some("codex"))
+                .unwrap()
+        };
+        if missing {
+            // The conservative fallback excludes a write tied with the end time.
+            eventually(|| {
+                database
+                    .query_row(
+                        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') > ?1",
+                        [&before.reported_at],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            })
+            .await;
+        }
+
+        locked.store(true, Ordering::SeqCst);
+        let exclusive = if missing {
+            let lock_path = f.path.with_extension("sqlite3.lock");
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(lock_path)
+                .unwrap();
+            // The fixture releases each Workspace use before the next event.
+            eventually(|| file.try_lock().is_ok()).await;
+            Some(file)
+        } else {
+            None
+        };
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        eventually(|| {
+            let live = &f.host.live()[&f.chat.id];
+            live.activity == Activity::Idle && live.saving && attempts.load(Ordering::SeqCst) > 0
+        })
+        .await;
+        drop(exclusive);
+        assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+        let after = {
+            let mut writer = f.core();
+            writer.act_for_chat(&f.chat.id).unwrap();
+            writer
+                .add_activity(&ticket.reference, "After the end", Some("codex"))
+                .unwrap()
+        };
+        if !missing {
+            // A timestamp alone could credit both writes. Only the original feed
+            // head distinguishes a later write with the same timestamp.
+            database
+                .execute(
+                    "UPDATE activities SET reported_at = ?1 WHERE id = ?2",
+                    [&before.reported_at, &after.id],
+                )
+                .unwrap();
+        }
+        locked.store(false, Ordering::SeqCst);
+        eventually(|| f.turns()[0].state == ChatTurnState::Completed).await;
+        let record = f
+            .core()
+            .chat_latest_tool_input(&f.chat.id, AGENT_CHANGES_RECORD_NAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<ChatAgentChange>>(&record).unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Before the end".into()
+            }],
+        );
+        assert_eq!(
+            f.items().iter().any(|item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("Ticket attribution") && notice.text.contains("incomplete"))),
+            missing,
+        );
+    }
+}
+
+#[tokio::test]
+async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queued_files() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let file = saved_file();
+    let input = f
+        .core()
+        .save_chat_input_with_attachments(None, &f.chat.id, "Existing queued input", &[file])
+        .unwrap();
+    let snapshot = f.core().chat_snapshot(&f.chat.id, 100).unwrap();
+    // The two Chat journal tables are the only additions in format 127. This
+    // leaves the prior format's database with its ordinary saved Chat records.
+    let old = rusqlite::Connection::open(&f.path).unwrap();
+    old.execute_batch(
+        "DROP TABLE chat_observation_receipts;
+         DROP TABLE chat_workspace_generation;
+         PRAGMA user_version = 126;",
+    )
+    .unwrap();
+    drop(old);
+
+    let host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (reopened, _) = host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(reopened.snapshot.items, snapshot.items);
+    assert_eq!(f.queued(), ["Existing queued input"]);
+    let restored = f.message(&input.id);
+    assert_eq!(restored.attachments, input.attachments);
+    assert_eq!(restored.attachments[0].name, "saved.txt");
+    assert!(f.fake.written().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_can_retry() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("first").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("before-retry"),
+        text: "Progress during the lock".into(),
+    })
+    .await;
+    eventually(|| f.host.live()[&f.chat.id].saving).await;
+    let queue = || {
+        f.host
+            .send(&f.chat.id, Some("queue-command"), "second", SendMode::Queue)
+    };
+    let failure = tokio::time::timeout(Duration::from_secs(1), queue())
+        .await
+        .expect("a busy Workspace does not hold the Chat actor")
+        .unwrap_err();
+    assert!(matches!(failure, HostError::Core(error)
+        if error.kind() == ticketd_core::FailureKind::WorkspaceLocked
+    ));
+    assert!(f.host.live()[&f.chat.id].running);
+    assert!(f.host.live()[&f.chat.id].problem.is_none());
+    assert!(
+        !f.fake
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)))
+    );
+
+    writer.execute_batch("COMMIT").unwrap();
+    let saved = queue().await.unwrap();
+    assert_eq!(queue().await.unwrap(), saved);
+    assert_eq!(f.queued(), ["second"]);
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(f.wait_for_submissions(2).await[1].text, "second");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let copy = f._dir.path().join("older-copy.sqlite3");
+    f.core().backup(&copy).unwrap();
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.queue("keep this input in the original").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    let safety_cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .wait_for_settlement(|| {})
+        .unwrap();
+    locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("after-backup"),
+        text: "Only the original Workspace accepted this.".into(),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        attempts.load(Ordering::SeqCst) > 0 && live.activity == Activity::Idle && live.saving
+    })
+    .await;
+    let original = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(original.accepted() > 0);
+    assert!(!original.settled().unwrap());
+
+    Workspace::restore_at_cutoff(&f.path, &copy, &safety_cutoff).unwrap();
+    locked.store(false, Ordering::SeqCst);
+    eventually(|| {
+        matches!(
+            f.host.live().get(&f.chat.id).and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { detail }) if detail.contains("Workspace was replaced")
+        )
+    })
+    .await;
+    let (restored, _) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(restored.snapshot.items.is_empty());
+    assert!(f.queued().is_empty());
+    assert_eq!(f.submits().len(), 1);
+    assert!(original.verify_workspace(&f.core()).is_err());
+    assert!(!original.settled().unwrap());
+    assert_eq!(
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .unwrap()
+            .accepted(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
+    use std::sync::Mutex;
+    use ticketd_core::{ChatJournalCutoff, ChatObservation};
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let second_harness = FakeAdapter::new(
+        &ticketd_core::harnesses::CLAUDE_CODE,
+        Capabilities {
+            steering: Capability::Unknown {
+                reason: "no steering in this test".into(),
+            },
+        },
+    );
+    let second = new_chat(
+        &mut f.core(),
+        second_harness.harness().key.as_str(),
+        f._dir.path(),
+    );
+    let (ready, reading) = tokio::sync::oneshot::channel();
+    let ready = Mutex::new(Some(ready));
+    let sidecar = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    f.host = chat_host_before_journal_cleanup(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone()), Arc::new(second_harness.clone())],
+        move |batch| {
+            if batch.observations.iter().any(|observation| {
+                matches!(
+                    observation,
+                    ChatObservation::AssistantText { text, .. } if text == "Hold retirement"
+                )
+            }) && let Some(ready) = ready.lock().unwrap().take()
+            {
+                let reader = rusqlite::Connection::open(&sidecar).unwrap();
+                reader.execute_batch("BEGIN").unwrap();
+                reader
+                    .query_row(
+                        "SELECT count(*) FROM chat_pending_observations",
+                        [],
+                        |row| row.get::<_, usize>(0),
+                    )
+                    .unwrap();
+                assert!(ready.send(reader).is_ok());
+            }
+        },
+    )
+    .unwrap();
+
+    f.send("first Chat").await;
+    f.host
+        .send(&second.id, None, "second Chat", SendMode::Auto)
+        .await
+        .unwrap();
+    eventually(|| {
+        f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
+            && f.core().chat(&second.id).unwrap().active_turn.is_some()
+            && ChatJournalCutoff::capture(&f.path)
+                .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    })
+    .await;
+    let (_, mut view) = f.host.attach(&second.id).await.unwrap();
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("hold"),
+        text: "Hold retirement".into(),
+    })
+    .await;
+    let reader = tokio::time::timeout(Duration::from_secs(3), reading)
+        .await
+        .expect("the first accepted batch should reach retirement")
+        .unwrap();
+    let cutoff = ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
+    assert!(second_harness.emit(text_delta("before the Step")).await);
+    assert!(
+        second_harness
+            .emit(EventKind::ToolUpdated {
+                turn: turn_1(),
+                item: NativeItemId::new("step"),
+                title: "Build check".into(),
+                status: ToolStatus::Succeeded,
+                output: Some("Passed".into()),
+                detail: None,
+            })
+            .await
+    );
+    assert!(second_harness.emit(text_delta(" and after it")).await);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta.contains("after it")) {}
+    })
+    .await
+    .expect("live text should continue while the local journal is busy");
+    let (reattached, mut view) = f.host.attach(&second.id).await.unwrap();
+    assert!(!reattached.snapshot.earlier);
+    assert!(reattached.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.role == ChatRole::User && message.text == "second Chat"
+    )));
+    let response = reattached
+        .snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(response.text, "before the Step and after it");
+    assert!(!response.complete);
+    assert!(reattached.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.position > response.position && tool.output.as_deref() == Some("Passed")
+    )));
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    assert!(second_harness.emit(text_delta(" again")).await);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { message_id, delta, .. } if message_id == response.id && delta == " again") {}
+    })
+    .await
+    .expect("the reattached view should receive only the new text");
+    assert!(
+        second_harness
+            .emit(EventKind::MessageCompleted {
+                turn: turn_1(),
+                item: NativeItemId::new("message-1"),
+                text: "The build passed.".into(),
+            })
+            .await
+    );
+
+    // Ordinary Queue input and Stop must both leave the actor available while
+    // the earlier history still cannot be admitted.
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        f.host
+            .send(&second.id, None, "keep queued", SendMode::Queue),
+    )
+    .await
+    .expect("Queue should return before the journal can accept history")
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&second.id))
+        .await
+        .expect("Stop should reach the live Harness before the reader releases")
+        .unwrap();
+    eventually(|| {
+        second_harness.written().iter().any(|written| {
+            matches!(
+                written,
+                Written::Interrupt(request) if request.expected_turn == turn_1()
+            )
+        })
+    })
+    .await;
+    assert!(
+        second_harness
+            .emit(turn_ended(turn_1(), TurnOutcome::Interrupted))
+            .await
+    );
+    eventually(|| {
+        let live = &f.host.live()[&second.id];
+        live.saving && live.activity == Activity::Idle && live.problem.is_none()
+    })
+    .await;
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    let start = reattached.snapshot.items.first().map(ChatItem::position);
+    let (paged, _) = f
+        .host
+        .attach_with_history(&second.id, start, true)
+        .await
+        .unwrap();
+    let responses: Vec<_> = paged
+        .snapshot
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => {
+                Some((message.id.as_str(), message.text.as_str(), message.complete))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        responses,
+        [(response.id.as_str(), "The build passed.", true)]
+    );
+    assert_eq!(
+        ChatJournalCutoff::capture(&f.path).unwrap().accepted(),
+        cutoff.accepted()
+    );
+    assert_eq!(
+        f.core().chat_queue(&second.id).unwrap()[0].text,
+        "keep queued"
+    );
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_) | Written::Interrupt(_)))
+    );
+    assert!(
+        second_harness
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_)))
+    );
+
+    reader.execute_batch("COMMIT").unwrap();
+    eventually(|| !f.host.live()[&second.id].saving).await;
+    assert!(cutoff.settled().unwrap());
+    assert!(f.core().chat(&second.id).unwrap().queue_paused);
+    assert_eq!(
+        f.core().chat_queue(&second.id).unwrap()[0].text,
+        "keep queued"
+    );
+    let snapshot = f.core().chat_snapshot(&second.id, 500).unwrap();
+    let saved = snapshot
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Turn(turn) => Some(format!("{:?}", TurnEnding::of(&turn))),
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message.text),
+            ChatItem::Tool(tool) if tool.name == "Build check" => tool.output,
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved,
+        ["Some(StoppedByPerson)", "The build passed.", "Passed"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("retained"),
+        title: "Retained Step".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Saved independently".into()),
+        detail: None,
+    })
+    .await;
+    eventually(|| {
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > before)
+    })
+    .await;
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
+
+    // A durable write error stops admission before the host can acknowledge
+    // any new observation.
+    let journal_path = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let journal_writer = rusqlite::Connection::open(journal_path).unwrap();
+    journal_writer
+        .execute_batch(
+            "CREATE TRIGGER reject_observations BEFORE INSERT ON chat_pending_observations
+             BEGIN SELECT RAISE(ABORT, 'test failure writing the journal'); END",
+        )
+        .unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("rejected"),
+        text: "Recording is unavailable".into(),
+    })
+    .await;
+    eventually(|| matches!(
+        &f.host.live()[&f.chat.id].problem,
+        Some(ChatProblem::StorageFailed { detail }) if detail.contains("local Chat journal") && detail.contains("retry")
+    )).await;
+    assert_eq!(f.submits().len(), 1);
+
+    journal_writer
+        .execute_batch("DROP TRIGGER reject_observations")
+        .unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    assert!(cutoff.settled().unwrap());
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Retained Step"
+    )));
+    assert!(!f.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Recording is unavailable"
+    )));
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streamed_checkpoints_use_the_pending_budget_once_and_keep_committed_metadata() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    f.host = chat_host_with_durable_pending_bytes(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        320 * 1024,
+    )
+    .unwrap();
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let step = |status, output| EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("step"),
+        title: "Read file".into(),
+        status,
+        output,
+        detail: None,
+    };
+    let read_items = |items: Vec<ChatItem>| {
+        let mut message = None;
+        let mut tool = None;
+        for item in items {
+            match item {
+                ChatItem::Message(item) if item.role == ChatRole::Assistant => message = Some(item),
+                ChatItem::Tool(item) if item.name == "Read file" => tool = Some(item),
+                _ => {}
+            }
+        }
+        message.zip(tool)
+    };
+    f.emit(text_delta("Prefix: 🦀")).await;
+    f.emit(step(ToolStatus::Running, None)).await;
+    eventually(|| read_items(f.items()).is_some()).await;
+    let (before, step_before) = read_items(f.items()).unwrap();
+    assert_eq!(before.text, "Prefix: 🦀");
+    assert!(!before.created_at.is_empty());
+    assert!(step_before.started_at.is_some());
+    let (_, _updates) = f.host.attach(&f.chat.id).await.unwrap();
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let before_lock = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
+    let section = "é".repeat(32 * 1024);
+    for _ in 0..2 {
+        f.emit(text_delta(&section)).await;
+    }
+    f.emit(step(ToolStatus::Succeeded, Some("Read result".into())))
+        .await;
+    for _ in 0..2 {
+        f.emit(text_delta(&section)).await;
+    }
+    // Four text checkpoints and the interleaved Step completion have been admitted.
+    eventually(|| {
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() >= before_lock + 5)
+    })
+    .await;
+    let (view, _updates) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(view.live.saving);
+    assert_eq!(view.live.problem, None);
+    let (preview, step_preview) = read_items(view.snapshot.items).unwrap();
+    let expected = format!("{}{}", before.text, section.repeat(4));
+    assert_eq!(preview.text, expected);
+    assert_eq!(
+        (preview.position, preview.created_at),
+        (before.position, before.created_at)
+    );
+    assert_eq!(step_preview.state, ChatToolState::Completed);
+    assert_eq!(step_preview.output.as_deref(), Some("Read result"));
+    assert_eq!(
+        (step_preview.position, step_preview.started_at),
+        (step_before.position, step_before.started_at)
+    );
+
+    writer.execute_batch("ROLLBACK").unwrap();
+    eventually(|| {
+        read_items(f.items()).is_some_and(|(message, tool)| {
+            message.text == expected && tool.state == ChatToolState::Completed
+        })
+    })
+    .await;
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("message-1"),
+        text: "Authoritative final response.".into(),
+    })
+    .await;
+    eventually(|| {
+        read_items(f.items()).is_some_and(|(message, _)| {
+            message.complete && message.text == "Authoritative final response."
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn storage_failure_reports_cleanup_only_when_exit_is_unconfirmed() {
+    for (outcome, cleanup_warning) in [
+        (CloseOutcome::Confirmed { exit_code: Some(0) }, false),
+        (
+            CloseOutcome::Unconfirmed {
+                reason: "process still running".into(),
+            },
+            true,
+        ),
+    ] {
+        let mut f = Fixture::new(FakeAdapter::codex());
+        let path = f.path.clone();
+        f.host = chat_host_with_durable_pending_bytes(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(f.fake.clone())],
+            4 * 1024,
+        )
+        .unwrap();
+        f.send("first").await;
+        f.wait_for_submissions(1).await;
+        f.fake.set_close_outcome(outcome);
+        f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        f.emit(EventKind::MessageCompleted {
+            turn: turn_1(),
+            item: NativeItemId::new("message-1"),
+            text: "x".repeat(8 * 1024),
+        })
+        .await;
+        eventually(|| {
+            f.host.live().get(&f.chat.id).is_some_and(|live| {
+                !live.running && matches!(&live.problem, Some(ChatProblem::StorageFailed { .. }))
+            })
+        })
+        .await;
+        let Some(ChatProblem::StorageFailed { detail }) = f.live().await.problem else {
+            panic!("the Chat should still report its storage failure");
+        };
+        assert!(detail.contains("local limit"));
+        assert_eq!(
+            detail.contains("Stopping the harness was not confirmed"),
+            cleanup_warning
+        );
+        assert_eq!(detail.contains("process still running"), cleanup_warning);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history_and_queue() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    f.host = chat_host_with_durable_pending_bytes(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        4 * 1024,
+    )
+    .unwrap();
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    for (id, title, output) in [
+        ("first", "Accepted Step", "saved output".to_owned()),
+        ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
+    ] {
+        f.emit(EventKind::ToolUpdated {
+            turn: turn_1(),
+            item: NativeItemId::new(id),
+            title: title.to_owned(),
+            status: ToolStatus::Succeeded,
+            output: Some(output),
+            detail: None,
+        })
+        .await;
+    }
+    eventually(|| {
+        matches!(
+            &f.host.live()[&f.chat.id].problem,
+            Some(ChatProblem::StorageFailed { detail }) if detail.contains("local limit")
+        )
+    })
+    .await;
+    assert_eq!(f.submits().len(), 1);
+
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
+    writer.execute_batch("COMMIT").unwrap();
+    // The accepted prefix saves independently of the Harness interrupt and exit.
+    eventually(|| cutoff.settled().is_ok_and(|settled| settled)).await;
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Accepted Step"
+    )));
+    assert!(!f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Unaccepted Step"
+    )));
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -445,7 +1627,7 @@ async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_no
         .unwrap();
     drop(core);
 
-    let restarted = start_host(&f.path, &f.storage_up, &f.fake);
+    let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
     let (view, _subscription) = restarted.attach(&f.chat.id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -790,6 +1972,11 @@ async fn only_the_first_of_two_answers_reaches_the_harness() {
     assert_eq!(responses, [approve(ApprovalDecision::Deny)]);
     // The second answer is refused by the host itself, not left for the harness to refuse.
     assert_eq!(f.fake.respond_calls(), 1);
+    eventually(|| f.items().iter().any(|item| matches!(
+        item,
+        ChatItem::Interaction(request) if request.id == interaction && request.state == ChatInteractionState::Answered
+    )))
+    .await;
     let stored = f.items().into_iter().find_map(|item| match item {
         ChatItem::Interaction(interaction) => Some(interaction),
         _ => None,
@@ -848,10 +2035,11 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
         assert!(matches!(result, Err(HostError::InteractionExpired)));
     }
     assert_eq!(f.live().await.interactions, live.interactions);
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.id == *id && stored.state == ChatInteractionState::Pending
-    )));
+    )))
+    .await;
 
     let answer = InteractionAnswer::NativeApproval("permission-option-7".to_owned());
     f.host
@@ -862,10 +2050,94 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
     assert!(f.fake.written().iter().any(|command| matches!(
         command, Written::Respond(response) if response.request == request && response.answer == answer
     )));
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.id == *id && stored.state == ChatInteractionState::Answered
+    )))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_busy() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, _) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
+    let request = NativeRequestId::new("question-1");
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: request.clone(),
+        turn: Some(turn_1()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![Question {
+                id: "choice".to_owned(),
+                prompt: "Proceed?".to_owned(),
+                options: Vec::new(),
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(
+                item,
+                ChatItem::Interaction(stored) if stored.state == ChatInteractionState::Pending
+            )
+        }) && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    let (view, mut updates) = f.host.attach(&f.chat.id).await.unwrap();
+    let id = &view.live.interactions[0].interaction_id;
+    locked.store(true, Ordering::SeqCst);
+
+    let answer = InteractionAnswer::Answers(vec![QuestionAnswer {
+        question_id: "choice".to_owned(),
+        values: vec!["yes".to_owned()],
+    }]);
+    f.host
+        .respond(&f.chat.id, id, answer.clone())
+        .await
+        .unwrap();
+    let preview = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(update) = updates.next().await {
+            if let ChatUpdate::Preview(items) = update
+                && let Some(answered) = items.into_iter().find_map(|item| match item {
+                    ChatItem::Interaction(stored) if stored.id == *id => Some(stored),
+                    _ => None,
+                })
+            {
+                return Some(answered);
+            }
+        }
+        None
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(preview.state, ChatInteractionState::Answered);
+    assert_eq!(preview.response.as_deref(), Some("yes"));
+    assert!(f.fake.written().iter().any(|command| matches!(
+        command, Written::Respond(response) if response.request == request && response.answer == answer
     )));
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Interaction(stored) if stored.id == *id
+            && stored.state == ChatInteractionState::Pending
+    )));
+    locked.store(false, Ordering::SeqCst);
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(
+                item, ChatItem::Interaction(stored) if stored.id == *id
+                    && stored.state == ChatInteractionState::Answered
+            )
+        })
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -882,7 +2154,7 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
 
     f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
     let reopened = f.fake.opens()[1].clone();
-    assert_eq!(reopened.generation, RuntimeGeneration(2));
+    assert_ne!(reopened.generation, f.fake.opens()[0].generation);
     assert_eq!(
         reopened.session,
         SessionStart::Resume(NativeSessionId::new("native-1"))
@@ -927,6 +2199,74 @@ async fn provider_requests_are_handled_and_answered_while_a_submission_is_pendin
         f.message(&steer.id).attempts[0].delivery,
         ChatDelivery::Acknowledged
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    let (_, mut subscription) = f.host.attach(&f.chat.id).await.unwrap();
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        live.activity == Activity::Working
+            && live.opening.is_none()
+            && !live.saving
+            && f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    locked.store(true, Ordering::SeqCst);
+    f.emit(text_delta("First")).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(subscription.next().await.unwrap(),
+            ChatUpdate::Text { delta, .. } if delta == "First"
+        ) {}
+    })
+    .await
+    .expect("the subscription should display the first chunk");
+    // The Turn start was already saved, so this attempt is the first text checkpoint.
+    eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
+    f.emit(text_delta(" and second")).await;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(subscription.next().await.unwrap(),
+            ChatUpdate::Text { delta, .. } if delta == " and second"
+        ) {}
+    })
+    .await
+    .expect("the subscription should display the second chunk before storage recovers");
+
+    locked.store(false, Ordering::SeqCst);
+    let checkpoint = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let ChatUpdate::Changes(changes) = subscription.next().await.unwrap()
+                && let Some(text) = changes.into_iter().find_map(|change| match change.record {
+                    ChatRecord::Item(ChatItem::Message(message))
+                        if message.role == ChatRole::Assistant =>
+                    {
+                        Some(message.text)
+                    }
+                    _ => None,
+                })
+            {
+                break text;
+            }
+        }
+    })
+    .await
+    .expect("recovering storage should publish the saved checkpoint");
+    assert_eq!(checkpoint, "First and second");
+    let saved = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((saved.text.as_str(), saved.complete), ("First", false));
 }
 
 #[tokio::test(start_paused = true)]
@@ -995,35 +2335,57 @@ async fn streamed_text_is_coalesced_checkpointed_and_flushed_before_a_request() 
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_view_that_falls_behind_is_told_to_resync_while_work_continues() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
+    f.wait_for_submissions(1).await;
     let (_, mut slow) = f.host.attach(&f.chat.id).await.unwrap();
+    let (_, mut following) = f.host.attach(&f.chat.id).await.unwrap();
 
-    for tool in 0..=SUBSCRIBER_BACKLOG_ITEMS {
+    // The same feed can overflow by bytes with far fewer Workspace commits
+    // than by item count. Following each save leaves only the slow view behind.
+    let tool_count = SUBSCRIBER_BACKLOG_BYTES / CHAT_TOOL_OUTPUT_LIMIT + 1;
+    for tool in 0..tool_count {
+        let item = format!("tool-{tool}");
         let update = EventKind::ToolUpdated {
             turn: turn_1(),
-            item: NativeItemId::new(format!("tool-{tool}")),
+            item: NativeItemId::new(item.clone()),
             title: "cargo test".to_owned(),
             status: ToolStatus::Succeeded,
-            output: None,
+            output: Some("x".repeat(CHAT_TOOL_OUTPUT_LIMIT)),
             detail: None,
         };
         assert!(f.fake.emit(update).await);
+        let suffix = format!(":{item}");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ChatUpdate::Changes(changes) = following.next().await.unwrap()
+                    && changes.iter().any(|change| {
+                        matches!(
+                            &change.record, ChatRecord::Item(ChatItem::Tool(tool))
+                                if tool.id.ends_with(&suffix)
+                        )
+                    })
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the following view receives the saved Step");
     }
-    settle().await;
 
     assert_eq!(slow.next().await, Some(ChatUpdate::Resync));
     assert_eq!(slow.next().await, None);
     let (view, _fresh) = f.host.attach(&f.chat.id).await.unwrap();
-    assert!(view.snapshot.earlier);
     assert!(view.live.running);
-    let tools = f
-        .items()
-        .into_iter()
+    let tools = view
+        .snapshot
+        .items
+        .iter()
         .filter(|item| matches!(item, ChatItem::Tool(_)));
-    assert_eq!(tools.count(), SUBSCRIBER_BACKLOG_ITEMS + 1);
+    assert_eq!(tools.count(), tool_count);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1503,6 +2865,41 @@ async fn a_storage_failure_stops_admission_and_the_runtime_until_storage_returns
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_failed_drain_shows_and_retries_in_a_chat_with_nothing_pending() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let other = new_chat(&mut f.core(), "codex", f._dir.path());
+    f.host.attach(&other.id).await.unwrap();
+    f.send("first").await;
+
+    f.storage_up.store(false, Ordering::SeqCst);
+    assert!(f.fake.emit(text_delta("lost")).await);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    // The other Chat saved nothing, but its next save would queue behind the failure.
+    assert!(matches!(
+        f.host.live()[&other.id].problem,
+        Some(ChatProblem::StorageFailed { .. })
+    ));
+
+    f.storage_up.store(true, Ordering::SeqCst);
+    f.host.recover_storage(&other.id).await.unwrap();
+    assert_eq!(f.host.attach(&other.id).await.unwrap().0.live.problem, None);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !f
+            .core()
+            .chat_snapshot(&f.chat.id, 50)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(message) if message.text.contains("lost")))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the restarted drain saves the first Chat's history");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
 
@@ -1535,7 +2932,9 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     f.host.resume_queue(&f.chat.id).await.unwrap();
     let stopped = tokio::time::timeout(Duration::from_secs(10), async {
         while !f.host.live().get(&f.chat.id).is_some_and(|live| {
-            !live.running && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
+            !live.running
+                && !live.saving
+                && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
         }) {
             changed.changed().await.unwrap();
         }
@@ -1543,7 +2942,7 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     .await;
     assert!(
         stopped.is_ok(),
-        "the guide read failure should close the runtime without another command"
+        "the guide read failure should close the runtime and settle the attempt without another command"
     );
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     let recorded = f.message(&first.id);
@@ -1633,10 +3032,11 @@ async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     assert_eq!(f.live().await.problem, None);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert_eq!(f.fake.written().len(), 1);
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Message(message) if message.role == ChatRole::Assistant && message.text == "response"
-    )));
+    )))
+    .await;
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
@@ -1849,15 +3249,17 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
         vec![Arc::new(codex.clone()), Arc::new(claude.clone())];
     let host = ChatHost::new(opener, adapters).unwrap();
 
+    let core = Workspace::open(&path).unwrap();
     host.send(&codex_chat.id, None, "one", SendMode::Auto)
         .await
         .unwrap();
+    // Leave Codex working after its start commits, so Claude's send can write.
+    eventually(|| core.chat(&codex_chat.id).unwrap().active_turn.is_some()).await;
     host.send(&claude_chat.id, None, "two", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    eventually(|| core.chat(&claude_chat.id).unwrap().active_turn.is_some()).await;
 
-    let core = Workspace::open(&path).unwrap();
     for (chat, fake) in [(&codex_chat, &codex), (&claude_chat, &claude)] {
         assert!(core.chat(&chat.id).unwrap().active_turn.is_some());
         assert_eq!(fake.opens().len(), 1);
@@ -2486,18 +3888,22 @@ async fn closing_an_idle_runtime_leaves_no_problem_behind() {
 async fn resuming_the_queue_with_no_session_opens_one_and_sends_in_queue_order() {
     let f = Fixture::new(FakeAdapter::codex());
     f.queue("older").await;
+    let core = f.core();
     f.host.stop(&f.chat.id).await.unwrap();
+    // Stop accepts the pause before the background writer commits it.
+    eventually(|| core.chat(&f.chat.id).unwrap().queue_paused).await;
     f.queue("old").await;
-    settle().await;
     assert!(f.fake.opens().is_empty(), "queueing starts nothing");
 
     f.host.resume_queue(&f.chat.id).await.unwrap();
-    settle().await;
+    let texts =
+        |submissions: Vec<Submission>| submissions.into_iter().map(|s| s.text).collect::<Vec<_>>();
+    assert_eq!(texts(f.wait_for_submissions(1).await), ["older"]);
     assert_eq!(f.fake.opens().len(), 1);
-    let texts = |f: &Fixture| f.submits().into_iter().map(|s| s.text).collect::<Vec<_>>();
-    assert_eq!(texts(&f), ["older"]);
+    // The fake records the submission before the supervisor commits the active turn.
+    eventually(|| core.chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    assert_eq!(texts(&f), ["older", "old"]);
+    assert_eq!(texts(f.wait_for_submissions(2).await), ["older", "old"]);
 }
 
 /// L6: a message sent while older input waits in a queue that is not paused goes after
@@ -2659,7 +4065,7 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
             .host
             .live()
             .get(&f.chat.id)
-            .is_some_and(|live| live.steering.is_some())
+            .is_some_and(|live| live.steering.is_some() && !live.saving)
         {
             changed.changed().await.unwrap();
         }
@@ -2674,7 +4080,8 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
         100,
     ).unwrap();
 
-    f.host
+    let steered = f
+        .host
         .send_linking(
             &f.chat.id,
             "This image can steer",
@@ -2686,6 +4093,14 @@ async fn a_linked_image_that_needs_a_new_turn_checks_its_model_before_replacing_
         .unwrap();
     let submissions = f.wait_for_submissions(2).await;
     assert!(matches!(submissions[1].kind, SubmissionKind::Steer { .. }));
+    // The harness write precedes the acknowledgment's Workspace commit.
+    eventually(|| {
+        f.message(&steered.id)
+            .attempts
+            .iter()
+            .any(|attempt| attempt.delivery == ChatDelivery::Acknowledged)
+    })
+    .await;
 
     let original = f.queue("Keep this held input").await;
     assert!(
@@ -3910,6 +5325,162 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     assert_eq!(f.submits()[1].text, "Queued before loss");
 }
 
+fn reject_turn_ending(path: &std::path::Path) -> rusqlite::Connection {
+    let journal =
+        rusqlite::Connection::open(path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER reject_observed_end BEFORE INSERT ON chat_pending_observations
+         WHEN json_type(CAST(NEW.payload AS TEXT), '$.turn_end') = 'object' BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure');
+         END;",
+        )
+        .unwrap();
+    journal
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn storage_recovery_retries_a_turn_ending_the_local_journal_rejected() {
+    use ticketd_core::ChatAgentChange;
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let ticket = f.core().create_ticket("Reset email").unwrap();
+    f.send("Update the ticket").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    let mut writer = f.core();
+    writer.act_for_chat(&f.chat.id).unwrap();
+    writer
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+
+    let journal = reject_turn_ending(&f.path);
+    f.emit(text_delta("Final response")).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        matches!(live.problem, Some(ChatProblem::StorageFailed { .. })) && !live.running
+    })
+    .await;
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    writer
+        .add_activity(&ticket.reference, "After the ending", Some("codex"))
+        .unwrap();
+    journal
+        .execute_batch("DROP TRIGGER reject_observed_end")
+        .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+
+    assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Final response" && message.complete
+    )));
+    let receipt = f
+        .core()
+        .chat_latest_tool_input(&f.chat.id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ChatAgentChange>>(&receipt).unwrap(),
+        [ChatAgentChange::Update {
+            reference: ticket.reference,
+            excerpt: "Before the ending".to_owned(),
+        }]
+    );
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automation_chat_can_retry_its_observed_ending_after_the_agent_stops() {
+    use ticketd_core::{AutomationRunStatus, ChatAgentChange};
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (chat_id, unattended) = f.automation_chat();
+    let run_id = unattended.run_id.clone();
+    let run = tokio::spawn({
+        let host = f.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(
+                &chat_id,
+                "Update linked records",
+                unattended,
+                Duration::from_secs(60),
+            )
+            .await
+        }
+    });
+    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.core().chat(&chat_id).unwrap().active_turn.is_some()
+            && f.host.live().get(&chat_id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let mut writer = f.core();
+    let ticket = writer.create_ticket("Reset email").unwrap();
+    writer.act_for_chat(&chat_id).unwrap();
+    writer
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+    let journal = reject_turn_ending(&f.path);
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .unwrap()
+        .unwrap();
+    let Err(HostError::StorageFailed(detail)) = result else {
+        panic!("expected the run to report the storage failure, got {result:?}");
+    };
+    // The runner ends the failed run before the person retries its Chat storage.
+    assert!(writer.fail_automation_run(&run_id, &detail).unwrap());
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)))
+    );
+    writer
+        .add_activity(&ticket.reference, "After the ending", Some("codex"))
+        .unwrap();
+    journal
+        .execute_batch("DROP TRIGGER reject_observed_end")
+        .unwrap();
+
+    f.host.recover_storage(&chat_id).await.unwrap();
+
+    let items = writer.chat_snapshot(&chat_id, 500).unwrap().items;
+    assert!(items.iter().any(|item| matches!(
+        item, ChatItem::Turn(turn) if TurnEnding::of(turn) == Some(TurnEnding::Completed)
+    )));
+    let receipt = writer
+        .chat_latest_tool_input(&chat_id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ChatAgentChange>>(&receipt).unwrap(),
+        [ChatAgentChange::Update {
+            reference: ticket.reference,
+            excerpt: "Before the ending".to_owned(),
+        }]
+    );
+    assert_eq!(
+        writer.automation_run(&run_id).unwrap().status,
+        AutomationRunStatus::NeedsAttention
+    );
+    assert_eq!(f.submits().len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn storage_recovery_keeps_the_observed_turn_ending_and_its_receipt() {
     use ticketd_core::{ChatAgentChange, Status, TicketPatch};
@@ -4060,8 +5631,6 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
         },
     )
     .unwrap();
-    // SQLite records wall-clock time at millisecond precision, independent of Tokio.
-    std::thread::sleep(Duration::from_millis(5));
 
     f.emit(EventKind::TurnEnded {
         turn: turn_1(),
@@ -4070,8 +5639,18 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
     })
     .await;
 
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Completed)
+    })
+    .await;
     let turn = &f.turns()[0];
-    assert_eq!(turn.ended_at.as_deref(), Some(turn.started_at.as_str()));
+    // The first event identifies both boundaries, each with its own SQLite read.
+    assert!(turn.ended_at.as_deref().unwrap() >= turn.started_at.as_str());
+    cli.add_activity(&ticket.reference, "After the Turn", Some("claude-code"))
+        .unwrap();
+
     let changes = f.items().into_iter().find_map(|item| match item {
         ChatItem::Tool(tool)
             if tool.name == AGENT_CHANGES_RECORD_NAME
@@ -4081,14 +5660,18 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
         }
         _ => None,
     });
+    let expected = [ticketd_core::ChatAgentChange::Status {
+        reference: ticket.reference,
+        title: ticket.title,
+        from: "Todo".to_owned(),
+        to: "In progress".to_owned(),
+    }];
+    assert_eq!(changes.as_deref(), Some(expected.as_slice()));
     assert_eq!(
-        changes,
-        Some(vec![ticketd_core::ChatAgentChange::Status {
-            reference: ticket.reference,
-            title: ticket.title,
-            from: "Todo".to_owned(),
-            to: "In progress".to_owned(),
-        }])
+        f.core()
+            .chat_turn_agent_changes(&f.chat.id, &turn.id)
+            .unwrap(),
+        expected
     );
 }
 
@@ -4809,7 +6392,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
         .live()
         .await
         .settings
-        .expect("shown with no session running");
+        .unwrap_or_else(|| panic!("shown with no session running"));
     assert_eq!(
         idle.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
@@ -4831,15 +6414,16 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
         .permission
         .unwrap();
     assert_eq!(shown.current.as_deref(), Some("ask"));
-    // Saved at once: a restart before the next message keeps it.
-    assert_eq!(
+    // The Workspace catches up without needing a new message or an open Harness.
+    eventually(|| {
         f.core()
             .chat(&f.chat.id)
             .unwrap()
             .effective_settings
-            .as_deref(),
-        Some(r#"{"permission":"ask"}"#)
-    );
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
     let model = f
         .host
         .change_setting(&f.chat.id, SettingKey::Model, "gpt-b")
@@ -4900,6 +6484,96 @@ async fn an_accepted_permission_change_is_recorded_at_once() {
             .effective_settings
             .as_deref(),
         Some(r#"{"permission":"ask"}"#)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_choice_follows_pending_harness_settings() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
+    f.emit(recorded("full")).await;
+    f.emit(EventKind::SettingsState(settings("full"))).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        live.activity == Activity::Idle
+            && !live.saving
+            && live
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.reported.permission.as_ref())
+                .and_then(|permission| permission.current.as_deref())
+                == Some("full")
+            && f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Completed)
+    })
+    .await;
+
+    let answered = f.fake.hold_next_setting();
+    assert_eq!(
+        f.host
+            .change_setting(&f.chat.id, SettingKey::Permission, "ask")
+            .await
+            .unwrap(),
+        SettingChangeState::Sent
+    );
+    eventually(|| {
+        f.fake.written().iter().any(|written| {
+            matches!(
+                written,
+                Written::Setting(change) if change.setting == SettingKey::Permission
+                    && change.value == "ask"
+            )
+        })
+    })
+    .await;
+    locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::Notice {
+        turn: None,
+        kind: NoticeKind::EffectiveSettings,
+        message: r#"{"permission":"full","model":"new-model"}"#.to_owned(),
+        detail: None,
+    })
+    .await;
+    eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
+    answered.send(SettingOutcome::Applied).unwrap();
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        live.settings.as_ref().is_some_and(|settings| {
+            settings
+                .changes
+                .iter()
+                .any(|change| change.state == SettingChangeState::Done(SettingOutcome::Applied))
+        })
+    })
+    .await;
+    assert!(f.host.live()[&f.chat.id].running);
+    assert_eq!(f.host.live()[&f.chat.id].problem, None);
+    assert_eq!(
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref(),
+        Some(r#"{"permission":"full"}"#)
+    );
+
+    locked.store(false, Ordering::SeqCst);
+    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            &f.core()
+                .chat(&f.chat.id)
+                .unwrap()
+                .effective_settings
+                .unwrap()
+        )
+        .unwrap(),
+        serde_json::json!({"permission": "ask", "model": "new-model"})
     );
 }
 
@@ -5011,38 +6685,92 @@ async fn a_harness_lost_with_a_permission_change_on_its_way_pauses_and_keeps_it(
     );
 }
 
-/// A pick made while no session runs is refused when it cannot be saved: the idle Chat
-/// keeps showing the mode it would reopen in, never one only memory holds.
-#[tokio::test(start_paused = true)]
-async fn an_idle_pick_that_cannot_be_saved_is_refused() {
-    let f = Fixture::new(FakeAdapter::codex());
+async fn chat_with_saved_full_access() -> Fixture {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(recorded("full")).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    f.fake.lose_process().await;
-    settle().await;
+    eventually(|| {
+        let saved = f.core().chat(&f.chat.id).unwrap();
+        saved.effective_settings.as_deref() == Some(r#"{"permission":"full"}"#)
+            && saved.active_turn.is_none()
+            && !f.host.live()[&f.chat.id].saving
+    })
+    .await;
+    f
+}
 
-    f.storage_up.store(false, Ordering::SeqCst);
+fn reject_settings_observations(workspace: &std::path::Path) {
+    rusqlite::Connection::open(workspace.with_extension("sqlite3.chat-journal.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_settings BEFORE INSERT ON chat_pending_observations
+         WHEN EXISTS (
+             SELECT 1 FROM json_each(CAST(NEW.payload AS TEXT), '$.observations')
+             WHERE json_extract(value, '$.observation') = 'effective_settings'
+         ) BEGIN
+             SELECT RAISE(ABORT, 'temporary journal failure recording settings');
+         END;",
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_pick_that_cannot_be_saved_is_refused() {
+    let f = chat_with_saved_full_access().await;
+    f.fake.lose_process().await;
+    eventually(|| !f.host.live()[&f.chat.id].running).await;
+
+    reject_settings_observations(&f.path);
     let picked = f
         .host
         .change_setting(&f.chat.id, SettingKey::Permission, "ask")
         .await
         .unwrap();
-    f.storage_up.store(true, Ordering::SeqCst);
 
     assert!(matches!(
         picked,
         SettingChangeState::Done(SettingOutcome::Refused { .. })
     ));
-    let shown = f
-        .live()
-        .await
-        .settings
-        .unwrap()
-        .reported
-        .permission
-        .unwrap();
+    let live = f.live().await;
+    assert!(matches!(
+        live.problem,
+        Some(ChatProblem::StorageFailed { detail })
+            if detail.contains("temporary journal failure recording settings")
+    ));
+    let shown = live.settings.unwrap().reported.permission.unwrap();
     assert_eq!(shown.current.as_deref(), Some("full"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_permission_pick_behind_a_busy_journal_is_held() {
+    let f = chat_with_saved_full_access().await;
+    f.fake.lose_process().await;
+    eventually(|| !f.host.live()[&f.chat.id].running).await;
+
+    let journal =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let picked = f
+        .host
+        .change_setting(&f.chat.id, SettingKey::Permission, "ask")
+        .await
+        .unwrap();
+    assert_eq!(picked, SettingChangeState::Held);
+
+    journal.execute_batch("COMMIT").unwrap();
+    eventually(|| {
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
 }
 
 /// A runtime closed for an explicit resume while a permission change waits for its turn
@@ -5115,28 +6843,75 @@ async fn a_refused_request_keeps_a_change_on_its_way_holding_dispatch() {
     assert_eq!(written_kinds(&f), ["submit", "setting", "submit"]);
 }
 
-/// A record that could not be saved is not shown: the idle Chat keeps showing what its
-/// next session will open with, the saved record.
-#[tokio::test(start_paused = true)]
-async fn an_unsaved_record_is_not_shown_on_the_idle_chat() {
-    let f = Fixture::new(FakeAdapter::codex());
-    f.send("first").await;
-    f.emit(recorded("full")).await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-
-    f.storage_up.store(false, Ordering::SeqCst);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_record_rejected_by_the_journal_is_not_shown_on_the_idle_chat() {
+    let f = chat_with_saved_full_access().await;
+    reject_settings_observations(&f.path);
     f.emit(recorded("ask")).await;
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    f.storage_up.store(true, Ordering::SeqCst);
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        !live.running
+            && matches!(
+                &live.problem,
+                Some(ChatProblem::StorageFailed { detail })
+                    if detail.contains("temporary journal failure recording settings")
+            )
+    })
+    .await;
 
-    let shown = f
-        .live()
-        .await
-        .settings
-        .expect("idle once the harness is stopped");
+    let shown = f.live().await.settings.unwrap();
     assert_eq!(
         shown.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
+    );
+    assert_eq!(
+        f.core()
+            .chat(&f.chat.id)
+            .unwrap()
+            .effective_settings
+            .as_deref(),
+        Some(r#"{"permission":"full"}"#)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn trash_returns_the_cleanup_outcome_when_the_trash_has_already_committed() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    f.fake
+        .script_interrupt(ticketd_chat_host::InterruptOutcome::Unconfirmed);
+    let reason = "the harness did not exit".to_owned();
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: reason.clone(),
+    });
+    let database = rusqlite::Connection::open(&f.path).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER reject_trash_cleanup BEFORE UPDATE OF ended_at ON chat_turns
+         WHEN OLD.ended_at IS NULL BEGIN
+             SELECT RAISE(ABORT, 'temporary failure recording cleanup');
+         END;",
+        )
+        .unwrap();
+
+    let cleanup = f.host.trash(&f.chat.id).await;
+
+    assert_eq!(cleanup.unwrap().as_deref(), Some(reason.as_str()));
+    assert!(f.core().chat(&f.chat.id).unwrap().trashed);
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+    database
+        .execute_batch("DROP TRIGGER reject_trash_cleanup")
+        .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    assert_eq!(
+        f.first_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::Trashed))
     );
 }
 
@@ -6942,4 +8717,223 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
             "after second resume".to_owned(),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = chat_host_with_durable_pending_bytes(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone())],
+        2048,
+    )
+    .unwrap();
+    f.send("first").await;
+    let queued = f.queue("Original queued text").await;
+    f.host
+        .prepare_queue_edit(&f.chat.id, &queued.id)
+        .await
+        .unwrap();
+    f.host
+        .confirm_queue_edit(&f.chat.id, &queued.id, "edit")
+        .await
+        .unwrap();
+    let saved = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Edited queued text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id.clone()],
+        )
+        .await
+        .unwrap();
+
+    // Fail shared journal admission so storage recovery inside Command::Send fails for new writes.
+    f.emit(EventKind::TextDelta {
+        turn: turn_1(),
+        item: NativeItemId::new("big"),
+        text: "x".repeat(4096),
+    })
+    .await;
+    eventually(|| {
+        matches!(
+            f.host
+                .live()
+                .get(&f.chat.id)
+                .and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { .. })
+        )
+    })
+    .await;
+
+    // Hold a sidecar read snapshot so check_writable() cannot clear the storage failure yet.
+    let sidecar = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let sidecar_reader =
+        rusqlite::Connection::open_with_flags(&sidecar, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    sidecar_reader
+        .execute_batch("BEGIN; SELECT count(*) FROM chat_pending_journals;")
+        .unwrap();
+
+    let new_write = f
+        .host
+        .send(
+            &f.chat.id,
+            Some("fresh-cmd"),
+            "Fresh write",
+            SendMode::Queue,
+        )
+        .await;
+    assert!(matches!(new_write, Err(HostError::StorageFailed(_))));
+
+    // Replaying the already saved queue edit returns its receipt without hitting recovery.
+    let replayed = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Edited queued text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id.clone()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, saved);
+
+    // Reusing the same command_id with changed content still fails with a conflict.
+    let conflict = f
+        .host
+        .send_replacing(
+            &f.chat.id,
+            Some("edit-cmd"),
+            "Different text",
+            SendMode::Queue,
+            Vec::new(),
+            vec![queued.id],
+        )
+        .await;
+    assert!(conflict.is_err());
+    sidecar_reader.execute_batch("COMMIT").unwrap();
+    drop(sidecar_reader);
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_sub_agent_input_is_blocked_after_another_chats_storage_failure() {
+    let mut f = Fixture::new(FakeAdapter::claude());
+    let codex = FakeAdapter::codex();
+    let second = new_chat(&mut f.core(), codex.harness().key.as_str(), f._dir.path());
+    f.host = chat_host_with_durable_pending_bytes(
+        workspace_opener(&f.path, &f.storage_up),
+        vec![Arc::new(f.fake.clone()), Arc::new(codex.clone())],
+        2048,
+    )
+    .unwrap();
+
+    // Start Chat A and Chat B; enable direct sub-agent input on Chat B.
+    f.send("chat A start").await;
+    let first_b = f
+        .host
+        .send(&second.id, None, "chat B start", SendMode::Auto)
+        .await
+        .unwrap();
+    codex.wait_for_submissions(1).await;
+    codex
+        .emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+    codex
+        .emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+                run: Some("child-run".into()),
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Worker"}),
+            },
+        ))
+        .await;
+    codex
+        .emit(EventKind::SubAgentDirectInput {
+            sub_agent: ticketd_chat_host::NativeSubAgentId::new("child"),
+            available: true,
+        })
+        .await;
+    eventually(|| {
+        f.host
+            .live()
+            .get(&second.id)
+            .is_some_and(|live| live.sub_agent_direct_input.contains("child"))
+    })
+    .await;
+
+    // Chat A hits a shared journal admission failure; Chat B sees the shared problem too.
+    f.emit(EventKind::TextDelta {
+        turn: turn_1(),
+        item: NativeItemId::new("big"),
+        text: "x".repeat(4096),
+    })
+    .await;
+    eventually(|| {
+        matches!(
+            f.host
+                .live()
+                .get(&second.id)
+                .and_then(|live| live.problem.as_ref()),
+            Some(ChatProblem::StorageFailed { .. })
+        )
+    })
+    .await;
+
+    let before_messages = f
+        .core()
+        .chat_snapshot(&second.id, 50)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| matches!(item, ChatItem::Message(_)))
+        .count();
+    let denied = f
+        .host
+        .send_sub_agent(
+            &second.id,
+            "child",
+            "Must not bypass shared storage failure",
+        )
+        .await;
+    assert!(matches!(denied, Err(HostError::StorageFailed(_))));
+    let after_messages = f
+        .core()
+        .chat_snapshot(&second.id, 50)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| matches!(item, ChatItem::Message(_)))
+        .count();
+    assert_eq!(after_messages, before_messages);
+    assert_eq!(first_b.text, "chat B start");
+    assert!(
+        codex
+            .written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Close(_)))
+    );
+
+    // Stop still reaches the live harness, and storage recovery remains available on Chat B.
+    let _ = f.host.stop(&second.id).await;
+    eventually(|| {
+        codex
+            .written()
+            .iter()
+            .any(|entry| matches!(entry, Written::Interrupt(_)))
+    })
+    .await;
+    assert!(f.host.recover_storage(&second.id).await.is_ok());
 }

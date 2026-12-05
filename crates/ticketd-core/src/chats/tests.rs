@@ -65,6 +65,65 @@ fn a_chat_write_retries_after_a_competing_writer_releases_its_lock() {
 }
 
 #[test]
+fn marking_a_chat_seen_reports_only_the_writer_that_changed_it() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                },
+            ],
+        )
+        .unwrap();
+    let before = workspace.chat_change_sequence().unwrap();
+    let mut peer = Some(Workspace::open(&path).unwrap());
+    let chat_id = chat.id.clone();
+    workspace
+        .connection
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if let AuthAction::Transaction {
+                operation: TransactionOperation::Begin,
+            } = context.action
+                && let Some(mut peer) = peer.take()
+            {
+                assert!(peer.try_mark_chat_seen(&chat_id).unwrap().is_some());
+            }
+            Authorization::Allow
+        }));
+
+    assert!(workspace.try_mark_chat_seen(&chat.id).unwrap().is_none());
+    assert_eq!(workspace.chat_change_sequence().unwrap(), before + 1);
+}
+
+#[test]
 fn queue_hydration_sees_the_held_input_when_another_connection_replaces_it() {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 

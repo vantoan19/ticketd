@@ -748,6 +748,272 @@ fn a_write_through_the_cli_is_marked_for_sync() {
     assert_ne!(dirty[0].id, first[0].id);
 }
 
+#[allow(clippy::unwrap_used)]
+fn workspace_with_chat(folder: &Path) -> (ticketd_core::Workspace, ticketd_core::Chat) {
+    use ticketd_core::{NewChat, Workspace};
+    let mut workspace = Workspace::open(folder.join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: folder.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    (workspace, chat)
+}
+
+fn chat_notice(chat_id: &str, id: &str, text: &str) -> ticketd_core::ChatObservationBatch {
+    use ticketd_core::{ChatObservation, ChatObservationBatch};
+    ChatObservationBatch::new(
+        chat_id.into(),
+        vec![ChatObservation::Notice {
+            notice_id: id.into(),
+            text: text.into(),
+            from_harness: true,
+        }],
+    )
+}
+
+#[test]
+fn backup_can_initialize_a_missing_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("backup.sqlite3");
+    assert!(!dir.path().join("workspace.sqlite3").exists());
+    run(dir.path(), &["backup", destination.to_str().unwrap()]);
+    assert!(dir.path().join("workspace.sqlite3").is_file());
+    let backup = ticketd_core::Workspace::open_existing(destination).unwrap();
+    assert!(backup.chat_change_sequence().is_ok());
+}
+
+#[test]
+fn backup_with_unsettled_chat_history_and_no_owner_reports_how_to_retry() {
+    use ticketd_core::{ChatJournal, Workspace};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let previous = dir.path().join("previous.sqlite3");
+    let destination = dir.path().join("new.sqlite3");
+    let (workspace, chat) = workspace_with_chat(dir.path());
+    workspace.backup(&previous).unwrap();
+    let last_backup = workspace.last_backup().unwrap();
+    let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+    journal
+        .accept(chat_notice(
+            &chat.id,
+            "before-backup",
+            "Accepted Chat history",
+        ))
+        .unwrap();
+    drop(journal);
+    drop(workspace);
+
+    let result = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .arg("backup")
+        .arg(&destination)
+        .env("TICKETD_TEST_WORKSPACE", &path)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.contains("Open ticketd"), "{error}");
+    assert!(error.contains("retry"), "{error}");
+    assert!(result.stdout.is_empty());
+    assert!(!destination.exists());
+    assert_eq!(
+        Workspace::open(&path).unwrap().last_backup().unwrap(),
+        last_backup
+    );
+}
+
+#[allow(clippy::unwrap_used, clippy::panic)]
+fn cli_waiting_for_chat_save(
+    workspace: &Path,
+    args: &[&str],
+) -> (std::process::Child, std::thread::JoinHandle<String>) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut process = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(args)
+        .env("TICKETD_TEST_WORKSPACE", workspace)
+        .env("TICKETD_LOG", "info")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = process.stderr.take().unwrap();
+    let (started, waiting) = mpsc::channel();
+    let logs = std::thread::spawn(move || {
+        let mut lines = String::new();
+        for line in BufReader::new(stderr).lines() {
+            let line = line.unwrap();
+            if line.contains("backup waiting for accepted Chat history") {
+                let _ = started.send(());
+            }
+            lines.push_str(&line);
+            lines.push('\n');
+        }
+        lines
+    });
+    if waiting.recv_timeout(Duration::from_secs(20)).is_err() {
+        let _ = process.kill();
+        let _ = process.wait();
+        panic!(
+            "CLI did not wait for the captured Chat history: {}",
+            logs.join().unwrap()
+        );
+    }
+    (process, logs)
+}
+
+#[test]
+fn backup_and_restore_use_fixed_chat_cutoffs_and_keep_the_old_journal_tail() {
+    use ticketd_core::{
+        ChatAttachmentContent, ChatItem, ChatJournal, ChatJournalCutoff, ChatObservation,
+        ChatObservationBatch, ChatToolState, Workspace,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let backup_path = backup.to_str().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(dir.path());
+    let captured_file = ChatAttachmentContent::from_data_url(
+        "findings.txt",
+        "data:text/plain;base64,b3JpZ2luYWwgYnl0ZXMNCg==",
+        100,
+    )
+    .unwrap();
+    let input = workspace
+        .save_chat_input_with_attachments(
+            None,
+            &chat.id,
+            "Read the findings",
+            std::slice::from_ref(&captured_file),
+        )
+        .unwrap();
+    let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+    let competing_writer = rusqlite::Connection::open(&path).unwrap();
+    competing_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let first = journal
+        .accept(ChatObservationBatch::new(
+            chat.id.clone(),
+            vec![
+                ChatObservation::AssistantText {
+                    message_id: "result".into(),
+                    turn_id: None,
+                    owner: Default::default(),
+                    text: "The first response".into(),
+                    complete: true,
+                },
+                ChatObservation::Tool {
+                    tool_id: "read-file".into(),
+                    turn_id: None,
+                    owner: Default::default(),
+                    name: "Read findings".into(),
+                    input: "findings.txt".into(),
+                    state: ChatToolState::Completed,
+                    output: Some("The file was read".into()),
+                },
+            ],
+        ))
+        .unwrap();
+
+    let (saving, save_logs) = cli_waiting_for_chat_save(&path, &["backup", backup_path]);
+    assert!(!backup.exists());
+    let second = journal
+        .accept(chat_notice(
+            &chat.id,
+            "later",
+            "Output after backup request",
+        ))
+        .unwrap();
+    competing_writer.execute_batch("ROLLBACK").unwrap();
+    drop(competing_writer);
+    workspace
+        .apply_journaled_chat_batch(&journal.first().unwrap().unwrap())
+        .unwrap();
+    journal.confirm(first).unwrap();
+    let result = saving.wait_with_output().unwrap();
+    assert!(result.status.success(), "{}", save_logs.join().unwrap());
+    assert_eq!(journal.first().unwrap().unwrap().position(), second);
+    assert!(workspace.last_backup().unwrap().is_some());
+
+    let (restoring, restore_logs) =
+        cli_waiting_for_chat_save(&path, &["restore-workspace", backup_path]);
+    let third = journal
+        .accept(chat_notice(
+            &chat.id,
+            "old-tail",
+            "Only the original Workspace accepted this",
+        ))
+        .unwrap();
+    let original = ChatJournalCutoff::capture(&path).unwrap();
+    assert_eq!(original.accepted(), third);
+    workspace
+        .apply_journaled_chat_batch(&journal.first().unwrap().unwrap())
+        .unwrap();
+    journal.confirm(second).unwrap();
+    let old_tail = journal.first().unwrap().unwrap();
+    drop(workspace);
+    let result = restoring.wait_with_output().unwrap();
+    assert!(result.status.success(), "{}", restore_logs.join().unwrap());
+    let result: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert!(workspace.apply_journaled_chat_batch(&old_tail).is_err());
+    assert!(!original.settled().unwrap());
+    assert_eq!(journal.first().unwrap().unwrap().position(), third);
+    let history = workspace.chat_snapshot(&chat.id, 50).unwrap().items;
+    assert!(history.iter().any(
+        |item| matches!(item, ChatItem::Message(message) if message.text == "The first response")
+    ));
+    assert!(history.iter().any(|item| matches!(item, ChatItem::Tool(step) if step.output.as_deref() == Some("The file was read"))));
+    assert!(
+        !history
+            .iter()
+            .any(|item| matches!(item, ChatItem::Notice(_)))
+    );
+    assert_eq!(
+        workspace
+            .chat_attachment_content(&chat.id, &input.attachments[0].id)
+            .unwrap(),
+        captured_file
+    );
+    assert!(Path::new(result["safety_backup"].as_str().unwrap()).is_file());
+}
+
+#[test]
+fn restore_accepts_a_supported_backup_from_before_the_chat_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let older = dir.path().join("older.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&older, 122).unwrap();
+    let database = rusqlite::Connection::open(&older).unwrap();
+    database.execute(
+        "INSERT INTO tickets (id, reference, title, status) VALUES ('t1', 'T-KQ1', 'Older history', 'Todo')", [],
+    ).unwrap();
+    drop(database);
+
+    run(dir.path(), &["restore-workspace", older.to_str().unwrap()]);
+
+    let workspace = ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    assert_eq!(
+        workspace.show_ticket("T-KQ1").unwrap().title,
+        "Older history"
+    );
+    assert_eq!(
+        i64::from(workspace.workspace_info().unwrap().format_version),
+        FORMAT_VERSION
+    );
+}
+
 /// The desktop's warm session (ADR 0016) lets go of the Workspace when a restore in
 /// another process asks: the CLI gets it within its two-second wait, and on Windows
 /// replaces a file the session had open.

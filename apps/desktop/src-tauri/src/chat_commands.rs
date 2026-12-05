@@ -1,7 +1,7 @@
 //! The Chat service over the bridge: commands for the Chat screens, the events they
 //! listen to, and what closing the window and quitting do while Chats are working.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -21,9 +21,10 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, FolderFile, HarnessStatus,
-    HistorySelection, LinkRef, NewChatInput, Opened, Overview, QueueEditSave, QueueEditStatus,
-    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
+    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
+    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
+    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
@@ -1121,12 +1122,13 @@ pub async fn chat_resume(
 pub async fn chat_save_as_document(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
-    response_id: String,
+    item_id: String,
     title: String,
+    selection: DocumentSelection,
 ) -> Outcome<String> {
     bridge
         .chats
-        .save_as_document(&chat_id, &response_id, &title)
+        .save_as_document(&chat_id, &item_id, &title, selection)
 }
 
 #[tauri::command]
@@ -1156,11 +1158,8 @@ pub async fn restore_workspace(
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
-            crate::workspace_session()
-                .and_then(|session| {
-                    session.exclusive(|path| ticketd_core::Workspace::restore(path, backup))
-                })
-                .map_err(|error| error.to_string())
+            let path = ticketd_core::default_workspace_path()?;
+            replace_workspace(&path, &backup, crate::workspace_session)
         })
         .await;
     // Everything the background loops follow was replaced.
@@ -1169,6 +1168,15 @@ pub async fn restore_workspace(
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }
     restored
+}
+
+pub(crate) fn replace_workspace(
+    workspace: &Path,
+    backup: &Path,
+    session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
+) -> Result<PathBuf, ticketd_core::Error> {
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+    session()?.exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
 }
 
 /// The person's answer to the Quit confirmation.

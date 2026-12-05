@@ -46,6 +46,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   chatState,
   createMockChatClient,
+  hostProblem,
   type MockChat,
 } from "@/features/chats/mock-client";
 
@@ -480,6 +481,52 @@ test("a harness that cannot be steered reads Queue, with no caret", async () => 
   expect(within(queue).getByText("then update the docs")).toBeTruthy();
   // Send now cannot reach a turn that cannot be steered.
   noButton("Send now");
+});
+
+test("a queue failure leaves the pending Chat history status visible", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      saving_history: true,
+      steering: { available: false },
+    }),
+    undefined,
+    {
+      wrapClient: (client) => {
+        vi.spyOn(client, "queue").mockRejectedValueOnce(
+          new ChatError("workspace_locked", "The Workspace is busy."),
+        );
+        return client;
+      },
+    },
+  );
+
+  type("then update the docs", "Queue for Codex");
+  fireEvent.click(button("Queue"));
+
+  expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
+  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+});
+
+test("a storage failure and the uncertain delivery decision are both visible", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      problem: { kind: "uncertain_delivery", message_id: "u1" },
+      storage_problem: hostProblem(
+        { kind: "failed", message: "Chat storage failed." },
+        "Codex",
+      ),
+    }),
+  );
+
+  expect(screen.getByText(/^Chat storage failed\./)).toBeTruthy();
+  expect(button("Check again")).toBeTruthy();
+  expect(button("Send again")).toBeTruthy();
+  expect(button("Don't send")).toBeTruthy();
 });
 
 test("a steer the harness refused is a queue card that says so and why", async () => {
@@ -1733,6 +1780,30 @@ test("an approval is answered from the dock and leaves no receipt row of its own
   expect(screen.queryByText(/Allowed ·/)).toBeNull();
   // Answering returns focus to the message box.
   expect(document.activeElement).toBe(composer("Steer Codex"));
+});
+
+test("an approval names an unsaved sub-agent without linking to its missing view", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        owner: "unsaved-agent",
+        title: "wants to run",
+      },
+    ]),
+  );
+  const request = await screen.findByRole("group", {
+    name: /Sub-agent wants to run/,
+  });
+  expect(
+    within(request).queryByRole("button", { name: "Sub-agent" }),
+  ).toBeNull();
+  fireEvent.click(within(request).getByRole("button", { name: "Allow once" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("group", { name: /Sub-agent wants to run/ }),
+    ).toBeNull(),
+  );
 });
 
 test("Antigravity approval warnings stay with their choices when an answer needs retry", async () => {

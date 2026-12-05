@@ -4397,6 +4397,28 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
 }
 
 #[test]
+fn a_streamed_checkpoint_requires_its_exact_byte_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    start_turn(&mut workspace, &chat, "First", "turn-1");
+    let append = |offset, text: &str| ChatObservation::AssistantTextAppend {
+        message_id: "streamed".into(),
+        turn_id: "turn-1".into(),
+        offset,
+        text: text.into(),
+    };
+    let write = |workspace: &mut Workspace, observations| {
+        workspace.record_chat_observations(&chat.id, observations)
+    };
+    assert!(write(&mut workspace, vec![append(1, "tail")]).is_err());
+    assert!(write(&mut workspace, vec![append(0, "é"), append(1, "wrong")]).is_err());
+    assert!(write(&mut workspace, vec![append(2, "tail")]).is_err());
+    write(&mut workspace, vec![append(0, "é"), append(2, "tail")]).unwrap();
+    assert!(write(&mut workspace, vec![append(2, "tail")]).is_err());
+    assert_eq!(message(&workspace, &chat, "streamed").text, "étail");
+}
+
+#[test]
 fn a_refused_direct_input_resyncs_a_reader_that_saw_it_pending() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

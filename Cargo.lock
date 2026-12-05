@@ -5404,6 +5404,7 @@ dependencies = [
 name = "ticketd-automation-runner"
 version = "0.2.0"
 dependencies = [
+ "rusqlite",
  "serde_json",
  "tempfile",
  "ticketd-chat-host",

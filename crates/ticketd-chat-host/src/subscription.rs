@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ticketd_core::ChatChange;
+use ticketd_core::{ChatChange, ChatItem};
 use tokio::sync::Notify;
 
 use crate::host::ChatLive;
@@ -17,6 +17,8 @@ pub const SUBSCRIBER_BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 pub enum ChatUpdate {
     /// Committed records in change order. Apply as upserts keyed by ID.
     Changes(Vec<ChatChange>),
+    /// Locally accepted history presented under the same IDs the commit will use.
+    Preview(Vec<ChatItem>),
     /// Streamed assistant text not yet committed. Append `delta` to the message; a later
     /// change for the same message replaces its text.
     Text {
@@ -32,10 +34,19 @@ pub enum ChatUpdate {
 }
 
 impl ChatUpdate {
+    fn items(&self) -> usize {
+        match self {
+            Self::Changes(changes) => changes.len().max(1),
+            Self::Preview(items) => items.len().max(1),
+            Self::Text { .. } | Self::Live(_) | Self::Resync => 1,
+        }
+    }
+
     fn bytes(&self) -> usize {
         match self {
             // ponytail: serializes once more than the bridge will; estimate if it shows up in profiles.
             Self::Changes(changes) => serde_json::to_vec(changes).map_or(0, |json| json.len()),
+            Self::Preview(items) => serde_json::to_vec(items).map_or(0, |json| json.len()),
             Self::Text { delta, .. } => delta.len(),
             Self::Live(_) | Self::Resync => 256,
         }
@@ -45,8 +56,19 @@ impl ChatUpdate {
 #[derive(Debug, Default)]
 struct Backlog {
     updates: VecDeque<(ChatUpdate, usize)>,
+    items: usize,
     bytes: usize,
     closed: bool,
+}
+
+impl Backlog {
+    fn resync(&mut self) {
+        self.updates.clear();
+        self.updates.push_back((ChatUpdate::Resync, 0));
+        self.items = 1;
+        self.bytes = 0;
+        self.closed = true;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -74,6 +96,7 @@ impl Subscription {
             {
                 let mut backlog = self.shared.backlog();
                 if let Some((update, bytes)) = backlog.updates.pop_front() {
+                    backlog.items -= update.items();
                     backlog.bytes -= bytes;
                     return Some(update);
                 }
@@ -117,20 +140,19 @@ impl Publisher {
     }
 
     pub(crate) fn push(&self, update: ChatUpdate) {
+        let items = update.items();
         let bytes = update.bytes();
         let mut backlog = self.shared.backlog();
         if backlog.closed {
             return;
         }
-        if backlog.updates.len() >= SUBSCRIBER_BACKLOG_ITEMS
+        if backlog.items + items > SUBSCRIBER_BACKLOG_ITEMS
             || backlog.bytes + bytes > SUBSCRIBER_BACKLOG_BYTES
         {
-            backlog.updates.clear();
-            backlog.updates.push_back((ChatUpdate::Resync, 0));
-            backlog.bytes = 0;
-            backlog.closed = true;
+            backlog.resync();
         } else {
             backlog.updates.push_back((update, bytes));
+            backlog.items += items;
             backlog.bytes += bytes;
         }
         drop(backlog);
@@ -138,12 +160,7 @@ impl Publisher {
     }
 
     pub(crate) fn resync(&self) {
-        let mut backlog = self.shared.backlog();
-        backlog.updates.clear();
-        backlog.updates.push_back((ChatUpdate::Resync, 0));
-        backlog.bytes = 0;
-        backlog.closed = true;
-        drop(backlog);
+        self.shared.backlog().resync();
         self.shared.wake.notify_one();
     }
 }
@@ -151,6 +168,7 @@ impl Publisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ticketd_core::{ChatNotice, ChatRecord};
 
     fn text(bytes: usize) -> ChatUpdate {
         ChatUpdate::Text {
@@ -168,6 +186,40 @@ mod tests {
 
         publisher.push(text(1));
 
+        assert!(!publisher.open());
+        assert_eq!(subscription.next().await, Some(ChatUpdate::Resync));
+        assert_eq!(subscription.next().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_backlog_counts_the_records_inside_both_kinds_of_batch() {
+        let (publisher, mut subscription) = channel();
+        let item = ChatItem::Notice(ChatNotice {
+            id: "notice".to_owned(),
+            position: 1,
+            text: "A notice".to_owned(),
+            created_at: String::new(),
+            from_harness: false,
+            sub_agents_stopped: None,
+        });
+        let half = SUBSCRIBER_BACKLOG_ITEMS / 2;
+        let changes = ChatUpdate::Changes(vec![
+            ChatChange {
+                sequence: 1,
+                record: ChatRecord::Item(item.clone()),
+            };
+            half
+        ]);
+        let preview = ChatUpdate::Preview(vec![item; SUBSCRIBER_BACKLOG_ITEMS - half]);
+        publisher.push(changes.clone());
+        publisher.push(preview);
+        assert!(publisher.open(), "the exact item bound fits");
+
+        assert_eq!(subscription.next().await, Some(changes.clone()));
+        publisher.push(changes);
+        assert!(publisher.open(), "reading a batch frees its items");
+
+        publisher.push(text(1));
         assert!(!publisher.open());
         assert_eq!(subscription.next().await, Some(ChatUpdate::Resync));
         assert_eq!(subscription.next().await, None);

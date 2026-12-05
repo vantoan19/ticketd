@@ -1,11 +1,12 @@
 use std::{
+    borrow::Borrow,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use crate::{
-    Error, Workspace,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
@@ -154,8 +155,46 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
     }
 }
 
+/// Open the Workspace for a snapshot only after the accepted Chat prefix settles.
+pub(crate) fn complete_snapshot<W: Borrow<Workspace>, T>(
+    path: &Path,
+    waiting: impl FnOnce(),
+    open: impl FnOnce(&mut SettledChatJournalCutoff) -> Result<W, Error>,
+    snapshot: impl FnOnce(&Workspace) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
+    let workspace = open(&mut cutoff)?;
+    cutoff.verify_workspace(workspace.borrow())?;
+    snapshot(workspace.borrow())
+}
+
+fn open_backup_source(
+    path: &Path,
+    cutoff: &mut SettledChatJournalCutoff,
+) -> Result<Workspace, Error> {
+    cutoff.prepare_backup_source()?;
+    Workspace::open_existing(path)
+}
+
 impl Workspace {
-    /// Create a consistent backup without overwriting an existing file.
+    /// Saves a complete backup of the default Workspace, including accepted Chat history.
+    pub fn backup_default(path: impl AsRef<Path>) -> Result<bool, Error> {
+        Self::backup_file(crate::default_path()?, path)
+    }
+
+    /// Settles the accepted Chat history before opening the Workspace for a complete backup.
+    pub fn backup_file(workspace: impl AsRef<Path>, path: impl AsRef<Path>) -> Result<bool, Error> {
+        let workspace = workspace.as_ref();
+        complete_snapshot(
+            workspace,
+            || {},
+            |cutoff| open_backup_source(workspace, cutoff),
+            |workspace| workspace.backup(path),
+        )
+    }
+
+    /// Copy the committed Workspace without overwriting an existing file.
+    /// Use [backup_file](Self::backup_file) to include the accepted Chat journal prefix.
     /// Returns whether the backup was also recorded as the last backup; the
     /// backup itself is saved either way.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<bool, Error> {
@@ -453,7 +492,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::{ChatObservation, NewChat};
+    use crate::{ChatJournal, ChatObservation, ChatObservationBatch, NewChat};
     use rusqlite::backup::Progress;
 
     thread_local! {
@@ -468,6 +507,54 @@ mod tests {
             // SQLite waits for this callback to return before copying more pages.
             write();
         }
+    }
+
+    #[test]
+    fn a_backup_cannot_claim_a_workspace_created_after_its_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let destination = dir.path().join("backup.sqlite3");
+        let mut accepted = None;
+        let result = complete_snapshot(
+            &path,
+            || panic!("no history existed when the backup was requested"),
+            |cutoff| {
+                let mut other = Workspace::open(&path).unwrap();
+                let chat = other
+                    .create_chat(
+                        None,
+                        NewChat {
+                            title: None,
+                            harness: "codex".into(),
+                            execution_folder: dir.path().display().to_string(),
+                            folder_managed: false,
+                            links: Vec::new(),
+                        },
+                    )
+                    .unwrap();
+                let mut journal = ChatJournal::open(&other, 1024 * 1024).unwrap();
+                accepted = Some(
+                    journal
+                        .accept(ChatObservationBatch::new(
+                            chat.id,
+                            vec![ChatObservation::Notice {
+                                notice_id: "accepted-during-open".into(),
+                                text: "Kept with its own Workspace".into(),
+                                from_harness: true,
+                            }],
+                        ))
+                        .unwrap(),
+                );
+                drop(other);
+                open_backup_source(&path, cutoff)
+            },
+            |workspace| workspace.backup(&destination),
+        );
+        assert!(matches!(result, Err(Error::ChatJournal(_))));
+        assert!(!destination.exists());
+        let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+        assert_eq!(Some(cutoff.accepted()), accepted);
+        assert!(!cutoff.settled().unwrap());
     }
 
     #[test]

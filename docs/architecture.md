@@ -49,7 +49,10 @@ commands, see the [contributor guide](../CONTRIBUTING.md#where-to-start).
 | [Diagnostics](../crates/ticketd-diagnostics/)                                              | Configures logging for the CLI and desktop. See [Logging](#logging).                                                                                                 |
 | [macOS notifications](../crates/ticketd-macos-notifications/)                              | Reads and asks for ticketd's macOS notification permission; the one crate that may use `unsafe`, for Apple's callback pointer. Nothing on other platforms.           |
 
-Runtime failures exit with status 1. Argument validation errors exit with status 2. The core classifies a failure as a `FailureKind` (`failure.rs`) so an interface can choose its words and next step, and only the desktop uses it.
+Runtime failures exit with status 1. Argument validation errors exit with status 2.
+The core classifies failures as `FailureKind` (`failure.rs`). The desktop uses
+this classification to choose its next step, and the CLI uses it to recognize
+temporary Workspace lock contention.
 
 The core has one public workflow interface. Its implementation is organized internally into domain rules, write operations, read queries, and SQLite persistence. Callers do not coordinate transactions or access storage directly. Keep domain calculations independent of SQL and Tauri without exposing a general-purpose storage framework.
 
@@ -95,6 +98,20 @@ and runtime lifetime. Adapters translate protocols and report capabilities and
 observations. They coordinate with the supervisor around submission and approval
 responses; they do not write workspace storage. The supervisor calls core
 workflows, which own validation, transactions and durable Chat records.
+
+The supervisor submits ordered observations to Chat persistence. Locally accepted
+observations can appear in the view while a background drain waits for the
+Workspace. Committed history replaces that preview by record identity. A queued
+Turn waits for the preceding history to commit and has its own submission
+attempt recorded before it reaches the harness. Stop uses the live runtime's
+generation and holds dispatch while the queue pause waits to save.
+
+A device-local SQLite journal retains accepted batches independently of the
+Workspace. The Workspace commits each batch with its replay receipt. After a
+process exit, the host checks that it has the same Workspace instance and
+replays accepted observations before reconciling the previous Harness or
+releasing new work. See
+[ADR 0041](adr/0041-retain-accepted-chat-observations.md).
 
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
@@ -712,8 +729,9 @@ core ends the runs in one transaction and returns the Chats of the steps that ha
 agent working, so a step that started meanwhile is stopped too, and the runner then
 asks the Chat host to close those agents (`ChatHost::end_run_agents`), which
 records the turn as stopped by ticketd (`StopReason::RunEnded`). The desktop
-commands make one call into the runner each. The desktop creates the runner when it
-starts. Creating it ends the runs a previous process left Running. If a run has
+commands make one call into the runner each. The desktop starts the Chat host and
+waits for accepted Chat observations to replay before creating the runner. Creating
+the runner ends the runs a previous process left Running. If a run has
 already ended when a person presses Stop, the command returns the finished run. An Automation deleted on another desktop and brought here by Workspace
 sync is treated the same at the runner's next pass: its Queued runs never start
 and its Running runs end as after a local Delete. Run again on a finished run queues a new run for the same Workspace
@@ -730,10 +748,11 @@ the run over clear that and mark the entry read; opening the run or reading the
 entry does not. Dismiss leaves the run as it ended.
 
 The person takes a run over in the Chat of one of its agent steps.
-`ChatHost::send` and `ChatHost::stop` are the person's actions, so both ask the
-core first: a message makes the Chat an ordinary one in the Chat list, and a run
-that was Running or needed attention ends as Taken over, with the step it was on
-ended there and nothing after it run. Stop takes over only a Running run, since
+`ChatHost::send` and `ChatHost::stop` fence the live run while the takeover is
+saved. A message makes the Chat an ordinary one in the Chat list, and a run that
+was Running or needed attention ends as Taken over, with the step it was on ended
+there and nothing after it run. Stop can interrupt a Chat's live Automation
+Harness while the Workspace is still busy. Stop takes over only a Running run, since
 nothing is going in the Chat of one that ended. `ChatHost::stop` always means the
 person's Stop and infers nothing from the database; when ticketd itself closes an
 agent because its run ended, the runner uses `ChatHost::end_run_agents`, so such a
@@ -806,10 +825,11 @@ file change it declined or failed to write, with a reason naming the file. A Cha
 run resumes its Codex thread with the person's own approval policy and sandbox
 from their Codex configuration (`on-request` and `read-only` when it sets none). Codex
 has no turn limit to set, so the agent editor hides the Turns field for Codex. `ChatHost::run_unattended` sends the first
-message, stops a turn still going at the agent's time limit, reports how the turn
-ended (finished, turn limit, time limit, tool denied, crashed, or another failure)
-and closes the harness process. It waits on a signal kept for that Chat, so another
-Chat's steps do not wake it. An unattended harness that asks for approval
+message, measures the execution limit through the observed Turn ending, and stops
+a still-running Harness at the deadline. The run waits for the exact ending and
+its preceding observations to commit before any next step can use the result.
+The host closes the Harness and reports how the Turn ended. It waits on a signal
+kept for that Chat, so another Chat's steps do not wake it. An unattended harness that asks for approval
 anyway is stopped and counted as denied.
 
 A Change ticket step is the core's own work, done inside `advance_automation_run`: it
@@ -1090,6 +1110,14 @@ database snapshotting and file packaging. Files with no reference, files in
 Trash, recovery manifests, and retained quarantine are included; incomplete
 upload staging and coordination locks are excluded. Remote records remain
 references and metadata; credentials and implicit remote downloads are excluded.
+
+Complete backups capture the local Chat journal's accepted position before
+waiting for it to commit. The wait holds no Workspace checkout or attachment
+lock. New observations can continue arriving while the fixed position settles.
+The snapshot verifies that it opened the captured Workspace instance and may
+include later commits. Restore waits for the safety copy's position before
+taking exclusive ownership. Its staged database has a fresh Chat generation,
+so later observations from the original Workspace stay with that instance.
 
 The format of a Workspace is defined by the migration ladder in
 `crates/ticketd-core/src/format.rs` and nothing else (ADR 0014): a Workspace at

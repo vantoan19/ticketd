@@ -869,6 +869,40 @@ fn the_upkeep_removes_finished_runs_older_than_90_days_with_their_chats() {
 }
 
 #[test]
+fn the_upkeep_keeps_a_run_whose_chat_has_unsaved_journal_history() {
+    let (_dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    let (run, chat) = needing_attention(&mut workspace);
+    let mut journal = ticketd_core::ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+    journal
+        .accept(ticketd_core::ChatObservationBatch::new(
+            chat.clone(),
+            vec![ticketd_core::ChatObservation::AssistantText {
+                message_id: "late".into(),
+                turn_id: None,
+                owner: Default::default(),
+                text: "Saved after the lock".into(),
+                complete: true,
+            }],
+        ))
+        .unwrap();
+    let created = chrono::DateTime::parse_from_rfc3339(&run.created_at).unwrap();
+    let later = Some((created + chrono::Duration::days(91)).to_rfc3339());
+
+    workspace.upkeep(later.as_deref()).unwrap();
+    // The journal still has to replay into this Chat.
+    assert_eq!(runs(&workspace, &automation).len(), 1);
+    assert!(workspace.chat(&chat).is_ok());
+
+    let entry = journal.first().unwrap().unwrap();
+    workspace.apply_journaled_chat_batch(&entry).unwrap();
+    journal.confirm(entry.position()).unwrap();
+    workspace.upkeep(later.as_deref()).unwrap();
+    assert!(runs(&workspace, &automation).is_empty());
+    assert!(workspace.chat(&chat).is_err());
+}
+
+#[test]
 fn the_previous_format_gains_run_storage_without_losing_records() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");

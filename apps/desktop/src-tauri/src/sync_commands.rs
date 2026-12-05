@@ -1321,6 +1321,22 @@ pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
     safety_backup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync_warning: Option<String>,
+}
+
+impl Downloaded {
+    fn read_installed(
+        workspace: &Workspace,
+        outcome: ticketd_core::RestoreOutcome,
+    ) -> Result<Self, Error> {
+        let (status, outcome) = outcome.read_installed(|| workspace.sync_status())?;
+        Ok(Self {
+            status,
+            safety_backup: outcome.safety_backup.display().to_string(),
+            sync_warning: outcome.sync_warning(),
+        })
+    }
 }
 
 /// Replaces the Workspace file, like restoring a backup: sync is held off
@@ -1332,22 +1348,21 @@ pub fn sync_download_workspace(
     folder_id: String,
 ) -> Outcome<Downloaded> {
     check_folder_id(&folder_id)?;
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(ticketd_core::default_workspace_path()?)?;
     let remote = signed_in(&*open_workspace()?)?;
+    let cutoff = cutoff.wait_for_settlement(|| {})?;
     let no_run = host.scheduler.hold();
-    let (status, safety_backup) = workspace_session()?.exclusive(|path| {
-        let (replaced, safety_backup) =
-            Workspace::open_existing(path)?.sync_download_workspace(remote.as_ref(), &folder_id)?;
-        Ok((replaced.sync_status()?, safety_backup))
+    let downloaded = workspace_session()?.exclusive(|path| {
+        let (replaced, outcome) = Workspace::open_existing(path)?
+            .sync_download_workspace_at_cutoff(remote.as_ref(), &folder_id, &cutoff)?;
+        Downloaded::read_installed(&replaced, outcome)
     })?;
     // Let go first, so the run this wakes is not turned away by the hold.
     drop(no_run);
     // The replaced Workspace starts with its files on this computer, so this is a no-op
     // until a Drive folder is chosen; the other ways into sync call it the same way.
     follow_uploads_after_replace(open_workspace);
-    woken(Ok(Downloaded {
-        status,
-        safety_backup: safety_backup.display().to_string(),
-    }))
+    woken(Ok(downloaded))
 }
 
 #[tauri::command(async)]
@@ -1530,6 +1545,31 @@ mod tests {
             here,
             bound,
         }
+    }
+
+    #[test]
+    fn an_unreadable_first_sync_status_keeps_the_installed_outcome_on_the_bridge() {
+        let desks = desks();
+        let safety = desks.here.safety_backups().unwrap().remove(0).path;
+        assert!(std::path::Path::new(&safety).is_file());
+        let database =
+            rusqlite::Connection::open(desks._directory.path().join("here.sqlite3")).unwrap();
+        database.execute("DROP TABLE sync_state", []).unwrap();
+        drop(database);
+
+        let outcome =
+            ticketd_core::RestoreOutcome::from_installation(Err(Error::RestoreInstalled {
+                safety: safety.clone().into(),
+                source: Box::new(std::io::Error::other("final directory sync fault").into()),
+            }))
+            .unwrap();
+        let issue = Downloaded::read_installed(&desks.here, outcome).unwrap_err();
+        let failure = serde_json::to_value(BridgeFailure::from(issue)).unwrap();
+        assert_eq!(failure["code"], "installed_workspace_unavailable");
+        assert_eq!(failure["safety_backup"], safety);
+        let details = failure["message"].as_str().unwrap();
+        assert!(details.contains("no such table: sync_state"), "{details}");
+        assert!(details.contains("final directory sync fault"), "{details}");
     }
 
     fn patch(status: Status, project: &str) -> TicketPatch {
