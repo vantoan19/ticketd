@@ -117,6 +117,33 @@ with `plan document` to detach supporting context. Archiving hides a Plan from
 active lists, without completing, hiding, or changing its tickets. `plan list
 --all` includes archived Plans; `plan reactivate` restores active visibility.
 
+### Report on the Plan
+
+Run-level progress belongs on the Plan itself, never on a master ticket:
+
+```sh
+ticketd activity add --plan PLAN_ID --brief "What changed and what is next"
+ticketd activity list --plan PLAN_ID [--updates]
+ticketd evidence add --plan PLAN_ID --kind verification --name "check" --value "result"
+ticketd evidence list --plan PLAN_ID
+ticketd attachment add PATH --plan PLAN_ID
+ticketd attachment link FILE_ID --plan PLAN_ID
+ticketd attachment list --plan PLAN_ID
+```
+
+`--plan PLAN_ID` replaces the ticket reference on `activity` and `evidence`
+(`add`, `edit`, `delete`, `list`, `show`) and on `attachment add|list|link|detach`;
+giving both is a usage error. With `--plan`, `edit`, `delete` and `show` take only the
+update or evidence ID. `activity list --plan` mixes your Plan updates with the Plan's
+automatic events (renamed, purpose, spec, archived, evidence added or removed); add
+`--updates` for the updates alone. `plan context` shows the latest Plan update,
+evidence and files; follow its `fetch` command for the full update. Archived Plans
+still accept these writes.
+
+Plan records never mix with member tickets: a Plan's updates, evidence and files are
+its own, and a member ticket's records are never shown as the Plan's, nor the reverse.
+Record ticket work on the ticket and the run's overall story on the Plan.
+
 ## Graphs and references
 
 `graph T-KQ1` shows bounded dependency data. `graph T-KQ1 --context` shows contextual

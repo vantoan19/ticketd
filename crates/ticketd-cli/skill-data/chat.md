@@ -44,6 +44,8 @@ acting agent, so do not run a redundant `ticketd chat link` after writing:
   Plan) and standalone Tickets (`create`, `change`, `activity`, `evidence`,
   `batch`, `write`). Creating member Tickets inside a Plan links the Plan only
   rather than flooding the Chat header with each member Ticket.
+- **Plan record writes** (`activity add|edit` and `evidence add|edit` with
+  `--plan <ID>`) link that Plan. File writes (`attachment ... --plan`) do not.
 - **Sub-agent writes** (`create`, `change`, `activity`, `evidence`, `batch`,
   `write`) automatically link the touched Ticket to that Sub-agent.
 - Reads (`show`, `context`, `list`, `search`), tags, dependencies, reminders,

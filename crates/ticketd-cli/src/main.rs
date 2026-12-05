@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
@@ -206,8 +206,11 @@ enum AttachmentCommand {
     Add {
         /// The file to upload
         path: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "plan")]
         ticket: Option<String>,
+        /// Attach the file to this Plan itself (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// Display name for the file (default: its file name)
         #[arg(long)]
         name: Option<String>,
@@ -219,8 +222,11 @@ enum AttachmentCommand {
     },
     /// List direct ticket attachments, or all workspace uploads including unused files
     List {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "plan")]
         ticket: Option<String>,
+        /// List this Plan's own files (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// Return at most this many results (0-1000)
         #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=1000))]
         limit: u32,
@@ -311,10 +317,24 @@ enum AttachmentCommand {
     },
     /// Print the workspace-scoped URI to use in canonical Markdown links
     Uri { id: String },
-    /// Reuse an existing attachment on another ticket
-    Link { id: String, ticket: String },
-    /// Remove only this ticket's association, retaining the snapshot and all other uses
-    Detach { id: String, ticket: String },
+    /// Reuse an existing attachment on another ticket, or on a Plan with --plan
+    Link {
+        id: String,
+        #[arg(required_unless_present = "plan")]
+        ticket: Option<String>,
+        /// Attach to this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "ticket")]
+        plan: Option<String>,
+    },
+    /// Remove only this ticket's (or Plan's) association, retaining the snapshot and all other uses
+    Detach {
+        id: String,
+        #[arg(required_unless_present = "plan")]
+        ticket: Option<String>,
+        /// Detach from this Plan instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "ticket")]
+        plan: Option<String>,
+    },
     /// Copy stored bytes to a new file without overwriting an existing destination
     Export {
         id: String,
@@ -721,6 +741,9 @@ enum Command {
         agent: Option<String>,
     },
     /// Manage Plans
+    #[command(
+        after_help = "Record run-level progress on the Plan itself, never on a master ticket: ticketd activity add --plan <ID> (Plan updates), ticketd evidence add --plan <ID> (Implementation evidence), ticketd attachment add <PATH> --plan <ID> or ticketd attachment link <FILE_ID> --plan <ID> (files)."
+    )]
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
@@ -1278,7 +1301,7 @@ impl FindArgs {
 
 #[derive(Subcommand)]
 enum PlanCommand {
-    /// Show a Plan's spec and supporting Documents (add --bodies for their text)
+    /// Show a Plan's spec, supporting Documents, latest Plan update, Plan evidence and Plan files (add --bodies for Document text)
     Context {
         id: String,
         #[arg(long)]
@@ -1445,24 +1468,45 @@ impl From<EvidenceFields> for EvidenceInput {
 }
 #[derive(Subcommand)]
 enum EvidenceCommand {
-    /// Record evidence (PR, commit, branch, worktree or verification) on a ticket
+    /// Record evidence (PR, commit, branch, worktree or verification) on a ticket, or on a Plan with --plan
     Add {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Record on this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
-    /// Replace an evidence item's fields
+    /// Replace an evidence item's fields (with --plan, give only the evidence ID)
     Edit {
-        reference: String,
-        id: String,
+        #[arg(help = "The ticket reference, or with --plan the evidence ID")]
+        reference: Option<String>,
+        /// The evidence ID, after the ticket reference
+        id: Option<String>,
+        /// Edit evidence on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
-    /// Delete an evidence item
-    Delete { reference: String, id: String },
-    /// List a ticket's evidence
+    /// Delete an evidence item (with --plan, give only the evidence ID)
+    Delete {
+        #[arg(help = "The ticket reference, or with --plan the evidence ID")]
+        reference: Option<String>,
+        /// The evidence ID, after the ticket reference
+        id: Option<String>,
+        /// Delete evidence on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// List a ticket's evidence, or a Plan's with --plan
     List {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// List this Plan's evidence instead of a ticket's (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         /// Return at most this many results (1-100)
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: u32,
@@ -1511,7 +1555,11 @@ enum WorkCommand {
 enum ActivityCommand {
     /// Append an activity, reading --file - from stdin
     Add {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Post a Plan update on this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         /// The brief: a short update that reads on its own. It is Markdown, so write \* and \_ (or wrap in backticks) to keep a literal * or _
         #[arg(long, conflicts_with = "file", allow_hyphen_values = true)]
         brief: Option<String>,
@@ -1533,8 +1581,13 @@ enum ActivityCommand {
     },
     /// Edit supplied fields of an activity
     Edit {
-        reference: String,
-        id: String,
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Edit a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// The new brief text; it replaces the stored brief. It is Markdown, so write \* and \_ (or wrap in backticks) to keep a literal * or _
         #[arg(long, conflicts_with = "file", allow_hyphen_values = true)]
         brief: Option<String>,
@@ -1548,13 +1601,39 @@ enum ActivityCommand {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Delete an activity
-    Delete { reference: String, id: String },
-    /// Read an exact authored activity
-    Show { reference: String, id: String },
-    /// Read the activity feed, newest first
+    /// Delete an activity (with --plan, give only the update ID)
+    Delete {
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Delete a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// Read an exact authored activity (with --plan, give only the update ID)
+    Show {
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Read a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// Read the activity feed, newest first; with --plan, the Plan's own updates and events
     List {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Read this Plan's feed instead of a ticket's (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
+        /// Include automatic events as well as updates (the default)
+        #[arg(long, conflicts_with = "updates")]
+        all: bool,
+        /// Only authored updates, no automatic events
+        #[arg(long)]
+        updates: bool,
         /// Return at most this many results (1-100)
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: u32,
@@ -2392,25 +2471,59 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             )?)?
         }
         Command::Evidence { command } => match command {
-            EvidenceCommand::Add { reference, fields } => {
-                serde_json::to_string(&workspace.add_evidence(&reference, fields.into())?)?
-            }
+            EvidenceCommand::Add {
+                reference,
+                plan,
+                fields,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.add_plan_evidence(&plan, fields.into())?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.add_evidence(&reference, fields.into())?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
             EvidenceCommand::Edit {
                 reference,
                 id,
+                plan,
                 fields,
+            } => match record_target(reference, id, plan) {
+                RecordTarget::Plan { plan, id } => {
+                    serde_json::to_string(&workspace.edit_plan_evidence(&plan, &id, fields.into())?)?
+                }
+                RecordTarget::Ticket { reference, id } => {
+                    serde_json::to_string(&workspace.edit_evidence(&reference, &id, fields.into())?)?
+                }
+            },
+            EvidenceCommand::Delete {
+                reference,
+                id,
+                plan,
             } => {
-                serde_json::to_string(&workspace.edit_evidence(&reference, &id, fields.into())?)?
-            }
-            EvidenceCommand::Delete { reference, id } => {
-                workspace.delete_evidence(&reference, &id)?;
+                match record_target(reference, id, plan) {
+                    RecordTarget::Plan { plan, id } => workspace.delete_plan_evidence(&plan, &id)?,
+                    RecordTarget::Ticket { reference, id } => {
+                        workspace.delete_evidence(&reference, &id)?
+                    }
+                }
                 ok()
             }
             EvidenceCommand::List {
                 reference,
+                plan,
                 limit,
                 offset,
-            } => serde_json::to_string(&workspace.evidence(&reference, limit, offset)?)?,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.plan_evidence(&plan, limit, offset)?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.evidence(&reference, limit, offset)?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
         },
         Command::Work { command } => {
             let (ticket, action, text) = match command {
@@ -2436,6 +2549,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Activity { command } => match command {
             ActivityCommand::Add {
                 reference,
+                plan,
                 brief,
                 file,
                 agent,
@@ -2448,35 +2562,64 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 }
                 let brief = read_brief(brief, file)?.ok_or("provide --brief or --file")?;
                 let details = read_content(None, details_file)?;
-                if request_id.is_some() {
-                    bare(workspace.write(
-                        request_id.as_deref(),
-                        WriteRequest::AddActivityWithDetails {
-                            reference,
-                            brief,
-                            agent,
-                            details,
-                            existing_document_id: document,
-                        },
-                    )?)?
-                } else {
-                    serde_json::to_string(&workspace.add_activity_with_details(
-                        &reference,
-                        &brief,
-                        agent.as_deref(),
-                        details.as_deref(),
-                        document.as_deref(),
-                    )?)?
+                match (reference, plan) {
+                    (_, Some(plan)) => {
+                        if request_id.is_some() {
+                            bare(workspace.write(
+                                request_id.as_deref(),
+                                WriteRequest::AddPlanUpdate {
+                                    plan_id: plan,
+                                    brief,
+                                    agent,
+                                    details,
+                                    existing_document_id: document,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.add_plan_update(
+                                &plan,
+                                &brief,
+                                agent.as_deref(),
+                                details.as_deref(),
+                                document.as_deref(),
+                            )?)?
+                        }
+                    }
+                    (Some(reference), None) => {
+                        if request_id.is_some() {
+                            bare(workspace.write(
+                                request_id.as_deref(),
+                                WriteRequest::AddActivityWithDetails {
+                                    reference,
+                                    brief,
+                                    agent,
+                                    details,
+                                    existing_document_id: document,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.add_activity_with_details(
+                                &reference,
+                                &brief,
+                                agent.as_deref(),
+                                details.as_deref(),
+                                document.as_deref(),
+                            )?)?
+                        }
+                    }
+                    (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
                 }
             }
             ActivityCommand::Edit {
                 reference,
                 id,
+                plan,
                 brief,
                 file,
                 agent,
                 request_id,
             } => {
+                let target = record_target(reference, id, plan);
                 let patch = ActivityPatch {
                     brief: read_brief(brief, file)?,
                     editing_agent: agent,
@@ -2484,31 +2627,81 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 if patch.brief.is_none() && patch.editing_agent.is_none() {
                     return Err("provide --brief or --file (or --agent) to change".into());
                 }
-                if request_id.is_some() {
-                    bare(workspace.write(
-                        request_id.as_deref(),
-                        WriteRequest::EditActivity {
-                            reference,
-                            id,
-                            patch,
-                        },
-                    )?)?
-                } else {
-                    serde_json::to_string(&workspace.edit_activity(&reference, &id, patch)?)?
+                match target {
+                    RecordTarget::Plan { plan, id } => {
+                        if request_id.is_some() {
+                            bare(workspace.write(
+                                request_id.as_deref(),
+                                WriteRequest::EditPlanUpdate {
+                                    plan_id: plan,
+                                    id,
+                                    patch,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.edit_plan_update(&plan, &id, patch)?)?
+                        }
+                    }
+                    RecordTarget::Ticket { reference, id } => {
+                        if request_id.is_some() {
+                            bare(workspace.write(
+                                request_id.as_deref(),
+                                WriteRequest::EditActivity {
+                                    reference,
+                                    id,
+                                    patch,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.edit_activity(&reference, &id, patch)?)?
+                        }
+                    }
                 }
             }
-            ActivityCommand::Delete { reference, id } => {
-                workspace.delete_activity(&reference, &id)?;
+            ActivityCommand::Delete {
+                reference,
+                id,
+                plan,
+            } => {
+                match record_target(reference, id, plan) {
+                    RecordTarget::Plan { plan, id } => workspace.delete_plan_update(&plan, &id)?,
+                    RecordTarget::Ticket { reference, id } => {
+                        workspace.delete_activity(&reference, &id)?
+                    }
+                }
                 ok()
             }
-            ActivityCommand::Show { reference, id } => {
-                serde_json::to_string(&workspace.activity(&reference, &id)?)?
-            }
+            ActivityCommand::Show {
+                reference,
+                id,
+                plan,
+            } => match record_target(reference, id, plan) {
+                RecordTarget::Plan { plan, id } => {
+                    serde_json::to_string(&workspace.plan_update(&plan, &id)?)?
+                }
+                RecordTarget::Ticket { reference, id } => {
+                    serde_json::to_string(&workspace.activity(&reference, &id)?)?
+                }
+            },
             ActivityCommand::List {
                 reference,
+                plan,
+                all: _,
+                updates,
                 limit,
                 offset,
-            } => serde_json::to_string(&workspace.activity_feed(&reference, limit, offset)?)?,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.plan_record_feed(&plan, limit, offset, updates)?)?
+                }
+                (Some(reference), None) if updates => {
+                    serde_json::to_string(&workspace.activity_updates(&reference, limit, offset)?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.activity_feed(&reference, limit, offset)?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
         },
         Command::TrashList => serde_json::to_string(&workspace.list_trash()?)?,
         Command::Trash { reference, agent } => {
@@ -3414,6 +3607,42 @@ fn main() {
     }
 }
 
+const MISSING_TARGET: &str = "give <TICKET> or --plan <ID>";
+const BOTH_TARGETS: &str = "give either <TICKET> or --plan <ID>, not both";
+
+/// Exit with clap's usage-error status (2) and message.
+fn usage_error(kind: ErrorKind, message: &str) -> ! {
+    use clap::CommandFactory;
+    Arguments::command().error(kind, message).exit()
+}
+
+/// The record an `activity` or `evidence` command with two optional positionals names.
+enum RecordTarget {
+    Ticket { reference: String, id: String },
+    Plan { plan: String, id: String },
+}
+
+/// With `--plan`, the one positional is the record ID; without it, both a ticket
+/// reference and an ID are required. Anything else is a usage error (exit code 2).
+fn record_target(
+    first: Option<String>,
+    second: Option<String>,
+    plan: Option<String>,
+) -> RecordTarget {
+    match (first, second, plan) {
+        (Some(id), None, Some(plan)) => RecordTarget::Plan { plan, id },
+        (Some(_), Some(_), Some(_)) => usage_error(ErrorKind::ArgumentConflict, BOTH_TARGETS),
+        (None, _, Some(_)) => usage_error(
+            ErrorKind::MissingRequiredArgument,
+            "give the record ID after --plan <ID>",
+        ),
+        (Some(reference), Some(id), None) => RecordTarget::Ticket { reference, id },
+        (Some(_), None, None) | (None, _, None) => {
+            usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET)
+        }
+    }
+}
+
 fn attachment_command(
     workspace: &mut Workspace,
     command: AttachmentCommand,
@@ -3531,6 +3760,7 @@ fn attachment_command(
         AttachmentCommand::Add {
             path,
             ticket,
+            plan,
             name,
             request_id,
             local,
@@ -3589,20 +3819,32 @@ fn attachment_command(
                     format!("attachment stored as {}; ticket association failed: {error}. Reuse it with `ticketd attachment link {} {ticket}`", file.id, file.id)
                 })?;
             }
+            if let Some(plan) = plan {
+                workspace.set_plan_attachment(&plan, &file.id, true).map_err(|error| {
+                    format!("attachment stored as {}; Plan association failed: {error}. Reuse it with `ticketd attachment link {} --plan {plan}`", file.id, file.id)
+                })?;
+            }
             serde_json::to_string(&file)?
         }
         AttachmentCommand::List {
             ticket,
+            plan,
             limit,
             offset,
-        } => serde_json::to_string(&match ticket {
-            Some(ticket) => workspace
+        } => serde_json::to_string(&match (ticket, plan) {
+            (Some(ticket), _) => workspace
                 .ticket_attachments(&ticket)?
                 .into_iter()
                 .skip(offset as usize)
                 .take(limit.min(1000) as usize)
                 .collect(),
-            None => workspace.attachments(limit, offset)?,
+            (None, Some(plan)) => workspace
+                .plan_attachments(&plan)?
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit.min(1000) as usize)
+                .collect(),
+            (None, None) => workspace.attachments(limit, offset)?,
         })?,
         AttachmentCommand::Inspect { id } => serde_json::to_string(&workspace.attachment(&id)?)?,
         AttachmentCommand::Tags { id } => serde_json::to_string(&workspace.attachment_tags(&id)?)?,
@@ -3752,12 +3994,24 @@ fn attachment_command(
             discard_recovery: _,
         } => serde_json::to_string(&workspace.release_draft(&owner, revision)?)?,
         AttachmentCommand::Uri { id } => serde_json::to_string(&workspace.attachment_uri(&id)?)?,
-        AttachmentCommand::Link { id, ticket } => {
-            serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, true)?)?
-        }
-        AttachmentCommand::Detach { id, ticket } => {
-            serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, false)?)?
-        }
+        AttachmentCommand::Link { id, ticket, plan } => match (ticket, plan) {
+            (Some(ticket), _) => {
+                serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, true)?)?
+            }
+            (None, Some(plan)) => {
+                serde_json::to_string(&workspace.set_plan_attachment(&plan, &id, true)?)?
+            }
+            (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+        },
+        AttachmentCommand::Detach { id, ticket, plan } => match (ticket, plan) {
+            (Some(ticket), _) => {
+                serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, false)?)?
+            }
+            (None, Some(plan)) => {
+                serde_json::to_string(&workspace.set_plan_attachment(&plan, &id, false)?)?
+            }
+            (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+        },
         AttachmentCommand::Export { id, path } => {
             workspace.export_attachment(&id, &path)?;
             serde_json::to_string(&output::ExportedAttachment {
