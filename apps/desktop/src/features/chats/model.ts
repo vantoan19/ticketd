@@ -1273,15 +1273,35 @@ export const runningAgents = (chat: Pick<ChatState, "sub_agents">) =>
 
 /**
  * What Stop in the composer says it stops: "Stop 2 sub-agents" while only they
- * run, "Stop the turn and 2 sub-agents" while both do, else "Stop".
+ * run, "Stop the turn and 2 sub-agents" while both do, else "Stop". Running
+ * background tasks join the list; where the harness cannot stop one alone
+ * (Antigravity) a Stop with no turn running says it ends the harness too.
  */
 export function stopWords(
-  chat: Pick<ChatState, "activity" | "turn_running" | "sub_agents">,
+  chat: Pick<ChatState, "activity" | "turn_running" | "sub_agents"> &
+    Partial<Pick<ChatState, "background_tasks">> & {
+      harness?: Pick<ChatState["harness"], "name">;
+    },
 ) {
-  const n = runningAgents(chat);
-  if (n === 0) return "Stop";
-  const agents = `${n} ${n === 1 ? "sub-agent" : "sub-agents"}`;
-  return turnRuns(chat) ? `Stop the turn and ${agents}` : `Stop ${agents}`;
+  const agents = runningAgents(chat);
+  const tasks = (chat.background_tasks ?? []).filter(
+    (task) => task.state === "running",
+  );
+  if (agents === 0 && tasks.length === 0) return "Stop";
+  const list = [
+    ...(agents > 0
+      ? [`${agents} ${agents === 1 ? "sub-agent" : "sub-agents"}`]
+      : []),
+    ...(tasks.length > 0
+      ? [`${tasks.length} background ${tasks.length === 1 ? "task" : "tasks"}`]
+      : []),
+  ].join(" and ");
+  if (turnRuns(chat)) return `Stop the turn and ${list}`;
+  return tasks.length > 0 &&
+    !tasks.some((task) => task.stoppable) &&
+    chat.harness
+    ? `Stop ${chat.harness.name} and its ${list}`
+    : `Stop ${list}`;
 }
 
 /**

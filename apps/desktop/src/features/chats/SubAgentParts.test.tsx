@@ -426,7 +426,11 @@ test("the restart notice says Codex without resuming, and one sub-agent in the s
     chat: {
       ...base.chat,
       harness: { id: "codex", name: "Codex" },
-      restart_notice: { sub_agents: ["sa-bypass"], resume: false },
+      restart_notice: {
+        sub_agents: ["sa-bypass"],
+        background_tasks: [],
+        resume: false,
+      },
     },
   });
   const notice = screen

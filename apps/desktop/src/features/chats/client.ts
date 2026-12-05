@@ -204,6 +204,11 @@ export const chatSummarySchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   status: chatStatusSchema,
+  /**
+   * Running monitors and long-running tasks: the quiet count beside a Done or
+   * Idle row. They never hold Done or Monitoring.
+   */
+  quiet_tasks: z.number().int().nonnegative().optional(),
   current_step: z.string().optional(),
   muted: z.boolean(),
   pinned: z.boolean().optional(),
@@ -564,6 +569,10 @@ export const backgroundTaskSchema = z.object({
   /** The log tab has output to show. */
   output_available: z.boolean().default(false),
   output_source: backgroundTaskOutputSourceSchema.default("none"),
+  /** Claude Code's recorded output file: shown in the log footer, never read from here. */
+  output_file: z.string().nullish(),
+  /** The exit code, when the harness reported one. */
+  exit_code: z.number().int().nullish(),
 });
 export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
 
@@ -669,9 +678,12 @@ export type TurnOrigin = z.infer<typeof turnOriginSchema>;
  * that lost contact when ticketd quit, and the exact `text` it told the harness.
  */
 export const messageNoteSchema = z.object({
-  kind: z.literal("lost_sub_agents"),
+  /** `lost_background_tasks` when only background tasks lost contact. */
+  kind: z.enum(["lost_sub_agents", "lost_background_tasks"]),
   /** `SubAgent.id`s the note names, in the order it names them. */
-  sub_agents: z.array(z.string()),
+  sub_agents: z.array(z.string()).default([]),
+  /** `BackgroundTask.id`s the note names, in the order it names them. */
+  background_tasks: z.array(z.string()).default([]),
   text: z.string(),
 });
 export type MessageNote = z.infer<typeof messageNoteSchema>;
@@ -1069,8 +1081,10 @@ export const chatStateSchema = z.object({
   restart_notice: z
     .object({
       /** `SubAgent.id`s that lost contact when ticketd quit. */
-      sub_agents: z.array(z.string()),
-      /** The harness can resume them (Claude Code); Codex cannot. */
+      sub_agents: z.array(z.string()).default([]),
+      /** `BackgroundTask.id`s that lost contact when ticketd quit. */
+      background_tasks: z.array(z.string()).default([]),
+      /** The harness can resume the sub-agents (Claude Code); Codex cannot. */
       resume: z.boolean(),
     })
     .nullish(),
