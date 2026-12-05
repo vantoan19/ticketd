@@ -42,8 +42,8 @@
     "sub_agents": [],
     "background_tasks": [
       {
-        "id": "00000000-0000-4000-8000-000000000001:background-task:p1",
-        "native_id": "p1",
+        "id": "00000000-0000-4000-8000-000000000001:background-task:thr_1:exec1",
+        "native_id": "thr_1:exec1",
         "kind": "command",
         "state": "running",
         "tool_id": "00000000-0000-4000-8000-000000000004:exec1",

@@ -41,11 +41,16 @@ pub(super) enum TaskStop {
     Ticketd(&'static str),
 }
 
+/// What a start frame says of its task: kind, owner and run.
+type Announced = (BackgroundTaskKind, Option<String>, Option<String>);
+
 /// A task that runs now.
 #[derive(Debug, Clone)]
 pub(super) struct LiveTask {
     pub kind: BackgroundTaskKind,
     pub owner: Option<String>,
+    /// The run the harness last reported, so a late end of an older run is not this task's.
+    pub run: Option<String>,
     pub stop: Option<TaskStop>,
     /// Since when the harness's snapshots no longer list it.
     pub missing_since: Option<Instant>,
@@ -102,31 +107,34 @@ impl Supervisor {
     /// and what it is, once it has applied (or dropped) a frame. A frame is saved
     /// asynchronously, so a task the store has not seen yet is taken from the frame that
     /// announced it (`announced`), and an end is final the moment it is recorded.
-    fn sync_task(&mut self, native: &str, announced: Option<(BackgroundTaskKind, Option<String>)>) {
+    fn sync_task(&mut self, native: &str, announced: Option<Announced>) {
         let chat = self.chat_id.clone();
         let Ok(stored) = self.core(|core| core.chat_background_task(&chat, native)) else {
             return;
         };
         let live = match stored {
             Some(task) if task.state == BackgroundTaskState::Running => {
-                Some((task.kind, task.owner))
+                Some((task.kind, task.owner, task.run_id))
             }
-            Some(_) => None,
+            // A start of a newer run than the stored one has not been applied yet.
+            Some(task) => announced.filter(|(_, _, run)| run.is_some() && *run != task.run_id),
             None => announced,
         };
         match live {
-            Some((kind, owner)) => {
+            Some((kind, owner, run)) => {
                 let entry = self
                     .background_tasks
                     .entry(native.to_owned())
                     .or_insert_with(|| LiveTask {
                         kind,
                         owner: owner.clone(),
+                        run: run.clone(),
                         stop: None,
                         missing_since: None,
                     });
                 entry.kind = kind;
                 entry.owner = owner;
+                entry.run = run;
             }
             None => {
                 self.background_tasks.remove(native);
@@ -138,7 +146,7 @@ impl Supervisor {
         let native = start.task.0.clone();
         let turn_id = self.active.as_ref().map(|active| active.turn_id.clone());
         let owner = start.owner.map(|owner| owner.0);
-        let announced = (start.kind, owner.clone());
+        let announced = (start.kind, owner.clone(), start.run.clone());
         self.record(vec![ChatObservation::BackgroundTaskStarted {
             native_id: native.clone(),
             run_id: start.run,
@@ -229,6 +237,7 @@ impl Supervisor {
 
     pub(super) fn task_ended(&mut self, end: BackgroundTaskEnd) {
         let native = end.task.0;
+        let end_run = end.run.clone();
         let attributed = self
             .background_tasks
             .get(&native)
@@ -270,7 +279,14 @@ impl Supervisor {
             exit_code: end.exit_code,
             output_file: end.output_file,
         }]);
-        self.background_tasks.remove(&native);
+        // The store drops the end of a run that is no longer the latest; so does this side.
+        if self
+            .background_tasks
+            .get(&native)
+            .is_none_or(|task| end_run.is_none() || task.run.is_none() || task.run == end_run)
+        {
+            self.background_tasks.remove(&native);
+        }
     }
 
     /// The harness's full list of what runs now. It adds what was never told, and starts
