@@ -149,7 +149,14 @@ impl From<ticketd_core::Error> for ChatFailure {
 impl From<HostError> for ChatFailure {
     fn from(error: HostError) -> Self {
         match error {
-            HostError::InteractionExpired | HostError::SubAgentGone => stale(error.to_string()),
+            HostError::InteractionExpired
+            | HostError::SubAgentGone
+            | HostError::BackgroundTaskGone => stale(error.to_string()),
+            HostError::BackgroundTaskUnconfirmed => Self {
+                code: "unconfirmed",
+                message: error.to_string(),
+                prepared_worktree: None,
+            },
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),
@@ -3057,6 +3064,23 @@ impl Chats {
                 .map_err(|error| failed(error.message()))
             }
         }
+    }
+
+    /// Stops one background task and nothing else. `task_id` is `BackgroundTaskView::id`.
+    /// Stale when it is unknown or no longer runs; failed when its harness cannot stop one
+    /// task alone or refused; unconfirmed when the request was written without an answer.
+    pub async fn stop_background_task(&self, chat_id: &str, task_id: &str) -> Outcome<()> {
+        let (task, harness) = self.background_task(chat_id, task_id)?;
+        if task.state != BackgroundTaskState::Running {
+            return Err(stale("This background task is not running."));
+        }
+        if !chat_view::background_task_stoppable(&task, &harness) {
+            return Err(failed("This harness can't stop one task."));
+        }
+        Ok(self
+            .host()?
+            .stop_background_task(chat_id, &task.native_id)
+            .await?)
     }
 
     pub async fn stop_sub_agent(&self, chat_id: &str, sub_agent: &str) -> Outcome<()> {

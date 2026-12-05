@@ -15,12 +15,12 @@ use ticketd_chat_host::{
 };
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
-    BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, Chat, ChatAgentChange,
-    ChatAttachment, ChatBackgroundTask, ChatDelivery, ChatInputStanding, ChatInteraction,
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner,
-    ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState,
-    ChatSubAgentStopper, ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnStarter, ChatTurnState, SuggestedTicket,
+    BackgroundTaskState, BackgroundTaskStopper, Chat, ChatAgentChange, ChatAttachment,
+    ChatBackgroundTask, ChatDelivery, ChatInputStanding, ChatInteraction, ChatInteractionKind,
+    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
+    ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
+    ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
+    ChatTurnState, SuggestedTicket,
 };
 
 use crate::background_task_output;
@@ -941,20 +941,6 @@ impl Tracker {
     /// The Chat's background tasks as the screens read them.
     pub fn background_task_views(&self, chat: &Chat) -> Vec<BackgroundTaskView> {
         background_task_views(&self.background_tasks, chat, chrono::Utc::now())
-    }
-
-    /// Running monitor and daemon tasks.
-    pub fn quiet_tasks(&self) -> usize {
-        self.background_tasks
-            .iter()
-            .filter(|task| {
-                task.state == BackgroundTaskState::Running
-                    && matches!(
-                        task.kind,
-                        BackgroundTaskKind::Monitor | BackgroundTaskKind::Daemon
-                    )
-            })
-            .count()
     }
 
     /// A sub-agent's record changed.
@@ -3258,8 +3244,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         files_changed: tracker.files_changed(),
         last_response: tracker.last_response.as_deref(),
         stopped_sub_agents: tracker.stopped_sub_agents(),
-        // T-UB627: the Tracker keeps the Chat's tasks and passes them here.
-        background_tasks: &[],
+        background_tasks: &tracker.background_tasks,
     });
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
         _ if activity != "interrupted" => None,
@@ -3334,24 +3319,23 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         current_step,
         muted: chat.muted,
         pinned: chat.pinned,
-        quiet_tasks: tracker.quiet_tasks(),
+        quiet_tasks: attention::quiet_tasks(&tracker.background_tasks),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask,
-        ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool,
-        ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings, Tracker,
-        background_task_stoppable, background_task_views, chat_state, items, opening, request,
-        steps,
+        BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
+        ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool, ChatToolState, ChatTurn,
+        ChatTurnState, Item, Queued, Step, Surroundings, Tracker, background_task_stoppable,
+        background_task_views, chat_state, items, opening, request, steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
     use ticketd_chat_host::attention;
     use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
-    use ticketd_core::ChatSessionOrigin;
+    use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
     /// U16, U21: work before the session's first turn runs is the session opening.
@@ -5409,7 +5393,7 @@ mod tests {
                 task.position = 2
             }),
         ]);
-        assert_eq!(tracker.quiet_tasks(), 1);
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 1);
         tracker.note_background_task(&bg_task(
             "d",
             Daemon,
@@ -5418,9 +5402,9 @@ mod tests {
                 task.position = 3;
             },
         ));
-        assert_eq!(tracker.quiet_tasks(), 2);
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 2);
         tracker.note_background_task(&bg_task("m", Monitor, BackgroundTaskState::Stopped, |_| {}));
-        assert_eq!(tracker.quiet_tasks(), 1);
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 1);
         let ids: Vec<_> = tracker
             .background_task_views(&claude_chat(None))
             .into_iter()

@@ -3578,6 +3578,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_stop,
             chat_commands::chat_stop_sub_agent,
             chat_commands::chat_background_task_output,
+            chat_commands::chat_stop_background_task,
             chat_commands::chat_send_sub_agent,
             chat_commands::chat_answer,
             chat_commands::chat_resolve_uncertain,
