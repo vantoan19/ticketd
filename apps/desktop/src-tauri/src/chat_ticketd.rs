@@ -83,7 +83,7 @@ fn one(args: &[String]) -> Option<Call> {
             ["activity", "list"] => Some(("read", "the updates on Plan")),
             ["evidence", "add"] => Some(("add", "evidence to Plan")),
             ["evidence", "list"] => Some(("read", "the evidence on Plan")),
-            ["attachment", "add" | "link", _] => Some(("attach", "a file to Plan")),
+            ["attachment", "add" | "link", _] => Some(("add", "a file to Plan")),
             _ => None,
         };
         if let Some((verb, sentence)) = plan {
@@ -263,11 +263,11 @@ mod tests {
             ),
             (
                 &["attachment", "add", "a.png", "--plan", "p1"],
-                Some("attach a file to Plan p1"),
+                Some("add a file to Plan p1"),
             ),
             (
                 &["attachment", "link", "f1", "--plan", "p1"],
-                Some("attach a file to Plan p1"),
+                Some("add a file to Plan p1"),
             ),
             (&["project", "show", "f33f"], Some("read Project f33f")),
             (&["document", "show", "d1"], Some("read Document d1")),
