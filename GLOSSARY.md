@@ -40,8 +40,15 @@ The agent a Chat's harness runs for the person. Messages sent in Main Chat go to
 _Avoid_: Parent, lead
 
 **Sub-agent**:
-An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. When the main agent or the person resumes a sub-agent, it begins a new run of the same sub-agent. Background commands and monitors are Steps, not sub-agents.
+An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. When the main agent or the person resumes a sub-agent, it begins a new run of the same sub-agent. Background commands and monitors are background tasks, not sub-agents.
 _Avoid_: Subagent, helper, child, task, thread, worker
+
+**Background task**:
+Work the main agent or a sub-agent started that keeps running after the Step that launched it: a shell command, a monitor, a backgrounded tool call, a workflow or a long-running process. It belongs to the main agent or to one sub-agent, and the person can inspect its output and, where the harness allows, stop it alone. It is not a sub-agent and not a Turn. Product text says "background task", never daemon, job or worker. The harness's own housekeeping tasks are not background tasks.
+_Avoid_: Daemon, job, worker, process
+
+**Monitoring**:
+A Chat's calm state after its Turn and sub-agents ended cleanly while finite background tasks (commands, tool calls, workflows) still run. Done waits until they settle. Monitoring never blocks sending a message. Monitors and long-running processes do not hold it, and a failed or stopped Turn is shown as such instead.
 
 **Steer**:
 A message sent while a turn runs that the harness takes into that turn, where its capabilities allow, instead of waiting for the turn to end. What steering does to running tools is the harness's own behaviour and is said before the person chooses it.
