@@ -217,14 +217,14 @@ computer that recorded the Worktree keeps its full local value. A Plan's file ho
 
 Only a Plan's file has these (format 10). Starts with the line `<!-- ticketd:plan_event -->`, then a header only. Events are made once and never edited, so they merge as a set by GUID.
 
-| Field         | Value                                                                                                                                  |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | Required. The event's GUID.                                                                                                            |
-| `kind`        | Required: plan_renamed, plan_purpose_changed, plan_spec_changed, plan_archived_or_reactivated or plan_evidence_changed.                |
-| `from`, `to`  | The old and new value. A rename has both; a spec change at least one (Document GUIDs kept as text); an archive change has `to` of `archived` or `active`; an evidence change has exactly one (the evidence name); a purpose change has neither. |
-| `evidence_kind` | Required for plan_evidence_changed: pull_request, commit, branch, worktree or verification.                                          |
-| `occurred_at` | Required.                                                                                                                              |
-| `agent`       | The editing agent.                                                                                                                     |
+| Field           | Value                                                                                                                                                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Required. The event's GUID.                                                                                                                                                                                                                     |
+| `kind`          | Required: plan_renamed, plan_purpose_changed, plan_spec_changed, plan_archived_or_reactivated or plan_evidence_changed.                                                                                                                         |
+| `from`, `to`    | The old and new value. A rename has both; a spec change at least one (Document GUIDs kept as text); an archive change has `to` of `archived` or `active`; an evidence change has exactly one (the evidence name); a purpose change has neither. |
+| `evidence_kind` | Required for plan_evidence_changed: pull_request, commit, branch, worktree or verification.                                                                                                                                                     |
+| `occurred_at`   | Required.                                                                                                                                                                                                                                       |
+| `agent`         | The editing agent.                                                                                                                                                                                                                              |
 
 Applying a file records no event of its own, and a Plan's updates, evidence, events and files are never published to GitHub or any external source.
 
@@ -260,19 +260,19 @@ An older writer's status changes have no origin comment and remain visible.
 
 ### Document
 
-| Field             | Value                                                                                                                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`           | The explicit title, when the Document has one.                                                                                           |
-| `summary`         | The author's one-line summary (format 5); left out when none.                                                                            |
-| `created_at`      | Required.                                                                                                                                |
-| `group_values`    | One `<group GUID> <stored tag name>` item per selected applicable group (format 8).                                                      |
-| `tags`            | Lowercase tag names. Ordinary tags only in format 8.                                                                                     |
-| `origin_activity` | GUID of the Activity whose details created the Document.                                                                                 |
-| `origin_plan_update` | GUID of the Plan update whose details created the Document (format 10). A Document has at most one origin.                            |
-| `trashed`         | Whether the Document is in Trash.                                                                                                        |
-| `kept`            | Whether Activity details were kept as a standalone Document.                                                                             |
-| `pinned`          | Whether the Document is pinned.                                                                                                          |
-| `role`            | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
+| Field                | Value                                                                                                                                    |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`              | The explicit title, when the Document has one.                                                                                           |
+| `summary`            | The author's one-line summary (format 5); left out when none.                                                                            |
+| `created_at`         | Required.                                                                                                                                |
+| `group_values`       | One `<group GUID> <stored tag name>` item per selected applicable group (format 8).                                                      |
+| `tags`               | Lowercase tag names. Ordinary tags only in format 8.                                                                                     |
+| `origin_activity`    | GUID of the Activity whose details created the Document.                                                                                 |
+| `origin_plan_update` | GUID of the Plan update whose details created the Document (format 10). A Document has at most one origin.                               |
+| `trashed`            | Whether the Document is in Trash.                                                                                                        |
+| `kept`               | Whether Activity details were kept as a standalone Document.                                                                             |
+| `pinned`             | Whether the Document is pinned.                                                                                                          |
+| `role`               | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
 
 The text after the header is the Document body. If two Documents claim the same topic, the lower GUID keeps it, including in Trash. The other becomes an ordinary Document and keeps its GUID and content.
 
@@ -288,12 +288,12 @@ The field merges as one value and goes to Needs review when desktops make differ
 
 ### Plan
 
-| Field       | Value                             |
-| ----------- | --------------------------------- |
-| `name`      | Required, not blank.              |
-| `archived`  | Whether the Plan is archived.     |
-| `spec`      | GUID of the Plan's spec Document. |
-| `documents` | GUIDs of the Plan's Documents.    |
+| Field         | Value                                                   |
+| ------------- | ------------------------------------------------------- |
+| `name`        | Required, not blank.                                    |
+| `archived`    | Whether the Plan is archived.                           |
+| `spec`        | GUID of the Plan's spec Document.                       |
+| `documents`   | GUIDs of the Plan's Documents.                          |
 | `attachments` | GUIDs of the files the Plan holds directly (format 10). |
 
 The text after the header is the Plan's purpose. After it come the Plan's Activity (Plan update), evidence and event sections, oldest first.
