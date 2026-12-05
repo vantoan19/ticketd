@@ -95,7 +95,10 @@ test("saving a merged response in the mock requires all complete source messages
   };
   const client = createMockChatClient({
     chats: [
-      { chat: chatState({ id: "c1", title: "Release" }), items: [first, second] },
+      {
+        chat: chatState({ id: "c1", title: "Release" }),
+        items: [first, second],
+      },
     ],
   });
   const save = () =>
