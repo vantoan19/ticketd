@@ -1143,6 +1143,30 @@ shows its setup and skill status with usage marked “Not reported.”
   with the error in that view. Claude Code and Antigravity child transcripts have
   a status footer for inspection. Antigravity reports limited child activity. Its
   Stop control is in Main Chat and stops the whole Chat.
+- **Background tasks.** Shell commands, monitors, backgrounded tool calls and
+  workflows a harness leaves running appear in the sidebar's **Activity** tree
+  (All, Live or Tasks), under Main Chat or the sub-agent that started them, before
+  that agent's own sub-agents. A task is one line with its kind, title, and clock or
+  outcome. The tree shows when the Chat has any sub-agent or task. Running tasks come
+  first, then the latest five finished, with Show earlier. Click a task, a tray
+  row or the **Background** badge on the Step that launched it to open its log in a
+  tab: live output, the command, its state, and **Stop task**. Claude Code's log is
+  read from the task's output file, and says so. With the sidebar closed or narrow, a
+  tray pill counts what is running ("2 shells · 1 monitor") and opens the same actions.
+- **Monitoring.** When a turn ends cleanly while shell commands, tool calls or
+  workflows still run, the Chat reads **Monitoring** instead of Done, and Done comes
+  when they finish. You can keep sending, steering and queueing. Monitors and
+  long-running tasks do not hold it. A failed or stopped turn is shown as failed or
+  stopped. A task that fails does not fail the Chat; Done notes "1 background task
+  failed". The Chats list also shows Monitoring Chats under Working.
+- **Stopping tasks.** Stop on a task works with Claude Code and Codex. Antigravity
+  cannot stop one task, so its rows say so and only Stop on the Chat ends them.
+  Stop on the Chat stops the turn, sub-agents and tasks, and stopping a sub-agent
+  stops its tasks. Archiving leaves tasks running; moving a Chat to Trash or
+  quitting stops them. When an Automation step ends, its leftover tasks are
+  stopped. Finished tasks stay in the Chat's history.
+- **Contact lost.** A task still running when ticketd quit shows **Contact lost**.
+  Your next message tells the harness in a short note, shown under the message.
 - **Files in the conversation.** Supported user images, workspace attachment
   images and local images in agent replies appear inline. Local Markdown images
   must resolve to a supported image inside the Chat folder and fit the size limit.
