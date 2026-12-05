@@ -206,7 +206,7 @@ export function PlanOverview({
                   onOpen={onOpen}
                   activityVisible={shown && ticketsShown}
                   onActivitySeen={onActivitySeen}
-                  failureHere={beside}
+                  failureHere={beside || !planShown}
                 />
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
   GitPullRequest,
@@ -106,7 +106,35 @@ export function PlanEvidence({
   const [seenRequest, setSeenRequest] = useState(addRequest);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const items = evidence.items;
+  // The record carries one bounded page; expanding reads the rest.
+  const [rest, setRest] = useState<{
+    source: PlanRecord["evidence"];
+    items: PlanRecord["evidence"]["items"];
+  } | null>(null);
+  useEffect(() => {
+    const total = evidence.ordinary_total ?? evidence.items.length;
+    if (!expanded || evidence.items.length >= total) return;
+    let current = true;
+    void (async () => {
+      const more: PlanRecord["evidence"]["items"] = [];
+      while (evidence.items.length + more.length < total) {
+        const page = await plansClient.evidencePage(
+          planId,
+          evidence.items.length + more.length,
+        );
+        if (page.items.length === 0) break;
+        more.push(...page.items);
+      }
+      if (current) setRest({ source: evidence, items: more });
+    })().catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [expanded, evidence, planId]);
+  const items =
+    rest?.source === evidence
+      ? [...evidence.items, ...rest.items]
+      : evidence.items;
   const links = evidence.pull_requests;
   const total = evidence.total;
 

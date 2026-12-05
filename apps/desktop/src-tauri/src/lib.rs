@@ -3529,6 +3529,7 @@ pub fn run() -> Result<(), tauri::Error> {
             add_evidence,
             plan_record_commands::plan_record,
             plan_record_commands::plan_record_feed,
+            plan_record_commands::plan_evidence_page,
             plan_record_commands::get_plan_update,
             plan_record_commands::add_plan_update,
             plan_record_commands::edit_plan_update,

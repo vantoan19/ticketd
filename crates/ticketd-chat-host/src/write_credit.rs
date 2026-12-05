@@ -55,7 +55,19 @@ fn plan_record_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
         let plan = match word.strip_prefix("--plan=") {
             Some(plan) => Some(plan),
             None if word == "--plan" => words.next().map(String::as_str),
-            None => None,
+            None => {
+                // The value of another option (`--brief "--plan=x"`) is not a flag.
+                if word.starts_with("--")
+                    && !word.contains('=')
+                    && words
+                        .as_slice()
+                        .first()
+                        .is_some_and(|next| next != "--plan")
+                {
+                    words.next();
+                }
+                None
+            }
         };
         if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
             return Some(ChatPlannedWrite {
@@ -319,6 +331,11 @@ mod tests {
         );
         let ticket = writes("ticketd activity add T-UB237 --brief x").unwrap();
         assert_eq!(ticket[0].kind, ChatPlannedWriteKind::Activity);
+        // Another option's value that merely looks like `--plan=` does not aim at a Plan.
+        let valued = writes(r#"ticketd activity add T-UB237 --brief "--plan=P-1""#).unwrap();
+        assert_eq!(valued[0].kind, ChatPlannedWriteKind::Activity);
+        let later = writes(r#"ticketd activity add --brief "--plan=P-9" --plan P-1"#).unwrap();
+        assert_eq!(later[0].references, vec!["P-1".to_owned()]);
     }
 
     #[test]

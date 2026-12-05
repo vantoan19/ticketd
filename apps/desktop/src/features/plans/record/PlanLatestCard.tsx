@@ -34,7 +34,7 @@ export function PlanLatestCard({
       className="plan-latest-card"
       data-unread={unread}
       aria-label={`Go to the latest Plan update: ${text}`}
-      aria-description={`Reported ${formatDateTime(update.reported_at)}`}
+      aria-description={`${unread ? "New update. " : ""}Reported ${formatDateTime(update.reported_at)}`}
       onClick={onJump}
     >
       <span className="plan-latest-byline">

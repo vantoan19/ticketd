@@ -135,6 +135,7 @@ let record: PlanRecord;
 let feed: ReturnType<typeof planFeedFixture>;
 let view: View;
 let calls: [string, unknown][];
+let restOfEvidence: (typeof branch)[];
 const onUnread = vi.fn();
 
 beforeEach(() => {
@@ -142,6 +143,7 @@ beforeEach(() => {
   feed = [];
   view = emptyView;
   calls = [];
+  restOfEvidence = [];
   onUnread.mockReset();
   Element.prototype.scrollIntoView = vi.fn();
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
@@ -151,6 +153,13 @@ beforeEach(() => {
     switch (command) {
       case "add_plan_update":
         return planUpdateFixture({ id: "posted", brief: "posted" });
+      case "plan_evidence_page":
+        return {
+          items: restOfEvidence,
+          total: restOfEvidence.length,
+          proof: [],
+          pull_requests: [],
+        };
       case "mark_plan_updates_read":
       case "add_plan_evidence":
       case "set_plan_attachment":
@@ -635,4 +644,27 @@ test("Review walks only the Plan's own files", async () => {
       /ticket_attachments|attachment_list_for_ticket/.test(name),
     ),
   ).toHaveLength(0);
+});
+
+test("expanding the evidence reads the records past the first page", async () => {
+  const item = (n: number) => ({
+    ...branch,
+    id: `ev-${n}`,
+    name: `Record ${n}`,
+  });
+  restOfEvidence = [item(6), item(7)];
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 7,
+      ordinary_total: 7,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  render(<Column />);
+  await screen.findByText("Record 1");
+  fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
+  expect(await screen.findByText("Record 7")).toBeTruthy();
+  expect(screen.getByText("Record 6")).toBeTruthy();
 });

@@ -130,6 +130,8 @@ fn details_documents_are_hidden_until_kept_and_survive_their_update() {
     assert!(!details.attached && !details.trashed);
     let shown = w.show_document(&document).unwrap();
     assert!(shown.origin_ticket.is_none());
+    // The reader can offer Keep in Documents: the update's brief names the origin.
+    assert!(shown.origin_brief.is_some() && !shown.kept);
     // Hidden from the Library like a ticket's details Document, shown with support included.
     assert!(
         w.recent_documents_page(100, 0)

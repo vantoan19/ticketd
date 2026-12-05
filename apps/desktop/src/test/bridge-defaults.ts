@@ -70,6 +70,8 @@ export function bridgeDefault(
       };
     case "plan_record_feed":
       return [];
+    case "plan_evidence_page":
+      return { items: [], total: 0, proof: [], pull_requests: [] };
     case "get_plan_update":
     case "latest_update":
     case "latest_review_report":
