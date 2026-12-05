@@ -1116,3 +1116,33 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-tree-select][aria-current] {
   background: var(--accent);
 }
+
+/* Background tasks: the tray pill's list. */
+.chat-task-head,
+.chat-task-group,
+.chat-task-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-task-total,
+.chat-task-depth {
+  font-family: var(--font-mono);
+}
+.chat-task-depth {
+  background: var(--recessed);
+}
+.chat-task-group-item + .chat-task-group-item > .chat-task-group {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chat-task-note {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chat-task-name[data-command] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+.chat-task-clock[data-clock] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}

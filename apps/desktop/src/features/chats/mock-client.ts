@@ -304,10 +304,16 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
   if (condition) return make("idle", condition);
   // Sub-agents that lost contact when ticketd quit, until the next message tells the agent.
   const lost = chat.restart_notice?.sub_agents.length ?? 0;
-  if (lost > 0)
+  const lostTasks = chat.restart_notice?.background_tasks.length ?? 0;
+  if (lost > 0 || lostTasks > 0)
     return make(
       "idle",
-      `${lost} ${lost === 1 ? "sub-agent" : "sub-agents"} lost contact`,
+      [
+        lost > 0 && `${lost} ${lost === 1 ? "sub-agent" : "sub-agents"}`,
+        lostTasks > 0 && `${lostTasks} ${lostTasks === 1 ? "task" : "tasks"}`,
+      ]
+        .filter(Boolean)
+        .join(" and ") + " lost contact",
     );
   // The list row says what the main agent did, not a sub-agent.
   const main = items.filter((item) => !item.owner);
@@ -686,6 +692,11 @@ export function createMockChatClient(
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
+    const quiet = chat.background_tasks.filter(
+      (task) =>
+        task.state === "running" &&
+        (task.kind === "monitor" || task.kind === "daemon"),
+    ).length;
     return chatSummarySchema.parse({
       id: chat.id,
       title: chat.title,
@@ -711,6 +722,8 @@ export function createMockChatClient(
       ...(runningStep && { current_step: stepWords(runningStep).label }),
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
+      // Running monitors and long-running tasks: the row's quiet count.
+      ...(quiet > 0 && { quiet_tasks: quiet }),
       muted: chat.muted,
       ...(chat.pinned && { pinned: true }),
       problem: chat.problem?.kind ?? null,
@@ -1513,8 +1526,28 @@ export function createMockChatClient(
     },
     async stop(id) {
       const entry = get(id);
-      if (!live(entry.chat)) return;
+      // Stop ends every running background task with the turn, or alone at rest.
+      const endTasks = () =>
+        patch(id, {
+          background_tasks: entry.chat.background_tasks.map((one) =>
+            one.state === "running"
+              ? {
+                  ...one,
+                  state: "stopped",
+                  stopped_by: "person",
+                  ended_at: new Date().toISOString(),
+                  stoppable: false,
+                }
+              : one,
+          ),
+        });
+      if (!live(entry.chat)) {
+        if (entry.chat.background_tasks.some((one) => one.state === "running"))
+          commit(entry, endTasks);
+        return;
+      }
       commit(entry, () => {
+        endTasks();
         const agents = runningAgents(id);
         if (entry.chat.turn_running === false) {
           // Only sub-agents run: Stop all ends them and says so below the reply.

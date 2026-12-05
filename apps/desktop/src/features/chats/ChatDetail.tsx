@@ -18,11 +18,13 @@ import {
   ChevronDown,
   Maximize2,
   Minimize2,
+  LoaderCircle,
   PanelRight,
   Search,
   Trash2,
   X,
 } from "lucide-react";
+import { cn } from "cn";
 import {
   Alert,
   AlertActions,
@@ -168,6 +170,12 @@ import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
+import { BackgroundTaskPill } from "@/features/chats/BackgroundTaskPill";
+import {
+  detailsSignal,
+  liveTasks,
+  taskTitle,
+} from "@/features/chats/background-tasks";
 import { backKey } from "@/features/chats/sub-agent-words";
 import { useBackLayer } from "@/lib/back-layers";
 import {
@@ -499,6 +507,7 @@ function Conversation({
   showSubAgent,
   openPreview,
   searchClosedAt,
+  taskPill,
 }: {
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
@@ -513,6 +522,8 @@ function Conversation({
   showSubAgent: ShowSubAgent;
   openPreview: OpenChatFile;
   searchClosedAt: Readonly<{ current: number }>;
+  /** Chat details is hidden or a drawer: running background tasks show as a pill in the tray. */
+  taskPill: boolean;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -1276,6 +1287,30 @@ function Conversation({
                       />
                     ),
                   })}
+                  {...(taskPill &&
+                    liveTasks(chat).length > 0 && {
+                      tasks: (
+                        <BackgroundTaskPill
+                          chat={chat}
+                          onOpen={(task, opener) =>
+                            openPreview(
+                              {
+                                kind: "background-task",
+                                taskId: task.id,
+                                title: taskTitle(task),
+                              },
+                              opener,
+                            )
+                          }
+                          onStop={(task) =>
+                            quietly(
+                              client.stopBackgroundTask(id, task.id),
+                              `stop ${taskTitle(task)}`,
+                            )
+                          }
+                        />
+                      ),
+                    })}
                   {...(chat.restart_notice && {
                     lead: (
                       <RestartNotice
@@ -1436,7 +1471,9 @@ function Conversation({
                   !hasAttachments && {
                     onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
                   })}
-                {...((isLive(chat) || chat.can_retry_stop) && { onStop: stop })}
+                {...((isLive(chat) ||
+                  chat.can_retry_stop ||
+                  liveTasks(chat).length > 0) && { onStop: stop })}
                 stopLabel={stopWords(chat)}
                 stopKey={turnRuns(chat)}
                 stopping={chat.stopping || unconfirmedStart}
@@ -1662,6 +1699,11 @@ export function ChatDetail({
   const sidebarOpen =
     !beside && visible && Boolean(sidebarPreference ?? autoOpen);
   const drawerOpen = compact && sidebarOpen;
+  // While Chat details is hidden, the toggle carries the running background tasks.
+  const toggleSignal = useMemo(
+    () => (chat && !sidebarOpen ? detailsSignal(chat, approvalCount) : null),
+    [chat, sidebarOpen, approvalCount],
+  );
   function closeSidebar() {
     setSidebarPreference(false);
     if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
@@ -1932,28 +1974,57 @@ export function ChatDetail({
           )}
           {!beside && snapshot && (
             <Tooltip
-              content={sidebarOpen ? "Hide Chat details" : "Show Chat details"}
+              content={
+                sidebarOpen
+                  ? "Hide Chat details"
+                  : (toggleSignal?.words ?? "Show Chat details")
+              }
             >
               <Button
                 ref={sidebarToggle}
-                variant={sidebarOpen || !agents?.length ? "ghost" : "outline"}
-                size={sidebarOpen || !agents?.length ? "icon-sm" : "compact"}
+                variant={
+                  sidebarOpen || !(toggleSignal || agents?.length)
+                    ? "ghost"
+                    : "outline"
+                }
+                size={
+                  sidebarOpen || !(toggleSignal || agents?.length)
+                    ? "icon-sm"
+                    : "compact"
+                }
                 aria-label={
                   sidebarOpen
                     ? "Hide Chat details"
-                    : `Show Chat details${approvalCount ? ", approval needed" : ""}`
+                    : toggleSignal
+                      ? `Show Chat details. ${toggleSignal.words}`
+                      : `Show Chat details${approvalCount ? ", approval needed" : ""}`
                 }
                 aria-controls={sidebarOpen ? sidebarId : undefined}
                 aria-expanded={sidebarOpen}
                 onClick={() => setSidebarPreference(!sidebarOpen)}
               >
-                {!sidebarOpen && approvalCount > 0 && (
+                {toggleSignal?.signal === "working" && (
+                  <LoaderCircle className="chat-spin" aria-hidden />
+                )}
+                {toggleSignal?.signal === "attention" && (
+                  <StatusDot tone="attention" size={8} />
+                )}
+                {toggleSignal?.signal === "monitoring" && (
+                  <StatusDot tone="monitoring" size={8} />
+                )}
+                {!toggleSignal && !sidebarOpen && approvalCount > 0 && (
                   <StatusDot tone="attention" size={6} />
                 )}
                 <PanelRight aria-hidden />
-                {!sidebarOpen && !!agents?.length && (
-                  <span className="text-xs tabular-nums" aria-hidden>
-                    {agents.length}
+                {Boolean(toggleSignal || agents?.length) && !sidebarOpen && (
+                  <span
+                    className={cn(
+                      "text-xs tabular-nums",
+                      toggleSignal && "font-mono",
+                    )}
+                    aria-hidden
+                  >
+                    {toggleSignal?.count ?? agents?.length}
                   </span>
                 )}
               </Button>
@@ -2057,6 +2128,7 @@ export function ChatDetail({
                 showSubAgent={showSubAgent}
                 openPreview={openPreview}
                 searchClosedAt={searchClosedAt}
+                taskPill={!sidebarOpen || compact}
               />
             )}
           </ChatFileTabs>
