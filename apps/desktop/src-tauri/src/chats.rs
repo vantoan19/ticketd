@@ -3414,12 +3414,18 @@ impl Chats {
         ticket_id: &str,
         present: bool,
     ) -> Outcome<bool> {
-        let changed = self.workspace()?.set_sub_agent_ticket_link(
-            chat_id,
-            sub_agent_id,
-            ticket_id,
-            present,
-        )?;
+        let changed = {
+            let restore = lock(&self.restore_state);
+            if restore.replacing {
+                return Err(failed(RESTORING_WORKSPACE));
+            }
+            self.workspace()?.set_sub_agent_ticket_link(
+                chat_id,
+                sub_agent_id,
+                ticket_id,
+                present,
+            )?
+        };
         if changed {
             self.resync(chat_id);
             if let Some(host) = self.started_host() {

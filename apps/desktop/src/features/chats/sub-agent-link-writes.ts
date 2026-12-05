@@ -49,3 +49,22 @@ export function syncSubAgentLinkWorkspaceGeneration(
   registry.workspaceGeneration = workspaceGeneration;
   discardSubAgentLinkWrites(client);
 }
+
+/**
+ * Cancel queued sub-agent link writes and wait for any already-dispatched
+ * link write to settle before the Workspace file is replaced.
+ */
+export async function drainSubAgentLinkWrites(
+  client: ChatClient,
+): Promise<void> {
+  for (;;) {
+    const registry = linkWriteRegistries.get(client);
+    if (!registry || registry.chains.size === 0) {
+      if (registry) discardSubAgentLinkWrites(client);
+      return;
+    }
+    const inFlight = Array.from(registry.chains.values());
+    discardSubAgentLinkWrites(client);
+    await Promise.allSettled(inFlight);
+  }
+}

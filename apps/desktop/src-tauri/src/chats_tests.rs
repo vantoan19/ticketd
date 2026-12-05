@@ -7117,3 +7117,46 @@ async fn a_chat_previews_its_saved_html_text_and_pdf_snapshots_in_memory() {
     assert!(f.chats.attachment_pdf(&id, &text.id).is_err());
     assert!(f.chats.attachment_pdf(&other, &report.id).is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn sub_agent_ticket_link_write_is_refused_while_workspace_restore_is_replacing() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let ticket = f.core().create_ticket("Before restore").unwrap();
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    let live = f.dir.path().join("workspace.sqlite3");
+
+    let (started, replacing) = oneshot::channel();
+    let (finish, finishing) = oneshot::channel();
+    let restore = tokio::spawn({
+        let chats = f.chats.clone();
+        let backup = backup.clone();
+        let live = live.clone();
+        async move {
+            chats
+                .restore(backup, move |backup| {
+                    started.send(()).unwrap();
+                    finishing.blocking_recv().unwrap();
+                    ticketd_core::WorkspaceSession::for_file(live)
+                        .and_then(|session| {
+                            session.exclusive(|path| Workspace::restore(path, backup))
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .await
+        }
+    });
+    replacing.await.unwrap();
+
+    let err = f
+        .chats
+        .set_sub_agent_ticket_link(&id, "sa-1", &ticket.id, true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, RESTORING_WORKSPACE);
+
+    finish.send(()).unwrap();
+    restore.await.unwrap().unwrap();
+    assert!(f.core().sub_agent_linked_tickets(&id).unwrap().is_empty());
+}
