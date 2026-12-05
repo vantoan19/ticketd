@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useTaskOutput } from "./background-task-output";
+import type {
+  BackgroundTask,
+  BackgroundTaskOutput,
+  ChatClient,
+} from "./client";
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const read = (over: Partial<BackgroundTaskOutput>): BackgroundTaskOutput => ({
+  text: "",
+  offset: 0,
+  next_offset: 0,
+  size: 0,
+  truncated: false,
+  complete: false,
+  ...over,
+});
+
+test("when the log's source changes from stored text to the file, it is read again from the start", async () => {
+  const offsets: (number | undefined)[] = [];
+  const replies = [
+    read({ text: "live\n", offset: 0, next_offset: 9000, size: 9000 }),
+    read({
+      text: "file tail\n",
+      offset: 100,
+      next_offset: 9000,
+      size: 9000,
+      complete: true,
+    }),
+  ];
+  const client = {
+    backgroundTaskOutput: (_c: string, _t: string, offset?: number) => {
+      offsets.push(offset);
+      return Promise.resolve(replies.shift()!);
+    },
+  } as unknown as ChatClient;
+  let props: { running: boolean; source: BackgroundTask["output_source"] } = {
+    running: true,
+    source: "rpc",
+  };
+  const { result, rerender } = renderHook(
+    (p: typeof props) => useTaskOutput(client, "c", "t", p.running, p.source),
+    { initialProps: props },
+  );
+  await act(async () => {});
+  expect(result.current.log.text).toBe("live\n");
+  props = { running: false, source: "file" };
+  rerender(props);
+  await act(async () => {});
+  expect(offsets).toEqual([undefined, undefined]);
+  expect(result.current.log.text).toBe("file tail\n");
+});

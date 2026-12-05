@@ -88,7 +88,8 @@ pub(super) enum Call {
     },
     /// `thread/backgroundTerminals/terminate` for one process.
     Terminate {
-        process: String,
+        /// The task's id (not the `processId` it names).
+        task: String,
     },
     /// `thread/backgroundTerminals/clean` for a sub-agent's thread.
     Clean {
@@ -192,7 +193,7 @@ impl Session {
                 },
                 reply,
             ) => self.terminals_listed(*round, thread, *page, reply),
-            (Call::Terminate { process }, reply) => self.terminal_terminated(process, reply),
+            (Call::Terminate { task }, reply) => self.terminal_terminated(task, reply),
             (Call::Clean { thread }, reply) => self.terminals_cleaned(thread, reply),
             (Call::OpenThread, Ok(result)) => self.thread_opened(result),
             (

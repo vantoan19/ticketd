@@ -4,6 +4,10 @@ import type {
   ChatState,
   SubAgent,
 } from "@/features/chats/client";
+import {
+  isPersistent,
+  KIND_WORDS,
+} from "@/features/chats/background-task-words";
 import { duration } from "@/features/chats/model";
 
 /**
@@ -33,7 +37,7 @@ const KINDS: readonly {
 
 /** "Shell", "Monitor", "Long-running": a task's kind as a word. */
 export const kindWord = (kind: BackgroundTaskKind) =>
-  KINDS.find((one) => one.kind === kind)?.word ?? "Task";
+  KIND_WORDS[kind] ?? "Task";
 
 /** The running tasks of a Chat. */
 export const liveTasks = (chat: Pick<ChatState, "background_tasks">) =>
@@ -43,8 +47,7 @@ export const liveTasks = (chat: Pick<ChatState, "background_tasks">) =>
  * A monitor or long-running task runs as long as the Chat does: it is never a
  * reason to wait, so it reads "Monitoring" with a still icon and no clock.
  */
-export const isQuiet = (task: Pick<BackgroundTask, "kind">) =>
-  task.kind === "monitor" || task.kind === "daemon" || task.kind === "other";
+export const isQuiet = isPersistent;
 
 /** "2 shells · 1 monitor", by kind in a fixed order. */
 export function kindCounts(tasks: readonly Pick<BackgroundTask, "kind">[]) {

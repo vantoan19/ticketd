@@ -3402,8 +3402,6 @@ impl Chats {
             .await?)
     }
 
-    /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
-    /// running is a stale view, not a failure.
     /// The Chat's task `task_id` (`BackgroundTaskView::id`) and its harness.
     fn background_task(
         &self,
@@ -3464,6 +3462,8 @@ impl Chats {
             .await?)
     }
 
+    /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
+    /// running is a stale view, not a failure.
     pub async fn stop_sub_agent(&self, chat_id: &str, sub_agent: &str) -> Outcome<()> {
         Ok(self.host()?.stop_sub_agent(chat_id, sub_agent).await?)
     }

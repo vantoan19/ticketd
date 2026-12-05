@@ -3459,7 +3459,7 @@ mod background_tasks {
                 "task_output_result",
                 &output("bg", "xyz", 5000)
             )),
-            ["xyz"]
+            ["[4989 bytes of output were not captured]\nxyz"]
         );
 
         // An answer that arrives after the end adds nothing, and an ended task is not asked.

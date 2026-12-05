@@ -287,7 +287,7 @@ impl Supervisor {
                 if let Some(task) = self.background_tasks.get_mut(&start.task.0) {
                     task.missing_since = None;
                 }
-            } else {
+            } else if !self.ended_in_store(&start) {
                 self.task_started(start, run);
             }
         }
@@ -299,6 +299,21 @@ impl Supervisor {
                 task.missing_since.get_or_insert(now);
             }
         }
+    }
+
+    /// Whether the store already has this run of the task as ended. A list reply can be
+    /// older than the end that followed it; only a started frame may begin a task again.
+    fn ended_in_store(&mut self, start: &BackgroundTaskStart) -> bool {
+        let chat = self.chat_id.clone();
+        let native = start.task.0.clone();
+        let Ok(Some(stored)) = self.core(|core| core.chat_background_task(&chat, &native)) else {
+            return false;
+        };
+        !stored.state.is_live()
+            && start
+                .run
+                .as_ref()
+                .is_none_or(|run| stored.run_id.as_ref() == Some(run))
     }
 
     /// When the earliest unlisted task is due to be settled.
