@@ -2135,13 +2135,28 @@
 }
 
 .chat-tree-header {
-  display: grid;
-  gap: 4px;
-  padding: 8px 12px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding-inline: 16px 10px;
+}
+
+.chat-tree-header [data-slot="segmented-control"] {
+  height: 24px;
+  margin-inline-start: auto;
+  gap: 2px;
+  padding: 0;
 }
 
 .chat-tree-header [data-slot="segmented-control"] > button {
-  padding-inline: 6px;
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: var(--radius);
+}
+
+.chat-tree-header [data-slot="count"] {
+  font-family: var(--font-mono);
 }
 
 .chat-tree-scroll {
@@ -2159,8 +2174,8 @@
 }
 
 .chat-tree-children:not([data-flat]) {
-  margin-inline-start: 10px;
-  padding-inline-start: 1px;
+  margin-inline-start: 7px;
+  padding-inline-start: 7px;
 }
 
 .chat-tree-row {
@@ -2300,6 +2315,128 @@
 
 .chat-tree-row-detail {
   display: block;
+}
+
+/* Task leaves: one 28px line under the agent that started them. */
+.chat-tree-leaf {
+  position: relative;
+}
+
+[data-chat-tree-select="task"] {
+  gap: 6px;
+}
+
+.chat-tree-leaf-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+}
+
+.chat-tree-leaf-title[data-command] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.chat-tree-suffix {
+  flex: none;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-tree-suffix[data-clock] {
+  font-family: var(--font-mono);
+}
+
+.chat-tree-suffix[data-outcome] {
+  font-weight: 500;
+}
+
+[data-chat-tree-stop] {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 4px;
+  visibility: hidden;
+}
+
+[data-chat-tree-stop] .chat-stop-mark {
+  width: 10px;
+  height: 10px;
+}
+
+.chat-tree-leaf:hover > [data-chat-tree-stop],
+.chat-tree-leaf:focus-within > [data-chat-tree-stop] {
+  visibility: visible;
+}
+
+.chat-tree-leaf[data-can-stop]:hover .chat-tree-suffix,
+.chat-tree-leaf[data-can-stop]:focus-within .chat-tree-suffix {
+  visibility: hidden;
+}
+
+@media (hover: none) {
+  [data-chat-tree-stop] {
+    visibility: visible;
+  }
+  .chat-tree-leaf[data-can-stop] .chat-tree-suffix {
+    visibility: hidden;
+  }
+}
+
+.chat-tree-leaf-failure {
+  margin: 0;
+  padding-inline: 38px 8px;
+}
+
+[data-chat-tree-more] {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline-start: 22px;
+}
+
+.chat-tree-empty {
+  margin: 0;
+  padding: 12px 8px 0 38px;
+}
+
+.chat-tree-owners,
+.chat-tree-flat {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-tree-owner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-top: 8px;
+  padding-inline: 4px 8px;
+}
+
+.chat-tree-owners > li:first-child > .chat-tree-owner {
+  margin-top: 0;
+}
+
+.chat-tree-owner svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-tree-pill {
+  flex: none;
+  height: 16px;
+  padding-inline: 4px;
+  border-radius: var(--radius-segment);
+  font-family: var(--font-mono);
+}
+
+/* Rows in the scroller draw the focus ring inside, so the edge never clips it. */
+.chat-tree-scroll :focus-visible {
+  outline-offset: -2px;
 }
 
 /* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the

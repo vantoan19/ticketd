@@ -30,6 +30,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
 import type { ChatFileTab } from "./chat-file-tabs";
@@ -447,8 +448,13 @@ export const ChatFileStage = memo(function ChatFileStage({
     case "output":
       return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
     case "background-task":
-      // The task's log tab is drawn by the Log & Details ticket.
-      return null;
+      return (
+        <BackgroundTaskStage
+          key={tab.key}
+          chatId={chatId}
+          taskId={tab.taskId}
+        />
+      );
     case "image":
       return tab.src ? (
         <InsetStage key={tab.key}>
