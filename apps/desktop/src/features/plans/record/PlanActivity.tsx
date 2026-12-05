@@ -76,6 +76,8 @@ const emptyDraft: Draft = { brief: "", details: null, support: "" };
  * beside the Plan (which unmounts the column) never loses typed text.
  */
 const drafts = new Map<string, Draft>();
+/** Plans with a post in flight: the guard outlives a remount of the composer. */
+const posting = new Set<string>();
 const hasDraft = (draft: Draft) =>
   draft.brief !== "" || draft.details !== null || draft.support !== "";
 
@@ -139,6 +141,11 @@ export function PlanActivity({
     null,
   );
   const [supportTitle, setSupportTitle] = useState("");
+  const [supportFailure, setSupportFailure] = useState<{
+    id: string;
+    failure: FailureDescription;
+  } | null>(null);
+  const [supportAttempt, setSupportAttempt] = useState(0);
   const [picking, setPicking] = useState(false);
   const [controlsHost, setControlsHost] = useState<HTMLSpanElement | null>(
     null,
@@ -159,6 +166,8 @@ export function PlanActivity({
     else drafts.delete(planId);
   }
   const { brief: draft, details: detailsValue, support } = saved;
+  const supportError =
+    supportFailure?.id === support ? supportFailure.failure : null;
   const showDetails = detailsValue !== null;
   useEffect(() => {
     if (!support) return;
@@ -171,12 +180,15 @@ export function PlanActivity({
       })
       .catch((reason: unknown) => {
         if (current)
-          setError(describeFailure(reason, "load the attached Document"));
+          setSupportFailure({
+            id: support,
+            failure: describeFailure(reason, "load the attached Document"),
+          });
       });
     return () => {
       current = false;
     };
-  }, [support]);
+  }, [support, supportAttempt]);
 
   function refresh() {
     feed.reload();
@@ -187,10 +199,13 @@ export function PlanActivity({
     if (
       event.target !== event.currentTarget ||
       busy.current ||
+      posting.has(planId) ||
       !hasVisibleText(draft)
     )
       return;
     busy.current = true;
+    posting.add(planId);
+    const submitted = savedRef.current;
     setPending(true);
     setError(null);
     try {
@@ -200,14 +215,18 @@ export function PlanActivity({
         showDetails ? detailsValue : null,
         support || null,
       );
-      updateDraft(emptyDraft);
-      setComposing(false);
+      // Text typed while the post was in flight stays as the next draft.
+      if (savedRef.current === submitted) {
+        updateDraft(emptyDraft);
+        setComposing(false);
+      }
       onPosted(update);
       refresh();
     } catch (reason) {
       setError(describeFailure(reason, "post the update"));
     } finally {
       busy.current = false;
+      posting.delete(planId);
       setPending(false);
     }
   }
@@ -605,15 +624,28 @@ export function PlanActivity({
                 </div>
               )}
               <FloatingEditBar
-                status={hasDraft(saved) ? "Draft saved" : ""}
+                status={hasDraft(saved) ? "Not posted yet" : ""}
                 controlsRef={setControlsHost}
                 feedback={
-                  error && (
-                    <FailureAlert
-                      size="compact"
-                      failure={error}
-                      onRetry={() => composerRef.current?.requestSubmit()}
-                    />
+                  (supportError || error) && (
+                    <>
+                      {supportError && (
+                        <FailureAlert
+                          size="compact"
+                          failure={supportError}
+                          onRetry={() =>
+                            setSupportAttempt((count) => count + 1)
+                          }
+                        />
+                      )}
+                      {error && (
+                        <FailureAlert
+                          size="compact"
+                          failure={error}
+                          onRetry={() => composerRef.current?.requestSubmit()}
+                        />
+                      )}
+                    </>
                   )
                 }
                 actions={
