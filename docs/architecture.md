@@ -1999,7 +1999,7 @@ reads; no provider call holds a SQLite transaction or attachment file barrier.
 A Plan owns its updates, Implementation evidence and direct files; there is no
 master ticket. See [ADR 0043](adr/0043-plans-keep-their-own-updates-evidence-and-files.md).
 
-- **Storage.** Format step 127 adds `plan_updates`, `plan_evidence`, `plan_events`,
+- **Storage.** Format step 128 adds `plan_updates`, `plan_evidence`, `plan_events`,
   `plan_attachments` and the device-local `plan_update_reads`, plus
   `documents.originating_plan_update_id`. `plan_records.rs` owns the Plan API and
   event writing. `activities.rs` and `evidence.rs` take a crate-private owner

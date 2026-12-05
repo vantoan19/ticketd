@@ -611,7 +611,8 @@ context PLAN_ID` returns the Plan, its Documents, a status count, tickets, and d
 as bounded JSON; add `--bodies` to include Document text. Each Document entry has a
 `fetch` command for reading the rest. A ticket's own Plan is available through
 `ticketd context T-KQ1 --plan`. `plan context` also returns the latest Plan update, the
-Plan's evidence (newest 20) and its files (up to 20), each with an `omitted` flag.
+Plan's evidence (newest 20, `evidence_omitted`) and its files (up to 20,
+`files_omitted`). The latest update carries a `fetch` command for the full text.
 
 ### Report on the Plan
 
