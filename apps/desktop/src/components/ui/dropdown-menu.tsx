@@ -291,6 +291,23 @@ function DropdownMenuShortcut({
   );
 }
 
+/** A value beside the label (a time, "2 of 3"): caption size, sans, in the key column. */
+function DropdownMenuMeta({
+  className,
+  ...props
+}: React.ComponentProps<"span">) {
+  return (
+    <span
+      data-slot="context-menu-meta"
+      className={cn(
+        "ml-auto shrink-0 pl-3 text-xs text-muted-foreground tabular-nums",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 function DropdownMenuSub({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
@@ -367,6 +384,7 @@ export {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuMeta,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,

@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ContextMenuItem } from "@/components/ui/context-menu";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+
+function Actions() {
+  const { Item, kind } = useMenuParts();
+  return <Item>{kind === "context" ? "Open" : "wrong kind"}</Item>;
+}
 
 function Row({ selected = false }: { selected?: boolean }) {
   return (
     <ContextMenuTarget
       label="T-1 actions"
       selected={selected}
-      menu={() => <ContextMenuItem>Open</ContextMenuItem>}
+      menu={() => <Actions />}
     >
       <button type="button">T-1</button>
     </ContextMenuTarget>

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { ContextMenuContent } from "@/components/ui/context-menu";
+import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
 
 /** How the Context Ring sits on the right-clicked record. */
 export type ContextRing = "row" | "card" | "chip";
@@ -8,7 +9,11 @@ export type ContextRing = "row" | "card" | "chip";
 export type ContextMenuTargetProps = {
   /** The record element. It must accept a ref, data attributes and DOM handlers. */
   children: React.ReactElement;
-  /** The menu's rows (ContextMenuItem, ContextMenuSub, …), built only while it is open. */
+  /**
+   * The menu's rows, built only while it is open. Rows written against
+   * `useMenuParts()` render here as ContextMenu rows and in a ⋯ menu as
+   * DropdownMenu rows.
+   */
   menu: () => React.ReactNode;
   /** The menu's accessible name, e.g. "T-UB617 actions". */
   label: string;
@@ -90,7 +95,7 @@ export function ContextMenuTarget({
       </ContextMenuPrimitive.Trigger>
       {open && (
         <ContextMenuContent aria-label={label} indicators={indicators}>
-          {menu()}
+          <MenuPartsProvider value={contextParts}>{menu()}</MenuPartsProvider>
         </ContextMenuContent>
       )}
     </ContextMenuPrimitive.Root>
