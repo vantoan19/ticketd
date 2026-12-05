@@ -59,6 +59,7 @@ fn facts<'a>(chat: &'a Chat, live: &'a ChatLive, last_turn: Option<&'a ChatTurn>
         last_response: Some("All **done**. See `x`."),
         stopped_sub_agents: None,
         asking: &[],
+        background_tasks: &[],
     }
 }
 
@@ -391,6 +392,7 @@ fn done(line: &str) -> Status {
         word: "Done".to_owned(),
         label: "Done".to_owned(),
         detail: Some(line.to_owned()),
+        quiet_tasks: 0,
         announcement: None,
     }
 }
@@ -415,6 +417,7 @@ fn done_waits_out_the_quiet_window_and_a_new_turn_cancels_it() {
         word: "Working".to_owned(),
         label: "Working".to_owned(),
         detail: None,
+        quiet_tasks: 0,
         announcement: None,
     };
     // What is there at startup is not announced again.
@@ -467,6 +470,7 @@ fn a_chat_in_view_muted_or_with_notifications_off_is_never_announced() {
         word: "Approval needed".to_owned(),
         label: "Approval needed".to_owned(),
         detail: None,
+        quiet_tasks: 0,
         announcement: None,
     };
     let idle = Status {
@@ -475,6 +479,7 @@ fn a_chat_in_view_muted_or_with_notifications_off_is_never_announced() {
         word: "Idle".to_owned(),
         label: "Idle".to_owned(),
         detail: None,
+        quiet_tasks: 0,
         announcement: None,
     };
     let open = HashSet::from(["c".to_owned()]);

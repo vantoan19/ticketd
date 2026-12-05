@@ -89,6 +89,12 @@ pub enum HostError {
     SubAgentGone,
     #[error("the harness did not stop the sub-agent: {0}")]
     SubAgentNotStopped(String),
+    #[error("that background task is not running")]
+    BackgroundTaskGone,
+    #[error("the harness did not stop the background task: {0}")]
+    BackgroundTaskNotStopped(String),
+    #[error("the harness did not confirm stopping the background task in time")]
+    BackgroundTaskUnconfirmed,
     #[error("Message to the sub-agent was not sent: {}", .0.reason())]
     SubAgentInputRefused(crate::Refusal),
     #[error("The harness refused the message to the sub-agent: {0}")]
@@ -208,6 +214,9 @@ pub struct ChatLive {
     /// How many sub-agents run now (nested ones too). With no turn they hold the Chat
     /// working: `activity` is `Working` and the person's Stop stops them.
     pub sub_agents: usize,
+    /// How many background tasks run now, of any kind. They never hold the Chat working:
+    /// the status reads them (see `attention`), and the person's Send is never held back.
+    pub background_tasks: usize,
     /// A direct sub-agent start is on its way without a confirmed run yet.
     pub sub_agent_starting: bool,
     /// Native IDs of the loaded sub-agents that explicitly accept direct input.
@@ -251,6 +260,7 @@ impl ChatLive {
             activity: Activity::Idle,
             running: false,
             sub_agents: 0,
+            background_tasks: 0,
             sub_agent_starting: false,
             sub_agent_direct_input: HashSet::new(),
             waking: false,
@@ -1168,6 +1178,22 @@ impl ChatHost {
     pub async fn stop_sub_agent(&self, chat_id: &str, native_id: &str) -> Result<(), HostError> {
         let native_id = native_id.to_owned();
         self.ask(chat_id, |reply| Command::StopSubAgent { native_id, reply })
+            .await
+    }
+
+    /// The person's Stop for one background task, by its native ID: only it stops, and
+    /// the turn, the sub-agents and every other task run on. Refused as
+    /// [`HostError::BackgroundTaskGone`] when it does not run now,
+    /// [`HostError::BackgroundTaskNotStopped`] when the harness cannot or will not stop one
+    /// task alone, and [`HostError::BackgroundTaskUnconfirmed`] when it did not answer. The
+    /// task's record changes when the harness reports its end, never before.
+    pub async fn stop_background_task(
+        &self,
+        chat_id: &str,
+        native_id: &str,
+    ) -> Result<(), HostError> {
+        let native_id = native_id.to_owned();
+        self.ask(chat_id, |reply| Command::StopBackgroundTask { native_id, reply })
             .await
     }
 

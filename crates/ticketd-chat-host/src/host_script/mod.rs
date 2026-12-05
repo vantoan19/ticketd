@@ -1075,6 +1075,7 @@ impl HostScript {
                 .next_back()
                 .filter(|(position, _)| last_turn.is_none_or(|turn| turn.position < *position))
                 .map(|(_, count)| count),
+            background_tasks: &view.snapshot.background_tasks,
         })
     }
 
