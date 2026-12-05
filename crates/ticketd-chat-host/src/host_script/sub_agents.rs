@@ -722,10 +722,8 @@ mod background {
     /// and delays Done until it settles, without holding the Chat working; a monitor never
     /// holds Done, it is only counted quietly.
     ///
-    /// Needs the Claude adapter's mapping of `background_task_*` frames (T-UB626); the
-    /// same rules are covered with a fake harness in `supervisor/tests/background.rs`.
+    /// The same rules are covered with a fake harness in `supervisor/tests/background.rs`.
     #[tokio::test(start_paused = true)]
-    #[ignore = "waits for the Claude adapter mapping of background_task frames (T-UB626)"]
     async fn a_finite_background_command_holds_monitoring_and_a_monitor_does_not() {
         let mut h = HostScript::claude()
             .process([
@@ -901,6 +899,26 @@ pub(super) mod background_stored {
         );
     }
 
+    /// As [`pinned`], for the background tasks of `claude/background_command.jsonl`.
+    pub(in crate::host_script) fn pinned_tasks(h: &HostScript, name: &str) {
+        let snapshot = h.snapshot_for_fixture();
+        let stored = made_stable(&serde_json::to_string_pretty(&snapshot).expect("it serializes"));
+        let file = format!(
+            "{}/tests/fixtures/claude/background_command_{name}.stored.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
+            std::fs::write(&file, format!("{stored}\n")).expect("the file is written");
+        }
+        let kept = std::fs::read_to_string(&file).expect(
+            "the stored history; regenerate it with TICKETD_UPDATE_VIEW_FIXTURES=1 cargo test -p ticketd-chat-host --lib host_script",
+        );
+        assert!(
+            kept.trim_end() == stored,
+            "the stored history changed; if that is intended, regenerate {file} with TICKETD_UPDATE_VIEW_FIXTURES=1"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_stored_history_of_background_sub_agents_is_what_the_desktop_builds_its_views_from()
     {
@@ -922,6 +940,27 @@ pub(super) mod background_stored {
         h.play_to("Claude resumed by itself and the turn ended")
             .await;
         pinned(&h, "done");
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_stored_history_of_background_tasks_is_pinned_for_the_desktop() {
+        let mut h = HostScript::claude()
+            .process([
+                fixture!("claude", "handshake"),
+                fixture!("claude", "background_command"),
+            ])
+            .start();
+        h.send("Run the limiter tests in the background and watch their log")
+            .await;
+        h.play_to("the SDK took the input").await;
+        h.play_to("the turn ended with a command and a monitor in the background")
+            .await;
+        pinned_tasks(&h, "running");
+        h.play_to("the command and the monitor work after the turn ended")
+            .await;
+        h.play_to("the command and the monitor ended").await;
+        pinned_tasks(&h, "ended");
         h.finish().await;
     }
 

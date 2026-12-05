@@ -1,0 +1,186 @@
+{
+  "chat": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": null,
+    "harness": "claude-code",
+    "execution_folder": "/work/chat-1",
+    "folder_managed": false,
+    "archived": false,
+    "trashed": false,
+    "queue_paused": false,
+    "effective_settings": "{\"claude_code_version\":\"2.1.322\",\"cwd\":\"/work/chat-1\",\"model\":\"claude-opus-5-5\",\"permission_mode\":\"default\",\"reopen_with\":{\"permission_mode\":\"default\"}}",
+    "native_session_id": "sess-1",
+    "links": [],
+    "active_turn": null,
+    "seen_through": 0,
+    "read_through": null,
+    "marked_unread": false,
+    "muted": false,
+    "created_at": "2026-11-27T10:00:00.000Z"
+  },
+  "sequence": 17,
+  "items": [
+    {
+      "kind": "message",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "position": 1,
+        "role": "user",
+        "text": "Run the limiter tests in the background and watch their log",
+        "attachments": [],
+        "complete": true,
+        "turn_id": null,
+        "owner": {
+          "kind": "main"
+        },
+        "queued": false,
+        "editing": false,
+        "requires_link_context": false,
+        "attempts": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "intent": "new_turn",
+            "delivery": "possible",
+            "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+            "detail": null,
+            "decision": null,
+            "recorded_at": "2026-11-27T10:00:00.000Z"
+          }
+        ],
+        "created_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "session",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "position": 2,
+        "native_session_id": "sess-1",
+        "origin": "new",
+        "started_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "turn",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+        "position": 3,
+        "native_turn_id": "local-turn-1",
+        "state": "completed",
+        "detail": null,
+        "problem": null,
+        "problem_resets_at": null,
+        "ending": "completed",
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "ended_at": "2026-11-27T10:00:00.000Z",
+        "origin": null
+      }
+    },
+    {
+      "kind": "tool",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:toolu_bg",
+        "position": 4,
+        "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+        "owner": {
+          "kind": "main"
+        },
+        "name": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the limiter tests\",\"run_in_background\":true}",
+        "state": "completed",
+        "output": "Command running in background with ID: bg-1.",
+        "output_truncated": false,
+        "started_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "tool",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:toolu_watch",
+        "position": 6,
+        "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+        "owner": {
+          "kind": "main"
+        },
+        "name": "Monitor",
+        "input": "{\"command\":\"tail -f test.log\",\"description\":\"Watch the test log\"}",
+        "state": "completed",
+        "output": "Monitor started with ID: mon-1.",
+        "output_truncated": false,
+        "started_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "message",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:text-1",
+        "position": 8,
+        "role": "assistant",
+        "text": "The tests run in the background and I am watching their log.",
+        "attachments": [],
+        "complete": true,
+        "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+        "owner": {
+          "kind": "main"
+        },
+        "queued": false,
+        "editing": false,
+        "requires_link_context": false,
+        "attempts": [],
+        "created_at": "2026-11-27T10:00:00.000Z"
+      }
+    }
+  ],
+  "earlier": false,
+  "sub_agents": [],
+  "background_tasks": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001:background-task:bg-1",
+      "native_id": "bg-1",
+      "run_id": null,
+      "kind": "command",
+      "owner": null,
+      "tool_id": "00000000-0000-4000-8000-000000000004:toolu_bg",
+      "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+      "state": "running",
+      "stopped_by": null,
+      "stop_reason": null,
+      "title": "npm test",
+      "command": null,
+      "summary": null,
+      "output_file": null,
+      "output_preview": "",
+      "detail": null,
+      "exit_code": null,
+      "payload": "{}",
+      "position": 5,
+      "started_at": "2026-11-27T10:00:00.000Z",
+      "ended_at": null,
+      "updated_at": "2026-11-27T10:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000001:background-task:mon-1",
+      "native_id": "mon-1",
+      "run_id": null,
+      "kind": "monitor",
+      "owner": null,
+      "tool_id": "00000000-0000-4000-8000-000000000004:toolu_watch",
+      "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
+      "state": "running",
+      "stopped_by": null,
+      "stop_reason": null,
+      "title": "Watch the test log",
+      "command": null,
+      "summary": null,
+      "output_file": null,
+      "output_preview": "",
+      "detail": null,
+      "exit_code": null,
+      "payload": "{}",
+      "position": 7,
+      "started_at": "2026-11-27T10:00:00.000Z",
+      "ended_at": null,
+      "updated_at": "2026-11-27T10:00:00.000Z"
+    }
+  ]
+}

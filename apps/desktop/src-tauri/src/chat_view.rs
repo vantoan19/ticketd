@@ -6612,6 +6612,45 @@ mod tests {
         }
     }
 
+    /// The background tasks of a Claude Chat as the host stores them (`background_command_*.stored.json`,
+    /// written by the host's tests: a finite command and a monitor the main agent started and left
+    /// running), read into the views the interface parses.
+    #[test]
+    fn the_views_of_claude_background_tasks_are_built_from_the_hosts_stored_history() {
+        for (name, state) in [("running", "running"), ("ended", "")] {
+            let stored_file = format!(
+                "{}/../../../crates/ticketd-chat-host/tests/fixtures/claude/background_command_{name}.stored.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let stored: ticketd_core::ChatSnapshot =
+                serde_json::from_str(&std::fs::read_to_string(&stored_file).expect("stored"))
+                    .expect("the stored history reads");
+            let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents)
+                .with_background_tasks(&stored.background_tasks);
+            let views = tracker.background_task_views(&stored.chat);
+            let kinds: Vec<_> = views
+                .iter()
+                .map(|view| (view.native_id.as_str(), view.kind))
+                .collect();
+            assert_eq!(kinds, [("bg-1", "command"), ("mon-1", "monitor")], "{name}");
+            for view in &views {
+                assert_eq!(view.owner, None);
+                assert!(
+                    view.stoppable == (view.state == "running"),
+                    "{name} {view:?}"
+                );
+            }
+            if name == "running" {
+                assert!(views.iter().all(|view| view.state == state));
+            } else {
+                let states: Vec<_> = views.iter().map(|view| view.state).collect();
+                assert_eq!(states, ["completed", "stopped"]);
+                assert_eq!(views[0].output_file.as_deref(), Some("/work/chat-1/.out"));
+                assert_eq!(views[0].output_source, "file");
+            }
+        }
+    }
+
     /// What the host sends of a Claude Chat after ticketd restarted with background
     /// sub-agents running, and after the person's next message: the host's stored history
     /// of each (`sub_agent_restart*.stored.json`, written by the host's tests) and the live
