@@ -1024,13 +1024,68 @@ button.chat-steps:hover .chat-step-command {
 
 .chat-tree-header,
 .chat-tree-meta,
-.chat-tree-row-detail {
+.chat-tree-row-detail,
+.chat-tree-leaf-failure,
+.chat-tree-empty,
+.chat-tree-owner,
+.chat-tree-pill {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
 
 .chat-tree-children:not([data-flat]) {
   border-inline-start: 1px solid var(--group-hairline);
+}
+
+.chat-tree-children[data-live]:not([data-flat]) {
+  border-inline-start-color: var(--border);
+}
+
+.chat-tree-leaf-title,
+.chat-tree-suffix,
+.chat-tree-leaf-failure,
+[data-chat-tree-more],
+.chat-tree-empty,
+.chat-tree-owner,
+.chat-tree-pill {
+  color: var(--muted-foreground);
+}
+
+.chat-tree-leaf-title:not([data-command]),
+.chat-tree-suffix[data-outcome],
+.chat-tree-owner > span:not(.chat-tree-pill) {
+  color: var(--foreground);
+}
+
+.chat-tree-leaf[data-settled] .chat-tree-leaf-title:not([data-command]) {
+  color: var(--muted-foreground);
+}
+
+.chat-tree-leaf[data-settled]:hover .chat-tree-leaf-title:not([data-command]),
+.chat-tree-leaf[data-settled]:focus-within
+  .chat-tree-leaf-title:not([data-command]) {
+  color: var(--foreground);
+}
+
+.chat-tree-owner > span:not(.chat-tree-pill) {
+  font-weight: 500;
+}
+
+[data-chat-tree-more]:hover {
+  color: var(--foreground);
+}
+
+.chat-tree-pill {
+  background: var(--recessed);
+}
+
+[data-chat-tree-stop] {
+  color: var(--muted-foreground);
+}
+
+[data-chat-tree-stop]:hover {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 [data-chat-tree-select][aria-current] {
