@@ -75,6 +75,10 @@ pub use location::{
 };
 
 mod plan_activity;
+mod plan_records;
+pub use plan_records::{
+    PlanEvent, PlanEventChange, PlanFeedEntry, PlanRecord, PlanUpdate, UpdateDetails,
+};
 mod plan_work;
 mod plans;
 pub use plan_activity::{PlanActivity, PlanActivityChange};
@@ -135,7 +139,7 @@ pub use ticket_tag_moves::{
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
-    PlanContextTicket, PlanCounts, PlanView,
+    PlanContextFile, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
 };
 
 use std::{
@@ -144,7 +148,7 @@ use std::{
 };
 
 use directories::ProjectDirs;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
 mod counts;
@@ -1080,32 +1084,15 @@ impl Workspace {
             let ticket = tx.editable(reference)?;
             let activity = activities::add(tx, &ticket, brief, agent)?;
             let document_id = if let Some(body) = details {
-                let id = uuid::Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
-                    [&id],
-                )?;
-                let created_at = tx.query_row(
-                    "INSERT INTO documents (id, body, originating_activity_id)
-                     VALUES (?1, ?2, ?3) RETURNING created_at",
-                    rusqlite::params![id, body, activity.id],
-                    |row| row.get(0),
-                )?;
-                let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
-                provenance::save(tx, provenance::Kind::Document, &id, None, &origin, None)?;
-                document_links::index_body(tx, &id, body)?;
-                Some(id)
+                Some(activities::create_details_document(
+                    tx,
+                    activities::RecordOwner::Ticket,
+                    &activity.id,
+                    body,
+                    agent,
+                )?)
             } else if let Some(id) = existing_document_id {
-                let trashed: Option<bool> = tx
-                    .query_row("SELECT trashed FROM documents WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                match trashed {
-                    None => return Err(Error::DocumentNotFound(id.to_owned())),
-                    Some(true) => return Err(Error::DocumentTrashed(id.to_owned())),
-                    Some(false) => {}
-                }
+                activities::linkable_document(tx, id)?;
                 Some(id.to_owned())
             } else {
                 None
