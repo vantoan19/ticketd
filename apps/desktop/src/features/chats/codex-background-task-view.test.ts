@@ -23,7 +23,7 @@ describe("the host's view of a Codex background task", () => {
   it("is one running command of the main agent, with its output read over rpc and a Stop", () => {
     expect(chat.background_tasks).toHaveLength(1);
     expect(chat.background_tasks[0]).toMatchObject({
-      native_id: "p1",
+      native_id: "thr_1:exec1",
       kind: "command",
       state: "running",
       command: "sleep 60; echo ready",
