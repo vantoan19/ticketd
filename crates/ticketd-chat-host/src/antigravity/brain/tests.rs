@@ -1557,3 +1557,416 @@ fn swarm_subagents_coexist_and_promote_background_metadata() {
     )));
     assert_eq!(observer.active_len(), 0);
 }
+
+fn seed_child_through_send_message(root: &Path, parent_id: &str, child_id: &str) {
+    setup_session(root, parent_id);
+    setup_session(root, child_id);
+    let root_tx = transcript_path(root, parent_id).unwrap();
+    let child_tx = transcript_path(root, child_id).unwrap();
+
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "invoke_subagent",
+                "args": { "Role": "\"Alpha Reader\"", "TypeName": "\"research\"", "Prompt": "\"Read alpha.txt\"" }
+            }]
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 4,
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{{\"conversationId\":\"{child_id}\"}}")
+        }),
+    );
+    write_subagent_meta(
+        root,
+        parent_id,
+        child_id,
+        "Alpha Reader",
+        "research",
+        "SUBAGENT_STATE_ALIVE",
+        4,
+    );
+
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 0,
+            "content": format!("[Message] timestamp=2026-12-05T07:10:00Z sender={parent_id} priority=MESSAGE_PRIORITY_HIGH content=Read alpha.txt")
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "tool_calls": [{ "name": "read_file", "args": { "Path": "\"alpha.txt\"" } }]
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "status": "DONE",
+            "content": "sentinel-alpha-42"
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "tool_calls": [{ "name": "send_message", "args": { "Recipient": format!("\"{parent_id}\""), "Message": "\"sentinel-alpha-42\"" } }]
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 4,
+            "status": "DONE",
+            "content": format!("Message sent to \"{parent_id}\".")
+        }),
+    );
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 6,
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T07:10:11Z sender={child_id} priority=MESSAGE_PRIORITY_HIGH content=sentinel-alpha-42\n</SYSTEM_MESSAGE>")
+        }),
+    );
+}
+
+fn append_wakeup_run_two(root: &Path, parent_id: &str, child_id: &str) {
+    let child_tx = transcript_path(root, child_id).unwrap();
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 6,
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T07:15:22Z sender={parent_id} priority=MESSAGE_PRIORITY_HIGH content=Please reply with sentinel-wakeup-99\n</SYSTEM_MESSAGE>")
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 7,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "tool_calls": [{ "name": "send_message", "args": { "Recipient": format!("\"{parent_id}\""), "Message": "\"sentinel-wakeup-99\"" } }]
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "GENERIC",
+            "step_index": 8,
+            "status": "DONE",
+            "content": format!("Message sent to \"{parent_id}\".")
+        }),
+    );
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 9,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "content": "Replied to the caller.",
+            "tool_calls": []
+        }),
+    );
+}
+
+#[test]
+fn send_message_waits_for_child_wrapup_before_retiring_run_one() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    seed_child_through_send_message(&root, "root-sm", "child-sm");
+    let root_tx = transcript_path(&root, "root-sm").unwrap();
+    let child_tx = transcript_path(&root, "child-sm").unwrap();
+
+    let mut observer = BrainObserver::new("root-sm".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Poll 1: child delivered [Message], but step 5 wrap-up is not yet on disk -> stays active.
+    let deltas1 = observer.poll(PollMode::Live);
+    assert_eq!(observer.active_len(), 1);
+    assert!(
+        !deltas1
+            .iter()
+            .any(|d| matches!(d, BrainDelta::Ended { .. })),
+        "must not retire run 1 after send_message before wrap-up response: {deltas1:?}"
+    );
+
+    // Append child wrap-up step 5 -> closes run 1 cleanly under run = 1.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "content": "Reported file contents to the caller.",
+            "tool_calls": []
+        }),
+    );
+    let deltas2 = observer.poll(PollMode::Live);
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message {
+            child_id,
+            run: 1,
+            step_index: 5,
+            text,
+        } if child_id == "child-sm" && text == "Reported file contents to the caller."
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            run: 1,
+            outcome: BrainChildOutcome::Completed,
+        } if child_id == "child-sm"
+    )));
+    assert_eq!(observer.active_len(), 0);
+
+    // Run 2 wakeup via send_message emits only Run 2's reply.
+    observer.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "child-sm", "Message": "Wake up" })),
+    );
+    append_wakeup_run_two(&root, "root-sm", "child-sm");
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 12,
+            "content": "[Message] sender=child-sm content=sentinel-wakeup-99"
+        }),
+    );
+    let deltas3 = observer.poll(PollMode::Live);
+    let run2_messages: Vec<_> = deltas3
+        .iter()
+        .filter_map(|d| match d {
+            BrainDelta::Message { run: 2, text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(run2_messages, vec!["Replied to the caller."]);
+}
+
+#[test]
+fn trailing_run_one_wrapup_after_turn_completed_does_not_leak_into_run_two() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    seed_child_through_send_message(&root, "root-leak", "child-leak");
+    let root_tx = transcript_path(&root, "root-leak").unwrap();
+    let child_tx = transcript_path(&root, "child-leak").unwrap();
+
+    let mut observer = BrainObserver::new("root-leak".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Parent turn ends before step 5 lands -> run 1 retires mid-step with retired_awaiting_wrapup.
+    let deltas1 = observer.poll(PollMode::TurnCompleted);
+    assert!(deltas1.iter().any(|d| matches!(
+        d,
+        BrainDelta::Ended {
+            child_id,
+            run: 1,
+            outcome: BrainChildOutcome::Completed,
+        } if child_id == "child-leak"
+    )));
+    assert_eq!(observer.active_len(), 0);
+
+    // Late Run 1 wrap-up hits disk after retirement.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "content": "Reported file contents to the caller.",
+            "tool_calls": []
+        }),
+    );
+
+    // Turn 2 wakes child via send_message and writes steps 6..9.
+    observer.note_acp_trigger(
+        "send_message",
+        Some(&json!({ "Recipient": "child-leak", "Message": "Wake up" })),
+    );
+    append_wakeup_run_two(&root, "root-leak", "child-leak");
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 12,
+            "content": "[Message] sender=child-leak content=sentinel-wakeup-99"
+        }),
+    );
+
+    let deltas2 = observer.poll(PollMode::Live);
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Started { child_id, run: 2, .. } if child_id == "child-leak"
+    )));
+    assert!(
+        !deltas2.iter().any(|d| matches!(
+            d,
+            BrainDelta::Message { step_index, text, .. }
+                if *step_index == 5 || text == "Reported file contents to the caller."
+        )),
+        "stale run 1 step 5 message must never leak into run 2: {deltas2:?}"
+    );
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolCall {
+            child_id,
+            run: 2,
+            step_index: 7,
+            name,
+            ..
+        } if child_id == "child-leak" && name == "send_message"
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolResult {
+            child_id,
+            run: 2,
+            step_index: 8,
+            ..
+        } if child_id == "child-leak"
+    )));
+    assert!(deltas2.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message {
+            child_id,
+            run: 2,
+            step_index: 9,
+            text,
+        } if child_id == "child-leak" && text == "Replied to the caller."
+    )));
+}
+
+#[test]
+fn same_turn_send_message_after_child_reply_rotates_to_run_two_without_leak() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("brain");
+    seed_child_through_send_message(&root, "root-same", "child-same");
+    let root_tx = transcript_path(&root, "root-same").unwrap();
+    let child_tx = transcript_path(&root, "child-same").unwrap();
+
+    let mut observer = BrainObserver::new("root-same".to_owned(), root.clone(), false);
+    observer.activate();
+
+    // Parent already has [Message] -> child stays active waiting for step 5.
+    let _ = observer.poll(PollMode::Live);
+    assert_eq!(observer.active_len(), 1);
+
+    // Same turn: parent sends follow-up send_message before step 5 hits disk -> retires run 1 and starts run 2.
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 7,
+            "status": "DONE",
+            "tool_calls": [{
+                "name": "send_message",
+                "args": { "Recipient": "\"child-same\"", "Message": "\"Please reply with sentinel-wakeup-99\"" }
+            }]
+        }),
+    );
+    let rotate_deltas = observer.poll(PollMode::Live);
+    let ended_run_one = rotate_deltas.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Ended {
+                child_id,
+                run: 1,
+                outcome: BrainChildOutcome::Completed,
+            } if child_id == "child-same"
+        )
+    });
+    let started_run_two = rotate_deltas.iter().position(|d| {
+        matches!(
+            d,
+            BrainDelta::Started {
+                child_id,
+                run: 2,
+                ..
+            } if child_id == "child-same"
+        )
+    });
+    assert!(
+        matches!((ended_run_one, started_run_two), (Some(end_idx), Some(start_idx)) if end_idx < start_idx),
+        "run 1 must retire before run 2 starts on same-turn send_message: {rotate_deltas:?}"
+    );
+
+    // Late Run 1 wrap-up step 5 arrives right before Run 2's wakeup SYSTEM_MESSAGE and steps 7..9.
+    append_jsonl(
+        &child_tx,
+        &json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 5,
+            "status": "DONE",
+            "model": "gemini-4-neon-high",
+            "content": "Reported file contents to the caller.",
+            "tool_calls": []
+        }),
+    );
+    append_wakeup_run_two(&root, "root-same", "child-same");
+    append_jsonl(
+        &root_tx,
+        &json!({
+            "type": "SYSTEM_MESSAGE",
+            "step_index": 9,
+            "content": "[Message] sender=child-same content=sentinel-wakeup-99"
+        }),
+    );
+
+    let deltas = observer.poll(PollMode::Live);
+    assert!(
+        !deltas.iter().any(|d| matches!(
+            d,
+            BrainDelta::Message { step_index, text, .. }
+                if *step_index == 5 || text == "Reported file contents to the caller."
+        )),
+        "late step 5 must not appear under run 2: {deltas:?}"
+    );
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::ToolCall {
+            child_id,
+            run: 2,
+            step_index: 7,
+            name,
+            ..
+        } if child_id == "child-same" && name == "send_message"
+    )));
+    assert!(deltas.iter().any(|d| matches!(
+        d,
+        BrainDelta::Message {
+            child_id,
+            run: 2,
+            step_index: 9,
+            text,
+        } if child_id == "child-same" && text == "Replied to the caller."
+    )));
+}

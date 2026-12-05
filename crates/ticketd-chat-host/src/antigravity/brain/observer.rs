@@ -128,7 +128,9 @@ struct ConversationLogState {
     tailer: ByteTailer,
     pending_launches: VecDeque<PendingLaunch>,
     model: Option<String>,
-    latest_planner_done: bool,
+    latest_planner_final: bool,
+    last_planner_had_tool_calls: bool,
+    last_planner_running: bool,
     pending_tool_steps: BTreeSet<u64>,
     emitted_tool_calls: BTreeSet<(u64, usize)>,
     emitted_tool_results: BTreeSet<u64>,
@@ -139,12 +141,21 @@ struct ConversationLogState {
 impl ConversationLogState {
     fn reset_step_tracking(&mut self) {
         self.pending_launches.clear();
-        self.latest_planner_done = false;
+        self.latest_planner_final = false;
+        self.last_planner_had_tool_calls = false;
+        self.last_planner_running = false;
         self.pending_tool_steps.clear();
         self.emitted_tool_calls.clear();
         self.emitted_tool_results.clear();
         self.emitted_messages.clear();
         self.emitted_thinking.clear();
+    }
+
+    fn reset_run_boundary(&mut self) {
+        self.latest_planner_final = false;
+        self.last_planner_had_tool_calls = false;
+        self.last_planner_running = false;
+        self.pending_tool_steps.clear();
     }
 
     fn push_pending_launch(&mut self, launch: PendingLaunch) {
@@ -256,6 +267,7 @@ struct ActiveChild {
     is_swarm: bool,
     log: ConversationLogState,
     last_hit_tick_cap: bool,
+    awaiting_wakeup_boundary: bool,
     pending_idle_end: bool,
     pending_message_end: bool,
     pending_outcome: Option<BrainChildOutcome>,
@@ -274,7 +286,7 @@ impl ActiveChild {
             return true;
         }
         self.pending_message_end
-            && self.log.latest_planner_done
+            && self.log.latest_planner_final
             && self.log.pending_tool_steps.is_empty()
     }
 }
@@ -288,6 +300,7 @@ struct RetiredCursor {
     prompt: Option<String>,
     is_swarm: bool,
     permanently_killed: bool,
+    retired_awaiting_wrapup: bool,
     log: ConversationLogState,
 }
 
@@ -400,6 +413,7 @@ impl BrainObserver {
                 prompt: None,
                 is_swarm,
                 permanently_killed: false,
+                retired_awaiting_wrapup: false,
                 log,
             },
         );
@@ -1035,6 +1049,7 @@ impl BrainObserver {
             let tail = child.log.tailer.read_lines(&self.brain_root, &path);
             if tail.reset {
                 child.log.reset_step_tracking();
+                child.awaiting_wakeup_boundary = false;
             }
             child.last_hit_tick_cap = tail.hit_tick_cap;
             (
@@ -1051,6 +1066,20 @@ impl BrainObserver {
             let Some(entry) = parse_transcript_line(line) else {
                 continue;
             };
+            let awaiting_wakeup = self
+                .active_children
+                .get(child_id)
+                .is_some_and(|child| child.awaiting_wakeup_boundary);
+            if awaiting_wakeup {
+                match &entry {
+                    TranscriptEntry::SystemMessage { .. } => {
+                        if let Some(child) = self.active_children.get_mut(child_id) {
+                            child.awaiting_wakeup_boundary = false;
+                        }
+                    }
+                    _ => continue,
+                }
+            }
             match &entry {
                 TranscriptEntry::PlannerResponse {
                     step_index,
@@ -1063,11 +1092,14 @@ impl BrainObserver {
                     let is_done = status
                         .as_deref()
                         .is_some_and(|value| value.eq_ignore_ascii_case("DONE"));
+                    let is_explicit_running = status.is_some() && !is_done;
                     {
                         let Some(child) = self.active_children.get_mut(child_id) else {
                             return;
                         };
-                        child.log.latest_planner_done = is_done;
+                        child.log.latest_planner_final = is_done && tool_calls.is_empty();
+                        child.log.last_planner_had_tool_calls = !tool_calls.is_empty();
+                        child.log.last_planner_running = is_explicit_running;
 
                         if let Some(model_name) = model
                             && child.log.model.as_deref() != Some(model_name.as_str())
@@ -1279,6 +1311,8 @@ impl BrainObserver {
                 cursor.parent_id = parent_id;
             }
             cursor.is_swarm |= is_swarm;
+            cursor.log.reset_run_boundary();
+            let awaiting_wakeup_boundary = !cursor.is_swarm && cursor.retired_awaiting_wrapup;
             let started = BrainDelta::Started {
                 child_id: child_id.clone(),
                 parent_id: cursor.parent_id.clone(),
@@ -1301,6 +1335,7 @@ impl BrainObserver {
                     is_swarm: cursor.is_swarm,
                     log: cursor.log,
                     last_hit_tick_cap: false,
+                    awaiting_wakeup_boundary,
                     pending_idle_end: false,
                     pending_message_end: false,
                     pending_outcome: None,
@@ -1357,6 +1392,7 @@ impl BrainObserver {
                 is_swarm,
                 log,
                 last_hit_tick_cap: false,
+                awaiting_wakeup_boundary: false,
                 pending_idle_end,
                 pending_message_end,
                 pending_outcome: None,
@@ -1371,6 +1407,17 @@ impl BrainObserver {
         is_swarm: bool,
         deltas: &mut Vec<BrainDelta>,
     ) {
+        if !is_swarm
+            && self
+                .active_children
+                .get(child_id)
+                .is_some_and(|child| !child.is_swarm && child.pending_message_end)
+        {
+            self.drain_one_child(child_id, deltas);
+            if self.active_children.contains_key(child_id) {
+                self.retire_child(child_id, BrainChildOutcome::Completed, deltas);
+            }
+        }
         if self.active_children.contains_key(child_id) || !self.retired.contains_key(child_id) {
             return;
         }
@@ -1412,6 +1459,10 @@ impl BrainObserver {
                 outcome,
             });
         }
+        let retired_awaiting_wrapup = !child.is_swarm
+            && (child.log.last_planner_had_tool_calls
+                || child.log.last_planner_running
+                || !child.log.pending_tool_steps.is_empty());
         self.insert_retired(
             child.id,
             RetiredCursor {
@@ -1422,6 +1473,7 @@ impl BrainObserver {
                 prompt: child.prompt,
                 is_swarm: child.is_swarm,
                 permanently_killed: outcome == Some(BrainChildOutcome::StoppedByMainAgent),
+                retired_awaiting_wrapup,
                 log: child.log,
             },
         );
