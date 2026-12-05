@@ -4558,6 +4558,13 @@ impl Supervisor {
                     ChatToolState::Completed,
                 );
             }
+            // Background tasks are contract only for now; T-UB611 records them.
+            EventKind::BackgroundTaskStarted(_)
+            | EventKind::BackgroundTaskUpdated(_)
+            | EventKind::BackgroundTaskProgress(_)
+            | EventKind::BackgroundTaskOutputDelta(_)
+            | EventKind::BackgroundTaskEnded(_)
+            | EventKind::BackgroundTasksSnapshot(_) => {}
             EventKind::SubAgentDirectInput {
                 sub_agent,
                 available,

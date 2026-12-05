@@ -401,7 +401,7 @@ type EventBody =
       id: string;
       generation: number;
       task_id: string;
-      /** `asked`: the SDK took the request; the task's end follows as `sub_agent_ended`. */
+      /** `asked`: the SDK took the request; the task's end follows as `sub_agent_ended` or `background_task_ended`. */
       outcome: "asked" | "refused";
       message: string | null;
     }

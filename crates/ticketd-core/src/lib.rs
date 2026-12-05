@@ -229,11 +229,11 @@ pub use automations::{
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::{
-    AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
-    CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment, ChatAttachmentContent,
-    ChatAttachmentPreview, ChatCatchUp, ChatChange, ChatCreationReplay, ChatDelivery,
-    ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
+    AGENT_CHANGES_RECORD_NAME, BackgroundTaskKind, BackgroundTaskState, CHAT_AGENT_CHANGES_LIMIT,
+    CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT,
+    CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
+    ChatAttachmentContent, ChatAttachmentPreview, ChatCatchUp, ChatChange, ChatCreationReplay,
+    ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
     ChatFileDiffKind, ChatFilePatch, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
     ChatInputStanding, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
     ChatLink, ChatLinkKind, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,

@@ -23,6 +23,9 @@ pub enum Rank {
     Working,
     /// Shown until seen; a seen failure is Idle.
     Failed,
+    /// The turn and sub-agents ended cleanly while finite background tasks (shell,
+    /// MCP task, workflow) still run; it never blocks Send. Not produced yet (T-UB611).
+    Monitoring,
     /// Shown until seen.
     Done,
     Idle,

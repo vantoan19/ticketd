@@ -532,4 +532,41 @@ describe("the desktop Chat client", () => {
       await createHostChatClient(missing.bridge).searchRecords("T-ZZ9"),
     ).toEqual([]);
   });
+
+  it("stops a background task and reads its log through their own commands", async () => {
+    const stub = stubBridge({
+      chat_stop_background_task: null,
+      chat_background_task_output: {
+        text: "ok\n",
+        offset: 0,
+        next_offset: 3,
+        size: 3,
+        truncated: false,
+        complete: true,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await client.stopBackgroundTask("c1", "bt-1");
+    expect(stub.invoke).toHaveBeenCalledWith("chat_stop_background_task", {
+      chatId: "c1",
+      taskId: "bt-1",
+    });
+    await expect(client.backgroundTaskOutput("c1", "bt-1")).resolves.toEqual({
+      text: "ok\n",
+      offset: 0,
+      next_offset: 3,
+      size: 3,
+      truncated: false,
+      complete: true,
+    });
+    expect(stub.invoke).toHaveBeenLastCalledWith(
+      "chat_background_task_output",
+      {
+        chatId: "c1",
+        taskId: "bt-1",
+        offset: null,
+      },
+    );
+  });
 });

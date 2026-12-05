@@ -51,6 +51,11 @@ string_id!(
     NativeRequestId
 );
 string_id!(
+    /// A background task as the harness identifies it, unique within the Chat (Claude's
+    /// task ID, Codex's process ID, Antigravity's tool call ID).
+    NativeBackgroundTaskId
+);
+string_id!(
     /// A sub-agent as the harness identifies it, unique within the Chat (Claude's task
     /// ID, Codex's child thread ID, Antigravity's child conversation ID).
     NativeSubAgentId
@@ -374,6 +379,17 @@ pub struct StopSubAgentRequest {
     pub sub_agent: NativeSubAgentId,
 }
 
+/// Asks the harness to stop one background task, leaving the turn, the sub-agents and
+/// every other task running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopBackgroundTaskRequest {
+    pub generation: RuntimeGeneration,
+    pub task: NativeBackgroundTaskId,
+    /// The sub-agent that owns the task; `None` for the main agent. Codex needs the
+    /// thread the process runs on.
+    pub owner: Option<NativeSubAgentId>,
+}
+
 /// Sends text to one known sub-agent in this runtime. The adapter checks that the same
 /// run is still active for a steer, or that no run has begun for a new message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -481,6 +497,22 @@ pub enum InterruptOutcome {
     Acknowledged,
     NotSent(Refusal),
     /// Written without an acknowledgment: timeout or loss of contact.
+    Unconfirmed,
+}
+
+/// What the harness did with a [`StopBackgroundTaskRequest`]. The task's own end is
+/// reported as [`EventKind::BackgroundTaskEnded`], stopped by the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopBackgroundTaskOutcome {
+    /// The harness was asked and took the request.
+    Asked,
+    /// The harness does not run it now.
+    NotRunning,
+    /// Not sent: `Refusal::Unsupported` when the harness cannot stop one task alone.
+    NotSent(Refusal),
+    /// The harness refused, or answered with a failure.
+    Refused { reason: String },
+    /// Written without an answer in time, or contact was lost.
     Unconfirmed,
 }
 
@@ -666,6 +698,24 @@ pub enum EventKind {
         run: Option<String>,
         files: Vec<FileChange>,
     },
+    /// A background task began, or was seen for the first time. A task seen again with
+    /// the same `run` changes nothing; one with a newer `run` replaces the older run.
+    /// It opens no turn. Ambient and housekeeping tasks are never reported.
+    BackgroundTaskStarted(BackgroundTaskStart),
+    /// More is known of a running task: its title, summary or tool. Only the fields set
+    /// are applied. A frame whose `run` is older than the task's newest is dropped.
+    BackgroundTaskUpdated(BackgroundTaskUpdate),
+    /// A running task's progress: a summary line and token usage.
+    BackgroundTaskProgress(BackgroundTaskProgress),
+    /// New output of a running task, appended in order.
+    BackgroundTaskOutputDelta(BackgroundTaskOutputDelta),
+    /// A task ended. It never ends a turn.
+    BackgroundTaskEnded(BackgroundTaskEnd),
+    /// Every task the harness says is running now, for one owner scope or the whole Chat
+    /// (level-triggered reconciliation). A live task absent from `running` and not
+    /// recently ended is stale; the supervisor settles it only after a grace window, so a
+    /// trailing `BackgroundTaskEnded` still carries its real outcome.
+    BackgroundTasksSnapshot(BackgroundTasksSnapshot),
     InteractionRequested(InteractionRequest),
     /// The live request is gone; later answers to it are refused.
     InteractionResolved {
@@ -786,6 +836,101 @@ pub enum SubAgentOutcome {
 pub enum SubAgentStopper {
     Person,
     MainAgent,
+}
+
+/// What kind of work a background task is, as the adapter classified it.
+pub use ticketd_core::BackgroundTaskKind;
+
+/// A background task beginning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskStart {
+    pub task: NativeBackgroundTaskId,
+    /// The harness's ID for this run of the task, when it names runs; orders frames.
+    pub run: Option<String>,
+    pub kind: BackgroundTaskKind,
+    /// The sub-agent that owns it; `None` when the main agent started it.
+    pub owner: Option<NativeSubAgentId>,
+    /// The tool item (a Step) that started it.
+    pub tool: Option<NativeItemId>,
+    /// What the harness calls it (a description); the supervisor falls back to `command`.
+    pub title: Option<String>,
+    pub command: Option<String>,
+    pub output_file: Option<String>,
+}
+
+/// A change to a running task. Every field but `task` is optional: only what is set
+/// is applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskUpdate {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub tool: Option<NativeItemId>,
+    pub output_file: Option<String>,
+    /// The task moved into (or out of) the owner's foreground.
+    pub background: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskProgress {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub summary: Option<String>,
+    pub usage: Option<BackgroundTaskUsage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BackgroundTaskUsage {
+    pub total_tokens: u64,
+    pub tool_uses: Option<u64>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskOutputDelta {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    /// The text appended; the supervisor bounds what it keeps.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskEnd {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub outcome: BackgroundTaskOutcome,
+    pub summary: Option<String>,
+    /// Exit code, when the harness reported one.
+    pub exit_code: Option<i32>,
+    /// What the harness said went wrong, for a task that failed.
+    pub detail: Option<String>,
+    pub output_file: Option<String>,
+}
+
+/// How a background task ended, as the harness said. The supervisor sets `Stopped` by
+/// the person when ticketd asked for the stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskOutcome {
+    Completed,
+    Failed,
+    /// Stopped, and by whom as far as the harness can tell.
+    Stopped(BackgroundTaskStopper),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskStopper {
+    Person,
+    MainAgent,
+    /// The harness ended it by itself (a restart, a timeout).
+    Harness,
+}
+
+/// The running tasks of one scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTasksSnapshot {
+    /// The tasks the harness lists as running, in any order.
+    pub running: Vec<BackgroundTaskStart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1403,6 +1548,17 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
     async fn stop_sub_agent(&self, request: StopSubAgentRequest) -> StopSubAgentOutcome {
         let _ = request;
         StopSubAgentOutcome::Unsupported
+    }
+
+    /// Stops one background task, whether or not a turn is active. The harness reports
+    /// its end as [`EventKind::BackgroundTaskEnded`]; ticketd asked, so it is the
+    /// person's stop. A harness that cannot stop one alone says so.
+    async fn stop_background_task(
+        &self,
+        request: StopBackgroundTaskRequest,
+    ) -> StopBackgroundTaskOutcome {
+        let _ = request;
+        StopBackgroundTaskOutcome::NotSent(Refusal::Unsupported)
     }
 
     /// Refreshes input availability for a known live sub-agent. The adapter reports

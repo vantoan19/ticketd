@@ -56,6 +56,8 @@ pub use ticket_work::{
 };
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
+pub(crate) mod background_tasks;
+pub use background_tasks::{BackgroundTaskKind, BackgroundTaskState};
 pub(crate) mod sub_agents;
 pub use receipt::ChatTurnReceipt;
 pub use sub_agents::{

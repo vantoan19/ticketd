@@ -591,6 +591,51 @@ pub struct ChatState {
     /// Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
     /// model, brief and latest status live. Rows and items name one by its `id`.
     pub sub_agents: Vec<SubAgentView>,
+    /// Every background task of the Chat, oldest first; absent while there is none.
+    /// Rows name their owner by `SubAgentView::id` (`None`: the main agent).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<BackgroundTaskView>,
+}
+
+/// One background task of a Chat (shell command, monitor, MCP task, workflow, long-running
+/// process), as the screens read it. Contract: `bg-tasks/contract.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackgroundTaskView {
+    /// Stable within the Chat; what a Step badge and the log tab name.
+    pub id: String,
+    pub native_id: String,
+    /// `command`, `monitor`, `mcp_task`, `workflow`, `daemon` or `other`.
+    pub kind: &'static str,
+    /// `running`, `completed`, `failed`, `stopped` or `lost`.
+    pub state: &'static str,
+    /// `SubAgentView::id` of the owning sub-agent; absent for the main agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// The Step that started it (`Item::Step` id), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<String>,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// Milliseconds the task ran (live: until the view was built).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    /// One Stop button is offered: running and the harness can stop one task.
+    pub stoppable: bool,
+    /// The log tab has output to show.
+    pub output_available: bool,
+    /// `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
+    pub output_source: &'static str,
 }
 
 /// The sub-agents that lost contact when ticketd quit, until the person's next message
@@ -2989,6 +3034,8 @@ pub fn chat_state(
             })
             .collect(),
         sub_agents: tracker.sub_agent_views(chat, live),
+        // Filled by the background task view (T-UB627).
+        background_tasks: Vec::new(),
     }
 }
 
