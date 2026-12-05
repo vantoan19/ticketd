@@ -122,6 +122,8 @@ test("running tasks come first, and an owner's tasks come before its child sub-a
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   const at = (text: RegExp) => names.findIndex((name) => text.test(name ?? ""));
+  expect(at(/Run the API tests/)).toBeLessThan(at(/Watch the deploy log/));
+  expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
   expect(at(/Run the API tests/)).toBeLessThan(at(/Build the docs/));
   expect(at(/Watch the deploy log/)).toBeLessThan(at(/Build the docs/));
   // The sub-agent's own task is listed under it, after the Main Chat's tasks.

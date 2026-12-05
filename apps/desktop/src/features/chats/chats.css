@@ -2126,13 +2126,28 @@
 }
 
 .chat-tree-header {
-  display: grid;
-  gap: 4px;
-  padding: 8px 12px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding-inline: 16px 10px;
+}
+
+.chat-tree-header [data-slot="segmented-control"] {
+  height: 24px;
+  margin-inline-start: auto;
+  gap: 2px;
+  padding: 0;
 }
 
 .chat-tree-header [data-slot="segmented-control"] > button {
-  padding-inline: 6px;
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: var(--radius);
+}
+
+.chat-tree-header [data-slot="count"] {
+  font-family: var(--font-mono);
 }
 
 .chat-tree-scroll {

@@ -1037,6 +1037,31 @@ button.chat-steps:hover .chat-step-command {
   border-inline-start: 1px solid var(--group-hairline);
 }
 
+/* Plain text tabs; the current one gets the quiet accent pill. */
+.chat-tree-header [data-slot="segmented-control"] {
+  background: none;
+}
+
+.chat-tree-header [data-slot="segmented-control"] .ui-glide {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.chat-tree-header [data-slot="segmented-control"] > button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.chat-tree-header
+  [data-slot="segmented-control"]
+  > button[data-state="checked"] {
+  font-weight: 500;
+}
+
+.chat-tree-header > span:first-child {
+  font-weight: 500;
+}
+
 .chat-tree-children[data-live]:not([data-flat]) {
   border-inline-start-color: var(--border);
 }

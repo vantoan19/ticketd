@@ -60,9 +60,14 @@ export function leavesOf(
   options: { liveOnly: boolean; expanded: boolean },
 ): OwnerLeaves {
   const own = tasks ?? [];
+  // Finite tasks first, then the monitors and long-running processes that stay.
   const running = own
     .filter((task) => task.state === "running")
-    .sort((a, b) => a.started_at.localeCompare(b.started_at));
+    .sort(
+      (a, b) =>
+        Number(isPersistent(a)) - Number(isPersistent(b)) ||
+        a.started_at.localeCompare(b.started_at),
+    );
   if (options.liveOnly) return { shown: running, hidden: 0, foldable: false };
   const finished = own
     .filter((task) => task.state !== "running")
