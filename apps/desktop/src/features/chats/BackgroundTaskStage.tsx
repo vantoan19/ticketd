@@ -41,32 +41,7 @@ import { useNow } from "./use-now";
 import { useTaskOutput } from "./background-task-output";
 import "./background-task.css";
 
-/** The head's state word: a stopped task says who stopped it. */
-function headState(task: BackgroundTask, harness: string) {
-  if (task.state !== "stopped") return taskState(task);
-  switch (task.stopped_by) {
-    case "person":
-      return "Stopped by you";
-    case "ticketd":
-      return "Stopped by ticketd";
-    case "main_agent":
-      return "Stopped by the agent";
-    case "harness":
-      return `Stopped by ${harness}`;
-    default:
-      return "Stopped";
-  }
-}
-
-function Meta({
-  task,
-  owner,
-  harness,
-}: {
-  task: BackgroundTask;
-  owner: string;
-  harness: string;
-}) {
+function Meta({ task, owner }: { task: BackgroundTask; owner: string }) {
   const now = useNow(task.state === "running" && showsClock(task));
   const elapsed = showsClock(task) ? taskElapsed(task, now) : null;
   const started = new Date(task.started_at);
@@ -76,7 +51,7 @@ function Meta({
         className="task-log-state"
         data-outcome={isOutcome(task) ? "" : undefined}
       >
-        {headState(task, harness)}
+        {taskState(task)}
       </span>
       {task.exit_code != null &&
       (task.state === "completed" || task.state === "failed") ? (
@@ -232,7 +207,7 @@ function TaskLog({
             </Button>
           )}
         </div>
-        <Meta task={task} owner={owner} harness={harness} />
+        <Meta task={task} owner={owner} />
         {command && (
           <pre className="task-log-cmd">
             <span className="task-log-prompt" aria-hidden>

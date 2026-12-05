@@ -244,7 +244,7 @@ test("an ended task with no output says so instead of a blank well", async () =>
 
 test.each([
   ["bt-failed", "Failed"],
-  ["bt-stopped", "Stopped by you"],
+  ["bt-stopped", "Stopped"],
   ["bt-done", "Completed"],
   ["bt-lost", "Contact lost"],
   ["bt-run", "Running"],
@@ -253,23 +253,6 @@ test.each([
   show(claudeTasks(), taskId);
   await tick();
   expect(screen.getAllByText(word).length).toBeGreaterThan(0);
-});
-
-test.each([
-  ["person", "Stopped by you"],
-  ["ticketd", "Stopped by ticketd"],
-  ["main_agent", "Stopped by the agent"],
-  ["harness", "Stopped by Claude Code"],
-  [null, "Stopped"],
-] as const)("a task stopped by %s reads %s in its head", async (by, word) => {
-  const fixture = claudeTasks();
-  const task = fixture.chat.chat.background_tasks.find(
-    (one) => one.id === "bt-stopped",
-  );
-  if (task) task.stopped_by = by;
-  show(fixture, "bt-stopped");
-  await tick();
-  expect(screen.getByText(word)).toBeTruthy();
 });
 
 test("a task whose contact is lost says so and has no Stop", async () => {
