@@ -1,6 +1,24 @@
-import type { ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { PlanUpdate } from "@/lib/api/plan-records";
+import { plansClient, type View } from "@/lib/api/plans";
 import type { PlanViewState } from "../usePlanView";
-import type { View } from "@/lib/api/plans";
+import { PlanActivity } from "./PlanActivity";
+import { PlanEvidence } from "./PlanEvidence";
+import { PlanFiles } from "./PlanFiles";
+import { PlanLatestCard } from "./PlanLatestCard";
+import { usePlanUpdateShortcut } from "./usePlanUpdateShortcut";
+import { usePlanRecord, useSlow } from "./use-plan-record";
+import "./plan-record.css";
 
 export type PlanRecordColumnProps = {
   view: View;
@@ -12,8 +30,100 @@ export type PlanRecordColumnProps = {
   onUnreadChange?: (unread: boolean) => void;
 };
 
-/** Stub from the seed commit; the Plan record column replaces this body. */
-export function PlanRecordColumn({ head, wrapUp }: PlanRecordColumnProps) {
+type Visit = { planId: string; through: string | null; unread: boolean };
+
+/**
+ * The Plan's own record, on the left of the Overview: what the run last said,
+ * its Implementation evidence, its Files & Documents and its Activity. Every
+ * section reads Plan-owned records only; a member ticket's pull requests,
+ * files and updates are never mixed in. The shell supplies the title, Purpose
+ * and wrap-up callout, and owns scrolling.
+ */
+export function PlanRecordColumn({
+  view,
+  state,
+  head,
+  wrapUp,
+  visible,
+  shortcutsActive,
+  onUnreadChange,
+}: PlanRecordColumnProps) {
+  const planId = view.plan.id;
+  const { record, failure, loading, reload } = usePlanRecord(planId);
+  const slow = useSlow(loading);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const [cardRead, setCardRead] = useState<string | null>(null);
+  const [composeRequest, setComposeRequest] = useState(0);
+  const [evidenceRequest, setEvidenceRequest] = useState(0);
+  const [fileRequest, setFileRequest] = useState(0);
+  const [activityAsked, setActivityAsked] = useState<string | null>(null);
+  // The first read of a visit decides what is new; later reads never move it.
+  if (record && visit?.planId !== planId)
+    setVisit({
+      planId,
+      through: record.seen_through,
+      unread: record.unread,
+    });
+  const latest = record?.latest_update ?? null;
+  // Mark the latest update read once per update while the column is on screen.
+  const marked = useRef<string | null>(null);
+  const unread = record?.unread ?? false;
+  const latestId = latest?.activity_id ?? null;
+  const latestAt = latest?.reported_at ?? null;
+  useEffect(() => {
+    if (!visible || !unread || !latestId || !latestAt) return;
+    if (marked.current === `${planId}:${latestId}`) return;
+    marked.current = `${planId}:${latestId}`;
+    void plansClient
+      .markUpdatesRead(planId, latestAt)
+      .then(reload)
+      .catch(() => {
+        marked.current = null;
+      });
+  }, [visible, unread, latestId, latestAt, planId, reload]);
+  const report = useEffectEvent((next: boolean) => onUnreadChange?.(next));
+  useEffect(() => {
+    if (record) report(record.unread);
+  }, [record?.unread]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isNew = (update: PlanUpdate) =>
+    visit !== null &&
+    visit.unread &&
+    (visit.through === null || update.reported_at > visit.through);
+  const showNew = Boolean(visit?.unread) && cardRead !== latestId;
+
+  function jumpToActivity() {
+    if (latestId) setCardRead(latestId);
+    const section = document.getElementById(`plan-record-activity-${planId}`);
+    if (!section) return;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView?.({
+      behavior: reduced ? "auto" : "smooth",
+      block: "start",
+    });
+    section
+      .querySelector<HTMLElement>("[data-focus-target]")
+      ?.focus({ preventScroll: true });
+  }
+  function writeUpdate() {
+    setActivityAsked(planId);
+    setComposeRequest((count) => count + 1);
+  }
+  usePlanUpdateShortcut(visible && shortcutsActive, writeUpdate);
+
+  const evidenceEmpty = record !== null && record.evidence.total === 0;
+  const filesEmpty =
+    record !== null && record.files.length === 0 && view.documents.length === 0;
+  const activityEmpty =
+    record !== null &&
+    record.update_count === 0 &&
+    record.event_count === 0 &&
+    activityAsked !== planId;
+  const quiet = record !== null && (evidenceEmpty || filesEmpty || activityEmpty);
+  const refresh = () => reload();
+
   return (
     <section
       className="plan-record-column"
@@ -22,6 +132,99 @@ export function PlanRecordColumn({ head, wrapUp }: PlanRecordColumnProps) {
     >
       {head}
       {wrapUp}
+      {failure && (
+        <FailureAlert size="compact" failure={failure} onRetry={reload} />
+      )}
+      {loading && slow && (
+        <div
+          className="plan-record-loading"
+          role="status"
+          aria-label="Loading the Plan record"
+        >
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-5/6" />
+        </div>
+      )}
+      {record && latest && (
+        <PlanLatestCard
+          update={latest}
+          count={record.update_count}
+          unread={showNew}
+          onJump={jumpToActivity}
+        />
+      )}
+      {quiet && (
+        <div className="ticket-add-row">
+          {activityEmpty && (
+            <Button variant="ghost" size="compact" onClick={writeUpdate}>
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Post update
+            </Button>
+          )}
+          {evidenceEmpty && (
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => setEvidenceRequest((count) => count + 1)}
+            >
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Add evidence
+            </Button>
+          )}
+          {filesEmpty && (
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => setFileRequest((count) => count + 1)}
+            >
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Add file
+            </Button>
+          )}
+        </div>
+      )}
+      {record && (
+        <>
+          <PlanEvidence
+            planId={planId}
+            evidence={record.evidence}
+            folded={evidenceEmpty}
+            addRequest={evidenceRequest}
+            onChanged={refresh}
+          />
+          <PlanFiles
+            view={view}
+            state={state}
+            files={record.files}
+            folded={filesEmpty}
+            fileRequest={fileRequest}
+            onChanged={refresh}
+          />
+          <PlanActivity
+            planId={planId}
+            archived={view.plan.archived}
+            updateCount={record.update_count}
+            folded={activityEmpty}
+            composeRequest={composeRequest}
+            isNew={isNew}
+            onPosted={(update) =>
+              setVisit((previous) =>
+                previous
+                  ? {
+                      ...previous,
+                      through:
+                        previous.through === null ||
+                        update.reported_at > previous.through
+                          ? update.reported_at
+                          : previous.through,
+                    }
+                  : previous,
+              )
+            }
+            onChanged={refresh}
+          />
+        </>
+      )}
     </section>
   );
 }
