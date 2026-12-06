@@ -1058,6 +1058,7 @@ export function createBridge(deps: BridgeDeps) {
    */
   async function steersInFlight(current: Session) {
     const inFlight = () =>
+      !current.ended &&
       [...current.submissions.values()].some(
         (s) => s.steer && s.evidence === "handed_to_sdk" && !s.queued,
       );
@@ -1097,18 +1098,22 @@ export function createBridge(deps: BridgeDeps) {
     );
     try {
       await steersInFlight(current);
-      if (current.ended) return;
-      const receipt = await current.query.interrupt(
-        current.cancelQueuedOnInterrupt ? { cancelQueued: true } : undefined,
-      );
+      // The session ended while Stop waited: nothing was interrupted, but the host
+      // still gets an answer instead of waiting for one.
+      const receipt = current.ended
+        ? undefined
+        : await current.query.interrupt(
+            current.cancelQueuedOnInterrupt
+              ? { cancelQueued: true }
+              : undefined,
+          );
       if (current.cancelQueuedOnInterrupt) {
         cancelled.push(
           ...rejectUnstarted(current, strings(receipt?.cancelled), "cancelled"),
         );
       } else if (current.query.cancelAsyncMessage) {
-        // Older Claude Code: Stop leaves queued inputs alone, so drop each steer.
+        // Older Claude Code: Stop leaves queued inputs alone, so cancel each one.
         for (const uuid of strings(receipt?.still_queued)) {
-          if (!current.submissions.get(uuid)?.steer) continue;
           if (await current.query.cancelAsyncMessage(uuid)) {
             cancelled.push(...rejectUnstarted(current, [uuid], "cancelled"));
           }
@@ -1312,6 +1317,8 @@ export function createBridge(deps: BridgeDeps) {
       cancelRequest(current, requestId, "session_ended");
     }
     current.wakeInput?.();
+    // A Stop waiting for a steer to queue has nothing left to wait for.
+    for (const waiter of [...current.queuedWaiters]) waiter();
     try {
       current.query.close();
     } catch (cause) {

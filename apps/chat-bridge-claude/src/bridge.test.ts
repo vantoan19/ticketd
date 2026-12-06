@@ -2978,9 +2978,32 @@ describe("steering a running turn", () => {
     fake.cancellable.add(steer.uuid as string);
     await h.send({ cmd: "interrupt", generation: 1 });
     expect(fake.interruptOptions).toEqual([undefined]);
-    expect(fake.asyncCancels).toEqual([steer.uuid]);
+    // Every queued UUID is tried, not only the steers.
+    expect(fake.asyncCancels).toEqual([steer.uuid, "cron-uuid"]);
     expect(h.named("input_rejected")).toMatchObject([
       { submission_ids: ["s2"], reason: "cancelled" },
+    ]);
+  });
+
+  it("still reports an outcome when the session ends while Stop waits for a steer", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(init(["interrupt_receipt_v1", "interrupt_cancel_queued_v1"]));
+    await settle();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    await fake.readInput();
+
+    const stopping = h.send({ id: "stop", cmd: "interrupt", generation: 1 });
+    await settle();
+    await h.send({ cmd: "close", generation: 1 });
+    await stopping;
+    await settle();
+
+    expect(fake.interrupts).toBe(0);
+    expect(h.named("interrupt_result")).toMatchObject([
+      { id: "stop", receipt: false },
     ]);
   });
 
