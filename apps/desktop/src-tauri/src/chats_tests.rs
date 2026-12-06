@@ -694,6 +694,38 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_with_only_a_background_task_running_counts_for_close_and_quit() {
+    let f = Fixture::new().await;
+    f.chat().await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    assert_eq!(f.chats.stopping(), Stopping::default(), "an idle Chat");
+
+    f.emit(EventKind::BackgroundTaskStarted(
+        ticketd_chat_host::BackgroundTaskStart {
+            task: ticketd_chat_host::NativeBackgroundTaskId::new("task-1"),
+            run: None,
+            kind: ticketd_core::BackgroundTaskKind::Command,
+            owner: None,
+            tool: None,
+            title: Some("server".to_owned()),
+            command: None,
+            output_file: None,
+        },
+    ))
+    .await;
+    assert_eq!(f.chats.stopping(), Stopping { chats: 1, runs: 0 });
+    assert_eq!(
+        close_action(f.chats.stopping(), false),
+        CloseAction::KeepRunning
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
     let f = Fixture::new().await;
     let closing = || close_action(f.chats.stopping(), f.chats.automations_on());

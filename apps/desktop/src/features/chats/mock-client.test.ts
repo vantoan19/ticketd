@@ -10,6 +10,7 @@ import {
   createMockChatClient,
   HARNESS_OPTIONS,
 } from "@/features/chats/mock-client";
+import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import { subAgentPartFixtures } from "@/features/chats/sub-agent-part-fixtures";
 
 const at = "2026-11-10T10:00:00Z";
@@ -1049,4 +1050,31 @@ test("stopping one sub-agent leaves another's request pending", async () => {
   expect(items.find((item) => item.id === "req-tests")).toMatchObject({
     state: "pending",
   });
+});
+
+test("stopping a sub-agent stops the background tasks it owns and no others", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const id = fixture.chat.chat.id;
+  const agent = fixture.chat.chat.sub_agents[0]!.id;
+  await client.stopSubAgent(id, agent);
+  const tasks = (await client.openChat(id)).chat.background_tasks;
+  const state = (task: string) => tasks.find((one) => one.id === task)?.state;
+  expect(state("bt-mcp")).toBe("stopped");
+  expect(state("bt-run")).toBe("running");
+});
+
+test("Trash stops an idle Chat's running background tasks before it moves", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const id = fixture.chat.chat.id;
+  await client.trash(id);
+  const { chat } = await client.openChat(id);
+  expect(chat.retention).toBe("trashed");
+  expect(chat.background_tasks.some((task) => task.state === "running")).toBe(
+    false,
+  );
+  expect(
+    chat.background_tasks.find((task) => task.id === "bt-run"),
+  ).toMatchObject({ state: "stopped", stopped_by: "ticketd" });
 });

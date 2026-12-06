@@ -380,6 +380,20 @@ describe("the desktop Chat client", () => {
     );
   });
 
+  it("keeps the backend's words when a background task Stop is not confirmed", async () => {
+    const stub = stubBridge({
+      chat_stop_background_task: {
+        code: "unconfirmed",
+        message: "the harness did not confirm the stop",
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(client.stopBackgroundTask("c1", "t1")).rejects.toEqual(
+      new ChatError("unconfirmed", "the harness did not confirm the stop"),
+    );
+  });
+
   it("stops one sub-agent through its own command, and reports a refusal in the backend's words", async () => {
     const stub = stubBridge({
       chat_stop_sub_agent: {

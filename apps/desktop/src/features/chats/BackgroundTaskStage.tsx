@@ -98,9 +98,11 @@ function outputId(task: BackgroundTask, harness: string) {
 export function BackgroundTaskStage({
   chatId,
   taskId,
+  active = true,
 }: {
   chatId: string;
   taskId: string;
+  active?: boolean;
 }) {
   const client = useChatClient();
   const { tasks, harness, owner } = useContext(BackgroundTasksContext);
@@ -116,6 +118,7 @@ export function BackgroundTaskStage({
       client={client}
       chatId={chatId}
       task={task}
+      active={active}
       harness={harness}
       owner={task.owner ? (owner(task.owner) ?? "a sub-agent") : "Main Chat"}
     />
@@ -126,12 +129,14 @@ function TaskLog({
   client,
   chatId,
   task,
+  active,
   harness,
   owner,
 }: {
   client: ChatClient;
   chatId: string;
   task: BackgroundTask;
+  active: boolean;
   harness: string;
   owner: string;
 }) {
@@ -142,6 +147,7 @@ function TaskLog({
     task.id,
     running,
     task.output_source,
+    active,
   );
   const [wrap, setWrap] = useState(false);
   const [following, setFollowing] = useState(true);

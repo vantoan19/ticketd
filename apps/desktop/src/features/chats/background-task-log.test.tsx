@@ -352,6 +352,19 @@ test("the Step badge opens the task's tab and follows the task's state", () => {
   expect(screen.getByRole("button").textContent).toContain("Failed");
 });
 
+test("the Step badge says a change of state in a hidden live region", () => {
+  const view = render(
+    <BackgroundTaskBadge task={taskOf("bt-run")} onOpen={() => {}} />,
+  );
+  const status = screen.getByRole("status");
+  expect(status.className).toContain("sr-only");
+  expect(status.textContent).toBe("Running");
+  view.rerender(
+    <BackgroundTaskBadge task={taskOf("bt-failed")} onOpen={() => {}} />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Failed");
+});
+
 test("the originating Step carries the badge, which opens the tab", () => {
   const opened = vi.fn();
   render(

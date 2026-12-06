@@ -771,7 +771,11 @@ function mergeResponses(first: ViewResponse, next: ViewResponse): ViewResponse {
  * items they arrived in. `running` is what a step still running reads as: running,
  * or Not finished once its turn ended, or Not confirmed after an unconfirmed stop.
  */
-function rowsOf(members: TranscriptItem[], running: Step["state"]) {
+function rowsOf(
+  members: TranscriptItem[],
+  running: Step["state"],
+  launched: ReadonlySet<string> = new Set(),
+) {
   const rows: (TurnRow | DraftResponse)[] = [];
   const all: Step[] = [];
   // What the turn's records row says: the host's net list, from the turn's last
@@ -798,6 +802,8 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
         all.push(step);
         const key = `${item.id}:${index}`;
         const view = { ...step, sourceKeys: [key], toolId: item.id };
+        // The step that started a background task keeps its own row, and its badge.
+        if (index === 0 && launched.has(item.id)) flush();
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
@@ -904,10 +910,13 @@ export function workedFor(
 export function turns(
   items: TranscriptItem[],
   chat: Pick<ChatState, "activity" | "problem"> &
-    Partial<Pick<ChatState, "turn_running">>,
+    Partial<Pick<ChatState, "turn_running" | "background_tasks">>,
   now = Date.now(),
   agent?: SubAgentWords,
 ): TranscriptPart[] {
+  const launched = new Set<string>();
+  for (const task of chat.background_tasks ?? [])
+    if (task.tool_id) launched.add(task.tool_id);
   const timings = new Map<string, ItemOf<"turn">>();
   for (const item of items)
     if (item.kind === "turn") timings.set(item.turn_id, item);
@@ -991,6 +1000,7 @@ export function turns(
       // Only an unconfirmed stop is measured against now.
       now: unconfirmed ? now : undefined,
       agent,
+      launched,
     };
     // A turn the person did not start has a line where the message would be.
     const origin = !part.steer ? timing?.origin : undefined;
@@ -1010,6 +1020,7 @@ export function turns(
     const { rows, steps, net } = rowsOf(
       part.members,
       !active ? "not_finished" : unconfirmedStop ? "unknown" : "running",
+      launched,
     );
     const marker = lastOf(
       part.members,
@@ -1121,6 +1132,7 @@ type TurnInputs = {
   until: string | undefined;
   now: number | undefined;
   agent: SubAgentWords | undefined;
+  launched: ReadonlySet<string>;
 };
 
 const sameInputs = (a: TurnInputs, b: TurnInputs) =>
@@ -1132,6 +1144,8 @@ const sameInputs = (a: TurnInputs, b: TurnInputs) =>
   a.until === b.until &&
   a.now === b.now &&
   a.agent === b.agent &&
+  a.launched.size === b.launched.size &&
+  [...a.launched].every((id) => b.launched.has(id)) &&
   a.members.length === b.members.length &&
   a.members.every((item, index) => item === b.members[index]);
 

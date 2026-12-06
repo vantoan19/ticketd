@@ -54,7 +54,7 @@ function chatOf(
   tasks: BackgroundTask[],
   options: {
     harness?: keyof typeof HARNESSES;
-    activity?: "idle" | "failed" | "working";
+    activity?: "idle" | "failed" | "working" | "interrupted";
     items?: TranscriptItem[];
     restart?: { background_tasks: string[] };
   } = {},
@@ -238,6 +238,17 @@ test("Failed stays unmasked while tasks run", async () => {
   const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
   expect(toggle.getAttribute("aria-label")).toBe(
     "Show Chat details. Failed · 2 background tasks still running",
+  );
+  expect(
+    toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
+  ).toBe("attention");
+});
+
+test("an interrupted Turn is not masked by its running tasks on the header toggle", async () => {
+  await open(chatOf([shell, second], { activity: "interrupted" }));
+  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  expect(toggle.getAttribute("aria-label")).toBe(
+    "Show Chat details. Interrupted · 2 background tasks still running",
   );
   expect(
     toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
