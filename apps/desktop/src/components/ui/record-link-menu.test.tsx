@@ -80,6 +80,8 @@ test("an external link offers Open link and Copy link address", async () => {
   expect(
     (await screen.findAllByRole("menuitem")).map((row) => row.textContent),
   ).toEqual(["Open link↵", "Copy link address"]);
+  // One group: no hairline between the two rows.
+  expect(screen.queryAllByRole("separator")).toHaveLength(0);
   fireEvent.click(screen.getByRole("menuitem", { name: /^Open link/ }));
   expect(onOpen).toHaveBeenCalled();
 });
