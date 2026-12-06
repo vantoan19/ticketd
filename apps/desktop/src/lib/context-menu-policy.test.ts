@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  dropPressSelection,
   forgetPointerPress,
   guardContextMenu,
   isEditableTarget,
@@ -157,6 +158,26 @@ describe("selectedProse", () => {
     range.selectNodeContents(a);
     window.getSelection()?.addRange(range);
     expect(selectedProse(window.getSelection(), a)).toBe("");
+    notePointerPress({ button: 0 });
+  });
+
+  it("drops only the word selection the secondary click itself made", () => {
+    const host = el(`<p id="a">Hello world</p>`);
+    const a = host.querySelector("#a")!;
+    const select = () => {
+      const range = document.createRange();
+      range.selectNodeContents(a);
+      window.getSelection()?.addRange(range);
+    };
+    notePointerPress({ button: 2 }); // nothing selected when the button went down
+    select();
+    dropPressSelection();
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+    notePointerPress({ button: 2 }); // the person's own selection stays
+    select();
+    notePointerPress({ button: 2 });
+    dropPressSelection();
+    expect(String(window.getSelection())).toBe("Hello world");
     notePointerPress({ button: 0 });
   });
 

@@ -1,8 +1,10 @@
 import * as React from "react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
+import { keepMenuInWindow } from "@/components/ui/context-menu-anchor";
 import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
 import {
+  dropPressSelection,
   hasSelectionMenuHandler,
   isEditableTarget,
   openSelectionMenu,
@@ -116,13 +118,17 @@ export function ContextMenuTarget({
               : "",
             record: true,
           });
-          if (route.kind === "record") return;
+          if (route.kind === "record") {
+            dropPressSelection();
+            return;
+          }
           event.stopPropagation();
           if (route.kind === "selection") {
             event.preventDefault();
             openSelectionMenu(event.nativeEvent, route.text);
           }
         }}
+        onContextMenu={keepMenuInWindow}
         onKeyDown={(event) => {
           if (disabled || !isContextMenuKey(event)) return;
           // Focus may sit on a control inside the record (a card's Open

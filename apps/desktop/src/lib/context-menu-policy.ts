@@ -131,6 +131,17 @@ export function notePointerPress(
 }
 
 /**
+ * Clears a word selection the secondary click itself made (macOS WebKit selects
+ * the word under the pointer), so a record's menu or a suppressed click leaves
+ * no stray highlight. A selection made before the click stays.
+ */
+export function dropPressSelection() {
+  if (selectionAtRightPress !== false) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) selection.removeAllRanges();
+}
+
+/**
  * A key press ends the click's claim (the shell guard runs this on keydown), so
  * a ContextMenu key or Shift+F10 reads the selection as it is now, including one
  * made with the keyboard after the click.
@@ -184,6 +195,7 @@ export function guardContextMenu(event: MouseEvent, dev: boolean) {
     openSelectionMenu(event, route.text);
   } else if (route.kind === "suppress") {
     event.preventDefault();
+    dropPressSelection();
   }
 }
 
