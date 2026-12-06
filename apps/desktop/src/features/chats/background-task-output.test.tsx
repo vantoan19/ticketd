@@ -89,3 +89,39 @@ test("a long log keeps only its end in memory and goes on from the backend's off
   expect(result.current.log.text.endsWith("tail-of-log\n")).toBe(true);
   expect(result.current.log.truncated).toBe(true);
 });
+
+test("a log tab out of sight does not read, and reads from its cursor when shown", async () => {
+  const offsets: (number | undefined)[] = [];
+  const client = {
+    backgroundTaskOutput: (_c: string, _t: string, offset?: number) => {
+      offsets.push(offset);
+      return Promise.resolve(
+        read({
+          text: "a\n",
+          offset: offset ?? 0,
+          next_offset: (offset ?? 0) + 2,
+        }),
+      );
+    },
+  } as unknown as ChatClient;
+  const { rerender } = renderHook(
+    (p: { enabled: boolean }) =>
+      useTaskOutput(client, "c", "t", true, "rpc", p.enabled),
+    { initialProps: { enabled: false } },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(offsets).toEqual([]);
+  rerender({ enabled: true });
+  await act(async () => {});
+  expect(offsets).toEqual([undefined]);
+  rerender({ enabled: false });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(offsets).toEqual([undefined]);
+  rerender({ enabled: true });
+  await act(async () => {});
+  expect(offsets).toEqual([undefined, 2]);
+});

@@ -453,6 +453,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           key={tab.key}
           chatId={chatId}
           taskId={tab.taskId}
+          active={active}
         />
       );
     case "image":

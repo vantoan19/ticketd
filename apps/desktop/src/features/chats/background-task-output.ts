@@ -54,6 +54,8 @@ export function useTaskOutput(
   taskId: string,
   running: boolean,
   source: BackgroundTask["output_source"],
+  /** A tab out of sight does not read; it picks up from its cursor when shown. */
+  enabled = true,
 ) {
   const [log, setLog] = useState<Log>(EMPTY);
   const [failure, setFailure] = useState<FailureDescription>();
@@ -66,7 +68,7 @@ export function useTaskOutput(
       seenSource.current = source;
       cursor.current = EMPTY;
     }
-    if (source === "none" || cursor.current.complete) return;
+    if (!enabled || source === "none" || cursor.current.complete) return;
     let live = true;
     let timer: number | undefined;
     const poll = () => {
@@ -95,7 +97,7 @@ export function useTaskOutput(
       live = false;
       window.clearTimeout(timer);
     };
-  }, [client, chatId, taskId, running, source, attempt]);
+  }, [client, chatId, taskId, running, source, enabled, attempt]);
   return {
     log,
     failure,
