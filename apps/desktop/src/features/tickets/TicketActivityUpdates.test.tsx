@@ -212,7 +212,7 @@ test("the latest update stub can edit an update outside the loaded All page", as
   });
   fireEvent.pointerDown(actions, { button: 0, ctrlKey: false });
   expect(await screen.findByRole("menuitem", { name: "Reply" })).toBeTruthy();
-  expect(screen.getByRole("menuitem", { name: "Delete update" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "Delete update…" })).toBeTruthy();
   fireEvent.click(screen.getByRole("menuitem", { name: "Edit update" }));
   const editor = await activity().findByRole("form", { name: "Edit update" });
   expect(

@@ -11427,12 +11427,15 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   fireEvent.click(
     await screen.findByRole("button", { name: /Follow outcome/ }),
   );
-  async function openFollow(checked: boolean) {
+  // Follow is a toggle that swaps its label (Follow, Unfollow), not a check.
+  async function openFollow(following: boolean) {
     const actions = await screen.findByRole("button", {
       name: "Ticket actions",
     });
     fireEvent.keyDown(actions, { key: "Enter" });
-    return screen.findByRole("menuitemcheckbox", { name: "Follow", checked });
+    return screen.findByRole("menuitem", {
+      name: following ? "Unfollow" : "Follow",
+    });
   }
   fireEvent.click(await openFollow(false));
   const retry = await screen.findByRole("button", { name: "Retry" });
@@ -11444,12 +11447,11 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   ).toBeNull();
   failed = false;
   fireEvent.click(retry);
-  const followed = await openFollow(true);
-  expect(followed.getAttribute("aria-checked")).toBe("true");
+  expect(await openFollow(true)).toBeTruthy();
   following = false;
   const unfollowed = await screen.findByRole(
-    "menuitemcheckbox",
-    { name: "Follow", checked: false },
+    "menuitem",
+    { name: "Follow" },
     { timeout: 3000 },
   );
   act(() => reportWorkspaceFailure("workspace_read_only", "Read only"));
@@ -13183,7 +13185,7 @@ test("Activity Delete update transfers menu focus to safe confirmation and retri
     await user.click(
       await screen.findByRole(
         "menuitem",
-        { name: "Delete update" },
+        { name: "Delete update…" },
         { timeout: 1500 },
       ),
     );
