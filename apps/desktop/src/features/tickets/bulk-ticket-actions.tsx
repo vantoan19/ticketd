@@ -1,0 +1,376 @@
+import { Fragment, useEffect, useState } from "react";
+import {
+  Circle,
+  Copy,
+  Folder,
+  Layers,
+  Search,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  client,
+  type BulkChange,
+  type Project,
+  type Ticket,
+} from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
+import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
+import { shortcutLabel } from "@/lib/shortcuts";
+import { directStatuses } from "@/lib/statuses";
+import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
+import { StatusIcon } from "./StatusIcon";
+import { TagChoiceIcon } from "./TagChoiceIcon";
+import { useTicketChanged } from "./open-ticket";
+import {
+  ticketsLabel,
+  useCopyFromMenu,
+  type PlanChoice,
+} from "./ticket-actions-support";
+import type { BulkEdit } from "./useBulkEdit";
+
+type Detail = Pick<Ticket, "status" | "project_id" | "plan_id" | "tags">;
+
+/**
+ * What each selected ticket has now, by reference: the listed copy at once,
+ * and a read of any selected ticket the list does not hold (another page, or
+ * filtered out), so a count such as "2 of 3" covers the whole selection.
+ */
+function useSelectionDetails(selection: string[], listed: Ticket[]) {
+  const [read, setRead] = useState<Record<string, Detail>>({});
+  const known = new Map(listed.map((ticket) => [ticket.reference, ticket]));
+  const missing = selection.filter((reference) => !known.has(reference));
+  const missingKey = missing.join(",");
+  useEffect(() => {
+    let active = true;
+    const wanted = missingKey ? missingKey.split(",") : [];
+    void Promise.all(
+      wanted.map((reference) =>
+        client.showTicket(reference).then(
+          (ticket) => [reference, ticket] as const,
+          () => null,
+        ),
+      ),
+    ).then((found) => {
+      if (!active) return;
+      setRead(
+        Object.fromEntries(found.flatMap((entry) => (entry ? [entry] : []))),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [missingKey]);
+  return selection.flatMap((reference) => {
+    const ticket = known.get(reference) ?? read[reference];
+    return ticket ? [ticket] : [];
+  });
+}
+
+export type BulkActionsProps = {
+  bulk: BulkEdit;
+  /** The tickets the list shows, which stand in for a read of the selection. */
+  listed: Ticket[];
+  projects: Project[];
+  plans: PlanChoice[];
+  /** "All tags…" opens the add-tag dialog, which the host draws. */
+  onAllTags: () => void;
+};
+
+/**
+ * Smart Bulk: the menu of a checked row while two or more tickets are checked.
+ * It acts on the existing bulk selection with today's bulk mutations, and its
+ * counts ("2 of 3") say how many of the selected tickets have each value.
+ */
+export function BulkActions({
+  bulk,
+  listed,
+  projects,
+  plans,
+  onAllTags,
+}: BulkActionsProps) {
+  const {
+    Item,
+    Sub,
+    SubTrigger,
+    SubContent,
+    RadioGroup,
+    RadioItem,
+    Separator,
+    Shortcut,
+    Meta,
+    Label,
+  } = useMenuParts();
+  const { selection } = bulk;
+  const count = selection.length;
+  const statusLine = useStatusLine();
+  const changed = useTicketChanged();
+  const copyFromMenu = useCopyFromMenu();
+  const details = useSelectionDetails(selection, listed);
+  const { value: sharedVocabulary } = useRead(
+    ticketTagVocabularyRead,
+    count > 0 ? null : skip,
+  );
+  const vocabulary = tagVocabularyForCollection(sharedVocabulary, "tickets");
+  const organize = (change: BulkChange, summary: string) =>
+    void bulk.applyOrganization(change, summary);
+
+  /** The radio row of one value: checked when every selected ticket has it. */
+  function choice(
+    key: string,
+    n: number,
+    icon: React.ReactNode,
+    label: string,
+    apply: () => void,
+  ) {
+    const all = n === count;
+    return (
+      <RadioGroup key={key} value={all ? key : ""} onValueChange={apply}>
+        <RadioItem value={key} disabled={bulk.pending}>
+          {icon}
+          {label}
+          {n > 0 && !all && (
+            <Meta>
+              {n} of {count}
+            </Meta>
+          )}
+        </RadioItem>
+      </RadioGroup>
+    );
+  }
+  const withTag = (name: string) =>
+    details.filter((ticket) => ticket.tags.includes(name)).length;
+  const activeProjects = projects.filter((project) => !project.archived);
+  const activePlans = plans.filter((plan) => !plan.archived);
+  const groupedNames = new Set(vocabulary?.tags.map((tag) => tag.name));
+  const otherTags = [
+    ...new Set([
+      ...(vocabulary?.tags.filter((tag) => !tag.group_id).map((t) => t.name) ??
+        []),
+      ...details.flatMap((ticket) => ticket.tags),
+    ]),
+  ]
+    .filter((name) => !groupedNames.has(name))
+    .sort();
+
+  async function trashSelected() {
+    const references = [...selection];
+    const done: string[] = [];
+    try {
+      for (const reference of references) {
+        await changed(await client.setTrashed(reference, true));
+        done.push(reference);
+      }
+    } catch (reason) {
+      bulk.clearSelection();
+      const failure = describeFailure(
+        reason,
+        `move ${ticketsLabel(references.length)} to Trash`,
+      );
+      statusLine.show({
+        tone: "error",
+        message: `${failure.title}. ${failure.sentence}${done.length ? ` ${done.length} of ${references.length} were moved.` : ""}`,
+        details: failure.details,
+        ...(done.length > 0 && {
+          action: { label: "Undo", run: () => restore(done) },
+        }),
+      });
+      return;
+    }
+    bulk.clearSelection();
+    statusLine.show({
+      message: `Moved ${ticketsLabel(references.length)} to Trash`,
+      undo: () => restore(done),
+    });
+  }
+  async function restore(references: string[]) {
+    for (const reference of references)
+      await changed(await client.setTrashed(reference, false));
+  }
+
+  return (
+    <>
+      <Label>{ticketsLabel(count)} selected</Label>
+      <Sub>
+        <SubTrigger aria-label="Status">
+          <Circle aria-hidden="true" />
+          Status
+        </SubTrigger>
+        <SubContent indicators>
+          {directStatuses.map((status) =>
+            choice(
+              status,
+              details.filter((ticket) => ticket.status === status).length,
+              <StatusIcon status={status} decorative />,
+              status,
+              () =>
+                void bulk.applyStatus(
+                  status,
+                  `Set ${ticketsLabel(count)} to ${status}`,
+                ),
+            ),
+          )}
+        </SubContent>
+      </Sub>
+      <Sub>
+        <SubTrigger aria-label="Project">
+          <Folder aria-hidden="true" />
+          Project
+        </SubTrigger>
+        <SubContent indicators>
+          {activeProjects.map((project) =>
+            choice(
+              project.id,
+              details.filter((ticket) => ticket.project_id === project.id)
+                .length,
+              <Folder aria-hidden="true" />,
+              project.name,
+              () =>
+                organize(
+                  { project_id: project.id },
+                  `Moved ${ticketsLabel(count)} to ${project.name}`,
+                ),
+            ),
+          )}
+          {activeProjects.length > 0 && <Separator />}
+          {choice(
+            "none",
+            details.filter((ticket) => !ticket.project_id).length,
+            <X aria-hidden="true" />,
+            "No project",
+            () =>
+              organize(
+                { project_id: null },
+                `Removed ${ticketsLabel(count)} from their project`,
+              ),
+          )}
+        </SubContent>
+      </Sub>
+      <Sub>
+        <SubTrigger aria-label="Plan">
+          <Layers aria-hidden="true" />
+          Plan
+        </SubTrigger>
+        <SubContent indicators>
+          {activePlans.map((plan) =>
+            choice(
+              plan.id,
+              details.filter((ticket) => ticket.plan_id === plan.id).length,
+              <Layers aria-hidden="true" />,
+              plan.name,
+              () =>
+                organize(
+                  { plan_id: plan.id },
+                  `Added ${ticketsLabel(count)} to ${plan.name}`,
+                ),
+            ),
+          )}
+          {activePlans.length > 0 && <Separator />}
+          <Item
+            disabled={bulk.pending}
+            onSelect={() =>
+              organize(
+                { plan_id: null },
+                `Removed ${ticketsLabel(count)} from their Plan`,
+              )
+            }
+          >
+            <X aria-hidden="true" />
+            Remove from Plan
+          </Item>
+        </SubContent>
+      </Sub>
+      <Sub>
+        <SubTrigger aria-label="Tags">
+          <Tag aria-hidden="true" />
+          Tags
+        </SubTrigger>
+        <SubContent indicators>
+          {vocabulary?.groups.map((group, index) => (
+            <Fragment key={group.id}>
+              {index > 0 && <Separator />}
+              <Label>{group.name}</Label>
+              {vocabulary.tags
+                .filter((tag) => tag.group_id === group.id)
+                .map((tag) =>
+                  choice(
+                    `tag:${tag.id}`,
+                    withTag(tag.name),
+                    <TagChoiceIcon color={tag.color} icon={tag.icon} />,
+                    tag.name,
+                    () =>
+                      organize(
+                        {
+                          set_tag_group: {
+                            group_id: group.id,
+                            tag_id: withTag(tag.name) === count ? null : tag.id,
+                          },
+                        },
+                        withTag(tag.name) === count
+                          ? `Cleared ${group.name} on ${ticketsLabel(count)}`
+                          : `Set ${group.name} to ${tag.name} on ${ticketsLabel(count)}`,
+                      ),
+                  ),
+                )}
+            </Fragment>
+          ))}
+          {otherTags.length > 0 && (
+            <>
+              {(vocabulary?.groups.length ?? 0) > 0 && <Separator />}
+              <Label>Tags</Label>
+              {otherTags.map((name) =>
+                choice(
+                  `other:${name}`,
+                  withTag(name),
+                  <TagChoiceIcon />,
+                  name,
+                  () =>
+                    withTag(name) === count
+                      ? organize(
+                          { remove_tags: [name] },
+                          `Removed tag “${name}” from ${ticketsLabel(count)}`,
+                        )
+                      : organize(
+                          { add_tags: [name] },
+                          `Added tag “${name}” to ${ticketsLabel(count)}`,
+                        ),
+                ),
+              )}
+            </>
+          )}
+          <Separator />
+          <Item disabled={bulk.pending} onSelect={onAllTags}>
+            <Search aria-hidden="true" />
+            All tags…
+          </Item>
+        </SubContent>
+      </Sub>
+      <Separator />
+      <Item
+        onSelect={() =>
+          void copyFromMenu(`${count} references`, selection.join(", "))
+        }
+      >
+        <Copy aria-hidden="true" />
+        Copy {count} references
+      </Item>
+      <Item aria-label="Clear selection" onSelect={bulk.clearSelection}>
+        <X aria-hidden="true" />
+        Clear selection
+        <Shortcut>{shortcutLabel("list-clear-selection")}</Shortcut>
+      </Item>
+      <Separator />
+      <Item
+        variant="destructive"
+        disabled={bulk.pending}
+        onSelect={() => void trashSelected()}
+      >
+        <Trash2 aria-hidden="true" />
+        Move {count} tickets to Trash
+      </Item>
+    </>
+  );
+}

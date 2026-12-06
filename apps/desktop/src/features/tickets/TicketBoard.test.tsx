@@ -758,6 +758,68 @@ test("saved-status feedback is the pane's status line, can be dismissed and does
   expect(document.activeElement?.closest(".ticket-list")).toBeTruthy();
 });
 
+test("right-click on a card rings it, opens its menu and changes status with Undo", async () => {
+  saved = [ticket(1), ticket(2, "In review")];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const card = screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ });
+  fireEvent.contextMenu(card);
+  await settle();
+  expect(screen.getByRole("menu", { name: "T-KQ1 actions" })).toBeTruthy();
+  expect(card.getAttribute("data-ctx-target")).toBe("card");
+  // The right-click opened no detail pane and selected nothing.
+  expect(card.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByRole("menu", { name: /column actions/ })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Status" }));
+  await settle();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "In progress" }));
+  await settle();
+  expect(saved.find((item) => item.reference === "T-KQ1")?.status).toBe(
+    "In progress",
+  );
+  const notice = screen
+    .getByText(/Moved T-KQ1 to In progress/)
+    .closest('[role="status"]')!;
+  fireEvent.click(
+    within(notice as HTMLElement).getByRole("button", { name: "Undo" }),
+  );
+  await settle();
+  expect(saved.find((item) => item.reference === "T-KQ1")?.status).toBe("Todo");
+});
+
+test("right-click on empty column space offers Add and Fold for that column only", async () => {
+  saved = [ticket(1, "In review")];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const body = (name: string) =>
+    screen
+      .getByRole("region", { name })
+      .querySelector<HTMLElement>(".board-column-body")!;
+  fireEvent.contextMenu(body("In review column"));
+  await settle();
+  const menu = screen.getByRole("menu", { name: "In review column actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Add In review ticket…"]);
+  expect(within(menu).queryByText(/Select all/)).toBeNull();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await settle();
+  // Only Canceled and Duplicate fold: once open, Canceled offers Fold.
+  fireEvent.click(screen.getByRole("button", { name: /^Show Canceled/ }));
+  await settle();
+  fireEvent.contextMenu(body("Canceled column"));
+  await settle();
+  expect(
+    within(screen.getByRole("menu", { name: "Canceled column actions" }))
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Add Canceled ticket…", "Fold Canceled"]);
+});
+
 function boardGeometry() {
   const board = screen.getByRole("region", { name: "Ticket status board" });
   vi.spyOn(board, "getBoundingClientRect").mockReturnValue(
