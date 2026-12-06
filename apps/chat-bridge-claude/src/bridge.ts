@@ -126,11 +126,6 @@ interface SessionState {
    * run the bridge last saw for each (null when the frames name none).
    */
   backgroundTasks: Map<string, string | null>;
-  /**
-   * Shell-typed tasks a snapshot listed before any `task_started` or tool evidence said
-   * what they are (a Monitor runs as a shell). Held out of `running` for one snapshot.
-   */
-  pendingShells: Set<string>;
   /** Ambient or transcript-less tasks: their later frames are dropped too. */
   excludedTasks: Set<string>;
   /**
@@ -644,7 +639,6 @@ export function createBridge(deps: BridgeDeps) {
       thinking: new Set(),
       subAgents: new Set(),
       backgroundTasks: new Map(),
-      pendingShells: new Set(),
       excludedTasks: new Set(),
       foregroundTasks: new Map(),
       toolNames: new Map(),
@@ -1429,7 +1423,6 @@ export function createBridge(deps: BridgeDeps) {
     if (taskId !== null && current.subAgents.has(taskId))
       return subAgentEnded(current, message);
     const status = text(message.status);
-    if (taskId !== null) current.pendingShells.delete(taskId);
     if (taskId !== null && current.foregroundTasks.delete(taskId))
       return unmapped(current, message);
     if (
@@ -1514,7 +1507,6 @@ export function createBridge(deps: BridgeDeps) {
     taskType: string | null,
   ) {
     rememberRun(current, taskId, text(message.run_id));
-    current.pendingShells.delete(taskId);
     return emit({
       event: "background_task_started",
       generation: current.generation,
@@ -1565,7 +1557,6 @@ export function createBridge(deps: BridgeDeps) {
     const entries = Array.isArray(message.tasks)
       ? message.tasks.filter(isObject)
       : [];
-    const pending = new Set<string>();
     const event = emit({
       event: "background_tasks_snapshot",
       generation: current.generation,
@@ -1596,21 +1587,9 @@ export function createBridge(deps: BridgeDeps) {
         }
         const toolUseId =
           text(entry.tool_use_id) ?? text(foreground?.tool_use_id);
-        if (
-          foreground === undefined &&
-          !current.backgroundTasks.has(taskId) &&
-          toolUseId === null &&
-          classifyTask(taskType) === "command" &&
-          !current.pendingShells.has(taskId)
-        ) {
-          // The level usually precedes `task_started`, and a Monitor is a shell until
-          // that frame's tool_use says otherwise. Wait for it; a shell still listed by
-          // the next snapshot with no start is taken for a plain command.
-          pending.add(taskId);
-          return [];
-        }
         // A task first seen here is still ours to follow: later updates and its end
-        // must map, not drop as unknown.
+        // must map, not drop as unknown. A Monitor is a shell until its start names its
+        // tool, so this may say `command`; that start corrects the kind downstream.
         rememberRun(current, taskId, text(entry.run_id));
         return [
           {
@@ -1626,7 +1605,6 @@ export function createBridge(deps: BridgeDeps) {
         ];
       }),
     });
-    current.pendingShells = pending;
     return event;
   }
 

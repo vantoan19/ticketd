@@ -1212,13 +1212,18 @@ impl Session {
                             || prompt.tools.get(&id).is_some_and(steps::Tool::is_execute))
                         .then(|| update.fields.raw_output.clone())
                         .flatten();
+                        let content = update
+                            .fields
+                            .content
+                            .as_deref()
+                            .and_then(steps::content_text);
                         prompt.tool_update(update, &mut self.children, &mut events);
                         self.executes.observe(
                             &id,
                             status,
                             prompt.tools.get(&id),
                             raw.as_ref(),
-                            None,
+                            content,
                             &mut events,
                         );
                         if let Some(caller) = &owner_child

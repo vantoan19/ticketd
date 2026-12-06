@@ -54,6 +54,15 @@ struct Task {
     no_output: bool,
 }
 
+/// What [`Tasks::start_polls`] decided.
+#[derive(Debug, Default)]
+pub(super) struct Polls {
+    /// `(task, question)` to write now.
+    pub(super) asked: Vec<(String, u64)>,
+    /// `(task, question)` given up on after its deadline.
+    pub(super) expired: Vec<(String, u64)>,
+}
+
 /// Questions about one task's output left unanswered in a row before it is not asked again.
 const MAX_UNANSWERED: u8 = 3;
 
@@ -115,16 +124,25 @@ impl Tasks {
             }
             Some(known) => {
                 // An event that names no run is no evidence of a new one.
-                if !known.running || (start.run.is_some() && start.run != known.run) {
+                let fresh = !known.running || (start.run.is_some() && start.run != known.run);
+                if fresh {
                     known.seen_bytes = 0;
                     known.stop_asked = false;
                     known.no_output = false;
                     known.polling = false;
                     known.unanswered = 0;
                     known.epoch += 1;
+                    // An unnamed restart is not the run that ended.
+                    if start.run.is_none() {
+                        known.run = None;
+                    }
+                }
+                // A snapshot entry does not say what kind of task a task it follows is: it
+                // can only guess (it carries no tool). Only a start says, or a new run.
+                if !snapshot || fresh {
+                    known.kind = start.kind;
                 }
                 known.running = true;
-                known.kind = start.kind;
                 if start.run.is_some() {
                     known.run.clone_from(&start.run);
                 }
@@ -253,7 +271,7 @@ impl Tasks {
         event: &Value,
         owner_known: &dyn Fn(&str) -> bool,
     ) -> Vec<EventKind> {
-        let running = event["running"]
+        let mut running: Vec<BackgroundTaskStart> = event["running"]
             .as_array()
             .into_iter()
             .flatten()
@@ -264,6 +282,12 @@ impl Tasks {
             // A task this session saw end, or an older run of one, is not running.
             .filter(|start| self.observe_start(start, true))
             .collect();
+        // A snapshot cannot say what kind a task is that a start already classified.
+        for start in &mut running {
+            if let Some(known) = self.known.get(&start.task.0) {
+                start.kind = known.kind;
+            }
+        }
         vec![EventKind::BackgroundTasksSnapshot(
             BackgroundTasksSnapshot { running },
         )]
@@ -292,8 +316,11 @@ impl Tasks {
     /// A question still open after `deadline` is given up and asked again, as a new
     /// question (its late answer is dropped); after [`MAX_UNANSWERED`] in a row the task's
     /// output is not asked for again.
-    pub(super) fn start_polls(&mut self, now: Instant, deadline: Duration) -> Vec<(String, u64)> {
-        let mut asked = Vec::new();
+    ///
+    /// Returns the questions to write and, as `(task, question)`, the ones just given up:
+    /// the runtime forgets those commands, whose answers are dropped from now on.
+    pub(super) fn start_polls(&mut self, now: Instant, deadline: Duration) -> Polls {
+        let mut polls = Polls::default();
         for (id, task) in &mut self.known {
             if !task.running || task.no_output || !has_output(task.kind) {
                 continue;
@@ -305,19 +332,32 @@ impl Tasks {
                 if !expired {
                     continue;
                 }
+                polls.expired.push((id.clone(), task.epoch));
+                // Whatever comes next, an answer to this question is no longer wanted.
+                task.epoch += 1;
                 task.unanswered += 1;
                 if task.unanswered >= MAX_UNANSWERED {
                     task.polling = false;
                     task.no_output = true;
                     continue;
                 }
-                task.epoch += 1;
             }
             task.polling = true;
             task.polled_at = Some(now);
-            asked.push((id.clone(), task.epoch));
+            polls.asked.push((id.clone(), task.epoch));
         }
-        asked
+        polls
+    }
+
+    /// The question `epoch` reached the bridge: its reply deadline starts now, not when it
+    /// was chosen (a write can wait for the pipe).
+    pub(super) fn poll_written(&mut self, task: &str, epoch: u64, now: Instant) {
+        if let Some(known) = self.known.get_mut(task)
+            && known.polling
+            && known.epoch == epoch
+        {
+            known.polled_at = Some(now);
+        }
     }
 
     /// A `task_output` was refused or could not be written: the task's output is not asked

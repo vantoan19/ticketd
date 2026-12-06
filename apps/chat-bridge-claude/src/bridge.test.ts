@@ -2495,7 +2495,7 @@ describe("background tasks", () => {
     ]);
   });
 
-  it("classifies a Monitor whose snapshot arrives before its start, and keeps a Bash task a command", async () => {
+  it("lets a start say a Monitor is one after a snapshot listed it first, and keeps a Bash task a command", async () => {
     const h = harness();
     const fake = await h.open();
     fake.push(toolUse("toolu_mon", "Monitor"));
@@ -2523,8 +2523,18 @@ describe("background tasks", () => {
       }),
     );
     await settle();
-    expect(h.named("background_tasks_snapshot")).toMatchObject([
-      { running: [] },
+    // The snapshot could not tell a Monitor from a shell; the starts say, and the host
+    // corrects the kind of the same run.
+    expect(
+      (
+        h.named("background_tasks_snapshot")[0]?.running as {
+          task_id: string;
+          kind: string;
+        }[]
+      ).map((r) => [r.task_id, r.kind]),
+    ).toEqual([
+      ["mon-3", "command"],
+      ["sh-3", "command"],
     ]);
     expect(
       h.named("background_task_started").map((e) => [e.task_id, e.kind]),
@@ -2643,38 +2653,10 @@ describe("background tasks", () => {
         ],
       }),
     );
-    fake.push(
-      frame("background_tasks_changed", {
-        tasks: [
-          {
-            task_id: "sh-1",
-            run_id: "run-1",
-            task_type: "local_bash",
-            description: "npm test",
-            parent_task_id: "agent-1",
-          },
-          { task_id: "mon-1", task_type: "monitor", description: "tail" },
-          {
-            task_id: "watch-1",
-            task_type: "monitor",
-            description: "watch",
-            ambient: true,
-          },
-          { task_id: "agent-1", task_type: "local_agent", description: "a" },
-        ],
-      }),
-    );
     fake.push(frame("background_tasks_changed", { tasks: [] }));
     await settle();
     expect(h.named("sdk_message_unmapped")).toHaveLength(0);
-    expect(
-      (
-        h.named("background_tasks_snapshot")[0]?.running as {
-          task_id: string;
-        }[]
-      ).map((r) => r.task_id),
-    ).toEqual(["mon-1"]);
-    expect(h.named("background_tasks_snapshot").slice(1)).toMatchObject([
+    expect(h.named("background_tasks_snapshot")).toMatchObject([
       {
         generation: 1,
         running: [
@@ -2714,14 +2696,6 @@ describe("background tasks", () => {
       }),
     );
     fake.push(
-      frame("background_tasks_changed", {
-        tasks: [
-          { task_id: "sh-9", task_type: "local_bash", description: "make" },
-          { task_id: "agent-2", task_type: "local_bash", description: "x" },
-        ],
-      }),
-    );
-    fake.push(
       frame("task_notification", {
         task_id: "sh-9",
         status: "failed",
@@ -2731,7 +2705,6 @@ describe("background tasks", () => {
     );
     await settle();
     expect(h.named("background_tasks_snapshot")).toMatchObject([
-      { running: [] },
       { running: [{ task_id: "sh-9" }] },
     ]);
     expect(h.named("background_task_ended")).toMatchObject([

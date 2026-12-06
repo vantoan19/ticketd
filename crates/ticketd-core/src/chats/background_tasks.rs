@@ -422,10 +422,11 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             };
             match run {
                 Run::Current => {
-                    // The same run announced again changes nothing but what was unknown.
+                    // The same run announced again changes nothing but what was unknown, and
+                    // what kind of task it is: a first report (a snapshot) may have guessed.
                     connection.execute(
-                        "UPDATE chat_background_tasks SET run_id = COALESCE(run_id, ?2), owner_sub_agent_id = COALESCE(owner_sub_agent_id, ?3), tool_id = COALESCE(tool_id, ?4), title = COALESCE(title, ?5), command = COALESCE(command, ?6), output_file = COALESCE(output_file, ?7) WHERE id = ?1",
-                        params![record, run_id, owner, tool_id, title, command, output_file],
+                        "UPDATE chat_background_tasks SET kind = ?8, run_id = COALESCE(run_id, ?2), owner_sub_agent_id = COALESCE(owner_sub_agent_id, ?3), tool_id = COALESCE(tool_id, ?4), title = COALESCE(title, ?5), command = COALESCE(command, ?6), output_file = COALESCE(output_file, ?7) WHERE id = ?1",
+                        params![record, run_id, owner, tool_id, title, command, output_file, kind.as_str()],
                     )?;
                     touch(connection, chat_id, &record)?;
                 }

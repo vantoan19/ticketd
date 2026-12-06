@@ -648,11 +648,13 @@ impl Connection {
             "task_output_result" => {
                 // The answer says which question it is for: one given up on is dropped.
                 let mut event = event.clone();
-                if let Some(Kind::TaskOutput(_, epoch)) =
+                // An answer to a command that is gone (given up on) is dropped.
+                let Some(Kind::TaskOutput(_, epoch)) =
                     state.commands.remove(id).map(|command| command.kind)
-                {
-                    event["poll"] = json!(epoch);
-                }
+                else {
+                    return events(Vec::new());
+                };
+                event["poll"] = json!(epoch);
                 return events(
                     state
                         .session
@@ -806,9 +808,16 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
             if state.closed || state.lost {
                 return;
             }
-            state
+            let polls = state
                 .session
-                .output_polls(Instant::now(), connection.options.reply_timeout)
+                .output_polls(Instant::now(), connection.options.reply_timeout);
+            // The questions given up on will not be answered in time: forget them, so
+            // they cannot pile up, and so a late answer finds no command and is dropped.
+            state.commands.retain(|_, command| {
+                !matches!(&command.kind, Kind::TaskOutput(task, epoch)
+                    if polls.expired.iter().any(|(t, e)| t == task && e == epoch))
+            });
+            polls.asked
         };
         let generation = connection.generation.0;
         for (task, epoch) in tasks {
@@ -824,6 +833,10 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
                 connection.state().session.output_poll_failed(&asked, epoch);
                 return;
             }
+            connection
+                .state()
+                .session
+                .output_poll_written(&asked, epoch, Instant::now());
         }
     }
 }
