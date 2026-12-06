@@ -19,8 +19,6 @@
 {"server":{"id":4,"result":{}}}
 {"client":{"id":5,"method":"thread/backgroundTerminals/clean","params":{"threadId":"00000000-0000-4000-8000-000000000003"}}}
 {"server":{"id":5,"result":{}}}
-{"client":{"id":6,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"00000000-0000-4000-8000-000000000003","processId":"p9"}}}
-{"server":{"id":6,"result":{"terminated":false}}}
 {"server":{"method":"thread/status/changed","params":{"threadId":"00000000-0000-4000-8000-000000000003","status":{"type":"idle"}}}}
 {"server":{"method":"turn/completed","params":{"threadId":"00000000-0000-4000-8000-000000000003","turn":{"id":"00000000-0000-4000-8000-000000000005","rootTurnId":"00000000-0000-4000-8000-000000000001","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1,"completedAt":2,"durationMs":1}}}}
 {"mark":"the sub-agent was stopped"}

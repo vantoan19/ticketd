@@ -3649,11 +3649,148 @@ mod background_tasks {
     }
 
     #[test]
-    fn an_interrupted_turn_promotes_nothing() {
+    fn an_interrupted_turn_still_tracks_the_process_it_left_running() {
         let mut session = opened();
         main_command_running_at_turn_end(&mut session);
         let events = turn(&mut session, "turn/completed", "thr_1", "t1", "interrupted");
-        assert!(tasks(&events).is_empty());
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
+        );
+    }
+
+    #[test]
+    fn a_completion_without_a_process_id_still_ends_the_task() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut done = command("exec1", None, "completed");
+        done["exitCode"] = json!(0);
+        let events = item(&mut session, "thr_1", "t1", done, true);
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Completed exit=Some(0)"]);
+    }
+
+    #[test]
+    fn a_process_id_an_ended_task_gave_up_is_not_stopped_through_it() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        assert_eq!(session.terminal_process("thr_1:exec1").as_deref(), Ok("p1"));
+        let mut done = command("exec1", Some("p1"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        // Codex hands p1 to the next command; a stop for the first must not reach it.
+        assert_eq!(
+            session.terminal_process("thr_1:exec1"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
+    }
+
+    #[test]
+    fn a_terminal_interaction_from_an_unseen_child_registers_it_first() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "child", "turnId": "c9", "itemId": "execX", "processId": "pX", "stdin": ""}),
+        );
+        assert!(matches!(events[0], EventKind::SubAgentStarted { .. }));
+        assert_eq!(
+            tasks(&events),
+            ["started child:execX tool=execX owner=child command=-"]
+        );
+        assert!(
+            session
+                .terminal_thread(Some(&NativeSubAgentId::new("child")))
+                .is_ok()
+        );
+        let asked = session.take_follow_ups();
+        assert_eq!(asked.len(), 2, "the Chat's thread and the child's");
+    }
+
+    #[test]
+    fn a_failed_round_registers_nothing_and_an_ended_listing_is_not_published() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c1",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        main_command_running_at_turn_end(&mut session);
+        // A round over two threads; the Chat's list names exec1, the child's list fails.
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        let events = session.reply(
+            &main,
+            &list_reply(&[("exec1", "p1"), ("exec2", "p2")], None),
+            true,
+        );
+        assert!(events.is_empty());
+        // exec2 ends while the child's page is outstanding, though it was never announced.
+        let mut done = command("exec2", Some("p2"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        let events = session.reply(&child, &list_reply(&[], None), true);
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
+
+        // A failed round leaves nothing registered: the child's turn end still announces it.
+        turn(&mut session, "turn/started", "child", "c2", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c2",
+            command("exec7", Some("p7"), "inProgress"),
+            false,
+        );
+        session.take_follow_ups();
+        turn(&mut session, "turn/started", "thr_1", "t2", "inProgress");
+        turn(&mut session, "turn/completed", "thr_1", "t2", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        session.reply(&main, &list_reply(&[("exec7", "p7")], None), true);
+        let error = Err(crate::json_rpc::RpcError {
+            code: -32603,
+            message: "no".to_owned(),
+            data: Value::Null,
+        });
+        assert!(session.reply(&child, &error, true).is_empty());
+        let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
+        assert!(
+            tasks(&events)
+                .iter()
+                .any(|line| line.starts_with("started child:exec7"))
+        );
+    }
+
+    #[test]
+    fn a_process_left_by_an_overlapping_child_run_that_ends_first_is_tracked() {
+        let mut session = opened();
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        turn(&mut session, "turn/started", "child", "c2", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c2",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
+        assert_eq!(
+            tasks(&events),
+            ["started child:exec9 tool=exec9 owner=child command=sleep 60"]
+        );
     }
 
     #[test]
@@ -3941,6 +4078,7 @@ mod background_tasks {
         runtime: &Arc<dyn HarnessRuntime>,
         request: StopBackgroundTaskRequest,
         thread: &str,
+        process: &str,
         reply: &str,
     ) -> StopBackgroundTaskOutcome {
         let answering = async {
@@ -3948,17 +4086,13 @@ mod background_tasks {
             assert_eq!(written["method"], "thread/backgroundTerminals/terminate");
             assert_eq!(
                 written["params"],
-                json!({"threadId": thread, "processId": request_process(&written)})
+                json!({"threadId": thread, "processId": process})
             );
             let id = written["id"].clone();
             peer.send(&format!("{{\"id\":{id},{reply}}}\n")).await;
         };
         let (outcome, ()) = tokio::join!(runtime.stop_background_task(request), answering);
         outcome
-    }
-
-    fn request_process(written: &Value) -> Value {
-        written["params"]["processId"].clone()
     }
 
     #[tokio::test(start_paused = true)]
@@ -3986,16 +4120,35 @@ mod background_tasks {
             &runtime,
             stop("thr_1:exec1", None),
             "thr_1",
+            "p1",
             r#""result":{"terminated":true}"#,
         )
         .await;
         assert_eq!(outcome, StopBackgroundTaskOutcome::Asked);
+        // Its process id is no longer its own: a second stop writes nothing.
+        assert_eq!(
+            runtime
+                .stop_background_task(stop("thr_1:exec1", None))
+                .await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
+        peer.assert_nothing_written().await;
+        for frame in [
+            json!({"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"t2"}}}),
+            json!({"method":"item/started","params":{"item":command("exec2", Some("p2"), "inProgress"),"threadId":"thr_1","turnId":"t2"}}),
+            json!({"method":"item/started","params":{"item":command("exec3", Some("p3"), "inProgress"),"threadId":"thr_1","turnId":"t2"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"t2","status":"completed","items":[],"error":null}}}),
+        ] {
+            peer.send(&format!("{frame}\n")).await;
+        }
+        drain(&mut events).await;
         // A sub-agent's: the child must be one the Chat knows.
         let outcome = stop_answered(
             &mut peer,
             &runtime,
             stop("child:exec9", Some("child")),
             "child",
+            "p9",
             r#""result":{"terminated":false}"#,
         )
         .await;
@@ -4003,8 +4156,9 @@ mod background_tasks {
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("thr_1:exec1", None),
+            stop("thr_1:exec2", None),
             "thr_1",
+            "p2",
             r#""error":{"code":-32603,"message":"no such terminal"}"#,
         )
         .await;
@@ -4012,8 +4166,9 @@ mod background_tasks {
         let outcome = stop_answered(
             &mut peer,
             &runtime,
-            stop("thr_1:exec1", None),
+            stop("thr_1:exec3", None),
             "thr_1",
+            "p3",
             r#""result":{}"#,
         )
         .await;

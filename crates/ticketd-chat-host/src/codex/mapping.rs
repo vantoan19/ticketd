@@ -473,11 +473,9 @@ impl Session {
         self.reports.turn_ended(id);
         // What still runs from this turn is a background task, said before the turn ends.
         let thread = self.thread().unwrap_or_default().to_owned();
-        let mut events = if matches!(outcome, TurnOutcome::Interrupted) {
-            Vec::new()
-        } else {
-            self.promote(&thread, id)
-        };
+        // An interrupt does not end Codex's background terminals, so what still runs is
+        // tracked too: ticketd stops it with the other tasks before the harness closes.
+        let mut events = self.promote(&thread, id);
         self.request_reconcile(false);
         // Codex reports interruption as an outcome. Unattended denials and
         // commands it could not start are additional observations.

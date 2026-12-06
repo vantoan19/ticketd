@@ -375,7 +375,13 @@ impl Session {
             "item/started" => self.child_item(thread, params, false),
             "item/completed" => self.child_item(thread, params, true),
             "item/commandExecution/outputDelta" => self.child_tool_output(thread, params),
-            "item/commandExecution/terminalInteraction" => self.terminal_interaction(params),
+            "item/commandExecution/terminalInteraction" => {
+                // Its owner must be known before it announces a task, so a list names it
+                // and a stop finds it. No turn is named: the interaction is no run evidence.
+                let mut events = self.known(thread, None, json!({}));
+                events.extend(self.terminal_interaction(params));
+                events
+            }
             "thread/tokenUsage/updated" => self.child_token_usage(thread, params),
             // What a child asked was answered, or taken back by Codex.
             "serverRequest/resolved" => params
@@ -798,6 +804,13 @@ impl Session {
         if child.turn.as_deref().is_some_and(|current| current != id)
             || (child.turn.is_none() && child.run.is_some())
         {
+            // The run is not the current one, but a process it left running is still real.
+            if !matches!(outcome, SubAgentOutcome::Stopped(_)) {
+                events.extend(self.promote(thread, id));
+            }
+            let Some(child) = self.child_mut(thread) else {
+                return events;
+            };
             if child.seen_turns.insert(id.to_owned()) {
                 if let Some(DirectRun::Accepted(submission)) = child.take_direct_run(id) {
                     events.push(child.ended_direct_input(id, submission, outcome, detail));
