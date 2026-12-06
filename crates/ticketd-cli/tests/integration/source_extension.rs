@@ -685,3 +685,138 @@ fn an_unavailable_linux_keyring_reports_session_only_and_does_not_persist_a_key(
     assert!(!expired.status.success());
     assert!(String::from_utf8_lossy(&expired.stdout).contains("unauthenticated"));
 }
+#[test]
+fn an_extension_rate_limit_beyond_one_hour_is_clamped_and_cleared_on_success() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().join("workspace.sqlite3");
+    let registry = directory.path().join("extensions");
+    let extension = directory.path().join("rate-limited-ext");
+    std::fs::create_dir(&extension).unwrap();
+    let state_file = directory.path().join("attempt-count");
+    let manifest = serde_json::json!({
+        "id": "rate-limited-tracker",
+        "version": "0.1.0",
+        "executable": "node",
+        "args": ["tracker.mjs"],
+        "hosts": []
+    });
+    std::fs::write(
+        extension.join("ticketd-source.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    let script = format!(
+        r#"import {{ createInterface }} from "node:readline";
+import {{ existsSync, readFileSync, writeFileSync }} from "node:fs";
+const stateFile = {state:?};
+const description = {{
+  provider: "rate-limited-tracker",
+  name: "Rate Limited Tracker",
+  contract_version: 2,
+  capabilities: ["discover", "fetch"],
+  schema: {{ fields: [] }},
+  presentation: {{}},
+}};
+for await (const line of createInterface({{ input: process.stdin, crlfDelay: Infinity }})) {{
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.method === "describe") {{
+    process.stdout.write(JSON.stringify({{
+      jsonrpc: "2.0",
+      id: req.id,
+      result: {{ contract_versions: [2], contract_version: 2, version: "0.1.0", description }},
+    }}) + "\n");
+  }} else if (req.method === "check_connection") {{
+    process.stdout.write(JSON.stringify({{
+      jsonrpc: "2.0",
+      id: req.id,
+      result: {{
+        connection: {{ account: "octo", site: "" }},
+        derived: {{ partitions: [""], discovery_scope: "", publication: {{ destinations: [], case_insensitive: false }} }},
+      }},
+    }}) + "\n");
+  }} else if (req.method === "validate" || req.method === "options") {{
+    process.stdout.write(JSON.stringify({{ jsonrpc: "2.0", id: req.id, result: [] }}) + "\n");
+  }} else if (req.method === "discover") {{
+    const count = existsSync(stateFile) ? Number(readFileSync(stateFile, "utf8")) : 0;
+    writeFileSync(stateFile, String(count + 1));
+    if (count === 1) {{
+      process.stdout.write(JSON.stringify({{
+        jsonrpc: "2.0",
+        id: req.id,
+        error: {{
+          code: -32000,
+          message: "Too many requests",
+          data: {{ code: "rate_limited", class: "transient", message: "Slow down for 10 years", retry_after_secs: 315360000 }},
+        }},
+      }}) + "\n");
+    }} else {{
+      process.stdout.write(JSON.stringify({{
+        jsonrpc: "2.0",
+        id: req.id,
+        result: {{ issues: [], next_cursor: null, skipped: [] }},
+      }}) + "\n");
+    }}
+  }} else {{
+    process.stdout.write(JSON.stringify({{ jsonrpc: "2.0", id: req.id, error: {{ code: -32601, message: "not found" }} }}) + "\n");
+  }}
+}}
+"#,
+        state = state_file.to_str().unwrap()
+    );
+    std::fs::write(extension.join("tracker.mjs"), script).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let link = run(&["source", "extension", "link", extension.to_str().unwrap()]);
+    assert!(
+        link.status.success(),
+        "{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let add = run(&["source", "add", "rate-limited-tracker"]);
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let limited = run(&["source", "rate-limited-tracker", "refresh"]);
+    assert!(!limited.status.success());
+    let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(report["failures"][0]["code"], "rate_limited");
+    assert_eq!(report["failures"][0]["retry_after_secs"], 3600);
+    let stored = ticketd_core::Workspace::open(&workspace).unwrap();
+    let status = stored.source_statuses().unwrap().remove(0);
+    assert_eq!(status.health, ticketd_core::source::SourceHealth::Delayed);
+    let retry_at = chrono::DateTime::parse_from_rfc3339(status.retry_after.as_deref().unwrap())
+        .unwrap()
+        .timestamp();
+    let attempted_at =
+        chrono::DateTime::parse_from_rfc3339(status.last_attempt_at.as_deref().unwrap())
+            .unwrap()
+            .timestamp();
+    assert_eq!(retry_at - attempted_at, 3600);
+    drop(stored);
+
+    // A subsequent successful manual refresh clears the future hold immediately.
+    let recovered = run(&["source", "rate-limited-tracker", "refresh"]);
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    let ok_report: Value = serde_json::from_slice(&recovered.stdout).unwrap();
+    assert_eq!(ok_report["failures"], serde_json::json!([]));
+    let stored = ticketd_core::Workspace::open(&workspace).unwrap();
+    assert_eq!(stored.source_hold_until().unwrap(), None);
+    let status = stored.source_statuses().unwrap().remove(0);
+    assert_eq!(status.health, ticketd_core::source::SourceHealth::Synced);
+    assert_eq!(status.retry_after, None);
+}

@@ -72,7 +72,7 @@ impl RefreshPolicy {
         self.interval_secs
             .saturating_mul(1_u64 << (*failures).min(20))
             .min(self.max_backoff_secs)
-            .max(retry_after)
+            .max(retry_after.min(super::freshness::MAX_RATE_LIMIT_SECS))
     }
 }
 
@@ -101,6 +101,7 @@ struct State {
 struct ConnectionSchedule {
     next_due: u64,
     failures: u32,
+    observed_hold: Option<(u64, u64)>,
 }
 
 pub struct RefreshCoordinator {
@@ -276,7 +277,7 @@ impl RefreshCoordinator {
             let mut state = self.lock();
             let mut due = Vec::new();
             let mut wait = u64::MAX;
-            for (index, (id, hold)) in sources.into_iter().enumerate() {
+            for (index, (id, raw_hold)) in sources.into_iter().enumerate() {
                 let schedule =
                     state
                         .connections
@@ -286,7 +287,23 @@ impl RefreshCoordinator {
                                 u64::try_from(index).unwrap_or(u64::MAX).saturating_mul(2),
                             ),
                             failures: 0,
+                            observed_hold: None,
                         });
+                // Cap any pre-existing multi-year hold stored by an older build
+                // once on first sight so intermediate ticks do not slide it forward.
+                let cap = now.saturating_add(super::freshness::MAX_RATE_LIMIT_SECS);
+                let hold = if raw_hold <= cap {
+                    schedule.observed_hold = None;
+                    raw_hold
+                } else {
+                    match schedule.observed_hold {
+                        Some((observed, capped)) if observed == raw_hold => capped,
+                        _ => {
+                            schedule.observed_hold = Some((raw_hold, cap));
+                            cap
+                        }
+                    }
+                };
                 let next = schedule.next_due.max(hold);
                 if now >= next {
                     due.push(id);
@@ -390,6 +407,7 @@ impl RefreshCoordinator {
                 .or_insert(ConnectionSchedule {
                     next_due: now,
                     failures: 0,
+                    observed_hold: None,
                 });
             let failure = result.as_ref().ok().and_then(|run| {
                 run.report.failures.iter().find(|failure| {
@@ -406,5 +424,26 @@ impl RefreshCoordinator {
             schedule.next_due = now.saturating_add(wait);
         }
         result.map(|run| run.report.for_client())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delay_after_run_caps_rate_limit_retry_after_to_one_hour() {
+        let policy = RefreshPolicy::default();
+        let mut failures = 0;
+
+        assert_eq!(policy.delay_after_run(&mut failures, true, 1800), 1800);
+        assert_eq!(failures, 1);
+        assert_eq!(
+            policy.delay_after_run(&mut failures, true, 315_360_000),
+            3600
+        );
+        assert_eq!(policy.delay_after_run(&mut failures, true, u64::MAX), 3600);
+        assert_eq!(policy.delay_after_run(&mut failures, false, 999_999), 300);
+        assert_eq!(failures, 0);
     }
 }
