@@ -225,10 +225,11 @@ impl Connection {
                 .spawn_drain(stderr, &ticketd_core::harnesses::CLAUDE_CODE);
         }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
-        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender));
+        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender.clone()));
         tokio::spawn(poll_output(
             Arc::downgrade(&connection),
             connection.options.output_poll,
+            sender,
         ));
         (connection, events)
     }
@@ -809,12 +810,17 @@ impl Connection {
 /// Asks the bridge for the output of each running background task, every `every`, for as
 /// long as the session lives. The answers are mapped on the protocol reader, in order with
 /// the task's other frames. A session with no task to ask about writes nothing.
-async fn poll_output(connection: Weak<Connection>, every: Duration) {
+async fn poll_output(
+    connection: Weak<Connection>,
+    every: Duration,
+    events: mpsc::Sender<RuntimeEvent>,
+) {
     loop {
         sleep(every).await;
         let Some(connection) = connection.upgrade() else {
             return;
         };
+        let released;
         let tasks = {
             let mut state = connection.state();
             if state.closed || state.lost {
@@ -829,8 +835,14 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
                 !matches!(&command.kind, Kind::TaskOutput(task, epoch)
                     if polls.expired.iter().any(|(t, e)| t == task && e == epoch))
             });
+            released = state
+                .session
+                .release_stale_result(Instant::now(), connection.options.reply_timeout);
             polls.asked
         };
+        for kind in released {
+            let _ = events.send(connection.event(kind)).await;
+        }
         let generation = connection.generation.0;
         for (task, epoch) in tasks {
             let asked = task.clone();

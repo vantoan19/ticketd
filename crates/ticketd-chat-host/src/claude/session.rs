@@ -72,6 +72,9 @@ pub(super) struct Session {
     /// That result, kept until the steers either start (the turn goes on and their result
     /// ends it) or are dropped (it ends the turn then).
     held_result: Option<Value>,
+    /// When `held_result` was kept: a steer Claude Code neither starts nor drops must not
+    /// keep the turn open for good.
+    held_since: Option<Instant>,
 }
 
 /// How many frames of a sub-agent that has not been announced yet are held for it, and
@@ -259,6 +262,7 @@ impl Session {
         self.pending_inputs.clear();
         self.steers_pending.clear();
         self.held_result = None;
+        self.held_since = None;
         self.turn_error = None;
         self.tools.clear();
         self.declined.clear();
@@ -1393,14 +1397,34 @@ impl Session {
         if self.steers_pending.is_empty()
             && let Some(mut held) = self.held_result.take()
         {
+            self.held_since = None;
             // Its inputs were acknowledged when it arrived.
             held["submission_ids"] = json!([]);
             self.finish_turn(&held, events);
         }
     }
 
+    /// Ends the turn a held result was waiting on once the steers it waited for have
+    /// neither started nor been dropped for `bound`: Claude Code would otherwise leave
+    /// the turn open for good. Those steers stay unconfirmed, as after any turn's end.
+    pub(super) fn release_stale_result(&mut self, now: Instant, bound: Duration) -> Vec<EventKind> {
+        let mut events = Vec::new();
+        if self
+            .held_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= bound)
+            && let Some(mut held) = self.held_result.take()
+        {
+            self.held_since = None;
+            self.steers_pending.clear();
+            held["submission_ids"] = json!([]);
+            self.finish_turn(&held, &mut events);
+        }
+        events
+    }
+
     fn turn_result(&mut self, event: &Value, events: &mut Vec<EventKind>) {
         self.held_result = None;
+        self.held_since = None;
         self.steers_pending = strings(event, "pending_steer_submission_ids")
             .into_iter()
             .collect();
@@ -1419,6 +1443,7 @@ impl Session {
             .into_iter()
             .collect();
         self.held_result = Some(event.clone());
+        self.held_since = Some(Instant::now());
     }
 
     fn finish_turn(&mut self, event: &Value, events: &mut Vec<EventKind>) {

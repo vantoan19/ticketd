@@ -2933,6 +2933,43 @@ async fn a_result_before_the_steer_that_aborted_it_started_does_not_end_the_turn
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_steer_that_neither_starts_nor_is_dropped_does_not_hold_the_turn_open_for_good() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    p.submit_steer_unanswered("s2", &active).await;
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    drain(&mut p.events).await;
+
+    // Within the bound the turn still waits for the steer.
+    sleep(Duration::from_secs(10)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+
+    sleep(Duration::from_secs(60)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        shown.iter().any(|event| matches!(
+            event,
+            EventKind::TurnEnded { turn, .. } if *turn == active
+        )),
+        "{shown:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_steer_dropped_while_its_turn_waited_for_it_lets_the_turn_end() {
     let (peer, runtime, events) = open().await;
     let mut p = Bridge {
