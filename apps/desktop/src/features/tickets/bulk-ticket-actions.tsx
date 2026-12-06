@@ -145,7 +145,9 @@ export function BulkActions({
     details.filter((ticket) => ticket.tags.includes(name)).length;
   const activeProjects = projects.filter((project) => !project.archived);
   const activePlans = plans.filter((plan) => !plan.archived);
-  const groupedNames = new Set(vocabulary?.tags.map((tag) => tag.name));
+  const groupedNames = new Set(
+    vocabulary?.tags.filter((tag) => tag.group_id).map((tag) => tag.name),
+  );
   const otherTags = [
     ...new Set([
       ...(vocabulary?.tags.filter((tag) => !tag.group_id).map((t) => t.name) ??

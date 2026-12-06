@@ -243,6 +243,43 @@ test("Smart Bulk: a checked row opens the bulk menu, counted over the selection"
   );
 });
 
+test("Smart Bulk: Tags lists the workspace's free tags with counts once the vocabulary loads", async () => {
+  const user = userEvent.setup();
+  saved["T-KQ1"] = ticket(1, { tags: ["bug", "docs"] });
+  saved["T-KQ3"] = ticket(3, { status: "In review", tags: ["docs"] });
+  const free = (name: string) => ({
+    id: name,
+    name,
+    group_id: null,
+    color: "neutral",
+    description: null,
+    usage_count: 1,
+    document_usage_count: 0,
+    file_usage_count: 0,
+  });
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: never) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [],
+          tags: [free("bug"), free("docs"), free("feature")],
+          read_only: false,
+        }
+      : fallback(command, args),
+  );
+  renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ3"]) });
+  fireEvent.contextMenu(row(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Tags" }));
+  const docs = await screen.findByRole("menuitemradio", { name: /^docs/ });
+  expect(docs.getAttribute("aria-checked")).toBe("true");
+  expect(
+    (await screen.findByRole("menuitemradio", { name: /^bug/ })).textContent,
+  ).toContain("1 of 2");
+  expect(
+    await screen.findByRole("menuitemradio", { name: /^feature/ }),
+  ).toBeTruthy();
+});
+
 test("Smart Bulk: Clear selection and Trash use the bulk selection; Trash has Undo", async () => {
   const user = userEvent.setup();
   const { bulk } = renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ2"]) });
