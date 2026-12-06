@@ -461,6 +461,293 @@ fn a_crash_latch_is_specific_to_one_connection_and_retry_clears_it() {
 }
 
 #[test]
+fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
+    let host = Arc::new(Host::with_limits(Limits {
+        request: Duration::from_millis(350),
+        hard: Duration::from_millis(350),
+        ..Limits::default()
+    }));
+    let connector = fixture_connector(host, "first");
+    let cooperative = || {
+        connector
+            .discover(DiscoveryRequest {
+                config: &configuration("cooperative"),
+                cursor: None,
+                page_size: 10,
+            })
+            .unwrap_err()
+    };
+
+    for _ in 0..2 {
+        let error = connector
+            .check_connection(&configuration("hang"))
+            .unwrap_err();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+    assert!(connector.check_connection(&configuration("valid")).is_ok());
+
+    for _ in 0..2 {
+        let error = cooperative();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+    let error = connector
+        .fetch(&configuration("closure"), &reference(5))
+        .unwrap_err();
+    assert!(matches!(error, SourceError::NotFound(_)), "{error}");
+
+    let error = cooperative();
+    assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+    let error = connector
+        .publication()
+        .unwrap()
+        .publish(
+            &configuration("lose_response"),
+            &conformance::publication_search().request,
+        )
+        .unwrap_err();
+    assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+    assert!(!error.to_string().contains("timed out"), "{error}");
+
+    for _ in 0..2 {
+        let error = cooperative();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+    assert!(connector.check_connection(&configuration("valid")).is_ok());
+}
+
+#[test]
+fn three_unresponsive_timeouts_latch_off_the_extension_until_retry() {
+    let host = Arc::new(Host::with_limits(Limits {
+        request: Duration::from_millis(350),
+        grace: Duration::from_millis(100),
+        ..Limits::default()
+    }));
+    let first = fixture_connector(host.clone(), "first");
+    let second = first
+        .for_connection("second", &configuration("valid"))
+        .unwrap();
+    for _ in 0..3 {
+        let error = first.check_connection(&configuration("hang")).unwrap_err();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+
+    let started = Instant::now();
+    let error = first.check_connection(&configuration("valid")).unwrap_err();
+    assert!(
+        matches!(error, SourceError::ExtensionTimeoutLimit),
+        "{error}"
+    );
+    assert_eq!(error.code(), "extension_timeout_limit");
+    assert_eq!(error.class(), crate::source::ErrorClass::Transient);
+    assert!(error.failure_code().is_unavailable());
+    assert!(error.failure_code().interrupts_source());
+    assert!(error.ruled_out_creation());
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "latched call should fail immediately without waiting or spawning"
+    );
+    assert!(second.check_connection(&configuration("valid")).is_ok());
+
+    host.retry("first");
+    assert!(first.check_connection(&configuration("valid")).is_ok());
+}
+
+#[test]
+fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
+    let host = Arc::new(Host::with_limits(Limits {
+        request: Duration::from_millis(350),
+        grace: Duration::from_millis(100),
+        ..Limits::default()
+    }));
+    let connector = fixture_connector(host.clone(), "first");
+
+    for fault_mode in ["crash", "broken"] {
+        for _ in 0..2 {
+            let error = connector
+                .check_connection(&configuration("hang"))
+                .unwrap_err();
+            assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+            assert!(error.to_string().contains("timed out"), "{error}");
+        }
+        let fault = connector
+            .check_connection(&configuration(fault_mode))
+            .unwrap_err();
+        assert!(matches!(fault, SourceError::Unavailable(_)), "{fault}");
+        assert!(!fault.to_string().contains("timed out"), "{fault}");
+
+        let third_timeout = connector
+            .check_connection(&configuration("hang"))
+            .unwrap_err();
+        assert!(
+            matches!(third_timeout, SourceError::Unavailable(_)),
+            "{third_timeout}"
+        );
+        assert!(
+            third_timeout.to_string().contains("timed out"),
+            "{third_timeout}"
+        );
+
+        let started = Instant::now();
+        let latched = connector
+            .check_connection(&configuration("valid"))
+            .unwrap_err();
+        assert!(
+            matches!(latched, SourceError::ExtensionTimeoutLimit),
+            "{fault_mode}: {latched}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "{fault_mode}: latched call should fail immediately"
+        );
+
+        host.retry("first");
+        assert!(connector.check_connection(&configuration("valid")).is_ok());
+    }
+}
+
+#[test]
+fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
+    let host = Arc::new(Host::with_limits(Limits {
+        request: Duration::from_millis(350),
+        hard: Duration::from_millis(350),
+        ..Limits::default()
+    }));
+    let connector = fixture_connector(host.clone(), "first");
+    let session_pid = || {
+        connector
+            .check_connection(&configuration("session"))
+            .unwrap()
+            .connection
+            .account
+    };
+    let pid_before = session_pid();
+    for _ in 0..2 {
+        let error = connector
+            .discover(DiscoveryRequest {
+                config: &configuration("cooperative"),
+                cursor: None,
+                page_size: 10,
+            })
+            .unwrap_err();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+    assert_eq!(
+        session_pid(),
+        pid_before,
+        "cooperative-cancel timeouts 1-2 must keep the warm extension process alive"
+    );
+
+    for _ in 0..3 {
+        let error = connector
+            .discover(DiscoveryRequest {
+                config: &configuration("cooperative"),
+                cursor: None,
+                page_size: 10,
+            })
+            .unwrap_err();
+        assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
+
+    let started = Instant::now();
+    let error = connector
+        .check_connection(&configuration("valid"))
+        .unwrap_err();
+    assert!(
+        matches!(error, SourceError::ExtensionTimeoutLimit),
+        "{error}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "latched call should fail immediately without waiting or spawning"
+    );
+
+    host.retry("first");
+    assert_ne!(
+        session_pid(),
+        pid_before,
+        "the third timeout must stop the warm extension before retry spawns a fresh one"
+    );
+}
+
+#[test]
+fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
+    let scratch = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/source-extension");
+    let package = scratch.path().join("package");
+    std::fs::create_dir(&package).unwrap();
+    let hang_flag = scratch.path().join("hang-hello");
+    std::fs::copy(fixture.join("driver.mjs"), package.join("driver.mjs")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.join("ticketd-source.json")).unwrap())
+            .unwrap();
+    manifest["args"] = json!(["driver.mjs", "hang-hello", hang_flag]);
+    std::fs::write(
+        package.join("ticketd-source.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    let launch = Arc::new(Launch::load(&package).unwrap());
+    let probe = Host::default();
+    let hello = Arc::new(probe.probe(launch.clone(), &[CONTRACT_VERSION]).unwrap());
+    probe.shutdown();
+
+    for mode in ["unresponsive", "cooperative"] {
+        let host = Arc::new(Host::with_limits(Limits {
+            handshake: Duration::from_millis(800),
+            grace: if mode == "cooperative" {
+                Duration::from_secs(4)
+            } else {
+                Duration::from_millis(100)
+            },
+            ..Limits::default()
+        }));
+        let connector = ProcessConnector {
+            description: hello.description.clone().unwrap(),
+            definition: Definition {
+                launch: launch.clone(),
+                cached: Some(hello.clone()),
+            },
+            connection_id: Some("first".into()),
+            credentials: Default::default(),
+            permitted_env: None,
+            workflow_credentials: None,
+            host: host.clone(),
+            refresh: None,
+        };
+        std::fs::write(&hang_flag, mode).unwrap();
+        for _ in 0..3 {
+            let error = connector
+                .check_connection(&configuration("valid"))
+                .unwrap_err();
+            assert!(
+                matches!(error, SourceError::Unavailable(_)),
+                "{mode}: {error}"
+            );
+            assert!(error.to_string().contains("timed out"), "{mode}: {error}");
+        }
+        std::fs::remove_file(&hang_flag).unwrap();
+        let started = Instant::now();
+        let error = connector
+            .check_connection(&configuration("valid"))
+            .unwrap_err();
+        assert!(
+            matches!(error, SourceError::ExtensionTimeoutLimit),
+            "{mode}: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_millis(200), "{mode}");
+        host.retry("first");
+        host.set_limits(Limits::default());
+        connector.check_connection(&configuration("valid")).unwrap();
+    }
+}
+
+#[test]
 fn connections_reuse_their_own_process_until_idle() {
     let host = Arc::new(Host::with_limits(Limits {
         idle: Duration::from_millis(500),

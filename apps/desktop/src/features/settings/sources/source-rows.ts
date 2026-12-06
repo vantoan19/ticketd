@@ -1,3 +1,4 @@
+import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
@@ -9,6 +10,19 @@ export const SIGNED_OUT: readonly string[] = [
   "not_signed_in",
   "forbidden",
 ];
+
+/** Codes where the extension host switched off a connection until Retry. */
+export const EXTENSION_LATCHED: readonly FailureCode[] = [
+  "extension_crash_limit",
+  "extension_timeout_limit",
+];
+
+export function isExtensionLatched(code?: string): boolean {
+  return (
+    code !== undefined &&
+    (EXTENSION_LATCHED as readonly string[]).includes(code)
+  );
+}
 
 export type SourceRowStatus =
   "Connected" | "Not connected" | "Needs sign-in" | "Unavailable";
