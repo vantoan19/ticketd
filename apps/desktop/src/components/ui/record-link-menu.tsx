@@ -95,7 +95,6 @@ export function ExternalLinkMenu({
             Open link
             <ContextMenuShortcut>↵</ContextMenuShortcut>
           </ContextMenuItem>
-          <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => copy("link address", href)}>
             <Link2 aria-hidden />
             Copy link address

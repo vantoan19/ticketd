@@ -35,6 +35,7 @@ import {
   AvailabilityMark,
   GraphCanvas,
   GraphCanvasMenuRows,
+  GraphZoomKeys,
   GraphLegend,
   GraphNodeMenuRows,
   GraphNodeCard,
@@ -196,7 +197,13 @@ function Zoom({
 }: {
   positions: Map<string, { x: number; y: number }>;
 }) {
-  return <ZoomControls {...useZoomActions(positions)} />;
+  const actions = useZoomActions(positions);
+  return (
+    <>
+      <ZoomControls {...actions} />
+      <GraphZoomKeys {...actions} />
+    </>
+  );
 }
 
 /** Right-clicking the empty canvas offers the zoom control's four actions. */

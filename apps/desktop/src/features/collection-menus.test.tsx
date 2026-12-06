@@ -156,7 +156,7 @@ describe("shared action parity: the ⋯ menu and the right-click menu list the s
     expect(fromContext).toEqual([
       "Open↵",
       "Open in graph",
-      "Rename…",
+      "Rename",
       "Link a Document…",
       "Start chat",
       "Archive Plan",

@@ -22,7 +22,7 @@ export type PlanActions = {
   rename?: {
     run: () => void;
     disabled?: boolean;
-    /** Inline in the header (a key, no dots); a dialog on a card ("Rename…"). */
+    /** Inline in the header (a key shown); a dialog on a card. Both read "Rename". */
     inline?: { shortcut: string };
   };
   linkDocument?: { run: () => void; disabled?: boolean };
@@ -61,7 +61,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           onSelect={actions.rename.run}
         >
           <Pencil aria-hidden />
-          {actions.rename.inline ? "Rename" : "Rename…"}
+          Rename
           {actions.rename.inline && (
             <Shortcut>{actions.rename.inline.shortcut}</Shortcut>
           )}
