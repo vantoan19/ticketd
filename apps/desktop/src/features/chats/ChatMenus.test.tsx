@@ -165,7 +165,7 @@ test("the Main Chat tab cannot close and shows no key", () => {
 });
 
 function agentsFixture() {
-  const { chat, items } = deepApprovalChat();
+  const { chat, items = [] } = deepApprovalChat();
   const done: TranscriptItem = {
     id: "r1",
     at: "2026-01-01T00:00:00Z",
