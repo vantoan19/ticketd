@@ -18,6 +18,7 @@ import { m } from "motion/react";
 import {
   AlarmClock,
   ChevronsLeftRight,
+  SquarePen,
   CornerDownRight,
   Folder,
   Layers,
@@ -62,7 +63,9 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
-import type { Ticket } from "@/lib/api/client";
+import type { Project, Ticket } from "@/lib/api/client";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
 import { ConfirmLeaveDuplicate } from "./ConfirmLeaveDuplicate";
 import { Duplicates } from "./Duplicates";
@@ -99,6 +102,8 @@ import {
 } from "./board-motion";
 import { columnArrivals } from "./column-motion";
 import "./ticket-board.css";
+import { TicketContextTarget } from "./TicketContextTarget";
+import type { PlanChoice } from "./ticket-actions-support";
 
 /** Cards the board reads per column at a time (useTicketBoard). */
 const BOARD_PAGE = 50;
@@ -404,6 +409,7 @@ export function TicketBoard({
     choose: (ticket, status) =>
       void latest.current.statusAction.choose(ticket, status),
     retry: (reference) => latest.current.statusAction.retry(reference),
+    openTicket: (reference) => latest.current.onOpen(reference),
   }));
   // Choosing Board: the columns fade up left to right.
   const columnEnter = columnArrivals(workspace.board.columns.length);
@@ -412,6 +418,10 @@ export function TicketBoard({
   const smooth = spring("smooth");
   // Columns that open or fold move the ones after them (see layoutDependency).
   const unfoldedKey = [...unfolded].join(",");
+  const menu = useMemo(
+    () => ({ projects: workspace.projects, plans: workspace.plans }),
+    [workspace.projects, workspace.plans],
+  );
   const scope = {
     showPlan: !workspace.navigation.plan,
     showProject: workspace.navigation.project === "all",
@@ -604,6 +614,7 @@ export function TicketBoard({
               pending={statusAction.pending.has(ticket.reference)}
               failure={statusAction.failures[ticket.reference]}
               actions={cardActions}
+              menu={menu}
             />
           ));
           for (const [reference, move] of slots.sort(
@@ -682,64 +693,89 @@ export function TicketBoard({
                     )}
                   </span>
                 </header>
-                <div className="board-column-body" aria-busy={loading}>
-                  {error && (
-                    <div className="board-read-error" role="status">
-                      <span>
-                        {total === null
-                          ? `Couldn't load ${status} tickets.`
-                          : "Can’t refresh. Showing the saved tickets."}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          void workspace.refresh({ reportFailure: true })
-                        }
+                <ColumnMenu
+                  status={status}
+                  {...(onAdd &&
+                    status !== "Duplicate" && {
+                      onAdd: () => {
+                        const add =
+                          boardRef.current?.querySelector<HTMLButtonElement>(
+                            `[data-board-status="${status}"] [data-project-add]`,
+                          );
+                        if (add) onAdd(status, add);
+                      },
+                    })}
+                  {...(FOLDED_BY_DEFAULT.has(status) && {
+                    onFold: () => {
+                      setUnfolded((old) => {
+                        const next = new Set(old);
+                        next.delete(status);
+                        return next;
+                      });
+                      setColumnReveal({ status, kind: "fold" });
+                    },
+                  })}
+                  foldDisabled={Boolean(drag) || statusAction.pending.size > 0}
+                >
+                  <div className="board-column-body" aria-busy={loading}>
+                    {error && (
+                      <div className="board-read-error" role="status">
+                        <span>
+                          {total === null
+                            ? `Couldn't load ${status} tickets.`
+                            : "Can’t refresh. Showing the saved tickets."}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void workspace.refresh({ reportFailure: true })
+                          }
+                        >
+                          Retry
+                        </Button>
+                      </div>
+                    )}
+                    {cards}
+                    {loading && total === null && (
+                      <p
+                        className="board-column-note"
+                        data-loading=""
+                        role="status"
                       >
-                        Retry
-                      </Button>
-                    </div>
-                  )}
-                  {cards}
-                  {loading && total === null && (
-                    <p
-                      className="board-column-note"
-                      data-loading=""
-                      role="status"
-                    >
-                      Loading tickets…
-                    </p>
-                  )}
-                  {!loading && !error && items.length === 0 && (
-                    // One muted line; the header holds Add (BD-06).
-                    <p className="board-column-note">
-                      {
-                        emptyCopy(
-                          narrowed ? "board-column-filtered" : "board-column",
-                        ).title
-                      }
-                    </p>
-                  )}
-                  {total !== null && items.length < total && (
-                    <Pager
-                      more={Math.min(BOARD_PAGE, total - items.length)}
-                      noun={status}
-                      loading={loading}
-                      onMore={() => {
-                        arriving.current = {
-                          status,
-                          from: items.length,
-                          focused:
-                            document.activeElement?.closest(
-                              '[data-slot="pager"]',
-                            ) != null,
-                        };
-                        void workspace.board.loadMore(status);
-                      }}
-                    />
-                  )}
-                </div>
+                        Loading tickets…
+                      </p>
+                    )}
+                    {!loading && !error && items.length === 0 && (
+                      // One muted line; the header holds Add (BD-06).
+                      <p className="board-column-note">
+                        {
+                          emptyCopy(
+                            narrowed ? "board-column-filtered" : "board-column",
+                          ).title
+                        }
+                      </p>
+                    )}
+                    {total !== null && items.length < total && (
+                      <Pager
+                        more={Math.min(BOARD_PAGE, total - items.length)}
+                        noun={status}
+                        loading={loading}
+                        onMore={() => {
+                          arriving.current = {
+                            status,
+                            from: items.length,
+                            focused:
+                              document.activeElement?.closest(
+                                '[data-slot="pager"]',
+                              ) != null,
+                          };
+                          void workspace.board.loadMore(status);
+                        }}
+                      />
+                    )}
+                  </div>
+                </ColumnMenu>
               </m.section>
             </Card>
           );
@@ -855,6 +891,8 @@ type CardActions = {
   ) => void;
   choose: (ticket: Ticket, status: string) => void;
   retry: (reference: string) => void;
+  /** Opens the ticket from its menu's Open row. */
+  openTicket: (reference: string) => void;
 };
 /** The drag preview is a picture of the card: it does nothing. */
 const previewActions: CardActions = {
@@ -862,7 +900,109 @@ const previewActions: CardActions = {
   click: () => {},
   choose: () => {},
   retry: () => {},
+  openTicket: () => {},
 };
+
+/**
+ * Empty space inside a column offers the column's own two actions, the ones
+ * its header holds. A card inside it opens its own menu instead.
+ */
+function ColumnMenu({
+  status,
+  onAdd,
+  onFold,
+  foldDisabled,
+  children,
+}: {
+  status: string;
+  onAdd?: () => void;
+  onFold?: () => void;
+  foldDisabled: boolean;
+  children: React.ReactElement;
+}) {
+  return (
+    <ContextMenuTarget
+      label={`${status} column actions`}
+      ring="card"
+      selected
+      disabled={!onAdd && !onFold}
+      menu={() => (
+        <ColumnActions
+          status={status}
+          {...(onAdd && { onAdd })}
+          {...(onFold && { onFold })}
+          foldDisabled={foldDisabled}
+        />
+      )}
+    >
+      {children}
+    </ContextMenuTarget>
+  );
+}
+
+function ColumnActions({
+  status,
+  onAdd,
+  onFold,
+  foldDisabled,
+}: {
+  status: string;
+  onAdd?: () => void;
+  onFold?: () => void;
+  foldDisabled: boolean;
+}) {
+  const { Item } = useMenuParts();
+  return (
+    <>
+      {onAdd && (
+        <Item onSelect={onAdd}>
+          <SquarePen aria-hidden="true" />
+          Add {status} ticket…
+        </Item>
+      )}
+      {onFold && (
+        <Item disabled={foldDisabled} onSelect={onFold}>
+          <ChevronsLeftRight aria-hidden="true" />
+          Fold {status}
+        </Item>
+      )}
+    </>
+  );
+}
+
+/**
+ * The card's button, with its right-click menu when it has one. A component of
+ * its own so the Tooltip around it can pass its ref and handlers through.
+ */
+function CardButton({
+  card,
+  ...props
+}: React.ComponentProps<typeof Button> & {
+  card:
+    | {
+        ticket: Ticket;
+        menu: { projects: Project[]; plans: PlanChoice[] };
+        open: boolean;
+        onOpen: () => void;
+        onChooseStatus: (status: string) => void;
+      }
+    | undefined;
+}) {
+  if (!card) return <Button {...props} />;
+  return (
+    <TicketContextTarget
+      ticket={card.ticket}
+      projects={card.menu.projects}
+      plans={card.menu.plans}
+      open={card.open}
+      ring="card"
+      onOpen={card.onOpen}
+      onChooseStatus={card.onChooseStatus}
+    >
+      <Button {...props} />
+    </TicketContextTarget>
+  );
+}
 
 const BoardCard = memo(function BoardCard({
   ticket,
@@ -879,6 +1019,7 @@ const BoardCard = memo(function BoardCard({
   pending,
   failure,
   actions,
+  menu,
   copy = false,
   place,
   fresh = false,
@@ -897,6 +1038,8 @@ const BoardCard = memo(function BoardCard({
   pending: boolean;
   failure: TicketWorkspace["statusAction"]["failures"][string] | undefined;
   actions: CardActions;
+  /** Gives the card its right-click menu; absent on a picture of the card. */
+  menu?: { projects: Project[]; plans: PlanChoice[] } | undefined;
   /** A picture of the card in the air (the drag, a flight): it stays still. */
   copy?: boolean;
   /** Where the card sits (column and place in it); glides when it changes. */
@@ -1003,9 +1146,20 @@ const BoardCard = memo(function BoardCard({
           }
           disabled={dragging}
         >
-          <Button
+          <CardButton
             variant="card"
             size="card"
+            card={
+              !copy && menu
+                ? {
+                    ticket,
+                    menu,
+                    open: selected,
+                    onOpen: () => actions.openTicket(ticket.reference),
+                    onChooseStatus: (status) => actions.choose(ticket, status),
+                  }
+                : undefined
+            }
             data-board-reference={ticket.reference}
             aria-pressed={selected}
             aria-description={
@@ -1127,7 +1281,7 @@ const BoardCard = memo(function BoardCard({
                 )}
               </span>
             )}
-          </Button>
+          </CardButton>
         </Tooltip>
         {describedPrimary && (
           <span className="board-card-top board-card-tag-disclosure">

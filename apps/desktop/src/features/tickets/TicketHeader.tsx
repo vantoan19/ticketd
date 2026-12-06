@@ -8,21 +8,14 @@ import {
   Bell,
   ChevronDown,
   ChevronUp,
-  Copy,
   Download,
   Eye,
   FileText,
   History,
   Link2,
   Maximize2,
-  MessageSquare,
   Minimize2,
   MoreHorizontal,
-  Network,
-  Terminal,
-  Trash2,
-  Undo2,
-  Upload,
   X,
 } from "lucide-react";
 import { StatusIcon } from "./StatusIcon";
@@ -56,7 +49,6 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import {
-  publicationReason,
   usePublishTarget,
   usePublicationPreview,
 } from "./use-publication-preview";
@@ -72,13 +64,17 @@ import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { type Project, type Ticket } from "@/lib/api/client";
 import type { TicketListPosition } from "./useTicketWorkspace";
 import { useTicketTrash } from "./use-ticket-trash";
+import {
+  ChatAboutRow,
+  CopyForAgentRow,
+  CopyReferenceRow,
+  OpenInGraphRow,
+  PublishRow,
+  TrashRow,
+} from "./ticket-actions";
+import { contextCommand } from "./ticket-actions-support";
 import { useTicketChanged } from "./open-ticket";
 import "./ticket-detail.css";
-
-/** The shell command an agent runs to read this ticket's context. */
-function contextCommand(reference: string): string {
-  return `ticketd context ${reference} --relationships --activities --evidence`;
-}
 
 /**
  * The reference, list position, actions menu, and pane controls of a ticket.
@@ -427,21 +423,11 @@ export function TicketHeader({
                       </DropdownMenuLabel>
                     )}
                     <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        aria-label="Copy reference"
-                        aria-keyshortcuts={ariaKeyShortcuts(
-                          "ticket-copy-reference",
-                        )}
+                      <CopyReferenceRow
                         onSelect={() =>
                           void copyFromMenu("Reference", ticket.reference)
                         }
-                      >
-                        <Copy aria-hidden="true" />
-                        Copy reference
-                        <DropdownMenuShortcut>
-                          {shortcutLabel("ticket-copy-reference")}
-                        </DropdownMenuShortcut>
-                      </DropdownMenuItem>
+                      />
                       {sourceURL && (
                         <DropdownMenuItem
                           onSelect={() => void copyFromMenu("Link", sourceURL)}
@@ -461,22 +447,12 @@ export function TicketHeader({
                         <FileText aria-hidden="true" />
                         Copy as Markdown
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className="items-start"
-                        aria-label="Copy for an agent"
-                        aria-description={agentCommand}
+                      <CopyForAgentRow
+                        command={agentCommand}
                         onSelect={() =>
                           void copyFromMenu("Context command", agentCommand)
                         }
-                      >
-                        <Terminal aria-hidden="true" />
-                        <span className="flex min-w-0 flex-col">
-                          Copy for an agent
-                          <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
-                            {agentCommand}
-                          </span>
-                        </span>
-                      </DropdownMenuItem>
+                      />
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     {(!ticket.trashed || Boolean(chatAbout)) && (
@@ -525,22 +501,14 @@ export function TicketHeader({
                               </DropdownMenuItem>
                             </>
                           )}
-                          {chatAbout && (
-                            <DropdownMenuItem onSelect={chatAbout}>
-                              <MessageSquare aria-hidden="true" />
-                              Chat about this ticket
-                            </DropdownMenuItem>
-                          )}
+                          {chatAbout && <ChatAboutRow onSelect={chatAbout} />}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                       </>
                     )}
                     <DropdownMenuGroup>
                       {!ticket.trashed && onOpenGraph && (
-                        <DropdownMenuItem onSelect={onOpenGraph}>
-                          <Network aria-hidden="true" />
-                          Open in graph
-                        </DropdownMenuItem>
+                        <OpenInGraphRow onSelect={onOpenGraph} />
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
                         <History aria-hidden="true" />
@@ -556,24 +524,11 @@ export function TicketHeader({
                       {/* Only once a source that publishes is set up: without one
                     there is nothing to publish to, so nothing is offered. */}
                       {!ticket.source && target && (
-                        <DropdownMenuItem
-                          disabled={
-                            !preview ||
-                            (preview.eligibility.kind !== "eligible" &&
-                              preview.eligibility.reason !==
-                                "internal_attachments")
-                          }
+                        <PublishRow
+                          providerName={preview?.provider_name ?? target.name}
+                          preview={preview}
                           onSelect={() => setPublishing(true)}
-                          {...(preview &&
-                            preview.eligibility.kind !== "eligible" &&
-                            preview.eligibility.reason !==
-                              "internal_attachments" && {
-                              reason: publicationReason(preview),
-                            })}
-                        >
-                          <Upload aria-hidden="true" />
-                          Publish to {preview?.provider_name ?? target?.name}…
-                        </DropdownMenuItem>
+                        />
                       )}
                       {!ticket.trashed && (
                         <DropdownMenuItem
@@ -586,26 +541,15 @@ export function TicketHeader({
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
-                      {ticket.trashed ? (
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            void trash.setTrashed(ticket.reference, false)
-                          }
-                        >
-                          <Undo2 aria-hidden="true" />
-                          Restore
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() =>
-                            void trash.setTrashed(ticket.reference, true)
-                          }
-                        >
-                          <Trash2 aria-hidden="true" />
-                          Move to Trash
-                        </DropdownMenuItem>
-                      )}
+                      <TrashRow
+                        trashed={ticket.trashed}
+                        onSelect={() =>
+                          void trash.setTrashed(
+                            ticket.reference,
+                            !ticket.trashed,
+                          )
+                        }
+                      />
                     </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
