@@ -3512,7 +3512,7 @@ test("right-clicking a response offers Copy response, Save as Document and Add t
   clearQuotes("c1");
 });
 
-test("right-clicking a selection in a response shows the ⌘L key and quotes only the selection", async () => {
+test("right-clicking a selection in a response opens the selection menu, not the response menu", async () => {
   await open(
     one({ id: "c1", title: "Limiter" }, [
       youSaid,
@@ -3520,20 +3520,24 @@ test("right-clicking a selection in a response shows the ⌘L key and quotes onl
       inTurn(reply("r2", "The limiter is in.")),
     ]),
   );
-  clearQuotes("c1");
   const response = document.querySelector<HTMLElement>(".chat-ai")!;
   const range = document.createRange();
   range.selectNodeContents(response.querySelector("p")!);
   document.getSelection()?.removeAllRanges();
   document.getSelection()?.addRange(range);
   fireEvent.contextMenu(response.querySelector("p")!);
-  const item = screen.getByRole("menuitem", { name: /Add to chat/ });
-  expect(item.textContent?.trim()).toMatch(/L/);
-  fireEvent.click(item);
-  expect(quoteDraft("c1").map((quote) => quote.text)).toEqual([
-    "The limiter is in.",
+  const menu = await screen.findByRole("menu", { name: "Selection actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual([
+    expect.stringMatching(/^Copy/),
+    "Copy as Markdown quote",
+    expect.stringMatching(/^Add to chat/),
+    "Create ticket from selection…",
   ]);
-  clearQuotes("c1");
+  expect(screen.queryByRole("menu", { name: "Response actions" })).toBeNull();
 });
 
 test("right-clicking a code block leads with Copy code", async () => {

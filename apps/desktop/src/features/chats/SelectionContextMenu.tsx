@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/context-menu";
 import {
   readSelection,
+  setSelectionMenuOpener,
   requestAddToChat,
   type Selected,
 } from "@/features/chats/selection-source";
@@ -25,13 +26,6 @@ type Opened = {
   project: string | null;
   selection: Selected | null;
 };
-
-let openAt: ((event: MouseEvent, text: string) => void) | null = null;
-
-/** Opens the selection menu at the pointer of a `contextmenu` event. */
-export function openSelectionMenu(event: MouseEvent, text: string) {
-  openAt?.(event, text);
-}
 
 /**
  * The right-click menu of selected read-only text (description, Document,
@@ -68,7 +62,7 @@ export function SelectionContextMenu() {
         }),
       );
     };
-    openAt = open;
+    setSelectionMenuOpener(open);
     // TODO(S1 integration): replace with setSelectionMenuHandler(openSelectionMenu)
     // and delete this listener; the global guard then calls it at level 3.
     // Captured, so a selection wins over the menu of the row or card it sits in.
@@ -88,7 +82,7 @@ export function SelectionContextMenu() {
     document.addEventListener("contextmenu", onContextMenu, true);
     return () => {
       document.removeEventListener("contextmenu", onContextMenu, true);
-      if (openAt === open) openAt = null;
+      setSelectionMenuOpener(null);
     };
   }, []);
   return (

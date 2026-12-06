@@ -5,7 +5,7 @@ import {
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { useCopy } from "@/components/ui/record-link-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { RecordLink } from "@/components/ui/record-link";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Ticket } from "@/lib/api/client";
@@ -31,7 +31,7 @@ export function TicketParentLine({
   select: (reference: string) => void;
   onRemove?: () => void;
 }) {
-  const copy = useCopy();
+  const copy = useCopyText();
   return (
     <div className="ticket-parent-line">
       <ContextMenuTarget

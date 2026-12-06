@@ -40,7 +40,7 @@ import {
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { useCopy } from "@/components/ui/record-link-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -765,7 +765,7 @@ function EvidenceRows({
   onDelete: () => void;
 }) {
   const { Item, Separator } = useMenuParts();
-  const copied = useCopy();
+  const copied = useCopyText();
   return (
     <>
       <Item onSelect={onEdit}>

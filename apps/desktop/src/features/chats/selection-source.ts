@@ -79,3 +79,14 @@ export function readSelection(): Selected | null {
     }),
   };
 }
+
+type Opener = (event: MouseEvent, text: string) => void;
+let opener: Opener | null = null;
+
+/** The mounted selection menu registers how it opens at a pointer; null when it unmounts. */
+export const setSelectionMenuOpener = (next: Opener | null) => {
+  opener = next;
+};
+
+/** Opens the selection menu at the pointer of a `contextmenu` event over selected text. */
+export const openSelectionMenu: Opener = (event, text) => opener?.(event, text);

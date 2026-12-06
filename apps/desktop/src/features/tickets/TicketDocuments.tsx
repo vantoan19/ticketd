@@ -15,7 +15,7 @@ import {
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { useCopy } from "@/components/ui/record-link-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { IconButton } from "@/components/ui/icon-button";
@@ -48,7 +48,7 @@ export function DocumentRow({
   cardWidth: number;
 }) {
   const openDocument = useContext(DocumentNavigation);
-  const copy = useCopy();
+  const copy = useCopyText();
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const origin = link.explicit
     ? "Linked"

@@ -15,7 +15,7 @@ import {
   ContextMenuSeparator,
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
-import { useCopy } from "@/components/ui/record-link-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -169,7 +169,7 @@ function LinkedRowRows({
   onOpen: () => void;
   onRemove: (row: LinkRow) => void;
 }) {
-  const copy = useCopy();
+  const copy = useCopyText();
   return (
     <>
       <ContextMenuItem onSelect={onOpen}>

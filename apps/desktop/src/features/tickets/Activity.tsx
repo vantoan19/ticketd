@@ -56,7 +56,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { useCopy } from "@/components/ui/record-link-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import {
   Bot,
   ChevronRight,
@@ -1597,7 +1597,7 @@ function UpdateRows({
   onDelete: () => void;
 }) {
   const { Item, Separator } = useMenuParts();
-  const copy = useCopy();
+  const copy = useCopyText();
   return (
     <>
       <Item disabled={editing} onSelect={() => onReply(note.brief)}>

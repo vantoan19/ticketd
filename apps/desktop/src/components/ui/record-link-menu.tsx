@@ -12,21 +12,7 @@ import {
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { useStatusLine } from "@/components/ui/use-status-line";
-import { writeClipboard } from "@/lib/clipboard";
-
-/** Copies `text` and says so on the pane's status line, or why it could not. */
-export function useCopy() {
-  const statusLine = useStatusLine();
-  return (label: string, text: string) =>
-    void writeClipboard(text).then((failure) =>
-      statusLine.show(
-        failure === null
-          ? { message: `Copied ${label}` }
-          : { message: `Couldn't copy ${label}: ${failure}.`, tone: "error" },
-      ),
-    );
-}
+import { useCopyText } from "@/components/ui/use-copy-text";
 
 /**
  * The right-click menu of a record named in running text (a RecordLink or a
@@ -50,7 +36,7 @@ export function RecordChipMenu({
   onOpen: () => void;
   onOpenBeside?: (() => void) | null | undefined;
 }) {
-  const copy = useCopy();
+  const copy = useCopyText();
   return (
     <ContextMenuTarget
       label={label}
@@ -97,7 +83,7 @@ export function ExternalLinkMenu({
   href: string;
   onOpen: () => void;
 }) {
-  const copy = useCopy();
+  const copy = useCopyText();
   return (
     <ContextMenuTarget
       label="Link actions"
