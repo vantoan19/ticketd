@@ -99,7 +99,6 @@ export function BulkActions({
     SubContent,
     RadioGroup,
     RadioItem,
-    CheckboxItem,
     Separator,
     Shortcut,
     Meta,
@@ -322,37 +321,24 @@ export function BulkActions({
             <>
               {(vocabulary?.groups.length ?? 0) > 0 && <Separator />}
               <Label>Tags</Label>
-              {otherTags.map((name) => {
-                const n = withTag(name);
-                // A free tag is a check, as in the one-ticket menu: the menu
-                // stays open while several are toggled.
-                return (
-                  <CheckboxItem
-                    key={`other:${name}`}
-                    checked={n === count}
-                    disabled={bulk.pending}
-                    onCheckedChange={() =>
-                      n === count
-                        ? organize(
-                            { remove_tags: [name] },
-                            `Removed tag “${name}” from ${ticketsLabel(count)}`,
-                          )
-                        : organize(
-                            { add_tags: [name] },
-                            `Added tag “${name}” to ${ticketsLabel(count)}`,
-                          )
-                    }
-                  >
-                    <TagChoiceIcon />
-                    {name}
-                    {n > 0 && n < count && (
-                      <Meta>
-                        {n} of {count}
-                      </Meta>
-                    )}
-                  </CheckboxItem>
-                );
-              })}
+              {otherTags.map((name) =>
+                choice(
+                  `other:${name}`,
+                  withTag(name),
+                  <TagChoiceIcon />,
+                  name,
+                  () =>
+                    withTag(name) === count
+                      ? organize(
+                          { remove_tags: [name] },
+                          `Removed tag “${name}” from ${ticketsLabel(count)}`,
+                        )
+                      : organize(
+                          { add_tags: [name] },
+                          `Added tag “${name}” to ${ticketsLabel(count)}`,
+                        ),
+                ),
+              )}
             </>
           )}
           <Separator />
