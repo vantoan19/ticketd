@@ -178,3 +178,208 @@ fn the_ledger_matches_the_ladder() {
          old migration step: undo that, and add a new step instead."
     );
 }
+
+fn dump_table_rows(connection: &Connection, table: &str) -> Vec<Vec<String>> {
+    let mut statement = connection
+        .prepare(&format!("SELECT * FROM \"{table}\""))
+        .unwrap();
+    let columns = statement.column_count();
+    statement
+        .query_map([], |row| {
+            let mut values = Vec::with_capacity(columns);
+            for index in 0..columns {
+                let value = match row.get_ref(index)? {
+                    rusqlite::types::ValueRef::Null => "NULL".to_owned(),
+                    rusqlite::types::ValueRef::Integer(n) => format!("I:{n}"),
+                    rusqlite::types::ValueRef::Real(f) => format!("R:{f}"),
+                    rusqlite::types::ValueRef::Text(bytes) => {
+                        format!("T:{}", String::from_utf8_lossy(bytes))
+                    }
+                    rusqlite::types::ValueRef::Blob(bytes) => format!("B:{}", bytes.len()),
+                };
+                values.push(value);
+            }
+            Ok(values)
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn assert_template_workspace_matches_ladder(workspace_path: &Path) {
+    let ladder = scratch(FORMAT_VERSION).unwrap();
+    let cloned = Connection::open(workspace_path).unwrap();
+
+    assert_eq!(user_version(&cloned).unwrap(), FORMAT_VERSION);
+    assert_eq!(
+        Objects::read(&cloned).unwrap(),
+        Objects::read(&ladder).unwrap(),
+        "template-created Workspace schema objects must match a fresh ladder migration"
+    );
+
+    let fk_violations: i64 = cloned
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk_violations, 0);
+
+    let integrity: String = cloned
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+
+    let objects = Objects::read(&ladder).unwrap();
+    for table in &objects.tables {
+        if matches!(
+            table.as_str(),
+            "attachment_workspace" | "chat_workspace_generation"
+        ) {
+            continue;
+        }
+        if table == "device" && !cfg!(feature = "test-device-code") {
+            let code: String = cloned
+                .query_row("SELECT code FROM device WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(code.len(), 2);
+            assert!(code.bytes().all(|b| b.is_ascii_uppercase()));
+            continue;
+        }
+        assert_eq!(
+            dump_table_rows(&cloned, table),
+            dump_table_rows(&ladder, table),
+            "table `{table}` rows differ between ladder migration and template clone; \
+             if a new migration seeds non-deterministic values, refresh them in \
+             format::refresh_cloned_workspace_identity"
+        );
+    }
+}
+
+#[test]
+fn empty_workspace_template_matches_ladder_and_refreshes_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let first_path = dir.path().join("first.sqlite3");
+    let second_path = dir.path().join("second.sqlite3");
+
+    let first = crate::Workspace::open(&first_path).unwrap();
+    let second = crate::Workspace::open(&second_path).unwrap();
+    drop(first);
+    drop(second);
+
+    assert_template_workspace_matches_ladder(&first_path);
+    assert_template_workspace_matches_ladder(&second_path);
+
+    let gen_first: String = Connection::open(&first_path)
+        .unwrap()
+        .query_row(
+            "SELECT generation FROM chat_workspace_generation WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let gen_second: String = Connection::open(&second_path)
+        .unwrap()
+        .query_row(
+            "SELECT generation FROM chat_workspace_generation WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(&gen_first).is_ok());
+    assert!(uuid::Uuid::parse_str(&gen_second).is_ok());
+    assert_ne!(
+        gen_first, gen_second,
+        "each template-cloned Workspace must receive its own chat_workspace_generation"
+    );
+
+    let ws_id_first: String = Connection::open(&first_path)
+        .unwrap()
+        .query_row(
+            "SELECT id FROM attachment_workspace WHERE singleton = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let ws_id_second: String = Connection::open(&second_path)
+        .unwrap()
+        .query_row(
+            "SELECT id FROM attachment_workspace WHERE singleton = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(&ws_id_first).is_ok());
+    assert!(uuid::Uuid::parse_str(&ws_id_second).is_ok());
+    assert_ne!(
+        ws_id_first, ws_id_second,
+        "each template-cloned Workspace must receive its own attachment_workspace id"
+    );
+}
+
+#[test]
+fn shared_template_file_populates_once_and_clones_identically() {
+    let dir = tempfile::tempdir().unwrap();
+    let template_path = dir.path().join("nested").join("template.sqlite3");
+    assert!(!has_valid_template_header(&template_path).unwrap());
+
+    ensure_shared_template_file(&template_path).unwrap();
+    assert!(has_valid_template_header(&template_path).unwrap());
+
+    // A second call reuses the populated file without failing.
+    ensure_shared_template_file(&template_path).unwrap();
+
+    let first_path = dir.path().join("ws1.sqlite3");
+    let second_path = dir.path().join("ws2.sqlite3");
+    clone_empty_workspace_from_file(&template_path, &first_path, rusqlite::OpenFlags::default())
+        .unwrap();
+    clone_empty_workspace_from_file(&template_path, &second_path, rusqlite::OpenFlags::default())
+        .unwrap();
+
+    assert_template_workspace_matches_ladder(&first_path);
+    assert_template_workspace_matches_ladder(&second_path);
+
+    let gen_first: String = Connection::open(&first_path)
+        .unwrap()
+        .query_row(
+            "SELECT generation FROM chat_workspace_generation WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let gen_second: String = Connection::open(&second_path)
+        .unwrap()
+        .query_row(
+            "SELECT generation FROM chat_workspace_generation WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(gen_first, gen_second);
+
+    let ws_id_first: String = Connection::open(&first_path)
+        .unwrap()
+        .query_row(
+            "SELECT id FROM attachment_workspace WHERE singleton = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let ws_id_second: String = Connection::open(&second_path)
+        .unwrap()
+        .query_row(
+            "SELECT id FROM attachment_workspace WHERE singleton = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(ws_id_first, ws_id_second);
+
+    // Objects read from the template file match scratch(FORMAT_VERSION).
+    let template_conn =
+        Connection::open_with_flags(&template_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert_eq!(
+        Objects::read(&template_conn).unwrap(),
+        Objects::read(&scratch(FORMAT_VERSION).unwrap()).unwrap()
+    );
+}

@@ -2,6 +2,18 @@
 # uses the default profile. The tests are IO-bound (they create temporary Workspaces and
 # processes), so the CI profile is tuned from measured runs; see docs/agents/quality.md.
 
+experimental = ["setup-scripts"]
+
+[scripts.setup.workspace-template]
+# Allocates a unique per-run temp path for TICKETD_TEST_TEMPLATE_DB via $NEXTEST_ENV.
+# The first test process builds the empty Workspace from format::LADDER into that file once;
+# every other process in the run clones it instead of replaying all migration steps.
+command = ["node", "scripts/nextest-workspace-template.mjs"]
+
+[[profile.default.scripts]]
+filter = 'rdeps(ticketd-core)'
+setup = 'workspace-template'
+
 [profile.ci]
 # A flaky test must stay visible (#533), so a failure is never retried into a pass.
 retries = 0

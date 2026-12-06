@@ -58,7 +58,7 @@ webkit2gtk = "2"
 [dev-dependencies]
 zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
-ticketd-core = { workspace = true, features = ["fake-remote"] }
+ticketd-core = { workspace = true, features = ["fake-remote", "test-template-db"] }
 tempfile = "3"
 # The runtime trace holds the write lock as another process would.
 rusqlite = { version = "0.37", features = ["bundled"] }
