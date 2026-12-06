@@ -60,7 +60,8 @@ enum Call {
     ListSessions,
     Open(SessionStart),
     Configure(SettingKey, String),
-    Prompt(NativeTurnId),
+    /// A Prompt of a Turn, numbered in the order it was written: 0 starts the Turn.
+    Prompt(NativeTurnId, u64),
 }
 
 /// The tool the main agent calls to start a sub-agent. It completes at launch and names
@@ -202,6 +203,20 @@ struct Prompt {
     cancelled_approvals: HashSet<acp::ToolCallId>,
     /// Root `manage_subagents` calls awaiting ACP completion before confirming stop directives.
     pending_manage_subagents: HashMap<acp::ToolCallId, Option<Value>>,
+    /// Prompts written for this Turn (the start is number 0) and not yet answered. A steer is
+    /// a Prompt written while the earlier ones run; the Turn ends with the last of them.
+    in_flight: usize,
+    next_seq: u64,
+    /// Steers written and not yet answered, by Prompt number.
+    steers: HashMap<u64, SubmissionId>,
+    /// The first outcome other than completion an earlier Prompt reported.
+    earlier_outcome: Option<TurnOutcome>,
+    /// Which steer segment items belong to: 0 until the first steer.
+    segment: usize,
+    /// A steer's pre-steer chunks can still arrive until the next usage update.
+    boundary_pending: bool,
+    /// Requests the runtime already held when this segment began.
+    requests_before_segment: usize,
 }
 
 impl Prompt {
@@ -222,10 +237,51 @@ impl Prompt {
             denied: HashSet::new(),
             cancelled_approvals: HashSet::new(),
             pending_manage_subagents: HashMap::new(),
+            in_flight: 1,
+            next_seq: 1,
+            steers: HashMap::new(),
+            earlier_outcome: None,
+            segment: 0,
+            boundary_pending: false,
+            requests_before_segment: 0,
         }
     }
+    /// An item ID of the current segment. The first segment keeps the Turn's plain IDs.
+    fn scoped(&self, tail: &str) -> String {
+        match self.segment {
+            0 => format!("{}:{tail}", self.turn.0),
+            segment => format!("{}:seg{segment}:{tail}", self.turn.0),
+        }
+    }
+    /// Closes the open message and thought, so what the harness says after a steer starts
+    /// new items.
+    fn close_open_items(&mut self, events: &mut Vec<EventKind>) {
+        self.flush_message(events);
+        if !self.thought.is_empty() {
+            events.push(self.take_thought(false));
+        }
+        self.checkpointed_thought_bytes = 0;
+    }
+    /// Starts the segment a steer's work belongs to.
+    fn begin_steer(
+        &mut self,
+        submission: SubmissionId,
+        requests_held: usize,
+        events: &mut Vec<EventKind>,
+    ) -> u64 {
+        self.close_open_items(events);
+        self.segment += 1;
+        self.message_number = 0;
+        self.boundary_pending = true;
+        self.requests_before_segment = requests_held;
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.in_flight += 1;
+        self.steers.insert(seq, submission);
+        seq
+    }
     fn message_item(&self) -> NativeItemId {
-        NativeItemId::new(format!("{}:message:{}", self.turn.0, self.message_number))
+        NativeItemId::new(self.scoped(&format!("message:{}", self.message_number)))
     }
     fn append_message(&mut self, text: &str) -> String {
         if text.is_empty() {
@@ -298,7 +354,7 @@ impl Prompt {
     fn thinking(&self, running: bool, text: String) -> EventKind {
         EventKind::ReasoningUpdated {
             turn: self.turn.clone(),
-            item: NativeItemId::new(format!("{}:thought", self.turn.0)),
+            item: NativeItemId::new(self.scoped("thought")),
             running,
             started_at: None,
             ended_at: None,
@@ -755,6 +811,8 @@ struct Session {
     children: BTreeMap<String, TrackedChild>,
     image_input: bool,
     prompt: Option<Prompt>,
+    /// Where a steer's flush of the open items goes the moment it is written.
+    steer_events: Option<mpsc::Sender<RuntimeEvent>>,
     attachment_files: Vec<AttachmentFiles>,
     configs: Vec<acp::SessionConfigOption>,
     permission_policy: PermissionPolicy,
@@ -976,12 +1034,22 @@ impl Session {
                 };
             }
             acp::SessionUpdate::UsageUpdate(usage) if usage.size > 0 => {
-                return vec![EventKind::ContextUsage(ContextUsage {
+                let mut events = Vec::new();
+                // A usage update ends a model step: pre-steer text still arriving after the
+                // steer was written closes here, before the steer's own chunks begin.
+                if let Some(prompt) = self.prompt.as_mut()
+                    && std::mem::take(&mut prompt.boundary_pending)
+                {
+                    events = self.pending_brain_events.drain(..).collect();
+                    prompt.close_open_items(&mut events);
+                }
+                events.push(EventKind::ContextUsage(ContextUsage {
                     used: usage.used,
                     window: usage.size,
                     categories: Vec::new(),
                     compacts_at: None,
-                })];
+                }));
+                return events;
             }
             _ => {}
         }
@@ -1291,7 +1359,7 @@ impl Session {
         };
         // The peer can reuse a wire ID in a later Prompt. Its earlier approval
         // stays stale, including while an approval with the same wire ID is open.
-        let native = NativeRequestId::new(format!("{}:{id}", prompt.turn.0));
+        let native = NativeRequestId::new(prompt.scoped(&id.to_string()));
         if self.runtime.has_request(&native) {
             return (Vec::new(), None);
         }
@@ -1302,7 +1370,12 @@ impl Session {
                 Some(Response::Immediate(cancelled_permission(&id))),
             );
         }
-        if self.runtime.request_count() >= MAX_PERMISSION_REQUESTS_PER_PROMPT {
+        if self
+            .runtime
+            .request_count()
+            .saturating_sub(prompt.requests_before_segment)
+            >= MAX_PERMISSION_REQUESTS_PER_PROMPT
+        {
             return refused(
                 id,
                 -32000,
@@ -1408,7 +1481,7 @@ impl Session {
         (events, None)
     }
 
-    fn finished(&mut self, turn: NativeTurnId, reply: &Reply) -> Vec<EventKind> {
+    fn finished(&mut self, turn: NativeTurnId, seq: u64, reply: &Reply) -> Vec<EventKind> {
         let matches_turn = self
             .prompt
             .as_ref()
@@ -1416,30 +1489,84 @@ impl Session {
         if !matches_turn {
             return Vec::new();
         }
-        let (submission, thought_nonempty, quota_diagnostic) = {
-            let Some(prompt) = self.prompt.as_ref() else {
+        let (submission, thought_nonempty, quota_diagnostic, settled_last) = {
+            let Some(prompt) = self.prompt.as_mut() else {
                 return Vec::new();
             };
+            let submission = if seq == 0 {
+                prompt.submission.clone()
+            } else {
+                match prompt.steers.remove(&seq) {
+                    Some(steer) => steer,
+                    None => return Vec::new(),
+                }
+            };
+            prompt.in_flight = prompt.in_flight.saturating_sub(1);
             (
-                prompt.submission.clone(),
+                submission,
                 !prompt.thought.is_empty(),
                 prompt.quota_diagnostic.clone(),
+                prompt.in_flight == 0,
             )
         };
         let processing = self.runtime.processing(submission.clone(), turn.clone());
-        if let Err(error) = reply
-            && processing.is_some()
-            && matches!(error.code, -32601 | -32602)
-        {
-            self.prompt = None;
-            self.runtime
-                .end_turn(turn, prompt_outcome(reply), |_| Default::default());
-            return vec![EventKind::SubmissionEvidence {
+        let refused = reply
+            .as_ref()
+            .err()
+            .is_some_and(|error| matches!(error.code, -32601 | -32602));
+        if refused && processing.is_some() {
+            let evidence = EventKind::SubmissionEvidence {
                 submission,
                 evidence: DeliveryEvidence::Rejected {
-                    reason: error.message.clone(),
+                    reason: reply
+                        .as_ref()
+                        .err()
+                        .map(|e| e.message.clone())
+                        .unwrap_or_default(),
                 },
-            }];
+            };
+            if seq != 0 && !settled_last {
+                // The steer never ran; the Turn goes on with the Prompts still in flight.
+                let mut events = self.drain_pending_brain_events();
+                events.push(evidence);
+                return events;
+            }
+            let earlier = self
+                .prompt
+                .as_mut()
+                .and_then(|prompt| prompt.earlier_outcome.take());
+            self.prompt = None;
+            let outcome = if seq == 0 {
+                prompt_outcome(reply)
+            } else {
+                earlier.unwrap_or(TurnOutcome::Completed)
+            };
+            self.runtime.end_turn(turn, outcome, |_| Default::default());
+            return vec![evidence];
+        }
+        if !settled_last {
+            // An earlier Prompt answers when a steer overtakes it. The Turn is still running:
+            // the steers written after it are being worked on.
+            let outcome = prompt_outcome(reply);
+            let mut events = self.drain_pending_brain_events();
+            events.extend(processing);
+            if let Some(prompt) = self.prompt.as_mut() {
+                if outcome != TurnOutcome::Completed && prompt.earlier_outcome.is_none() {
+                    prompt.earlier_outcome = Some(outcome.clone());
+                }
+                if outcome == TurnOutcome::Completed {
+                    let later: Vec<_> = prompt
+                        .steers
+                        .iter()
+                        .filter(|(later, _)| **later > seq)
+                        .map(|(_, steer)| steer.clone())
+                        .collect();
+                    for steer in later {
+                        events.extend(self.runtime.processing(steer, turn.clone()));
+                    }
+                }
+            }
+            return events;
         }
         let mut events = self.drain_pending_brain_events();
         events.extend(processing);
@@ -1449,11 +1576,16 @@ impl Session {
                 events.push(prompt.take_thought(false));
             }
         }
-        let outcome = match (prompt_outcome(reply), quota_diagnostic) {
-            (TurnOutcome::Completed, Some(diagnostic)) => {
+        let earlier = self
+            .prompt
+            .as_mut()
+            .and_then(|prompt| prompt.earlier_outcome.take());
+        let outcome = match (prompt_outcome(reply), quota_diagnostic, earlier) {
+            (TurnOutcome::Completed, Some(diagnostic), _) => {
                 TurnOutcome::Failed(problem(ProblemKind::QuotaExhausted, diagnostic))
             }
-            (outcome, _) => outcome,
+            (TurnOutcome::Completed, None, Some(earlier)) => earlier,
+            (outcome, _, _) => outcome,
         };
         // Synchronous bounded drain before TurnEnded / SubAgentEnded so every child event
         // (including any previously queued brain_poller suffix) strictly precedes TurnEnded
@@ -1976,7 +2108,7 @@ impl Peer for Session {
     fn replied(&mut self, call: Call, reply: &Reply, _: bool) -> Vec<EventKind> {
         match (call, reply) {
             (Call::Open(start), Ok(value)) => self.opened(start, value),
-            (Call::Prompt(turn), reply) => self.finished(turn, reply),
+            (Call::Prompt(turn, seq), reply) => self.finished(turn, seq, reply),
             (Call::Configure(setting, wanted), Ok(value)) => {
                 self.configured(setting, wanted, value)
             }
@@ -2034,6 +2166,7 @@ impl Peer for Session {
     fn disconnected(&mut self) {
         self.runtime.disconnected();
         self.prompt = None;
+        self.steer_events = None;
         self.executes.clear();
         self.children.clear();
         self.pending_brain_events.clear();
@@ -2299,6 +2432,7 @@ impl AcpRuntime {
             permit.send(RuntimeEvent { generation, kind });
         }
         state.peer.settings_confirmed = true;
+        state.peer.steer_events = Some(events.clone());
         let poller = (!state.peer.native_subagents)
             .then(|| {
                 state
@@ -2697,6 +2831,7 @@ impl HarnessRuntime for AcpRuntime {
             attachments,
         } = submission;
         let rpc = &self.connection;
+        let is_steer = matches!(kind, crate::SubmissionKind::Steer { .. });
         if let Err(refusal) = rpc.check_generation(generation) {
             return DispatchOutcome::NotSent(refusal);
         }
@@ -2721,12 +2856,40 @@ impl HarnessRuntime for AcpRuntime {
         };
         let result = rpc
             .send_request("session/prompt", |session| {
-                session.runtime.check_submission(&kind, false)?;
+                session.runtime.check_submission(&kind, true)?;
                 let id = session.id.clone().ok_or(Refusal::RuntimeClosed)?;
+                if let crate::SubmissionKind::Steer { expected_turn } = &kind {
+                    // A stopped turn takes no more work.
+                    if session.runtime.interrupted(expected_turn) {
+                        return Err(Refusal::TurnMismatch {
+                            active: Some(expected_turn.clone()),
+                        });
+                    }
+                    if !session
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|prompt| prompt.turn == *expected_turn)
+                    {
+                        return Err(Refusal::TurnMismatch { active: None });
+                    }
+                }
                 let request = acp::PromptRequest::new(id, prompt);
                 let params = params(request).map_err(|_| Refusal::Unsupported)?;
                 if let Some(files) = files {
                     session.attachment_files.push(files);
+                }
+                if let crate::SubmissionKind::Steer { expected_turn } = kind {
+                    // The steer is another Prompt of the running Turn: nothing is cancelled.
+                    session.runtime.submission_written(&submission);
+                    let held = session.runtime.request_count();
+                    let mut flushed = Vec::new();
+                    let Some(prompt) = session.prompt.as_mut() else {
+                        return Err(Refusal::TurnMismatch { active: None });
+                    };
+                    let seq = prompt.begin_steer(submission, held, &mut flushed);
+                    session.pending_brain_events.extend(flushed);
+                    session.brain_wake.notify_one();
+                    return Ok((params, Call::Prompt(expected_turn, seq)));
                 }
                 let turn = NativeTurnId::new(uuid::Uuid::new_v4().to_string());
                 session.runtime.turn_started(&turn);
@@ -2734,9 +2897,16 @@ impl HarnessRuntime for AcpRuntime {
                 let model = settings::select(&session.configs, SettingKey::Model)
                     .map(|(_, select)| select.current_value.0.to_string());
                 session.prompt = Some(Prompt::new(turn.clone(), submission, model));
-                Ok((params, Call::Prompt(turn)))
+                Ok((params, Call::Prompt(turn, 0)))
             })
             .await;
+        if result.is_ok() && is_steer {
+            // What the steer closed reaches the Chat now, ahead of anything the steer starts.
+            let mut state = rpc.state();
+            if let Some(events) = state.peer.steer_events.clone() {
+                let _ = state.peer.flush_pending_brain_events(&events, generation);
+            }
+        }
         match result {
             Ok(_) => DispatchOutcome::Written,
             Err(WriteFailure::Refused(refusal)) => DispatchOutcome::NotSent(refusal),
