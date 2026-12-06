@@ -20,8 +20,8 @@ export function SettingsSection({
   ...sectionProps
 }: {
   title: ReactNode;
-  /** A group nested inside another section uses a level 3 heading. */
-  level?: 2 | 3;
+  /** A group nested inside another section uses a deeper heading level. */
+  level?: 2 | 3 | 4;
   /** A muted line under the title, at most 520px wide. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */

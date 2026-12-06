@@ -4542,7 +4542,18 @@ test.each([
   {
     case: "no guide",
     guide: null,
+    source: undefined,
     text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "a Project No guide override",
+    guide: null,
+    source: {
+      kind: "project_none" as const,
+      project_id: "p1",
+      project_name: "Billing",
+    },
+    text: "No workflow guide was sent (turned off for Billing).",
   },
   {
     case: "an unavailable guide",
@@ -4552,12 +4563,20 @@ test.each([
       changed: false,
       available: false,
     },
+    source: undefined,
     text: "Everyday workflow",
   },
 ])(
   "the Chat context reports $case without an Open guide action",
-  async ({ guide, text }) => {
-    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+  async ({ guide, source, text }) => {
+    await open(
+      one({
+        id: "c1",
+        title: "Limiter",
+        workflow_guide: guide,
+        ...(source && { workflow_guide_source: source }),
+      }),
+    );
     fireEvent.click(button(/^Folder web-app/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
@@ -4570,6 +4589,37 @@ test.each([
     expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
   },
 );
+
+test("the Chat context labels a frozen Project workflow guide with its Project", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-2",
+        title: "Billing workflow",
+        changed: false,
+        available: true,
+        project_id: "p1",
+        project_name: "Billing",
+      },
+      workflow_guide_source: {
+        kind: "project",
+        project_id: "p1",
+        project_name: "Billing",
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = within(panel.getByRole("region", { name: "Workflow guide" }));
+  expect(guide.getByText("Billing workflow")).toBeTruthy();
+  expect(
+    guide.getByText("Workflow guide for Billing, sent with the first message."),
+  ).toBeTruthy();
+});
 
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();

@@ -4,7 +4,7 @@ import { Count } from "@/components/ui/count";
 
 /**
  * The heading row every section shares: a title in the heading role (`level`
- * picks h1 to h3, default h3), an optional `count`, optional controls after
+ * picks h1 to h4, default h3), an optional `count`, optional controls after
  * it (`children`: a segmented control, progress, a caption), and `actions`
  * pushed to the end. `caption` is a muted line of its own under the row. Space,
  * not a hairline, sets sections apart (DESIGN.md section 8).
@@ -25,7 +25,7 @@ export function SectionHeader({
 }: {
   title: ReactNode;
   titleId?: string;
-  level?: 1 | 2 | 3;
+  level?: 1 | 2 | 3 | 4;
   count?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;

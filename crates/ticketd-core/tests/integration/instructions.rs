@@ -2266,3 +2266,40 @@ fn for_folder_matches_nonexistent_nested_paths_and_rejects_parent_traversal() {
         );
     }
 }
+
+#[test]
+fn archived_project_topic_document_cannot_be_pinned_or_unpinned() {
+    use ticketd_core::{Error, InstructionMode, InstructionTopic};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Legacy", repo.to_str().unwrap())
+        .unwrap();
+    let doc = workspace
+        .create_project_topic_instructions(
+            &project.id,
+            InstructionTopic::Tickets,
+            "Legacy rules",
+            InstructionMode::Append,
+        )
+        .unwrap();
+
+    // Archiving blocks pinning an unpinned Project topic Document.
+    workspace.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        workspace.set_document_pin(&doc.id, true),
+        Err(Error::ProjectArchived(_))
+    ));
+
+    // Reactivating allows pinning; archiving again blocks unpinning.
+    workspace.set_project_archived(&project.id, false).unwrap();
+    workspace.set_document_pin(&doc.id, true).unwrap();
+    workspace.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        workspace.set_document_pin(&doc.id, false),
+        Err(Error::ProjectArchived(_))
+    ));
+}

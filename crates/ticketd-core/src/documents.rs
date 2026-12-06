@@ -736,17 +736,21 @@ impl Workspace {
     }
 
     pub fn set_document_pin(&mut self, id: &str, pinned: bool) -> Result<(), Error> {
-        self.show_document(id)?;
-        if pinned {
-            self.connection.execute(
-                "INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)",
-                [id],
-            )?;
-        } else {
-            self.connection
-                .execute("DELETE FROM document_pins WHERE document_id = ?1", [id])?;
-        }
-        Ok(())
+        self.in_write_scope(|workspace| {
+            let doc = workspace.show_document(id)?;
+            ensure_document_project_active(&workspace.connection, &doc)?;
+            if pinned {
+                workspace.connection.execute(
+                    "INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)",
+                    [id],
+                )?;
+            } else {
+                workspace
+                    .connection
+                    .execute("DELETE FROM document_pins WHERE document_id = ?1", [id])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn set_document_tag(&mut self, id: &str, tag: &str, present: bool) -> Result<(), Error> {

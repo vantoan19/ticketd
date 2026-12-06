@@ -1026,13 +1026,7 @@ impl Workspace {
                 },
             )?;
             if let Some(mode) = mode {
-                workspace.connection.execute(
-                    "UPDATE documents
-                     SET instruction_mode = ?2,
-                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                     WHERE id = ?1 AND instruction_mode IS NOT ?2",
-                    params![saved.id, mode.as_str()],
-                )?;
+                update_instruction_mode(&workspace.connection, &saved.id, mode)?;
                 saved = workspace.show_document(&saved.id)?;
             }
             InstructionDocument::new(saved)
@@ -1109,13 +1103,7 @@ impl Workspace {
             if current.trashed {
                 return Err(Error::DocumentTrashed(id));
             }
-            workspace.connection.execute(
-                "UPDATE documents
-                 SET instruction_mode = ?2,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1 AND instruction_mode IS NOT ?2",
-                params![id, mode.as_str()],
-            )?;
+            update_instruction_mode(&workspace.connection, &id, mode)?;
             workspace.show_document(&id)
         })
     }
@@ -1368,7 +1356,8 @@ impl Workspace {
         project_ids: &[String],
     ) -> Result<Document, Error> {
         // Restoring the Document clears the Trash markers. Read them first so an
-        // Undo only reselects the guide on Projects still carrying this choice.
+        // Undo only reselects the guide on Projects still carrying this choice
+        // (including archived Projects whose choice was cleared when the shared guide was trashed).
         let projects = {
             let mut statement = self.connection.prepare(
                 "SELECT id FROM projects WHERE trashed_workflow_guide_id = ?1
@@ -1388,6 +1377,7 @@ impl Workspace {
             self.choose_workflow_guide(Some(id))?;
         }
         for project_id in projects {
+            crate::sync::cancel_waiting_project_guide(&self.connection, &project_id)?;
             self.connection.execute(
                 "UPDATE projects
                  SET workflow_guide_mode = 'guide',
@@ -1410,6 +1400,21 @@ impl Workspace {
         }
         Ok(document)
     }
+}
+
+fn update_instruction_mode(
+    connection: &Connection,
+    id: &str,
+    mode: InstructionMode,
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE documents
+         SET instruction_mode = ?2,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND instruction_mode IS NOT ?2",
+        params![id, mode.as_str()],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

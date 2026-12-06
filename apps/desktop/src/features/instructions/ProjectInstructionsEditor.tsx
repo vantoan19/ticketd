@@ -279,7 +279,7 @@ export function ProjectInstructionsEditor({
         <>
           <SettingsSection
             title="Workflow guide"
-            level={inline ? 3 : 2}
+            level={inline ? 4 : 2}
             caption={
               readOnly
                 ? undefined
@@ -290,7 +290,7 @@ export function ProjectInstructionsEditor({
           </SettingsSection>
           <SettingsSection
             title="Topic instructions"
-            level={inline ? 3 : 2}
+            level={inline ? 4 : 2}
             caption={
               readOnly
                 ? undefined

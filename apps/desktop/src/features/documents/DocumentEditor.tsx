@@ -1918,7 +1918,7 @@ function RecoveredDocumentEditor({
               <IconButton
                 label={pinned ? "Unpin Document" : "Pin Document"}
                 aria-pressed={pinned}
-                disabled={pinDisabled}
+                disabled={pinDisabled || instructionLocked}
                 onClick={onTogglePin}
               >
                 <Pin fill={pinned ? "currentColor" : "none"} />

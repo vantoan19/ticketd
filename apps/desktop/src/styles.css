@@ -2059,7 +2059,7 @@ body:has([data-slot="dialog-overlay"])
   font-weight: 400;
   letter-spacing: normal;
 }
-.ui-section-header > :is(h1, h2, h3) {
+.ui-section-header > :is(h1, h2, h3, h4) {
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: 20px;

@@ -47,7 +47,13 @@ const topic = document("topic", "Instructions for tickets", {
 });
 const items = [everyday, revised, topic];
 
-function renderDocuments(scoped: (typeof projectTopic)[] = []) {
+function renderDocuments(
+  scoped: (typeof projectTopic)[] = [],
+  options?: {
+    initiallyTrashed?: string[];
+    onCommandsChange?: Parameters<typeof Documents>[0]["onCommandsChange"];
+  },
+) {
   const current = [
     ...items,
     ...scoped.filter((entry) => !entry.instruction_project.archived),
@@ -55,7 +61,7 @@ function renderDocuments(scoped: (typeof projectTopic)[] = []) {
   const finished = scoped.filter((entry) => entry.instruction_project.archived);
   const available = [...current, ...finished];
   let activeGuideId: string | null = everyday.id;
-  const trashed = new Set<string>();
+  const trashed = new Set<string>(options?.initiallyTrashed ?? []);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = args && "id" in args ? args.id : undefined;
     const item = available.find((document) => document.id === id);
@@ -71,12 +77,17 @@ function renderDocuments(scoped: (typeof projectTopic)[] = []) {
               ...document,
               active_workflow_guide: activeGuideId === document.id,
             })),
-          finished: 1 + finished.length,
+          finished:
+            1 + finished.filter((entry) => !trashed.has(entry.id)).length,
           unlinked: 1,
-          trashed: 0,
+          trashed: trashed.size,
         };
       case "finished_documents":
-        return finished;
+        return finished.filter((entry) => !trashed.has(entry.id));
+      case "trashed_documents":
+        return available
+          .filter((entry) => trashed.has(entry.id))
+          .map((entry) => ({ ...entry, trashed: true }));
       case "workspace_instructions":
         return {
           active_guide_id: activeGuideId,
@@ -117,7 +128,11 @@ function renderDocuments(scoped: (typeof projectTopic)[] = []) {
         return item && { ...item, trashed: trashed.has(item.id) };
       case "document_row":
         return (
-          item && { ...item, active_workflow_guide: item.id === activeGuideId }
+          item && {
+            ...item,
+            pinned: false,
+            active_workflow_guide: item.id === activeGuideId,
+          }
         );
       case "document_version":
         return [updatedAt, item ? trashed.has(item.id) : false];
@@ -135,6 +150,9 @@ function renderDocuments(scoped: (typeof projectTopic)[] = []) {
           currentTicket={null}
           onOpenTicket={vi.fn()}
           onOpenPlan={vi.fn()}
+          {...(options?.onCommandsChange && {
+            onCommandsChange: options.onCommandsChange,
+          })}
           target={null}
         />
       </StatusLineRegion>
@@ -303,7 +321,8 @@ const archivedTopic = {
 };
 
 it("labels Project topics and opens archived topics read-only in Finished work", async () => {
-  renderDocuments([projectTopic, archivedTopic]);
+  const onCommandsChange = vi.fn();
+  renderDocuments([projectTopic, archivedTopic], { onCommandsChange });
   const instructions = await screen.findByRole("button", {
     name: /^Instructions\s*4$/,
   });
@@ -313,14 +332,43 @@ it("labels Project topics and opens archived topics read-only in Finished work",
   expect(instructions.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(list.getByRole("button", { name: /^Finished work\s*2$/ }));
   const archived = await list.findByText(/Legacy API.*Replaces Workspace/);
+  const archivedRow = archived.closest("li")!;
+  expect(
+    within(archivedRow)
+      .getByRole("button", { name: "Pin Instructions for tickets" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
   fireEvent.click(
-    within(archived.closest("li")!).getByRole("button", {
+    within(archivedRow).getByRole("button", {
       name: "Instructions for tickets",
     }),
   );
   expect(await screen.findByText(/Legacy API is archived/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "Pin Document" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  await waitFor(() => {
+    const latest = onCommandsChange.mock.lastCall?.[0];
+    expect(latest?.pin).toBeNull();
+  });
   openMenu();
   await screen.findByRole("menuitem", { name: "History…" });
   expect(screen.queryByRole("menuitem", { name: "Move to Trash" })).toBeNull();
+});
+
+it("disables Trash list Restore for an archived Project topic Document", async () => {
+  renderDocuments([archivedTopic], { initiallyTrashed: [archivedTopic.id] });
+  await screen.findByRole("region", { name: "Current work" });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash\s*1$/ }));
+  const restore = await screen.findByRole("button", {
+    name: "Restore Instructions for tickets",
+  });
+  expect(restore.hasAttribute("disabled")).toBe(true);
 });

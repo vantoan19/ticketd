@@ -313,7 +313,15 @@ export function ContextGroup({
   );
 }
 
-function WorkflowGuideGroup({ guide }: { guide: ChatState["workflow_guide"] }) {
+function WorkflowGuideGroup({
+  guide,
+  source,
+}: {
+  guide: ChatState["workflow_guide"];
+  source: ChatState["workflow_guide_source"];
+}) {
+  const projectName =
+    source?.kind === "project" ? source.project_name : guide?.project_name;
   return (
     <section aria-label="Workflow guide" className="chat-pop-guide">
       {guide ? (
@@ -321,7 +329,11 @@ function WorkflowGuideGroup({ guide }: { guide: ChatState["workflow_guide"] }) {
           <div className="chat-pop-title">
             <span className="chat-pop-truncate">{guide.title}</span>
           </div>
-          <small>Workflow guide, sent with the first message.</small>
+          <small>
+            {projectName
+              ? `Workflow guide for ${projectName}, sent with the first message.`
+              : "Workflow guide, sent with the first message."}
+          </small>
           {guide.changed && (
             <small className="chat-pop-guide-note">
               The guide changed since. This Chat keeps the version it got; new
@@ -329,6 +341,10 @@ function WorkflowGuideGroup({ guide }: { guide: ChatState["workflow_guide"] }) {
             </small>
           )}
         </>
+      ) : source?.kind === "project_none" ? (
+        <small>
+          No workflow guide was sent (turned off for {source.project_name}).
+        </small>
       ) : (
         <small>No workflow guide was active when this Chat started.</small>
       )}
@@ -490,7 +506,10 @@ function ContextPopover({
           <div className="chat-pop">
             <FolderGroup chat={chat} />
             <HarnessGroup chat={chat} />
-            <WorkflowGuideGroup guide={guide} />
+            <WorkflowGuideGroup
+              guide={guide}
+              source={chat.workflow_guide_source}
+            />
             {chat.context && (
               <ContextGroup
                 context={chat.context}

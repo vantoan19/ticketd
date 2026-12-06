@@ -272,7 +272,11 @@ export function Documents({
   }, [active, places]);
   const readerRow = useRead(documentRowRead, selected?.id ?? skip, { active });
   const readerPinned = readerRow.value?.pinned ?? false;
-  const canToggleReaderPin = readerRow.value?.pinned !== undefined;
+  const readerArchivedInstruction =
+    readerRow.value?.instruction_project?.archived === true ||
+    (Boolean(selected?.project_id) && !readerRow.value);
+  const canToggleReaderPin =
+    readerRow.value?.pinned !== undefined && !readerArchivedInstruction;
   const wrote = useWrote();
   const Reader =
     selected?.role?.kind === "workflow_guide"
@@ -896,12 +900,13 @@ export function Documents({
       open(id);
     },
   };
-  const commandId =
-    (tagRows
-      ? tagRows.find(({ id }) => id === roving.focusedId)?.doc.id
-      : visibleRows.find((doc) => doc.id === roving.focusedId)?.id) ??
-    selected?.id ??
-    null;
+  const commandDoc = tagRows
+    ? tagRows.find(({ id }) => id === roving.focusedId)?.doc
+    : visibleRows.find((doc) => doc.id === roving.focusedId);
+  const commandId = commandDoc?.id ?? selected?.id ?? null;
+  const commandArchivedInstruction = commandDoc
+    ? Boolean(commandDoc.instruction_project?.archived)
+    : readerArchivedInstruction;
   const commandPinned =
     commandId === selected?.id
       ? readerPinned
@@ -943,6 +948,7 @@ export function Documents({
       pin:
         commandId &&
         !showTrash &&
+        !commandArchivedInstruction &&
         (selected?.id !== commandId ||
           (!selected.trashed && canToggleReaderPin))
           ? pinCommand
@@ -954,6 +960,7 @@ export function Documents({
       pinCommand,
       commandId,
       showTrash,
+      commandArchivedInstruction,
       selected,
       commandPinned,
       canToggleReaderPin,
@@ -1028,6 +1035,7 @@ export function Documents({
         const tags = tagDisplay
           .tagsFor(doc.tags ?? [])
           .filter(({ name }) => name !== sectionTag);
+        const archivedInstruction = Boolean(doc.instruction_project?.archived);
         const dot = unread && (
           <span role="img" aria-label="Not opened yet">
             <StatusDot tone="unread" size={6} />
@@ -1060,7 +1068,11 @@ export function Documents({
                   onKeyDown={(event) => {
                     row.onKeyDown(event);
                     if (event.defaultPrevented) return;
-                    if (matchesShortcut(event, "documents-pin") && !inTrash) {
+                    if (
+                      matchesShortcut(event, "documents-pin") &&
+                      !inTrash &&
+                      !archivedInstruction
+                    ) {
                       event.preventDefault();
                       listAction(
                         `${pinned ? "unpin" : "pin"} ${doc.heading}`,
@@ -1132,6 +1144,7 @@ export function Documents({
                   size="sm"
                   data-restore
                   tabIndex={-1}
+                  disabled={archivedInstruction}
                   aria-label={`Restore ${doc.heading}`}
                   onClick={() => restore(doc, index, occurrence)}
                 >
@@ -1141,6 +1154,7 @@ export function Documents({
                 <span className="document-list-pin">
                   <IconButton
                     tabIndex={-1}
+                    disabled={archivedInstruction}
                     label={`${pinned ? "Unpin" : "Pin"} ${doc.heading}`}
                     shortcut={shortcutLabel("documents-pin")}
                     aria-pressed={pinned}

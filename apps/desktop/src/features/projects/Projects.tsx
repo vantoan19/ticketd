@@ -680,7 +680,7 @@ export function Projects({
                         hidden={!isOpen}
                       >
                         <div className="mb-3">
-                          <SettingsSection title="Checkouts">
+                          <SettingsSection title="Checkouts" level={3}>
                             {item.paths.length === 0 && archived ? (
                               <p className="project-checkouts-empty">
                                 No checkouts.
@@ -725,6 +725,7 @@ export function Projects({
                         {isOpen && (
                           <SettingsSection
                             title="Instructions"
+                            level={3}
                             caption={
                               archived
                                 ? `${item.name} is archived. Reactivate it to edit its instructions.`
