@@ -2230,3 +2230,39 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
     assert_eq!(parsed_guide.project_name, None);
     assert_eq!(serde_json::to_string(&parsed_guide).unwrap(), legacy_frozen);
 }
+
+#[test]
+fn for_folder_matches_nonexistent_nested_paths_and_rejects_parent_traversal() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("checkout");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("App", checkout.to_str().unwrap())
+        .unwrap();
+
+    // A nonexistent folder inside the checkout still matches the Project.
+    let nested_missing = checkout.join("scratch/nested");
+    assert_eq!(
+        workspace.project_for_folder(&nested_missing).unwrap(),
+        Some(project.clone())
+    );
+
+    // Traversing out of the checkout via `..` from a nonexistent segment does not match.
+    let escaped = checkout.join("nonexistent/../../outside");
+    assert_eq!(workspace.project_for_folder(&escaped).unwrap(), None);
+
+    #[cfg(unix)]
+    {
+        let symlink = dir.path().join("checkout-link");
+        std::os::unix::fs::symlink(&checkout, &symlink).unwrap();
+        let through_symlink = symlink.join("scratch/nested");
+        assert_eq!(
+            workspace.project_for_folder(&through_symlink).unwrap(),
+            Some(project)
+        );
+    }
+}

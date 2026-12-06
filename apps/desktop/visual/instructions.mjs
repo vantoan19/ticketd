@@ -1241,6 +1241,11 @@ async function planOverviewTicket(page, capture) {
   // A Plan opens on its Overview, with its full header over the panel.
   await named(page, "radiogroup", "Plan view").waitFor();
   await capture("H-Overview");
+  if (narrow) {
+    await named(page, "radiogroup", "Show")
+      .getByRole("radio", { name: /^Tickets/ })
+      .click();
+  }
   await page.locator('[data-overview-reference="T-HL1"]').first().click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Overview-ticket");

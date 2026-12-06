@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct ProjectArchiveOutcome {
 impl Project {
     /// The first active Project, in list order, that holds this folder.
     pub fn for_folder<'a>(projects: &'a [Self], folder: &Path) -> Option<&'a Self> {
-        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let folder = canonicalize_for_matching(folder);
         projects
             .iter()
             .filter(|project| !project.archived)
@@ -39,6 +39,54 @@ impl Project {
                     .any(|path| !path.is_empty() && folder.starts_with(path))
             })
     }
+}
+
+/// Canonicalize `path`, or its deepest existing ancestor when `path` does not exist yet,
+/// so folder prefix matching sees the same canonical root (Windows `\\?\` / 8.3 paths,
+/// Unix symlinks) as stored checkout and worktree paths while normalizing `.` and `..`.
+pub(crate) fn canonicalize_for_matching(path: &Path) -> PathBuf {
+    if path.as_os_str().is_empty() {
+        return PathBuf::new();
+    }
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut missing = Vec::new();
+    let mut current = path;
+    while let Some(last) = {
+        let mut parts = current.components();
+        let last = parts.next_back();
+        current = parts.as_path();
+        last
+    } {
+        if matches!(last, Component::RootDir | Component::Prefix(_)) {
+            break;
+        }
+        missing.push(last);
+        let probe = if current.as_os_str().is_empty() && path.is_relative() {
+            Path::new(".")
+        } else if current.as_os_str().is_empty() {
+            break;
+        } else {
+            current
+        };
+        if let Ok(mut canonical) = std::fs::canonicalize(probe) {
+            for component in missing.into_iter().rev() {
+                match component {
+                    Component::Normal(name) => canonical.push(name),
+                    Component::ParentDir => {
+                        canonical.pop();
+                    }
+                    Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+                }
+            }
+            return canonical;
+        }
+        if current.as_os_str().is_empty() {
+            break;
+        }
+    }
+    path.to_path_buf()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

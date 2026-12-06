@@ -1039,9 +1039,7 @@ pub(crate) fn ready_worktree_projects_for_folder(
     connection: &Connection,
     folder: &Path,
 ) -> Result<Vec<String>, Error> {
-    let folder = folder
-        .canonicalize()
-        .unwrap_or_else(|_| folder.to_path_buf());
+    let folder = crate::projects::canonicalize_for_matching(folder);
     let mut query = connection.prepare(&format!("{RECORDS} WHERE ready = 1 ORDER BY id"))?;
     let mut project_ids = Vec::new();
     for row in query.query_map([], StoredWorktree::read)? {
@@ -1087,9 +1085,7 @@ pub(crate) fn ready_worktree_project_if_folder_matches(
         return Ok(None);
     }
     if let Some(folder) = folder {
-        let folder = folder
-            .canonicalize()
-            .unwrap_or_else(|_| folder.to_path_buf());
+        let folder = crate::projects::canonicalize_for_matching(folder);
         let root = stored
             .worktree
             .path
