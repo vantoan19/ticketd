@@ -1677,3 +1677,27 @@ test("a stretch says what changed in ticketd and how many steps failed", () => {
     "Ran 2 commands and edited 1 file · 2 failed",
   );
 });
+
+test("two adjacent steps that each started a background task keep a row each", () => {
+  const monitor = (): Step => ({ kind: "other", target: "Monitor" });
+  const items = [
+    you("u1", at),
+    timing("completed", "2026-11-10T10:02:13Z"),
+    did("m1", monitor()),
+    did("m2", monitor()),
+    said("r1", "Watching both."),
+  ];
+  const rows = (tasks: { tool_id: string }[]) =>
+    turnsOf(
+      turns(items, {
+        ...idle,
+        background_tasks: tasks as never,
+      }),
+    )[0]!.rows.filter((row) => row.kind === "step");
+  expect(rows([])).toHaveLength(1);
+  const both = rows([{ tool_id: "m1" }, { tool_id: "m2" }]);
+  expect(both.map((row) => row.kind === "step" && row.step.toolId)).toEqual([
+    "m1",
+    "m2",
+  ]);
+});
