@@ -1,5 +1,15 @@
 import type { ComponentProps, CSSProperties, ReactNode, Ref } from "react";
-import { Maximize, Minus, Plus } from "lucide-react";
+import {
+  ArrowUpRight,
+  Copy,
+  Crosshair,
+  Link2,
+  Maximize,
+  Minus,
+  Plus,
+  Scan,
+  Waypoints,
+} from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -8,6 +18,8 @@ import { Appear } from "@/components/ui/motion";
 import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { writeClipboard } from "@/lib/clipboard";
 import { GRAPH_ZOOM } from "./graph-zoom";
 import "./graph-kit.css";
 
@@ -470,5 +482,112 @@ export function GraphIsland({
         <span className="ui-graph-island-label">{title}</span>
       )}
     </div>
+  );
+}
+
+/**
+ * The rows of a graph node's right-click menu: Open, Center here and Show its
+ * connections here, then Copy reference and Copy Markdown link. A row is left
+ * out where the graph cannot do it (a Plan Flow has no view to centre).
+ */
+export function GraphNodeMenuRows({
+  open,
+  onCenter,
+  connections,
+  reference,
+  markdownLink,
+}: {
+  open?: { onSelect: () => void; key?: string };
+  onCenter?: () => void;
+  connections?: { onSelect: () => void; reason?: string };
+  reference?: string | null | undefined;
+  markdownLink?: string | undefined;
+}) {
+  const { Item, Separator, Shortcut, kind } = useMenuParts();
+  const opening = open || onCenter || connections;
+  const copying = reference || markdownLink;
+  return (
+    <>
+      {open && (
+        <Item onSelect={open.onSelect}>
+          <ArrowUpRight aria-hidden="true" />
+          Open
+          {open.key && kind === "context" && <Shortcut>{open.key}</Shortcut>}
+        </Item>
+      )}
+      {onCenter && (
+        <Item onSelect={onCenter}>
+          <Crosshair aria-hidden="true" />
+          Center here
+        </Item>
+      )}
+      {connections && (
+        <Item
+          onSelect={connections.onSelect}
+          disabled={!!connections.reason}
+          reason={connections.reason}
+        >
+          <Waypoints aria-hidden="true" />
+          Show its connections here
+        </Item>
+      )}
+      {opening && copying && <Separator />}
+      {reference && (
+        <Item onSelect={() => void writeClipboard(reference)}>
+          <Copy aria-hidden="true" />
+          Copy reference
+        </Item>
+      )}
+      {markdownLink && (
+        <Item onSelect={() => void writeClipboard(markdownLink)}>
+          <Link2 aria-hidden="true" />
+          Copy Markdown link
+        </Item>
+      )}
+    </>
+  );
+}
+
+/**
+ * The rows of an empty graph canvas's right-click menu: the same four things
+ * the zoom control does. No keys: the canvas has no zoom keys.
+ */
+export function GraphCanvasMenuRows({
+  zoom,
+  onZoomOut,
+  onZoomIn,
+  onReset,
+  onFit,
+  min = GRAPH_ZOOM.min,
+  max = GRAPH_ZOOM.max,
+}: {
+  zoom: number;
+  onZoomOut: () => void;
+  onZoomIn: () => void;
+  onReset: () => void;
+  onFit: () => void;
+  min?: number;
+  max?: number;
+}) {
+  const { Item } = useMenuParts();
+  return (
+    <>
+      <Item onSelect={onZoomIn} disabled={zoom >= max - 0.001}>
+        <Plus aria-hidden="true" />
+        Zoom in
+      </Item>
+      <Item onSelect={onZoomOut} disabled={zoom <= min + 0.001}>
+        <Minus aria-hidden="true" />
+        Zoom out
+      </Item>
+      <Item onSelect={onReset}>
+        <Scan aria-hidden="true" />
+        Zoom to 100%
+      </Item>
+      <Item onSelect={onFit}>
+        <Maximize aria-hidden="true" />
+        Fit to view
+      </Item>
+    </>
   );
 }
