@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/check [fast|clippy|rust|ui|slow] [--partition k/n]
+# Usage: scripts/check [fast|clippy|rust|ui|slow] [--partition k/n] [--no-doc]
 #        scripts/check plan <base>
 #   fast    checks that compile nothing: Markdown, versions, whitespace, formatting, lint, types
 #   clippy  Clippy
@@ -21,13 +21,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check [fast|clippy|rust|ui|slow] [--partition k/n] | scripts/check plan <base>" >&2
+  echo "usage: scripts/check [fast|clippy|rust|ui|slow] [--partition k/n] [--no-doc] | scripts/check plan <base>" >&2
   exit 2
 }
 
 mode=all
 mode_set=false
 partition=""
+no_doc=false
 base="" # the revision `plan` diffs against
 while (($#)); do
   case "$1" in
@@ -38,6 +39,10 @@ while (($#)); do
       ;;
     --partition=*)
       partition="${1#--partition=}"
+      shift
+      ;;
+    --no-doc)
+      no_doc=true
       shift
       ;;
     all | fast | slow | clippy | rust | ui | plan)
@@ -62,6 +67,9 @@ if [[ -n "$partition" ]]; then
   shard="${BASH_REMATCH[1]}"
   shards="${BASH_REMATCH[2]}"
   ((shard <= shards)) || usage
+fi
+if [[ "$no_doc" == true ]]; then
+  [[ "$mode" == rust ]] || usage
 fi
 if [[ "$mode" == plan ]]; then
   [[ -n "$base" && -z "$partition" ]] || usage
@@ -98,8 +106,10 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
     if [[ -n "${CI:-}" ]]; then args+=(--profile ci); fi
     if [[ -n "$partition" ]]; then args+=(--partition "hash:$shard/$shards"); fi
     cargo nextest run "${args[@]}"
-    # nextest does not run doc-tests. Run them once, in the first shard.
-    if [[ -z "$partition" || "$shard" == 1 ]]; then cargo test --doc --workspace --locked; fi
+    # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.
+    if [[ "$no_doc" == false && ( -z "$partition" || "$shard" == 1 ) ]]; then
+      cargo test --doc --workspace --locked
+    fi
   else
     echo "cargo-nextest is not installed, so the tests run one binary after another with cargo test. Install it for a faster run: cargo install cargo-nextest --locked" >&2
     if [[ -n "$partition" ]]; then

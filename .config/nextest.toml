@@ -13,6 +13,11 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 junit.path = "junit.xml"
 
 [[profile.ci.overrides]]
+# Start the 32-second workspace-lock drain tests at t=0 so they never form a late shard tail.
+filter = 'package(=ticketd-chat-host) & test(/drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock/)'
+priority = 100
+
+[[profile.ci.overrides]]
 # These Windows fixtures launch gh or Node subprocesses with fixed deadlines.
 # Reserve all test slots while each fixture runs to avoid contention from other tests.
 platform = 'cfg(windows)'

@@ -80,6 +80,22 @@ test("rust partition k/n becomes a nextest hash partition, and only shard 1 runs
   ]);
 });
 
+test("rust --no-doc skips doc-tests, and only applies to rust", () => {
+  const plain = run(["rust", "--no-doc"]);
+  assert.equal(plain.status, 0);
+  assert.deepEqual(plain.calls, ["cargo nextest run --workspace --locked"]);
+
+  const sharded = run(["rust", "--partition", "1/3", "--no-doc"]);
+  assert.equal(sharded.status, 0);
+  assert.deepEqual(sharded.calls, [
+    "cargo nextest run --workspace --locked --partition hash:1/3",
+  ]);
+
+  assert.equal(run(["fast", "--no-doc"]).status, 2);
+  assert.equal(run(["ui", "--no-doc"]).status, 2);
+  assert.equal(run(["clippy", "--no-doc"]).status, 2);
+});
+
 test("rust uses the ci nextest profile when CI is set", () => {
   const { calls } = run(["rust", "--partition=3/3"], { env: { CI: "true" } });
   assert.deepEqual(calls, [
