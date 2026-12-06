@@ -157,6 +157,21 @@ impl Fixture {
             .items
     }
 
+    /// Waits (bounded) until the journal has written the context record: it is applied on
+    /// another thread, so a fixed sleep after an event proves nothing.
+    async fn wait_for_context_record(&self) {
+        for _ in 0..500 {
+            let written = self.items().iter().any(
+                |item| matches!(item, ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME),
+            );
+            if written {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the context record was never written");
+    }
+
     fn message(&self, id: &str) -> ChatMessage {
         self.items()
             .into_iter()
@@ -4859,14 +4874,20 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     })
     .await;
     assert_eq!(f.message(&first.id).text, "first");
-    let step = f
-        .items()
-        .into_iter()
-        .find_map(|item| match item {
+    // The journal writes the turn's end on its own thread: wait for the record to land
+    // instead of guessing how long that takes.
+    let mut step = None;
+    for _ in 0..500 {
+        step = f.items().into_iter().find_map(|item| match item {
             ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
             _ => None,
-        })
-        .unwrap();
+        });
+        if step.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let step = step.unwrap();
     assert!(step.input.is_empty());
     assert_eq!(
         step.output.as_deref(),
@@ -8281,6 +8302,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     })
     .await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI and notifies views (`Command::Changed`), staying quiet.
     {
@@ -8948,7 +8970,7 @@ mod background {
     use ticketd_chat_host::{
         BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskStart,
         BackgroundTaskStopper as Who, BackgroundTasksSnapshot, NativeBackgroundTaskId,
-        NativeSubAgentId,
+        NativeSubAgentId, StopBackgroundTaskOutcome,
     };
     use ticketd_core::{BackgroundTaskState, BackgroundTaskStopper, ChatMessageNoteKind};
 
@@ -9156,6 +9178,80 @@ mod background {
                 .any(|written| matches!(written, Written::Interrupt(_)))
         );
         assert_eq!(stops(&f), ["a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_task_stop_during_a_turn_is_asked_again_by_the_next_stop() {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("first").await;
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "a",
+            BackgroundTaskKind::Command,
+            None,
+        )))
+        .await;
+        f.fake.script_stop_task(StopBackgroundTaskOutcome::Refused {
+            reason: "no".to_owned(),
+        });
+        f.host.stop(&f.chat.id).await.unwrap();
+        settle().await;
+        assert_eq!(stops(&f), ["a"]);
+        f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+        settle().await;
+        // The refused task is not left marked as asked: Stop on the quiet Chat asks again.
+        f.host.stop(&f.chat.id).await.unwrap();
+        settle().await;
+        assert_eq!(stops(&f), ["a", "a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_task_promoted_as_an_interrupted_turn_ends_is_stopped_by_chat_stop() {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("first").await;
+        f.host.stop(&f.chat.id).await.unwrap();
+        settle().await;
+        assert!(stops(&f).is_empty());
+        // The turn's end promotes what it left running, said before the end itself.
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "b",
+            BackgroundTaskKind::Command,
+            None,
+        )))
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+        settle().await;
+        assert_eq!(stops(&f), ["b"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_task_promoted_as_the_turn_ends_during_shutdown_is_stopped_before_the_harness_closes()
+    {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("first").await;
+        let quitting = f.host.quit();
+        let promoting = async {
+            settle().await;
+            f.emit(EventKind::BackgroundTaskStarted(start(
+                "b",
+                BackgroundTaskKind::Command,
+                None,
+            )))
+            .await;
+            f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+        };
+        tokio::join!(quitting, promoting);
+        settle().await;
+        assert_eq!(stops(&f), ["b"]);
+        let written = f.fake.written();
+        let stopped = written
+            .iter()
+            .position(|written| matches!(written, Written::StopTask(_)))
+            .unwrap();
+        let closed = written
+            .iter()
+            .position(|written| matches!(written, Written::Close(_)))
+            .unwrap();
+        assert!(stopped < closed);
     }
 
     #[tokio::test(start_paused = true)]

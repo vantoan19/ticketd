@@ -546,3 +546,26 @@ fn a_named_run_over_an_ended_unnamed_task_starts_it_again() {
     assert_eq!(task.state, BackgroundTaskState::Running);
     assert_eq!(task.run_id.as_deref(), Some("r2"));
 }
+
+#[test]
+fn a_gap_in_the_output_restarts_the_preview_and_huge_counts_saturate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let gap = |text: &str, dropped_bytes: u64| ChatObservation::BackgroundTaskOutput {
+        native_id: "bash-1".into(),
+        run_id: None,
+        text: text.into(),
+        dropped_bytes,
+    };
+    observe(
+        &mut workspace,
+        &chat,
+        vec![started("bash-1", None), gap("head", 0), gap("tail", 1000)],
+    );
+    let task_now = task(&workspace, &chat, "bash-1");
+    assert_eq!(task_now.output_preview, "tail");
+    assert_eq!(task_now.output_bytes(), 1008);
+
+    observe(&mut workspace, &chat, vec![gap("x", u64::MAX)]);
+    assert_eq!(task(&workspace, &chat, "bash-1").output_bytes(), u64::MAX);
+}

@@ -211,6 +211,12 @@ enum Done {
         generation: RuntimeGeneration,
         outcome: InterruptOutcome,
     },
+    /// Tasks the harness refused to stop (or could not be asked): they take back their mark,
+    /// so a later Stop asks again.
+    TaskStopsRefused {
+        generation: RuntimeGeneration,
+        tasks: Vec<String>,
+    },
     Responded {
         interaction_id: String,
         response: String,
@@ -3004,8 +3010,8 @@ impl Supervisor {
             // runs on; one it cannot stop alone ends with the harness, closed below.
             if self.tasks_all_stoppable() {
                 let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
-                if let Some(reason) = self.send_task_stops(tasks).await {
-                    return Err(HostError::BackgroundTaskNotStopped(reason));
+                if let Some(error) = self.send_task_stops(tasks).await {
+                    return Err(error);
                 }
                 return Ok(());
             }
@@ -3113,9 +3119,7 @@ impl Supervisor {
             // The sub-agents run on when their parent's turn is interrupted (Codex): ask
             // each to stop too, after the turn, in one order.
             handle.interrupt_sub_agents(generation).await;
-            for task in tasks {
-                let _ = handle.stop_background_task(task).await;
-            }
+            background_tasks::ask_task_stops(&handle, generation, &done, tasks).await;
         });
     }
 
@@ -3710,11 +3714,25 @@ impl Supervisor {
                 let deadline = Instant::now() + CLOSE_TIMEOUT;
                 while self.active.is_some() && self.runtime.is_some() {
                     tokio::select! {
-                        event = next_event(&mut self.runtime) => self.on_event(event),
+                        event = next_event(&mut self.runtime) => {
+                            self.on_event(event);
+                            self.flush_if_due();
+                        }
                         () = sleep_until(deadline) => break,
                     }
                 }
             }
+        }
+        // The turn's end can promote what it left running to tasks: ask those to stop too,
+        // before the harness closes.
+        if why != StopReason::StorageFailed && self.runtime.is_some() {
+            let by = if self.stopping_for_person.is_some() {
+                background_tasks::TaskStop::Person
+            } else {
+                background_tasks::TaskStop::Ticketd(why.marker())
+            };
+            let tasks = self.stop_requests_for(None, by);
+            self.send_task_stops(tasks).await;
         }
         let permission_restart =
             why == StopReason::ExplicitResume && self.permission_restart_pending;
@@ -3772,8 +3790,19 @@ impl Supervisor {
             tokio::select! {
                 biased;
                 output = &mut call => return output,
-                event = next_event(&mut self.runtime) => self.on_event(event),
+                event = next_event(&mut self.runtime) => {
+                    self.on_event(event);
+                    self.flush_if_due();
+                }
             }
+        }
+    }
+
+    /// Writes what is held when the checkpoint is due. The loop's timer does it, but not
+    /// while a call is awaited, so task output cannot pile up past the journal's limit there.
+    fn flush_if_due(&mut self) {
+        if self.checkpoint_at.is_some_and(|at| at <= Instant::now()) {
+            self.record(Vec::new());
         }
     }
 
@@ -4578,6 +4607,11 @@ impl Supervisor {
                         StopState::Unconfirmed
                     }
                 });
+            }
+            Done::TaskStopsRefused { generation, tasks } => {
+                if self.runtime.as_ref().map(|runtime| runtime.generation) == Some(generation) {
+                    self.unmark_stopping(&tasks);
+                }
             }
             Done::Responded {
                 interaction_id,

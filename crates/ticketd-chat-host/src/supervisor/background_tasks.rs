@@ -59,6 +59,9 @@ pub(super) struct LiveTask {
     pub stop: Option<TaskStop>,
     /// Since when the harness's snapshots no longer list it.
     pub missing_since: Option<Instant>,
+    /// The harness never answered the last request to stop it: the mark stays (its end
+    /// is still ticketd's ask) but a new Stop may ask again.
+    pub stop_unanswered: bool,
 }
 
 /// The words after "From ticketd:" in the note the next message carries.
@@ -103,6 +106,32 @@ pub(crate) fn task_label(task: &ChatBackgroundTask) -> String {
         })
 }
 
+/// Asks the harness to stop each task; those it refuses (or that cannot be sent) are
+/// reported back so they take back their mark. Unanswered ones keep it: they may stop.
+pub(super) async fn ask_task_stops(
+    handle: &std::sync::Arc<dyn crate::HarnessRuntime>,
+    generation: crate::RuntimeGeneration,
+    done: &tokio::sync::mpsc::UnboundedSender<super::Done>,
+    requests: Vec<StopBackgroundTaskRequest>,
+) {
+    let mut refused = Vec::new();
+    for request in requests {
+        let native = request.task.0.clone();
+        if matches!(
+            handle.stop_background_task(request).await,
+            StopBackgroundTaskOutcome::Refused { .. } | StopBackgroundTaskOutcome::NotSent(_)
+        ) {
+            refused.push(native);
+        }
+    }
+    if !refused.is_empty() {
+        let _ = done.send(super::Done::TaskStopsRefused {
+            generation,
+            tasks: refused,
+        });
+    }
+}
+
 impl Supervisor {
     fn task_tool_id(run: &str, item: &crate::NativeItemId) -> String {
         format!("{run}:{}", item.0)
@@ -141,6 +170,7 @@ impl Supervisor {
                         run: run.clone(),
                         stop: None,
                         missing_since: None,
+                        stop_unanswered: false,
                     });
                 // A replacement run is not the one that was asked to stop.
                 if entry.run.is_some() && run.is_some() && entry.run != run {
@@ -176,6 +206,23 @@ impl Supervisor {
         self.sync_task(&native, Some(announced));
         if let Some(task) = self.background_tasks.get_mut(&native) {
             task.missing_since = None;
+        }
+        // A task that appears while the person's Stop is under way (a turn's end promotes
+        // what it left running) is asked to stop too.
+        if self.stop.is_some() && !self.closing {
+            let requests = self.stop_requests_for(None, TaskStop::Person);
+            if !requests.is_empty()
+                && let Some(runtime) = &self.runtime
+            {
+                let (handle, generation, done) = (
+                    runtime.handle.clone(),
+                    runtime.generation,
+                    self.done.clone(),
+                );
+                tokio::spawn(async move {
+                    ask_task_stops(&handle, generation, &done, requests).await;
+                });
+            }
         }
         tracing::debug!(chat_id = %self.chat_id, running = self.background_tasks.len(), "background task started");
     }
@@ -436,7 +483,7 @@ impl Supervisor {
         let mut tasks: Vec<(String, Option<String>)> = self
             .background_tasks
             .iter()
-            .filter(|(_, task)| task.stop.is_none())
+            .filter(|(_, task)| task.stop.is_none() || task.stop_unanswered)
             .filter(|(_, task)| {
                 owners.is_none_or(|owners| {
                     task.owner
@@ -455,6 +502,16 @@ impl Supervisor {
         for (native, _) in tasks {
             if let Some(task) = self.background_tasks.get_mut(native) {
                 task.stop = Some(by);
+                task.stop_unanswered = false;
+            }
+        }
+    }
+
+    /// Takes back the mark of tasks whose stop was refused.
+    pub(super) fn unmark_stopping(&mut self, tasks: &[String]) {
+        for native in tasks {
+            if let Some(task) = self.background_tasks.get_mut(native) {
+                task.stop = None;
             }
         }
     }
@@ -571,7 +628,7 @@ impl Supervisor {
     pub(super) async fn send_task_stops(
         &mut self,
         requests: Vec<StopBackgroundTaskRequest>,
-    ) -> Option<String> {
+    ) -> Option<HostError> {
         let handle = self
             .runtime
             .as_ref()
@@ -582,15 +639,30 @@ impl Supervisor {
             let outcome = self
                 .drive(timeout(CLOSE_TIMEOUT, handle.stop_background_task(request)))
                 .await;
-            let reason = match outcome {
-                Ok(StopBackgroundTaskOutcome::Refused { reason }) => reason,
-                Ok(StopBackgroundTaskOutcome::NotSent(refusal)) => refusal.reason().to_owned(),
+            let error = match outcome {
+                Ok(StopBackgroundTaskOutcome::Refused { reason }) => {
+                    HostError::BackgroundTaskNotStopped(reason)
+                }
+                Ok(StopBackgroundTaskOutcome::NotSent(refusal)) => {
+                    HostError::BackgroundTaskNotStopped(refusal.reason().to_owned())
+                }
+                // It may stop anyway, so its end still reads as asked; a new Stop may ask again.
+                Ok(StopBackgroundTaskOutcome::Unconfirmed) | Err(_) => {
+                    if let Some(task) = self.background_tasks.get_mut(&native) {
+                        task.stop_unanswered = true;
+                    }
+                    failed.get_or_insert(HostError::BackgroundTaskUnconfirmed);
+                    continue;
+                }
                 _ => continue,
             };
             if let Some(task) = self.background_tasks.get_mut(&native) {
                 task.stop = None;
             }
-            failed.get_or_insert(reason);
+            // A definite refusal outranks an unanswered request.
+            if !matches!(failed, Some(HostError::BackgroundTaskNotStopped(_))) {
+                failed = Some(error);
+            }
         }
         failed
     }
