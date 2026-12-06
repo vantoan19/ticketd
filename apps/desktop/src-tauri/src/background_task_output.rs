@@ -195,7 +195,19 @@ fn open(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn open(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_OPEN_REPARSE_POINT opens a link itself instead of its target, so the
+    // regular-file check on the handle refuses it, with no gap between check and open.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn open(path: &Path) -> std::io::Result<File> {
     // No no-follow open here: refuse a link first, then check the opened handle.
     if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
