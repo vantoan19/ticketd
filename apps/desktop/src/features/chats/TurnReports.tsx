@@ -17,7 +17,10 @@ import {
 import "@/features/chats/turn-reports.css";
 import { Button } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { ChangedFileRows } from "./chat-menus";
+import { useChatMenuActions } from "./chat-menu-actions";
 import {
   Popover,
   PopoverContent,
@@ -294,6 +297,7 @@ export function FileRow({
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
+  const menu = useChatMenuActions();
   const kind = file.confirmed ? fileKind(file) : null;
   const words = (
     <>
@@ -319,51 +323,73 @@ export function FileRow({
   );
   return (
     <li>
-      <div className="chat-file">
-        {file.kind === "deleted" && !onPreview ? (
-          <Tooltip content={file.path}>
-            <div className="chat-file-main">{words}</div>
-          </Tooltip>
-        ) : (
-          // A plain row, not a Button: the whole file row is the target.
-          <Tooltip content={file.path}>
-            <button
-              type="button"
-              className="chat-file-main"
-              aria-label={fileLabel(file, !!onPreview)}
-              onClick={(event) => {
-                if (onPreview) {
-                  onPreview(
-                    {
+      <ContextMenuTarget
+        label={`${file.path} actions`}
+        menu={() => (
+          <ChangedFileRows
+            relativePath={file.path}
+            openPath={file.open_path}
+            actions={menu}
+            onOpenInTab={
+              onPreview
+                ? () =>
+                    onPreview({
                       kind: "diff",
                       path: file.open_path,
                       title: file.path,
                       toolId: reportId,
-                    },
-                    event.currentTarget,
-                  );
-                  return;
-                }
-                void onOpen(file.open_path).then(
-                  () => setFailure(""),
-                  (reason: unknown) =>
-                    setFailure(failureText(reason, `open ${file.path}`)),
-                );
-              }}
-            >
-              {words}
-            </button>
-          </Tooltip>
+                    })
+                : undefined
+            }
+          />
         )}
-        <span className="chat-file-copy">
-          <IconButton
-            label={copied ? "Copied" : "Copy path"}
-            onClick={() => void copy("Path", file.path)}
-          >
-            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          </IconButton>
-        </span>
-      </div>
+      >
+        <div className="chat-file">
+          {file.kind === "deleted" && !onPreview ? (
+            <Tooltip content={file.path}>
+              <div className="chat-file-main">{words}</div>
+            </Tooltip>
+          ) : (
+            // A plain row, not a Button: the whole file row is the target.
+            <Tooltip content={file.path}>
+              <button
+                type="button"
+                className="chat-file-main"
+                aria-label={fileLabel(file, !!onPreview)}
+                onClick={(event) => {
+                  if (onPreview) {
+                    onPreview(
+                      {
+                        kind: "diff",
+                        path: file.open_path,
+                        title: file.path,
+                        toolId: reportId,
+                      },
+                      event.currentTarget,
+                    );
+                    return;
+                  }
+                  void onOpen(file.open_path).then(
+                    () => setFailure(""),
+                    (reason: unknown) =>
+                      setFailure(failureText(reason, `open ${file.path}`)),
+                  );
+                }}
+              >
+                {words}
+              </button>
+            </Tooltip>
+          )}
+          <span className="chat-file-copy">
+            <IconButton
+              label={copied ? "Copied" : "Copy path"}
+              onClick={() => void copy("Path", file.path)}
+            >
+              {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            </IconButton>
+          </span>
+        </div>
+      </ContextMenuTarget>
       {failure && <p className="chat-file-error">{failure}</p>}
     </li>
   );

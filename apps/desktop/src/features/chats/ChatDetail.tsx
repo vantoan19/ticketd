@@ -385,10 +385,17 @@ function LinkedRecords({
       (reason: unknown) =>
         onFailure(chatFailure(reason, name, () => settle(name, action))),
     );
+  const statusLine = useStatusLine();
   const remove = (record: LinkedRecord) =>
-    settle(`remove the link to ${record.title}`, () =>
-      client.removeLink(chat.id, { kind: record.kind, id: record.id }),
-    );
+    settle(`remove the link to ${record.title}`, async () => {
+      const link = { kind: record.kind, id: record.id };
+      await client.removeLink(chat.id, link);
+      // Undo links it again; the host's own relinking rules apply to it as to any link.
+      statusLine.show({
+        message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        undo: () => client.addLink(chat.id, link),
+      });
+    });
   const add = (record: LinkedRecord) =>
     settle(`link ${record.title}`, () =>
       client.addLink(chat.id, { kind: record.kind, id: record.id }),
@@ -1327,6 +1334,16 @@ function Conversation({
                             saved: [],
                             removed: [queuedId],
                           });
+                          // Undo queues the text again, at the end. A message with
+                          // files cannot be rebuilt from what the queue shows.
+                          const removed = chat?.queue.find(
+                            (each) => each.id === queuedId,
+                          );
+                          if (removed?.text && !removed.attachments?.length)
+                            statusLine.show({
+                              message: "Removed the message from the queue",
+                              undo: () => client.queue(id, removed.text),
+                            });
                           if (
                             document.activeElement === origin ||
                             document.activeElement === document.body
@@ -1987,6 +2004,7 @@ export function ChatDetail({
         <ChatFileTabs
           chatId={id}
           conversation={view?.agent.title ?? "Main Chat"}
+          folder={snapshot.chat.folder.path}
           store={tabs}
           onReturn={restoreFileFocus}
           visible={visible}

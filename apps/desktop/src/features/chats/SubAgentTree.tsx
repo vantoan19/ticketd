@@ -6,11 +6,21 @@ import {
 } from "react";
 import { Bot, ChevronRight, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Count } from "@/components/ui/count";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { ChatState, SubAgent } from "@/features/chats/client";
+import type {
+  ChatState,
+  SubAgent,
+  TranscriptItem,
+} from "@/features/chats/client";
+import { SubAgentRows } from "@/features/chats/chat-menus";
+import {
+  useChatMenuActions,
+  type ChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 
@@ -42,6 +52,9 @@ type TreeControls = {
   expanded: ReadonlyMap<string, boolean>;
   select: (id: string | null) => void;
   setBranchOpen: (id: string, open: boolean) => void;
+  actions: ChatMenuActions;
+  /** What a sub-agent last answered, for Copy final response. */
+  finalResponse: (id: string) => string | undefined;
 };
 
 function Branch({
@@ -79,34 +92,50 @@ function Branch({
         ) : (
           <span data-chat-tree-branch="" />
         )}
-        <Button
-          variant="ghost"
-          size="compact"
-          aria-current={controls.selected === agent.id || undefined}
-          aria-label={`${agent.title}, ${detail}`}
-          data-sub-agent={`tree:${agent.id}`}
-          data-chat-tree-select="agent"
-          onClick={() => controls.select(agent.id)}
-        >
-          {attention ? (
-            <StatusDot tone="attention" size={6} />
-          ) : agent.status === "running" ? (
-            <LoaderCircle className="chat-spin" aria-hidden />
-          ) : agent.status === "completed" ? (
-            <StatusDot tone="positive" size={6} />
-          ) : (
-            <Bot aria-hidden />
+        <ContextMenuTarget
+          label={`${agent.title} actions`}
+          ring="row"
+          selected={controls.selected === agent.id}
+          menu={() => (
+            <SubAgentRows
+              running={agent.status === "running"}
+              needsApproval={approval}
+              finalResponse={controls.finalResponse(agent.id)}
+              actions={controls.actions}
+              onShow={() => controls.select(agent.id)}
+              onApproval={() => controls.select(agent.id)}
+            />
           )}
-          <span className="chat-tree-row-label">
-            <span className="truncate">{agent.title}</span>
-            {(approval || step) && (
-              <span className="chat-tree-row-detail truncate">
-                {approval ? "Approval needed" : step}
-              </span>
+        >
+          <Button
+            variant="ghost"
+            size="compact"
+            aria-current={controls.selected === agent.id || undefined}
+            aria-label={`${agent.title}, ${detail}`}
+            data-sub-agent={`tree:${agent.id}`}
+            data-chat-tree-select="agent"
+            onClick={() => controls.select(agent.id)}
+          >
+            {attention ? (
+              <StatusDot tone="attention" size={6} />
+            ) : agent.status === "running" ? (
+              <LoaderCircle className="chat-spin" aria-hidden />
+            ) : agent.status === "completed" ? (
+              <StatusDot tone="positive" size={6} />
+            ) : (
+              <Bot aria-hidden />
             )}
-          </span>
-          {depth >= 5 && <span className="chat-tree-meta">L{depth}</span>}
-        </Button>
+            <span className="chat-tree-row-label">
+              <span className="truncate">{agent.title}</span>
+              {(approval || step) && (
+                <span className="chat-tree-row-detail truncate">
+                  {approval ? "Approval needed" : step}
+                </span>
+              )}
+            </span>
+            {depth >= 5 && <span className="chat-tree-meta">L{depth}</span>}
+          </Button>
+        </ContextMenuTarget>
       </div>
       {visible.length > 0 && open && (
         <ul
@@ -144,6 +173,7 @@ function moveInTree(event: KeyboardEvent<HTMLDivElement>) {
 
 export function SubAgentTree({
   chat,
+  items = [],
   branches,
   selected,
   select,
@@ -151,6 +181,8 @@ export function SubAgentTree({
   setState,
 }: {
   chat: ChatState;
+  /** The Chat's transcript, where each sub-agent's responses are. */
+  items?: readonly TranscriptItem[];
   branches: AgentBranch[];
   selected: string | null;
   select: (id: string | null) => void;
@@ -158,7 +190,20 @@ export function SubAgentTree({
   setState: Dispatch<SetStateAction<AgentTreeState>>;
 }) {
   const { filter, showEarlier, expanded } = state;
+  const actions = useChatMenuActions();
   const controls: TreeControls = {
+    actions,
+    finalResponse: (id) => {
+      for (const item of [...items].reverse())
+        if (
+          item.owner === id &&
+          item.kind === "response" &&
+          item.state === "complete" &&
+          item.text.trim() !== ""
+        )
+          return item.text;
+      return undefined;
+    },
     selected,
     filter,
     expanded,
