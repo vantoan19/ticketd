@@ -303,6 +303,12 @@ test("a long work-line label stays on one line and ends in an ellipsis", () => {
   );
 });
 
+test("the working spinner in a Chat status line never shrinks when detail text overflows", () => {
+  expect(css).toMatch(
+    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > svg \{[^}]*flex: none;/,
+  );
+});
+
 test("a described command reads its description and opens to the exact command", async () => {
   await show([
     {
