@@ -38,6 +38,7 @@ import { PlanOverview } from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
+import { setLayoutWhenReady } from "@/features/tickets/set-layout-when-ready";
 import {
   usePaneMotion,
   type PaneMode,
@@ -70,6 +71,13 @@ const STACK_MIN_WIDTH = 880;
 /** The width that fits the list and two tickets (300 + 2 x 440); narrower, the list steps aside. */
 const BESIDE_THREE_MIN_WIDTH = 1180;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
+
+/**
+ * Sets a layout once the group holds exactly its panels. A panel that has just
+ * mounted or unmounted (Open beside's pane) registers with the group a frame
+ * later, and the library throws on a layout that names a different set, which
+ * would take the whole window down. Returns a cancel for effect cleanup.
+ */
 /** The list pane's starting width in px, by split; a Plan's holds its folded header (DESIGN.md section 10). */
 const LIST_WIDTH = { inbox: 392, plan: 400, list: 360, board: 360 } as const;
 
@@ -479,17 +487,22 @@ export function TicketWorkspaceView({
     activeSplit.current = splitMode;
     wasSplit.current = true;
     const layout = splitLayouts.current[splitMode];
+    let cancel = () => {};
     const apply = () => {
-      if (layout) groupRef.current?.setLayout(layout);
+      cancel();
+      if (layout) cancel = setLayoutWhenReady(groupRef, layout);
       else if (splitMode === "flow") detailPanelRef.current?.resize(520);
       else listPanelRef.current?.resize(LIST_WIDTH[splitMode]);
     };
     apply();
-    if (splitMode !== "flow") return;
+    if (splitMode !== "flow") return () => cancel();
     // Removing #list's 480px maxSize re-registers the panel in Group on the
     // following render; re-apply once that commit has updated constraints.
     const frame = window.requestAnimationFrame(apply);
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cancel();
+    };
   }, [
     mode,
     narrow,
@@ -512,7 +525,8 @@ export function TicketWorkspaceView({
       480,
     );
     const each = ((width - list) / 2 / width) * 100;
-    groupRef.current?.setLayout({
+    // The beside pane registers a frame after it mounts.
+    return setLayoutWhenReady(groupRef, {
       list: (list / width) * 100,
       detail: each,
       beside: each,
