@@ -884,7 +884,7 @@ fn input_rejected(state: &mut State, event: &Value) -> Vec<EventKind> {
         .unwrap_or_default();
     events.retain(|kind| {
         !matches!(kind, EventKind::SubmissionEvidence { submission, .. }
-            if answered.iter().any(|a| *a == submission.0))
+            if answered.contains(&submission.0))
     });
     events
 }
