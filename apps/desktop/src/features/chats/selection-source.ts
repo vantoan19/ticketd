@@ -9,7 +9,7 @@ export type Selected = {
   /** The source's Markdown link target and project, when it names them (`chatSource`). */
   link: string | null;
   project: string | null;
-  /** The update the text is in: its author as the row shows it, and when it was reported. */
+  /** The update the text is in: its agent author ("" for the person's own) and when it was reported. */
   update: { author: string; at: string } | null;
   /** Where the bar sits (barPlacement): above the first line, or below. */
   left: number;
@@ -75,13 +75,12 @@ export function readSelection(): Selected | null {
     element: source,
     link: source.dataset.chatLink ?? null,
     project: source.dataset.chatProject ?? null,
-    update:
-      source.dataset.chatUpdateAuthor && source.dataset.chatUpdateAt
-        ? {
-            author: source.dataset.chatUpdateAuthor,
-            at: source.dataset.chatUpdateAt,
-          }
-        : null,
+    update: source.dataset.chatUpdateAt
+      ? {
+          author: source.dataset.chatUpdateAuthor ?? "",
+          at: source.dataset.chatUpdateAt,
+        }
+      : null,
     ...barPlacement(first, last, {
       width: window.innerWidth || 0,
       height: window.innerHeight || 0,

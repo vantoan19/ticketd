@@ -111,7 +111,7 @@ export const chatSource = (
   origin?: {
     link?: string;
     project?: string | null;
-    /** An update's author (as its row shows it) and when it was reported. */
+    /** An update's agent author ("" for the person's own) and when it was reported. */
     update?: { author: string; at: string };
   },
 ) => ({
@@ -120,7 +120,9 @@ export const chatSource = (
   ...(origin?.link && { "data-chat-link": origin.link }),
   ...(origin?.project && { "data-chat-project": origin.project }),
   ...(origin?.update && {
-    "data-chat-update-author": origin.update.author,
+    ...(origin.update.author && {
+      "data-chat-update-author": origin.update.author,
+    }),
     "data-chat-update-at": origin.update.at,
   }),
 });

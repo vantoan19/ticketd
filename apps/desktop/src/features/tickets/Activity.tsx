@@ -1153,11 +1153,8 @@ function RecoveredActivity({
                     {
                       link: `[${reference}](ticketd://ticket/${reference})`,
                       update: {
-                        author:
-                          updateAuthor(item.note) ??
-                          (wasEdited(item.note) || item.note.origin
-                            ? "Update"
-                            : "You"),
+                        // Saved into a new ticket's text, so never "You".
+                        author: updateAuthor(item.note) ?? "",
                         at: item.note.reported_at,
                       },
                     },

@@ -38,7 +38,8 @@ export const markdownQuote = (text: string) =>
 
 /**
  * A passage as a Markdown block quote, with where it came from beneath it:
- * `From T-UB566`, then ` · Update by codex, 16 h ago` when it came from an update.
+ * `From T-UB566`, then ` · Update by codex, 16 h ago` when it came from an update
+ * (` · Update, 16 h ago` for the person's own update: saved text never says "You").
  */
 export function quotedPassage(
   text: string,
@@ -49,7 +50,7 @@ export function quotedPassage(
   const quote = markdownQuote(text);
   if (!link) return `${quote}\n`;
   const by = update
-    ? ` · Update by ${update.author}, ${relativeDateTime(update.at, now)}`
+    ? ` · Update${update.author ? ` by ${update.author}` : ""}, ${relativeDateTime(update.at, now)}`
     : "";
   return `${quote}\n\nFrom ${link}${by}\n`;
 }
