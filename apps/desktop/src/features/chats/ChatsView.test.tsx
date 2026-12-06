@@ -6916,3 +6916,45 @@ test("folds the desktop Chat list to a rail without losing its search or the dra
   expect(document.activeElement).toBe(button("Collapse Chat list"));
   expect(search).toHaveProperty("value", "release");
 });
+
+test("opening a Chat shows its known title and a quiet centered spinner until it loads", async () => {
+  const reading = deferred<ChatSnapshot>();
+  const client = createMockChatClient({
+    chats: one({ id: "c1", title: "Release checklist" }, [
+      reply("r1", "Checklist ready."),
+    ]),
+  });
+  const snapshot = await client.openChat("c1");
+  vi.spyOn(client, "openChat").mockReturnValueOnce(reading.promise);
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Release checklist/ }),
+  );
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Release checklist",
+  );
+  const opening = screen.getByRole("status", { name: "Opening the Chat" });
+  expect(opening.getAttribute("aria-busy")).toBe("true");
+  expect(within(opening).getByText("Opening the Chat…")).toBeTruthy();
+  expect(opening.querySelector(".chat-spin")).not.toBeNull();
+
+  await act(async () => reading.resolve(snapshot));
+
+  await waitFor(() =>
+    expect(conversation().getByText("Checklist ready.")).toBeTruthy(),
+  );
+  expect(screen.queryByRole("status", { name: "Opening the Chat" })).toBeNull();
+});

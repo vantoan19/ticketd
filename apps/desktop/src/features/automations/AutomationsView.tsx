@@ -569,9 +569,11 @@ export function AutomationsView({
         />
       </div>
       {error && (
-        <p className="chat-list-empty" role="alert">
-          {error}
-        </p>
+        <div className="chat-list-alert">
+          <Alert tone="error" size="compact">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        </div>
       )}
       {empty &&
         (tab === "automations" && narrow ? (

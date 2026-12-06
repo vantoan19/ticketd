@@ -825,6 +825,7 @@ export function ChatsView({
       <ChatDetail
         key={open.id}
         id={open.id}
+        title={list?.chats.find((item) => item.id === open.id)?.title}
         notice={takenOver}
         visible={active}
         {...paneProps}
