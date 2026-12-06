@@ -788,7 +788,7 @@ test("right-click on a card rings it, opens its menu and changes status with Und
   expect(saved.find((item) => item.reference === "T-KQ1")?.status).toBe("Todo");
 });
 
-test("right-click on empty column space offers Add and Fold for that column only", async () => {
+test("right-click on empty column space offers Add and Fold for that column", async () => {
   saved = [ticket(1, "In review")];
   render(<App />);
   await settle();
@@ -804,11 +804,11 @@ test("right-click on empty column space offers Add and Fold for that column only
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Add In review ticket…"]);
+  ).toEqual(["Add In review ticket…", "Fold In review"]);
   expect(within(menu).queryByText(/Select all/)).toBeNull();
   fireEvent.keyDown(menu, { key: "Escape" });
   await settle();
-  // Only Canceled and Duplicate fold: once open, Canceled offers Fold.
+  // A default-folded column offers Fold once open.
   fireEvent.click(screen.getByRole("button", { name: /^Show Canceled/ }));
   await settle();
   fireEvent.contextMenu(body("Canceled column"));
@@ -818,6 +818,40 @@ test("right-click on empty column space offers Add and Fold for that column only
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
   ).toEqual(["Add Canceled ticket…", "Fold Canceled"]);
+});
+
+test("any column folds from its right-click menu and unfolds like Canceled", async () => {
+  saved = [ticket(1, "In review")];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const column = () => screen.getByRole("region", { name: "In review column" });
+  expect(column().hasAttribute("data-folded")).toBe(false);
+  fireEvent.contextMenu(
+    column().querySelector<HTMLElement>(".board-column-body")!,
+  );
+  await settle();
+  fireEvent.click(
+    within(
+      screen.getByRole("menu", { name: "In review column actions" }),
+    ).getByRole("menuitem", { name: "Fold In review" }),
+  );
+  await settle();
+  expect(column().hasAttribute("data-folded")).toBe(true);
+  expect(column().getAttribute("data-reveal")).toBe("fold");
+  // Canceled is still folded by default and untouched.
+  expect(
+    screen
+      .getByRole("region", { name: "Canceled column" })
+      .hasAttribute("data-folded"),
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^Show In review/ }));
+  await settle();
+  expect(column().hasAttribute("data-folded")).toBe(false);
+  expect(column().getAttribute("data-reveal")).toBe("open");
+  // The header control folds it again.
+  fireEvent.click(screen.getByRole("button", { name: "Fold In review" }));
+  expect(column().hasAttribute("data-folded")).toBe(true);
 });
 
 function boardGeometry() {

@@ -208,7 +208,9 @@ opens the graph to understand dependency chains.
   columns (empty ones included). Each column reads its own bounded batch, shows its
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
-  manual rank, swimlane, or custom column. List is the default, and the choice is
+  manual rank, swimlane, or custom column. Any column can fold to a narrow header
+  (its fold button, or Fold in its right-click menu) and opens again on click;
+  Canceled and Duplicate start folded, and folds last for the session. List is the default, and the choice is
   remembered locally; a Plan also keeps its own List or Board choice for the
   session. Board and List show live work reported by the local Chat
   host. Hover or focus reveals the task. The List also opens the worker's Chat
