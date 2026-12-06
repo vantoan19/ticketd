@@ -1,6 +1,6 @@
 # Testing S3 sync storage
 
-The S3 adapter ([ADR 0018](adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)) is tested
+The S3 adapter ([ADR 0018](../adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)) is tested
 on two layers. Neither needs an AWS account.
 
 ## Simulator tests

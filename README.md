@@ -16,19 +16,19 @@ across desktops through your own Google Drive or S3 bucket.
 [Download the latest unsigned preview](https://github.com/vantoan19/ticketd/releases/latest).
 Desktop installers include the matching CLI for macOS 26 on Apple Silicon,
 Ubuntu 24.04 x86-64, and Windows 11 x86-64. macOS and Windows may warn on first
-launch. Follow the [installation instructions for your platform](docs/install.md#availability).
+launch. Follow the [installation instructions for your platform](https://ticketd.dev/docs/install).
 
-| I want to…                     | Start here                                                                                                                                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Use the desktop app            | [Create your first ticket and post an update](docs/first-ticket.md). Local tickets work without an account.                                                        |
-| Use ticketd with an agent      | [Connect your agent to a ticket](docs/first-ticket.md#ask-an-agent-to-post-an-update) or [try the CLI workflow](docs/cli.md#create-a-ticket-and-verify-an-update). |
-| Build or contribute to ticketd | [Set up a development checkout](docs/development.md) and [find the code and checks for your change](CONTRIBUTING.md#where-to-start).                               |
+| I want to…                     | Start here                                                                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use the desktop app            | [Quickstart: create your first ticket and post an update](https://ticketd.dev/docs/quickstart). Local tickets work without an account.                    |
+| Use ticketd with an agent      | [Connect an agent](https://ticketd.dev/docs/agents/connect) or run [Native Chats and Automations](https://ticketd.dev/docs/agents/chats-and-automations). |
+| Build or contribute to ticketd | [Set up a development checkout](docs/operations/development.md) and [find the code and checks for your change](CONTRIBUTING.md#where-to-start).           |
 
 ## Use ticketd with an agent
 
-Make the [command-line tool](docs/install.md#command-line-tool) available in your
-agent's terminal. In **Settings › Agent skills**, install the discovery skill for
-Claude Code or Codex. You can also install it from the terminal.
+Make the [command-line tool](https://ticketd.dev/docs/install#command-line-tool) available in your
+agent's terminal. In **Settings › Set up ticketd** (or **Settings › Agent skills**), install the
+discovery skill for Claude Code or Codex, or run:
 
 ```sh
 ticketd skills install --harness claude-code,codex
@@ -37,19 +37,19 @@ ticketd skills install --harness claude-code,codex
 `ticketd skills get` prints the operating guide bundled with your executable.
 `ticketd skills list` lists the available topics, including safe writes, project
 context, and working in a ticketd Chat. Other harnesses can read the guides
-directly. [Agent skill installation](docs/install.md#agent-cli-skill)
+directly. [Agent CLI skill installation](https://ticketd.dev/docs/install#agent-cli-skill)
 
 ## Documentation
 
-| To…                                             | Read                                                                                               |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Keep a copy you can restore                     | [Back up and restore your workspace](docs/workspace-tasks.md#back-up-and-restore-your-workspace)   |
-| Send someone a ticket and its files             | [Share a ticket as Markdown](docs/workspace-tasks.md#share-a-ticket-as-markdown)                   |
-| Use the same workspace on a second computer     | [Sync two desktops with Google Drive](docs/workspace-tasks.md#sync-two-desktops-with-google-drive) |
-| Find tickets, post updates, or automate edits   | [CLI workflows](docs/cli.md)                                                                       |
-| Understand where your data goes                 | [Privacy and local data](PRIVACY.md)                                                               |
-| Understand ticketd's behavior and terminology   | [Product description](docs/product.md) and [domain glossary](GLOSSARY.md)                          |
-| Explore the implementation or publish a release | [Architecture](docs/internals/00-architecture.md) and [release guide](docs/releasing.md)           |
+| To…                                             | Read                                                                                                |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Back up, restore, or share tickets as Markdown  | [Backup and export](https://ticketd.dev/docs/reference/backup-and-export)                           |
+| Sync two desktops with Google Drive or S3       | [Workspace sync](https://ticketd.dev/docs/concepts/sync)                                            |
+| Connect GitHub, Linear, or a custom extension   | [Ticket sources](https://ticketd.dev/docs/concepts/ticket-sources)                                  |
+| Find tickets, post updates, or automate edits   | [CLI reference](https://ticketd.dev/docs/reference/cli)                                             |
+| Understand where your data goes                 | [Privacy and local data](PRIVACY.md)                                                                |
+| Understand ticketd's behavior and terminology   | [Product invariants](docs/product.md) and [domain glossary](GLOSSARY.md)                            |
+| Explore the implementation or publish a release | [Architecture](docs/internals/00-architecture.md) and [release guide](docs/operations/releasing.md) |
 
 ## Contribute
 

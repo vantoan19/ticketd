@@ -90,7 +90,7 @@ impl Folders {
     }
 }
 
-/// `docs/sync-file-format.md` names these folders; the device registry sits beside them.
+/// `docs/contracts/sync-file-format.md` names these folders; the device registry sits beside them.
 fn subfolder(kind: RemoteKind) -> Option<&'static str> {
     match kind {
         RemoteKind::Ticket => Some("tickets"),

@@ -1,5 +1,5 @@
 //! The two-way converter between Workspace records and sync files
-//! (`docs/sync-file-format.md`), through the shared-core interface.
+//! (`docs/contracts/sync-file-format.md`), through the shared-core interface.
 
 use ticketd_core::{
     Error, EvidenceInput, EvidenceKind, RelationshipKind, Status, SyncKind, SyncRecord, SyncValue,
@@ -761,7 +761,7 @@ fn documents_plans_and_projects_update_by_guid() {
 fn every_example_file_in_the_format_document_parses_as_written() {
     let document = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/sync-file-format.md"
+        "/../../docs/contracts/sync-file-format.md"
     ))
     .unwrap()
     .replace("\r\n", "\n");

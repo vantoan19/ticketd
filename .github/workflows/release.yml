@@ -4,7 +4,7 @@ name: Release
 # has no published release yet, a merged version-bump PR, into a draft GitHub Release of that
 # exact build. A manual run drafts again after a draft was deleted, or makes a dry-run draft with
 # a build-time version.
-# scripts/release-plan.mjs decides; docs/releasing.md describes the whole release.
+# scripts/release-plan.mjs decides; docs/operations/releasing.md describes the whole release.
 on:
   workflow_run:
     workflows: [Quality]
@@ -116,7 +116,7 @@ jobs:
           sparse-checkout: |
             LICENSE
             THIRD_PARTY_NOTICES.md
-            docs/install.md
+            apps/docs/content/docs/install.mdx
             scripts/generate-latest.mjs
             crates/ticketd-core/src/format.rs
             apps/desktop/src-tauri/tauri.conf.json

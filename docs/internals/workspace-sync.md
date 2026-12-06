@@ -1,6 +1,6 @@
 # Workspace sync
 
-Workspace sync keeps one person's desktops in step through storage they own — either a folder in **Google Drive** ([ADR 0011](../adr/0011-markdown-file-sync-through-google-drive.md)) or a versioned prefix in an **S3-compatible bucket** signed in through the AWS CLI ([ADR 0018](../adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)). See the [sync file format](../sync-file-format.md) for the on-storage Markdown schema.
+Workspace sync keeps one person's desktops in step through storage they own — either a folder in **Google Drive** ([ADR 0011](../adr/0011-markdown-file-sync-through-google-drive.md)) or a versioned prefix in an **S3-compatible bucket** signed in through the AWS CLI ([ADR 0018](../adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)). See the [sync file format](../contracts/sync-file-format.md) for the on-storage Markdown schema.
 
 ## Layers
 

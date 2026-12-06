@@ -78,7 +78,8 @@ test("an override keeps the authored notes and rewrites the parts that name the 
   assert.match(notes, /^Faster sync\.\n\n> \[!NOTE\]\n> \*\*Prerelease\.\*\*/);
   assert.match(notes, /- No CLI changes\./);
   assert.match(notes, /`ticketd_0\.2\.1-dryrun\.1_x64_en-US\.msi`/);
-  assert.match(notes, /blob\/v0\.2\.1-dryrun\.1\/docs\/install\.md/);
+  assert.match(notes, /blob\/v0\.2\.1-dryrun\.1\/README\.md/);
+  assert.match(notes, /https:\/\/ticketd\.dev\/docs\/install/);
   assert.doesNotMatch(notes, /0\.2\.0/);
 
   // Retargeting to the same version changes nothing.

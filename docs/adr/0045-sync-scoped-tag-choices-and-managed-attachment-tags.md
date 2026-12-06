@@ -6,4 +6,4 @@ Store each managed Attachment's tags in a separate record keyed by its Attachmen
 
 ## Compatibility
 
-Format 8 protects the layout and any Document or Ticket assignment that depends on collection scope from being replaced by an earlier desktop. Affected records retain that format after reclassification or clearing. Unaffected Tickets keep the encoding from ADR 0034. The managed manifest retains its current format, and older desktops ignore the new tag records folder. See the [sync file format](../sync-file-format.md#tag-groups-and-assignments).
+Format 8 protects the layout and any Document or Ticket assignment that depends on collection scope from being replaced by an earlier desktop. Affected records retain that format after reclassification or clearing. Unaffected Tickets keep the encoding from ADR 0034. The managed manifest retains its current format, and older desktops ignore the new tag records folder. See the [sync file format](../contracts/sync-file-format.md#tag-groups-and-assignments).

@@ -686,7 +686,7 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// Preview dependencies before marking a duplicate; apply your decisions with `ticketd write` and a mark_duplicate_reviewed request (docs/cli.md#duplicates)
+    /// Preview dependencies before marking a duplicate; apply your decisions with `ticketd write` and a mark_duplicate_reviewed request (https://ticketd.dev/docs/reference/cli#duplicates)
     PreviewDuplicate {
         /// The duplicate ticket that would be closed, for example T-KQ12
         source: String,
@@ -2786,7 +2786,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .mark_duplicate(&source, &canonical, agent.as_deref())
                 .map_err(|error| match error {
                     ticketd_core::Error::DuplicateDependencies => format!(
-                        "{error}; run `ticketd preview-duplicate {source} {canonical}`, then apply the reviewed decisions with `ticketd write` (mark_duplicate_reviewed, see docs/cli.md#duplicates)"
+                        "{error}; run `ticketd preview-duplicate {source} {canonical}`, then apply the reviewed decisions with `ticketd write` (mark_duplicate_reviewed, see https://ticketd.dev/docs/reference/cli#duplicates)"
                     ),
                     other => other.to_string(),
                 })?,

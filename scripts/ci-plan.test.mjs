@@ -84,8 +84,8 @@ const table = [
   ["crates/ticketd-core/src/lib.rs", RUST],
   ["skills/ticketd/SKILL.md", RUST],
   // Rust tests read these files.
-  ["docs/sync-file-format.md", RUST],
-  ["docs/source-extensions/contract-2.schema.json", RUST],
+  ["docs/contracts/sync-file-format.md", RUST],
+  ["docs/contracts/source-extensions/contract-2.schema.json", RUST],
   // Shared configuration.
   ["Cargo.toml", ALL],
   ["Cargo.lock", ALL],

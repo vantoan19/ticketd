@@ -1,0 +1,100 @@
+---
+title: Workspace sync
+description: Keep one person's Workspace in step across desktops through Google Drive or an S3 bucket you own.
+---
+
+Workspace sync shares your tickets, Documents, Plans, Projects, tag vocabulary, and managed Attachments across your own desktops using storage you control. Each computer keeps its own local SQLite database and continues to work offline.
+
+Each synced record is written as one readable, unencrypted Markdown file. Disjoint field edits and ordinary tag sets merge automatically against each desktop's last-synced copy; edits to the same field (or conflicting choices in the same scoped tag group) keep the local value and mark the record **Needs review**. Workspace sync never publishes tickets to external trackers, and local-only data (Chats, Automation runs, credentials, device restore points) never syncs. See [Privacy](/docs/reference/privacy) for the exact boundary.
+
+A Workspace connects to one storage backend at a time: **Google Drive** or **S3**.
+
+## Sync with Google Drive
+
+1. On the computer with the Workspace you want to keep, open **Settings › Workspace sync**, choose **Start with this Workspace**, then **Continue**.
+2. Choose **Google Drive** and **Connect Google Drive**, then sign in with the Google account you will use on each desktop. Because synced files are unencrypted Markdown, review who can access that Drive folder.
+3. When ticketd finds no Workspace in that Drive, it starts the first upload automatically. Wait for the initial upload to finish.
+4. On your second computer, open **Settings › Workspace sync**, choose **Join from another computer**, and sign in with the same Google account. ticketd preselects **Join** for the folder created by the first computer. Review the replacement summary before confirming — joining replaces this computer's Workspace after saving a safety restore point, so back up any independent local work first.
+5. Open a ticket on the second computer to confirm its reference and content. Changes sync automatically while the desktop app is open.
+
+Workspace sync is separate from attaching an external Google Drive reference to a ticket or Document. A Drive file reference points to the live remote file under the opening user's permissions.
+
+## Sync with S3
+
+Workspace sync can use an S3 bucket you own through your existing AWS CLI profile. ticketd never stores AWS secrets.
+
+### Prerequisites
+
+- **AWS CLI v2 (version 2.13 or later)** on each desktop. Because desktop apps launched from Finder or a launcher may not inherit your shell `PATH`, ticketd checks `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `/usr/local/aws-cli`. If your `aws` binary lives elsewhere (for example pipx or conda), choose it with **Choose the aws program…** during setup.
+- **An AWS CLI profile** configured in a terminal (`aws configure sso` for IAM Identity Center, or `aws configure`). Assumed roles, MFA, and credential helpers such as `aws-vault` work unchanged, and each desktop may use a different profile name as long as it reaches the same bucket.
+- **A general-purpose bucket with Versioning enabled.** Create the bucket yourself; ticketd never creates buckets or modifies bucket settings. S3 directory buckets do not support Versioning.
+
+### Connect an S3 bucket
+
+In **Settings › Workspace sync**, choose **S3**, select your profile (choose **Sign in** if SSO login is needed), pick or enter the bucket name, and set a prefix (`ticketd/` by default).
+
+Before the first sync, ticketd runs a safety check and refuses buckets that cannot sync safely (Versioning off or suspended, missing conditional write support for `If-None-Match: *`, missing permissions, unusable KMS key, or missing bucket). The check leaves a small `.ticketd-bucket-check` object under the prefix because sync never deletes objects. Once the check passes, **Upload**, **Download**, and **Reconnect** work the same as with Google Drive.
+
+### S3-compatible services
+
+Any S3-compatible service works if it supports Versioning, conditional writes (`If-None-Match` and `If-Match`), and SHA-256 checksums. Configure `endpoint_url` in your AWS profile (`https` required except for `localhost`). Profiles using a `services` section require AWS CLI `2.34.22` or later.
+
+AWS S3, MinIO, and Ceph RGW 20.x are confirmed. Cloudflare R2 (no Versioning) and the Google Cloud Storage XML API (ignores conditional headers) do not work. A connected Workspace stays bound to its endpoint; if you intentionally move endpoints, choose **Disconnect** in **Settings › Workspace sync** and connect again.
+
+### Minimal IAM permissions
+
+Replace `my-bucket` and `ticketd/` with your bucket name and prefix:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:GetBucketVersioning",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::my-bucket"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::my-bucket/ticketd/*"
+    }
+  ]
+}
+```
+
+- `s3:ListAllMyBuckets` is optional (enables listing buckets during setup; otherwise type the bucket name).
+- Multipart actions (`s3:ListBucketMultipartUploads`, `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload`) are used only for Attachments larger than 16 MiB.
+- For KMS-encrypted buckets, also allow `kms:GenerateDataKey` and `kms:Decrypt` on that key.
+
+### Recommended lifecycle rule
+
+Because sync inspects object versions to detect remote changes, expire noncurrent versions after more than 30 days to keep sync listing fast and storage bounded without affecting ticketd's 30-day local version history:
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "ticketd-expire-old-versions",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "ticketd/" },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 31 }
+    }
+  ]
+}
+```
+
+`aws s3api put-bucket-lifecycle-configuration` replaces the bucket's entire lifecycle configuration. If the bucket already has rules, read them first with `aws s3api get-bucket-lifecycle-configuration --bucket my-bucket`, merge this rule, and apply the combined file (or add it in the S3 console).
+
+For the exact on-storage Markdown format, see the [sync file format specification](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/sync-file-format.md).

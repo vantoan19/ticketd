@@ -4,7 +4,7 @@ Keep durable product requirements, domain definitions, and architectural decisio
 
 ## Do not touch live user data
 
-Running the desktop or CLI without an override can open or migrate the developer's real `ticketd` Workspace. Always point manual dev runs at a disposable database under `target/` (see [`docs/development.md`](docs/development.md#use-a-disposable-workspace)):
+Running the desktop or CLI without an override can open or migrate the developer's real `ticketd` Workspace. Always point manual dev runs at a disposable database under `target/` (see [`docs/operations/development.md`](docs/operations/development.md#use-a-disposable-workspace)):
 
 ```sh
 mkdir -p target/dev-workspace
@@ -36,15 +36,15 @@ cargo run -p ticketd-cli -- workspace   # verify path before any write
 
 ## Read before changing an area
 
-| Area                                         | Read first                                                                                                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Implementing or reviewing any code           | [`docs/agents/quality.md`](docs/agents/quality.md)                                                                                                                 |
-| Building or changing desktop UI              | [`docs/agents/ui.md`](docs/agents/ui.md), [`DESIGN.md`](DESIGN.md)                                                                                                 |
-| Exploring or changing domain behavior        | [`docs/agents/domain.md`](docs/agents/domain.md), [`GLOSSARY.md`](GLOSSARY.md), [`docs/product.md`](docs/product.md)                                               |
-| Architecture, storage, sync, sources, Chats  | [`docs/internals/00-architecture.md`](docs/internals/00-architecture.md), [`docs/adr/README.md`](docs/adr/README.md)                                               |
-| Structured logging or CI workflows           | [`docs/internals/logging-and-ci.md`](docs/internals/logging-and-ci.md)                                                                                             |
-| Public issues, local tasks, or triage labels | [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md), [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)                                     |
-| Public file/wire contracts                   | [`docs/sync-file-format.md`](docs/sync-file-format.md), [`docs/export.md`](docs/export.md), [`docs/ticket-source-extensions.md`](docs/ticket-source-extensions.md) |
+| Area                                         | Read first                                                                                                                                                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Implementing or reviewing any code           | [`docs/agents/quality.md`](docs/agents/quality.md)                                                                                                                                                                             |
+| Building or changing desktop UI              | [`docs/agents/ui.md`](docs/agents/ui.md), [`DESIGN.md`](DESIGN.md)                                                                                                                                                             |
+| Exploring or changing domain behavior        | [`docs/agents/domain.md`](docs/agents/domain.md), [`GLOSSARY.md`](GLOSSARY.md), [`docs/product.md`](docs/product.md)                                                                                                           |
+| Architecture, storage, sync, sources, Chats  | [`docs/internals/00-architecture.md`](docs/internals/00-architecture.md), [`docs/adr/README.md`](docs/adr/README.md)                                                                                                           |
+| Structured logging or CI workflows           | [`docs/internals/logging-and-ci.md`](docs/internals/logging-and-ci.md)                                                                                                                                                         |
+| Public issues, local tasks, or triage labels | [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md), [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)                                                                                                 |
+| Public file/wire contracts                   | [`docs/contracts/sync-file-format.md`](docs/contracts/sync-file-format.md), [`docs/contracts/export.md`](docs/contracts/export.md), [`docs/contracts/ticket-source-extensions.md`](docs/contracts/ticket-source-extensions.md) |
 
 ## Documentation hygiene
 

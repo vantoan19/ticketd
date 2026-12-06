@@ -1,0 +1,107 @@
+---
+title: Ticket sources
+description: Import issues from GitHub, Linear, or a custom extension, publish local tickets, and recover failed syncs.
+---
+
+A **ticket source** is the system that owns a ticket's authoritative record: either `ticketd` (locally owned) or an external tracker (externally owned).
+
+For externally owned tickets, the tracker owns the title, description, source comments, and terminal closure state. Your Workspace keeps local working status (`Todo`, `In progress`, `In review`), authored Activities, Plan membership, dependencies, subtickets, and local tags. You can explicitly **Take ownership** at any time to stop synchronization while keeping the external reference as provenance.
+
+## Built-in GitHub integration
+
+GitHub Issues is built into ticketd as a single device integration (`github`) authenticated through the [GitHub CLI (`gh`)](https://cli.github.com/).
+
+```sh
+gh auth login --hostname github.com --web
+ticketd source github show
+ticketd source github repository github.com/OWNER/NAME --label bug --preview
+ticketd source github repository github.com/OWNER/NAME --label bug
+ticketd source github refresh
+```
+
+Use `--hostname HOST` for GitHub Enterprise Server. To choose a specific `gh` login for one Project on a host:
+
+```sh
+ticketd source github project-login PROJECT_ID --host github.com --login LOGIN
+ticketd source github project-login PROJECT_ID --host github.com --clear
+ticketd source github remove github.com/OWNER/NAME
+```
+
+### Route and backfill by Project remote
+
+When you register a Project checkout with a Git remote, ticketd saves its **Project remote** (`host/owner/name`) and routes matching external tickets to that active Project automatically. Preview and apply repository backfill with:
+
+```sh
+ticketd project connect-source PROJECT_ID --preview
+ticketd project connect-source PROJECT_ID --expect FINGERPRINT
+```
+
+## Linear and ticket source extensions
+
+Linear and third-party trackers run as out-of-process **ticket source extensions**. Use `ticketd source list` to inspect available providers, settings schemas, and saved connections:
+
+```sh
+ticketd source list
+ticketd source add PROVIDER --set KEY=VALUE --preview
+ticketd source add PROVIDER --name "Work" --set KEY=VALUE
+ticketd source CONNECTION status
+ticketd source CONNECTION refresh
+ticketd source CONNECTION refresh --ticket T-KQ1
+```
+
+- `--set` splits multi-select values on commas; if a value contains a comma, pass a JSON array via `--config-file` (for example `{"region":["North, America"]}`).
+- Supply credentials via stdin with `--config-file -` or replace credentials on an existing connection with `ticketd source CONNECTION sign-in --config-file -`.
+- Interactive refreshes print progress on stderr; pressing `Ctrl+C` cancels cleanly with exit status `130`.
+- Filter lists and searches with `--source PROVIDER` or `--source local`.
+
+Manage local or development extensions and test them against the contract:
+
+```sh
+ticketd source extension list
+ticketd source extension add PATH
+ticketd source extension link PATH
+ticketd source extension remove ID
+ticketd source conformance PROVIDER --set KEY=VALUE
+```
+
+To build a custom connector, follow the [ticket source extensions author guide](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
+
+## Publish a local ticket
+
+When a connection supports publication, you can publish a locally owned open ticket (`Todo`, `In progress`, or `In review`) in a preview-then-confirm flow that preserves its ticketd identity and local context:
+
+```sh
+ticketd source publish T-KQ12 --provider github --preview
+ticketd source publish T-KQ12 --provider github --expect FINGERPRINT
+```
+
+For Linear, pass `--destination TEAM_UUID` from the preview when choosing among configured teams:
+
+```sh
+ticketd source publish T-KQ12 --connection linear --destination TEAM_UUID --preview
+```
+
+## Recovery workflows
+
+### Recover a legacy GitHub issue link
+
+If a refresh asks you to confirm a legacy ticket's GitHub host, sign into `gh` on that host (restore the ticket first if it is in Trash), and pass the issue's full current URL:
+
+```sh
+ticketd source reconcile-github T-KQ12 --issue https://github.com/OWNER/NAME/issues/123
+ticketd source github refresh --ticket T-KQ12
+```
+
+GitHub verifies the saved stable issue ID even if the repository or issue number moved.
+
+### Recover an unresolved publication
+
+If a publication request timed out or lost its reply, review the saved attempt before retrying so duplicate external issues are never created:
+
+```sh
+ticketd source resolve T-KQ12
+ticketd source resolve T-KQ12 --confirm-host git.example.com:8443
+ticketd source resolve T-KQ12 --issue owner/repo#7
+```
+
+Run `ticketd skills get sources` for the full CLI agent guide covering publication and recovery.

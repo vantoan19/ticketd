@@ -11,7 +11,7 @@ updated with it. The CLI never contacts the network on its own.
   `releases/latest/download/latest.json`, which GitHub resolves to the newest
   published non-prerelease. The manifest includes the release's Workspace
   format version. A draft, which is how every release is tested
-  ([release model](../releasing.md#release-model)), or a `-beta` prerelease is never
+  ([release model](../operations/releasing.md#release-model)), or a `-beta` prerelease is never
   offered.
 - **Trust.** Each update file is signed with a minisign key that is separate from OS
   code signing; the updater refuses a file whose signature does not match the public
@@ -39,7 +39,7 @@ updated with it. The CLI never contacts the network on its own.
 - **Workspace format.** An update whose workspace format is newer than the
   installed app's says so in the prompt before restarting, including when an
   earlier release it skips raised the format (a minor release under
-  [versioning](../releasing.md#versioning)): older ticketd versions, on other Sync
+  [versioning](../operations/releasing.md#versioning)): older ticketd versions, on other Sync
   devices or as a standalone CLI, will refuse the workspace afterwards. Such an
   update never installs during quit; it waits for Restart to update, so the
   person always sees this notice first. The migration takes its backup as usual
@@ -78,7 +78,7 @@ updated with it. The CLI never contacts the network on its own.
   confuse them. Shipping it inside the app keeps the two versions equal, which the
   CLI relies on to open the same workspace.
 - **Update channels** (T3's Nightly, Orca's rc and daily). There are no nightlies
-  ([release model](../releasing.md#release-model)); an opt-in beta channel can come
+  ([release model](../operations/releasing.md#release-model)); an opt-in beta channel can come
   later.
 - **Generating the updater key in CI.** A key that exists only as a GitHub secret
   has no backup: losing it leaves every installed copy unable to update.

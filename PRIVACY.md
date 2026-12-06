@@ -118,7 +118,7 @@ Google authorization and secret fields configured for ticket source extensions
 (such as Linear API tokens) use the OS secure store: Windows Credential Manager,
 macOS Keychain, or Linux Secret Service. There is no file-based credential fallback.
 The Google desktop app registration bundled by a publisher is separate from a user's
-access and refresh tokens. See [Google Drive setup](https://github.com/vantoan19/ticketd/blob/main/docs/install.md#google-drive-setup).
+access and refresh tokens. See [Google Drive and S3 setup](https://ticketd.dev/docs/install#google-drive-and-s3-setup).
 
 Native Chats and Automations never collect or store model-provider OAuth tokens
 or API keys. Each harness (Claude Code, Codex, Antigravity) owns its own sign-in
@@ -153,7 +153,7 @@ including the Limited Use requirements.
 
 S3 sync stores no AWS credential. It gets credentials from the AWS CLI's profile
 you chose and keeps them only in memory. Diagnostics exports replace the AWS identity
-(its ARN and account ID). See [S3 sync setup](https://github.com/vantoan19/ticketd/blob/main/docs/install.md#s3-sync-setup).
+(its ARN and account ID). See [Workspace sync with S3](https://ticketd.dev/docs/concepts/sync#sync-with-s3).
 
 ## Retention, backups, and removal
 
@@ -176,7 +176,7 @@ lifecycle rule expires them.
 Uninstalling the desktop leaves workspace data behind. Backups and exports also
 remain wherever you saved them. A backup retains local workspace data and local
 attachment bytes, but not Google credentials or remote attachment bytes. Restoring
-it does not restore remote authorization. See [export and backup behavior](https://github.com/vantoan19/ticketd/blob/main/docs/export.md).
+it does not restore remote authorization. See [export and backup behavior](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/export.md).
 
 For complete removal, close ticketd and other processes using the workspace,
 identify its location before deleting data, and account for separately saved backups,
