@@ -8,4 +8,4 @@ The ordered group layout is one record so membership and order travel together. 
 
 Grouped selections use ticket file format 7, including after a clear or a move to Other tags. Earlier desktops skip those files and hold pending writes. The writes resume when a ticketd that reads the file runs or the file is corrected. The [sync file rules](../sync-file-format.md) describe when writes resume and how the desktop retries assignments that arrive before their layout.
 
-[ADR 0036](0036-sync-scoped-tag-choices-and-managed-attachment-tags.md) extends this decision to scoped groups on Documents and managed Attachments.
+[ADR 0045](0045-sync-scoped-tag-choices-and-managed-attachment-tags.md) extends this decision to scoped groups on Documents and managed Attachments.

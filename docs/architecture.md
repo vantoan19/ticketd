@@ -111,7 +111,7 @@ Workspace. The Workspace commits each batch with its replay receipt. After a
 process exit, the host checks that it has the same Workspace instance and
 replays accepted observations before reconciling the previous Harness or
 releasing new work. See
-[ADR 0041](adr/0041-retain-accepted-chat-observations.md).
+[ADR 0046](adr/0046-retain-accepted-chat-observations.md).
 
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
@@ -1767,7 +1767,7 @@ A future server may call the same core workflow interface. Personal sync between
 - [Workspace sync through Google Drive](adr/0011-markdown-file-sync-through-google-drive.md)
 - [S3 sync storage, signed in through the AWS CLI](adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)
 - [Grouped ticket tag choices use sync fields](adr/0034-grouped-ticket-tag-choices-use-sync-fields.md)
-- [Sync scoped tag choices and managed Attachment tags](adr/0036-sync-scoped-tag-choices-and-managed-attachment-tags.md)
+- [Sync scoped tag choices and managed Attachment tags](adr/0045-sync-scoped-tag-choices-and-managed-attachment-tags.md)
 - [Plans keep their own updates, evidence and files](adr/0043-plans-keep-their-own-updates-evidence-and-files.md)
 - [Sync file format](sync-file-format.md)
 
