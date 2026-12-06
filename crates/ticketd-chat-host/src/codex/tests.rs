@@ -3759,19 +3759,87 @@ mod background_tasks {
             .into_iter()
             .map(|(_, _, call)| call);
         let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
-        session.reply(&main, &list_reply(&[("exec7", "p7")], None), true);
+        session.reply(&child, &list_reply(&[("exec7", "p7")], None), true);
         let error = Err(crate::json_rpc::RpcError {
             code: -32603,
             message: "no".to_owned(),
             data: Value::Null,
         });
-        assert!(session.reply(&child, &error, true).is_empty());
+        assert!(session.reply(&main, &error, true).is_empty());
         let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
         assert!(
             tasks(&events)
                 .iter()
                 .any(|line| line.starts_with("started child:exec7"))
         );
+    }
+
+    #[test]
+    fn a_page_that_lists_a_terminal_already_ended_this_round_is_ignored() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let main = session.take_follow_ups().remove(0).2;
+        // exec2 ends before the page that captured it as running arrives.
+        let mut done = command("exec2", Some("p2"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        let events = session.reply(
+            &main,
+            &list_reply(&[("exec1", "p1"), ("exec2", "p2")], None),
+            true,
+        );
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
+    }
+
+    #[test]
+    fn output_that_arrives_while_a_listed_task_is_provisional_follows_the_snapshot() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        session.reply(&child, &list_reply(&[("execZ", "pZ")], None), true);
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "child", "turnId": "c1", "itemId": "execZ", "delta": "early"}),
+        );
+        assert!(tasks(&events).is_empty());
+        let events = session.reply(&main, &list_reply(&[], None), true);
+        assert_eq!(
+            tasks(&events),
+            ["snapshot child:execZ@child", "output child:execZ \"early\""]
+        );
+    }
+
+    #[test]
+    fn a_child_run_ending_out_of_turn_asks_for_a_new_round_whether_stopped_or_not() {
+        for status in ["completed", "interrupted"] {
+            let mut session = opened();
+            session.background.reconcile = true;
+            turn(&mut session, "turn/started", "child", "c1", "inProgress");
+            turn(&mut session, "turn/started", "child", "c2", "inProgress");
+            item(
+                &mut session,
+                "child",
+                "c2",
+                command("exec9", Some("p9"), "inProgress"),
+                false,
+            );
+            session.take_follow_ups();
+            turn(&mut session, "turn/completed", "child", "c2", status);
+            assert!(
+                !session.take_follow_ups().is_empty(),
+                "{status}: a round lists what the run left"
+            );
+        }
     }
 
     #[test]
