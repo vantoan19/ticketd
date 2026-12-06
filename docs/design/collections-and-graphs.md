@@ -30,8 +30,11 @@ files grouped by ticket, with Go through all and Open ticket. The rail has no vi
 switch of its own. The header keeps Start chat, the Overview | List | Board | Flow
 switch, Add tickets or Reactivate, and the menu.
 
-**Narrow (under 880px).** A Plan | Tickets switch replaces the two panes. Both stay
-mounted. The Plan item carries the unread dot.
+**Narrow (content panel under 800px).** A Plan | Tickets switch replaces the two
+panes. Both stay mounted. The Plan item carries the unread dot. The approved boards
+show the split in a 1080px window, whose content panel is about 830px, so the
+Overview splits from 800px rather than the spec's 880px. An open ticket still stacks
+below 880px.
 
 **Opening a ticket.** A ticket chosen in the rail leaves the split for the standard
 layout from the navigation redesign: a 400px compact Plan header with the Overview

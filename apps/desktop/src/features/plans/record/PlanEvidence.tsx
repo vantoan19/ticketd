@@ -111,9 +111,13 @@ export function PlanEvidence({
     source: PlanRecord["evidence"];
     items: PlanRecord["evidence"]["items"];
   } | null>(null);
-  const [pageFailure, setPageFailure] = useState<FailureDescription | null>(
-    null,
-  );
+  // A failed page belongs to the evidence it was read for; fresh evidence drops it.
+  const [failedPage, setFailedPage] = useState<{
+    source: PlanRecord["evidence"];
+    failure: FailureDescription;
+  } | null>(null);
+  const pageFailure =
+    failedPage?.source === evidence ? failedPage.failure : null;
   const [pageAttempt, setPageAttempt] = useState(0);
   useEffect(() => {
     const total = evidence.ordinary_total ?? evidence.items.length;
@@ -131,12 +135,13 @@ export function PlanEvidence({
       }
       if (!current) return;
       setRest({ source: evidence, items: more });
-      setPageFailure(null);
+      setFailedPage(null);
     })().catch((reason: unknown) => {
       if (current)
-        setPageFailure(
-          describeFailure(reason, "load the rest of the evidence"),
-        );
+        setFailedPage({
+          source: evidence,
+          failure: describeFailure(reason, "load the rest of the evidence"),
+        });
     });
     return () => {
       current = false;
@@ -451,7 +456,7 @@ export function PlanEvidence({
                   size="compact"
                   failure={pageFailure}
                   onRetry={() => {
-                    setPageFailure(null);
+                    setFailedPage(null);
                     setPageAttempt((count) => count + 1);
                   }}
                 />
