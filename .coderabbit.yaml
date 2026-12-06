@@ -32,6 +32,11 @@ reviews:
     - "!**/*.fixture.json"
     - "!apps/desktop/src/features/chats/*-view.json"
     - "!crates/ticketd-core/format-ledger.txt"
+    # Temporary, for PR 684 only (over CodeRabbit's 100-file limit): prose the maintainer reviews.
+    - "!DESIGN.md"
+    - "!GLOSSARY.md"
+    - "!docs/product.md"
+    - "!docs/export.md"
   path_instructions:
     - path: "crates/**/*.rs"
       instructions: >-
