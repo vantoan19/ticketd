@@ -5,7 +5,7 @@ on two layers. Neither needs an AWS account.
 
 ## Simulator tests
 
-`cargo test -p ticketd-core --test s3_remote --test remote_contract --locked` runs the adapter
+`cargo test -p ticketd-core --test integration --locked -- s3_remote:: remote_contract::` runs the adapter
 on a small stateful S3 simulator (`crates/ticketd-core/tests/support/s3_sim.rs`). It injects
 faults (throttling, lost answers, expired credentials) and checks the exact requests. The
 `remote_contract` suite is the one every sync storage must pass: the in-memory fake, the Drive
@@ -24,7 +24,7 @@ With Docker running:
 export TICKETD_S3_TEST_REQUIRED=1   # a missing server fails the run instead of skipping the tests
 # Starts MinIO on 127.0.0.1:9000; the tests run only if it started.
 variables="$(scripts/minio-test-server start)" && eval "$variables" &&
-  cargo test -p ticketd-core --locked --test remote_contract --test s3_live -- live_
+  cargo test -p ticketd-core --locked --test integration -- remote_contract::live_ s3_live::live_
 scripts/minio-test-server stop
 ```
 

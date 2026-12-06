@@ -1,0 +1,21 @@
+//! Consolidated integration test binary for this crate.
+//!
+//! Keeping integration tests in one binary avoids linking hundreds of near-identical
+//! test executables on every build while keeping each suite in its own module.
+
+mod argument_validation;
+mod attachment_command;
+mod github_cli;
+mod hosted_agent;
+mod instructions_command;
+mod json_output;
+mod logging;
+mod output;
+mod path_errors;
+mod plan_records;
+mod pull_request_context;
+mod skills_command;
+#[cfg(debug_assertions)]
+mod source_command;
+mod source_extension;
+mod workspace_command;

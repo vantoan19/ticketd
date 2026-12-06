@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)] // Test fixture helper.
+
 use std::{path::Path, process::Command};
 
 pub fn git(path: &Path, args: &[&str]) -> String {
