@@ -75,7 +75,7 @@ Replace `my-bucket` and `ticketd/` with your bucket name and prefix:
 ```
 
 - `s3:ListAllMyBuckets` is optional (enables listing buckets during setup; otherwise type the bucket name).
-- Multipart actions (`s3:ListBucketMultipartUploads`, `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload`) are used only for Attachments larger than 16 MiB.
+- `s3:ListBucketMultipartUploads` is always required during setup because ticketd's bucket check verifies it even when you have no large Attachments. `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload` are used only for Attachments larger than 16 MiB (without them, interrupted large uploads cannot resume and abandoned parts remain billed until a lifecycle rule aborts them).
 - For KMS-encrypted buckets, also allow `kms:GenerateDataKey` and `kms:Decrypt` on that key.
 
 ### Recommended lifecycle rule

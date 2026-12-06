@@ -171,7 +171,7 @@ jobs:
           mkdir -p distribution
           cp ${{ matrix.installer }} distribution/
           cp ${{ matrix.cli }} distribution/
-          node -e 'import("./scripts/assemble-release.mjs").then((m) => m.writeInstallDoc(".", "distribution/INSTALL.md"))'
+          node -e 'import("./scripts/assemble-release.mjs").then((m) => typeof m.writeInstallDoc === "function" ? m.writeInstallDoc(".", "distribution/INSTALL.md") : import("node:fs").then((fs) => fs.copyFileSync("docs/install.md", "distribution/INSTALL.md")))'
           if [[ "$SIGNED_UPDATER" == true ]]; then
             if [[ "$RUNNER_OS" == macOS ]]; then
               cp target/release/bundle/macos/*.app.tar.gz{,.sig} distribution/

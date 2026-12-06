@@ -28,12 +28,12 @@ Build bottom-up: a piece may use lower levels, never higher ones. Interactive co
 
 ## Where each rule lives
 
-| When changing…                                                                                                                                                                    | Read                                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Colors, light/dark themes, Paper & Dot, StatusIcon/PlanRing, typography, spacing, shadows, focus, tooltips, or tag appearance/icons                                               | [`docs/design/foundations.md`](docs/design/foundations.md)             |
-| Shared components, Edge-to-Edge Hairline footers, button placement matrix, menus/popovers/pickers, dialogs, or lint debt                                                          | [`docs/design/components.md`](docs/design/components.md)               |
-| Shell geometry, responsive rules, ways back, Places, Tickets, Documents/Markdown, Plan Overview, Project Instructions, Native Chat, First run, errors, motion, shortcuts, or zoom | [`docs/design/layout-and-motion.md`](docs/design/layout-and-motion.md) |
-| Pre-handoff visual checks, density/hierarchy checks, acceptance questions, or mechanical token/lint enforcement                                                                   | [`docs/design/review-rubric.md`](docs/design/review-rubric.md)         |
+| When changing…                                                                                                                                                                    | Read                                                                   | Legacy section refs  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------- |
+| Colors, light/dark themes, Paper & Dot, StatusIcon/PlanRing, typography, spacing, shadows, focus, tooltips, or tag appearance/icons                                               | [`docs/design/foundations.md`](docs/design/foundations.md)             | §§1–4                |
+| Shared components, Edge-to-Edge Hairline footers, button placement matrix, menus/popovers/pickers, dialogs, or lint debt                                                          | [`docs/design/components.md`](docs/design/components.md)               | §11                  |
+| Shell geometry, responsive rules, ways back, Places, Tickets, Documents/Markdown, Plan Overview, Project Instructions, Native Chat, First run, errors, motion, shortcuts, or zoom | [`docs/design/layout-and-motion.md`](docs/design/layout-and-motion.md) | §§5–10, §12, §§15–16 |
+| Pre-handoff visual checks, density/hierarchy checks, acceptance questions, or mechanical token/lint enforcement                                                                   | [`docs/design/review-rubric.md`](docs/design/review-rubric.md)         | §§13–14              |
 
 ## Quick invariants
 

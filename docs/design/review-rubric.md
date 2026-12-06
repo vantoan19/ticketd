@@ -4,7 +4,7 @@ Passing functional tests does not establish visual quality. Review complete work
 
 ## Required visual set
 
-- **Themes and viewports:** Light and dark at `1440 × 900`, `1280 × 800`, `1024 × 768`, and `390 × 844` narrow stress case.
+- **Themes and viewports:** Light and dark in the running app across wide and narrow window widths (`1440 × 900`, `1280 × 800`, `1024 × 768`, and the `480 × 600` native minimum; test `390 × 844` in browser devtools when stressing narrow reflow). The automated visual runner (`apps/desktop/visual/instructions.mjs`) supports `1280px` and `480px` viewports.
 - **Modes and state preservation:** Split, expanded, and single-pane detail modes, including returning to the exact prior list row and scroll position.
 - **Content stress:** Short and multiline titles, long descriptions, code blocks, wide tables, Mermaid diagrams, updates, blockers, evidence, empty optional sections, and long filenames/labels.
 - **Interactive states:** Bulk selection, open menus/pickers, reminder editing, duplicate dependency review, save errors with `Details`, external-change notices, keyboard focus, hover/selected/disabled/pending states, `200%` zoom, reduced motion, forced colors, and coarse pointers where touched.
@@ -26,7 +26,7 @@ Passing functional tests does not establish visual quality. Review complete work
 
 ## Density and hierarchy checks
 
-- Keep the `16px` root, `14/20` working panes and ticket titles, `12/16` captions, `32px` sidebar items, `48px` pane headers, `36px` ledger rows (`56px` Detailed, `52px` navigator), and `36px` quiet status group headers.
+- Keep the `16px` root, `14/20` working panes and ticket list row titles (`26/34` for ticket detail titles, `28/36` for Document titles), `12/16` captions, `32px` sidebar items, `48px` pane headers, `36px` ledger rows (`56px` Detailed, `52px` navigator), and `36px` quiet status group headers.
 - Keep navigation on `--background` and the view inside one elevated `--surface` content panel with one subtle split boundary — no nested cards around list/detail panes.
 - Keep `styles.css` as the sole token source and keep presentation changes out of domain/draft state.
 

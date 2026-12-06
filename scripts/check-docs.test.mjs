@@ -32,27 +32,38 @@ test("slugifyHeading matches GitHub heading anchor rules", () => {
     slugifyHeading('<a id="7-ticket-detail"></a>Ticket detail'),
     "ticket-detail",
   );
+  assert.equal(slugifyHeading("request_id"), "request_id");
+  assert.equal(slugifyHeading("_Helpful_ and __bold__"), "helpful-and-bold");
 });
 
-test("passes on valid relative links, anchors, custom ids, and unique ADRs", () => {
+test("passes on valid relative links, anchors, balanced parens, encoded paths, and unique ADRs", () => {
   withFixture(
     {
       "README.md": [
         "# Root",
-        "See [Guide](docs/guide.md#getting-started), [Custom](docs/guide.md#custom-id), [HTML](docs/guide.md#legacy-id), [Duplicate](docs/guide.md#notes-1), [External](https://example.com), and [Site](/docs/install).",
+        "See [Guide](docs/guide.md#getting-started), [Custom](docs/guide.md#custom-id), [HTML](docs/guide.md#legacy-id), [Duplicate](docs/guide.md#notes-1), [Underscore](docs/guide.md#request_id), [Parens](docs/guide(v2).md), [Space](docs/my%20guide.md), [Ref][valid-ref], [External](https://example.com), and [Site](/docs/install).",
         "```md",
         "[Ignored in code fence](docs/does-not-exist.md#nope)",
         "```",
+        "<!--",
+        "[Ignored in multiline comment](docs/commented-out.md)",
+        "-->",
         "Inline `[ignored](missing.md)` is skipped.",
+        "",
+        "[valid-ref]: docs/guide.md#getting-started",
       ].join("\n"),
       "docs/guide.md": [
         "# Guide",
+        "Literal `<!-- marker` inside inline code does not swallow headings.",
         "## Getting started",
         "## Custom heading [#custom-id]",
         '<a id="legacy-id"></a>',
+        "## `request_id`",
         "## Notes",
         "## Notes",
       ].join("\n"),
+      "docs/guide(v2).md": "# Version 2\n",
+      "docs/my guide.md": "# Spaced\n",
       "docs/adr/README.md": "# ADRs\n",
       "docs/adr/0001-first-decision.md": "# First\n",
       "docs/adr/0002-second-decision.md": "# Second\n",
@@ -60,24 +71,34 @@ test("passes on valid relative links, anchors, custom ids, and unique ADRs", () 
     (dir) => {
       const res = checkDocs(dir);
       assert.deepEqual(res.errors, []);
-      assert.equal(res.checkedMarkdownFiles, 5);
+      assert.equal(res.checkedMarkdownFiles, 7);
       assert.equal(res.checkedAdrs, 2);
     },
   );
 });
 
-test("reports broken relative links and missing heading anchors", () => {
+test("reports broken inline/reference links, missing anchors, and inline-code fake HTML anchors", () => {
   withFixture(
     {
-      "README.md":
-        "See [Missing](docs/missing.md) and [Bad anchor](docs/guide.md#nope).\n",
-      "docs/guide.md": "# Guide\n## Real section\n",
+      "README.md": [
+        "See [Missing](docs/missing.md), [Bad anchor](docs/guide.md#nope), [Ghost](docs/guide.md#ghost), [Bad %](docs/bad%ZZ.md), and [Ref][broken-ref].",
+        "",
+        "[broken-ref]: docs/missing-ref.md",
+      ].join("\n"),
+      "docs/guide.md": [
+        "# Guide",
+        "## Real section",
+        'Inline example `<a id="ghost"></a>` is not a real anchor.',
+      ].join("\n"),
     },
     (dir) => {
       const res = checkDocs(dir);
-      assert.equal(res.errors.length, 2);
+      assert.equal(res.errors.length, 5);
       assert.match(res.errors[0], /broken link \(docs\/missing\.md\)/);
       assert.match(res.errors[1], /broken anchor \(docs\/guide\.md#nope\)/);
+      assert.match(res.errors[2], /broken anchor \(docs\/guide\.md#ghost\)/);
+      assert.match(res.errors[3], /broken link \(docs\/bad%ZZ\.md\)/);
+      assert.match(res.errors[4], /broken link \(docs\/missing-ref\.md\)/);
     },
   );
 });

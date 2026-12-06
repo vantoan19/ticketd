@@ -111,7 +111,7 @@ See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get s
 
 ## Duplicates [#duplicates]
 
-`ticketd mark-duplicate SOURCE CANONICAL` refuses while `SOURCE` has blocking dependencies in either direction. Preview the edges first, choose `replace` (move to canonical), `remove`, or `retain` (leaves dependent waiting), and commit atomically with `ticketd write`:
+`ticketd mark-duplicate SOURCE CANONICAL` refuses while `SOURCE` has blocking dependencies in either direction. Preview the edges first, choose `replace` (move to canonical), `remove`, or `retain` (leaves dependent waiting), and commit atomically with `ticketd write`. Choose a distinct `--request-id` for each reviewed decision and reuse it only when retrying that exact same request (reusing an ID with different content fails):
 
 ```sh
 ticketd preview-duplicate T-KQ1 T-KQ3 \

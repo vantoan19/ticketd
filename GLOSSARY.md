@@ -162,7 +162,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Main agent / Sub-agent**: The primary agent receiving Main Chat messages (`Main agent` — _Avoid_: parent, lead) vs. a sub-agent spawned by the harness under the same session/billing (`Sub-agent` — _Avoid_: subagent, helper, child, task, thread, worker), with its own transcript and direct input where confirmed.
 
-**Background task**: Ongoing work launched by the main agent or a sub-agent after its launching Step (shell command, monitor, backgrounded tool, workflow, long-running process); inspectable and stoppable in its own lane. _Avoid_: daemon, job, worker, process.
+**Background task**: Ongoing work launched by the main agent or a sub-agent after its launching Step (shell command, monitor, backgrounded tool, workflow, long-running process); inspectable in its own lane and stoppable alone where the harness allows. _Avoid_: daemon, job, worker, process.
 
 **Turn / Step / Monitoring**: One harness run until completion/failure/stop (`Turn`, never opened/closed by sub-agents); one normalized action (`Step`); calm post-Turn state while finite background tasks finish (`Monitoring`, never blocks sending).
 

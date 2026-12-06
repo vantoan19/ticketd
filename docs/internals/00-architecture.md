@@ -48,7 +48,7 @@ flowchart TB
 
 - **One workflow boundary:** Domain rules, validation, and transactions live exclusively in `ticketd-core`. Desktop and CLI translate requests/results and never issue SQL directly.
 - **No I/O under SQLite locks:** Network calls (GitHub, extensions, Drive, S3) and subprocess interactions run outside database transactions; results commit in short write transactions that re-read mutable state under the write lock.
-- **Direct access without a daemon:** Each process opens one warm `WorkspaceSession` in WAL mode (`ticketd-core`); desktop views refresh on a single polled change token ([ADR 0013](../adr/0013-desktop-reads-from-one-change-token.md), [ADR 0016](../adr/0016-one-warm-workspace-session-per-process-wal-inside-it.md)).
+- **Direct access without a daemon:** The desktop keeps one warm `WorkspaceSession` in WAL mode while the CLI opens the Workspace once per invocation (`Workspace::open` / `open_default`); desktop views refresh on a single polled change token ([ADR 0013](../adr/0013-desktop-reads-from-one-change-token.md), [ADR 0016](../adr/0016-one-warm-workspace-session-per-process-wal-inside-it.md)).
 - **Explicit exit contract:** CLI runtime failures exit `1`; argument validation errors exit `2`. Core classifies errors into `FailureKind` so the desktop maps failures to plain language without parsing raw text.
 - **User-owned credentials and harnesses:** `ticketd` never hosts a server, never proxies LLM calls, and never collects harness OAuth/API credentials.
 
