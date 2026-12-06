@@ -5,8 +5,11 @@ import {
   ArrowUpRight,
   Copy,
   FolderOpen,
+  FileText,
   FolderPlus,
+  MessageSquarePlus,
   Pencil,
+  SquarePen,
 } from "lucide-react";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { fileManagerName } from "@/lib/platform";
@@ -20,22 +23,31 @@ export type ProjectActions = {
   open?: { run: () => void; key?: boolean };
   /** `reason` makes the row unavailable and says why. */
   showInFinder?: { run: () => void; reason?: string };
+  /** Opens New ticket with this Project chosen. `reason` makes it unavailable. */
+  newTicket?: { run: () => void; reason?: string };
+  /** Starts a New Chat for this Project. */
+  newChat?: () => void;
   edit?: () => void;
-  /** Rows the surface adds to the Change group, such as "Register checkout…". */
+  /** Rows the surface adds after Edit project…, such as "Register checkout…". */
   extra?: ReactNode;
+  /** "Project instructions…": given only once that feature exists. */
+  instructions?: () => void;
   copyId?: () => void;
   archive?: { archived: boolean; run: () => void };
 };
 
 /**
  * A Project's actions, written once for the ⋯ menu and the right-click menu.
- * Groups: Open · Change · Copy · Danger. Reactivate is plain, not red.
+ * Groups: Open · Create · Change and copy · Danger. Reactivate is plain, not red.
  */
 export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const first = actions.open || actions.showInFinder;
-  const change = actions.edit || actions.extra;
-  const groups = [first, change, actions.copyId, actions.archive];
+  const groups = [
+    actions.open || actions.showInFinder,
+    actions.newTicket || actions.newChat,
+    actions.edit || actions.extra || actions.instructions || actions.copyId,
+    actions.archive,
+  ];
   const between = (index: number) =>
     groups.slice(0, index).some(Boolean) && groups[index] ? (
       <Separator />
@@ -62,6 +74,25 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
         </Item>
       )}
       {between(1)}
+      {actions.newTicket && (
+        <Item
+          disabled={Boolean(actions.newTicket.reason)}
+          {...(actions.newTicket.reason && {
+            reason: actions.newTicket.reason,
+          })}
+          onSelect={actions.newTicket.run}
+        >
+          <SquarePen aria-hidden />
+          New ticket
+        </Item>
+      )}
+      {actions.newChat && (
+        <Item onSelect={actions.newChat}>
+          <MessageSquarePlus aria-hidden />
+          New Chat
+        </Item>
+      )}
+      {between(2)}
       {actions.edit && (
         <Item onSelect={actions.edit}>
           <Pencil aria-hidden />
@@ -69,7 +100,12 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
         </Item>
       )}
       {actions.extra}
-      {between(2)}
+      {actions.instructions && (
+        <Item onSelect={actions.instructions}>
+          <FileText aria-hidden />
+          Project instructions…
+        </Item>
+      )}
       {actions.copyId && (
         <Item onSelect={actions.copyId}>
           <Copy aria-hidden />

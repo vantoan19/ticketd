@@ -170,7 +170,10 @@ describe("shared action parity: the ⋯ menu and the right-click menu list the s
         actions={{
           open: { run: noop, key: true },
           showInFinder: { run: noop },
+          newTicket: { run: noop },
+          newChat: noop,
           edit: noop,
+          instructions: noop,
           copyId: noop,
           archive: { archived: false, run: noop },
         }}
@@ -179,7 +182,10 @@ describe("shared action parity: the ⋯ menu and the right-click menu list the s
     expect(fromContext).toEqual([
       "Open↵",
       expect.stringMatching(/^Show in /),
+      "New ticket",
+      "New Chat",
       "Edit project…",
+      "Project instructions…",
       "Copy project ID",
       "Archive project",
     ]);
@@ -290,7 +296,12 @@ describe("right-click and Shift+F10", () => {
     } as Project;
     const onOpen = vi.fn();
     render(
-      <ProjectSidebarMenu project={project} active={false} onOpen={onOpen}>
+      <ProjectSidebarMenu
+        project={project}
+        active={false}
+        onOpen={onOpen}
+        onChange={async () => {}}
+      >
         <button type="button">Ticketd</button>
       </ProjectSidebarMenu>,
     );
@@ -299,13 +310,22 @@ describe("right-click and Shift+F10", () => {
     expect(rowsOf(screen.getByRole("menu"))).toEqual([
       "Open↵",
       expect.stringMatching(/^Show in /),
+      "New ticket",
+      "New Chat",
+      "Edit project…",
       "Copy project ID",
+      "Archive project",
     ]);
     fireEvent.click(screen.getByRole("menuitem", { name: /^Open/ }));
     expect(onOpen).toHaveBeenCalledOnce();
     cleanup();
     render(
-      <ProjectSidebarMenu project={project} active={false} onOpen={onOpen}>
+      <ProjectSidebarMenu
+        project={project}
+        active={false}
+        onOpen={onOpen}
+        onChange={async () => {}}
+      >
         <button type="button">Ticketd</button>
       </ProjectSidebarMenu>,
     );
@@ -318,7 +338,12 @@ describe("right-click and Shift+F10", () => {
   it("a project without a checkout says why Show in Finder is unavailable", () => {
     const project = { id: "p2", name: "Bare", path: "", paths: [] } as Project;
     render(
-      <ProjectSidebarMenu project={project} active={false} onOpen={noop}>
+      <ProjectSidebarMenu
+        project={project}
+        active={false}
+        onOpen={noop}
+        onChange={async () => {}}
+      >
         <button type="button">Bare</button>
       </ProjectSidebarMenu>,
     );

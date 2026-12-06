@@ -35,6 +35,8 @@ import {
 } from "./ProjectActionRows";
 import { useProjectLifecycle } from "./useProjectLifecycle";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { useCopy } from "@/components/ui/use-copy";
 import {
   useStatusLine,
@@ -176,6 +178,7 @@ export function Projects({
   onOpenTickets,
   onShowUnassigned,
   onConnectSource,
+  createDisabledReason = null,
 }: {
   projects: Project[];
   archived?: boolean;
@@ -188,7 +191,10 @@ export function Projects({
   /** Opens the tickets that belong to no project. */
   onShowUnassigned?: () => void;
   onConnectSource?: (projectId: string) => void;
+  /** Why New ticket can't open now, if it can't. */
+  createDisabledReason?: string | null;
 }) {
+  const { requestChat } = useChatFeature();
   const statusLine = useStatusLine();
   const { copy } = useCopy();
   const shown = projects.filter(
@@ -445,6 +451,18 @@ export function Projects({
         ...(!checkout && { reason: "No checkout is registered." }),
       },
       ...(!archived && {
+        newTicket: {
+          run: () => void requestNewTicket({ body: "", project: item.id }),
+          ...(createDisabledReason && { reason: createDisabledReason }),
+        },
+        newChat: () =>
+          requestChat({
+            kind: "new",
+            start: {
+              project: { kind: "project", id: item.id, title: item.name },
+              folder: checkout ?? null,
+            },
+          }),
         edit: () => open({ kind: "edit", id: item.id }),
         extra: (
           <ProjectRegisterCheckoutRow

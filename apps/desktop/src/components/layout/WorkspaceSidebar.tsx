@@ -299,6 +299,8 @@ export function WorkspaceSidebar({
   createTriggerRef,
   navigation,
   onError,
+  onProjectChange,
+  onProjectCommitted,
 }: {
   navigation: {
     kind: "all" | "ready" | "progress" | "trash";
@@ -325,6 +327,9 @@ export function WorkspaceSidebar({
   createTriggerRef: RefObject<HTMLButtonElement | null>;
   /** Says a sidebar choice could not be saved; "" once one saves again. */
   onError: (message: string) => void;
+  /** Refreshes Projects after one is edited or archived from its menu. */
+  onProjectChange: () => Promise<void>;
+  onProjectCommitted?: ((project: Project) => void) | undefined;
 }) {
   // While the workspace graph is open no other entry reads as current.
   const view: View | null = workspaceGraphOpen ? null : viewName;
@@ -438,6 +443,9 @@ export function WorkspaceSidebar({
         project={project}
         active={entry.active}
         onOpen={entry.onSelect}
+        onChange={onProjectChange}
+        onCommitted={onProjectCommitted}
+        newTicketDisabledReason={createDisabledReason}
       >
         {button}
       </ProjectSidebarMenu>

@@ -70,6 +70,7 @@ function mount(over: {
               createTriggerRef={{ current: null }}
               navigation={{ kind: "all", project: "all", plan: "" }}
               onError={vi.fn()}
+              onProjectChange={async () => {}}
             />
           </InboxAttentionContext>
         </ChatFeatureContext>
