@@ -1,5 +1,9 @@
 import { useEffect } from "react";
-import { guardContextMenu, notePointerPress } from "@/lib/context-menu-policy";
+import {
+  forgetPointerPress,
+  guardContextMenu,
+  notePointerPress,
+} from "@/lib/context-menu-policy";
 
 /**
  * Installs the right-click guard once in the shell: a bubble-phase window
@@ -13,9 +17,11 @@ export function useContextMenuGuard() {
     const onContextMenu = (event: MouseEvent) =>
       guardContextMenu(event, import.meta.env.DEV);
     window.addEventListener("pointerdown", notePointerPress, true);
+    window.addEventListener("keydown", forgetPointerPress, true);
     window.addEventListener("contextmenu", onContextMenu);
     return () => {
       window.removeEventListener("pointerdown", notePointerPress, true);
+      window.removeEventListener("keydown", forgetPointerPress, true);
       window.removeEventListener("contextmenu", onContextMenu);
     };
   }, []);

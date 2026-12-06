@@ -105,9 +105,9 @@ export function selectedProse(
 }
 
 /**
- * Whether a selection existed when the latest right button went down, before
+ * Whether a selection existed when the latest secondary click went down, before
  * the platform's default action could select the word under the pointer. Null
- * when the latest press was not the right button (a ContextMenu key, a test).
+ * when the latest press was another click or a key (a ContextMenu key, a test).
  */
 let selectionAtRightPress: boolean | null = null;
 
@@ -115,15 +115,28 @@ let selectionAtRightPress: boolean | null = null;
  * Remembers, at each pointer press, whether text was already selected (the
  * shell guard installs it in the capture phase, so it runs before the press's
  * default action). Only a selection the person made before right-clicking
- * routes to the selection menu.
+ * routes to the selection menu. Control+click counts: macOS treats it as the
+ * secondary click and selects the word for it too; other platforms never turn
+ * it into a contextmenu, so the snapshot goes unused there.
  */
-export function notePointerPress(event: Pick<PointerEvent, "button">) {
-  if (event.button !== 2) {
+export function notePointerPress(
+  event: Pick<PointerEvent, "button"> & { ctrlKey?: boolean },
+) {
+  if (event.button !== 2 && !(event.button === 0 && event.ctrlKey)) {
     selectionAtRightPress = null;
     return;
   }
   const selection = window.getSelection();
   selectionAtRightPress = Boolean(selection && !selection.isCollapsed);
+}
+
+/**
+ * A key press ends the click's claim (the shell guard runs this on keydown), so
+ * a ContextMenu key or Shift+F10 reads the selection as it is now, including one
+ * made with the keyboard after the click.
+ */
+export function forgetPointerPress() {
+  selectionAtRightPress = null;
 }
 
 export type SelectionMenuHandler = (event: MouseEvent, text: string) => void;

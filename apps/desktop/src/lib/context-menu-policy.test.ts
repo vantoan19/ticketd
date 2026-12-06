@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  forgetPointerPress,
   guardContextMenu,
   isEditableTarget,
   notePointerPress,
@@ -146,6 +147,28 @@ describe("selectedProse", () => {
     notePointerPress({ button: 2 }); // selected before this right-click
     expect(selectedProse(window.getSelection(), a)).toBe("Hello world");
     notePointerPress({ button: 0 });
+  });
+
+  it("treats Control+click as a secondary click (macOS selects the word for it too)", () => {
+    const host = el(`<p id="a">Hello world</p>`);
+    const a = host.querySelector("#a")!;
+    notePointerPress({ button: 0, ctrlKey: true });
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    window.getSelection()?.addRange(range);
+    expect(selectedProse(window.getSelection(), a)).toBe("");
+    notePointerPress({ button: 0 });
+  });
+
+  it("reads the live selection once a key is pressed after the click", () => {
+    const host = el(`<p id="a">Hello world</p>`);
+    const a = host.querySelector("#a")!;
+    notePointerPress({ button: 2 }); // nothing selected at the right-click
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    window.getSelection()?.addRange(range); // then selected with Shift+arrows
+    forgetPointerPress(); // the shell guard runs this on every keydown
+    expect(selectedProse(window.getSelection(), a)).toBe("Hello world");
   });
 
   it("reads a non-collapsed selection that touches the clicked element", () => {
