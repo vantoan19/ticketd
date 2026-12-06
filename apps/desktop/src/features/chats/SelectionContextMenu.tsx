@@ -18,6 +18,12 @@ import {
 } from "@/features/tickets/new-ticket-request";
 import { writeClipboard } from "@/lib/clipboard";
 import { setSelectionMenuHandler } from "@/lib/context-menu-policy";
+import {
+  clearSelectionPaint,
+  paintSelection,
+  restoreSelection,
+  snapshotSelection,
+} from "@/lib/selection-highlight";
 import { chordLabel, shortcutLabel } from "@/lib/shortcuts";
 
 type Opened = {
@@ -37,6 +43,19 @@ type Opened = {
  */
 export function SelectionContextMenu() {
   const anchor = useRef<HTMLSpanElement>(null);
+  // The selection's ranges when the menu opened, painted while it is open.
+  const ranges = useRef<Range[]>([]);
+  // Set when a press lands outside the menu while it is open.
+  const pressedOutside = useRef(false);
+  useEffect(() => {
+    const press = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('[data-slot^="context-menu"]'))
+        pressedOutside.current = true;
+    };
+    document.addEventListener("pointerdown", press, true);
+    return () => document.removeEventListener("pointerdown", press, true);
+  }, []);
   const opened = useRef<Opened>({
     text: "",
     link: null,
@@ -46,6 +65,7 @@ export function SelectionContextMenu() {
   useEffect(() => {
     const open = (event: MouseEvent, text: string) => {
       const source = readSelection();
+      ranges.current = snapshotSelection();
       opened.current = {
         text,
         link: source?.link ?? null,
@@ -74,6 +94,20 @@ export function SelectionContextMenu() {
       label="Selection actions"
       ring="chip"
       selected
+      onOpenChange={(open) => {
+        if (open) {
+          pressedOutside.current = false;
+          paintSelection(ranges.current);
+          return;
+        }
+        clearSelectionPaint();
+        // Escape or a choice leaves the person's selection as it was; a click
+        // elsewhere has chosen its own.
+        if (!pressedOutside.current) {
+          const saved = ranges.current;
+          requestAnimationFrame(() => restoreSelection(saved));
+        }
+      }}
       menu={() => <SelectionRows opened={opened.current} />}
     >
       <span
@@ -119,7 +153,7 @@ function SelectionRows({ opened }: { opened: Opened }) {
       <ContextMenuItem
         onSelect={() =>
           void requestNewTicket({
-            body: quotedPassage(text, link),
+            body: quotedPassage(text, link, selection?.update ?? null),
             project,
             reference: link?.match(/ticketd:\/\/ticket\/([^)]+)/)?.[1] ?? null,
           })

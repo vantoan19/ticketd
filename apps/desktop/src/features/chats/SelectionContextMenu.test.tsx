@@ -53,7 +53,7 @@ function Guard() {
   return null;
 }
 
-function setup() {
+function setup(update?: { author: string; at: string }) {
   render(
     <ChatClientContext value={createMockChatClient({ chats: [] })}>
       <ChatProvider>
@@ -65,6 +65,7 @@ function setup() {
             {
               link: "[T-KQ12](ticketd://ticket/T-KQ12)",
               project: "p1",
+              ...(update && { update }),
             },
           )}
         >
@@ -156,8 +157,94 @@ test("Create ticket from selection asks for New ticket with the quote and source
     }),
   );
   expect(handler).toHaveBeenCalledWith({
-    body: "> Lock the account after five tries.\n\nSource: [T-KQ12](ticketd://ticket/T-KQ12)\n",
+    body: "> Lock the account after five tries.\n\nFrom [T-KQ12](ticketd://ticket/T-KQ12)\n",
     project: "p1",
     reference: "T-KQ12",
   });
+});
+
+test("Create ticket from selection inside an update names its author and age", async () => {
+  const handler = vi.fn();
+  setNewTicketHandler(handler);
+  const prose = setup({
+    author: "codex",
+    at: new Date(Date.now() - 16 * 3_600_000).toISOString(),
+  });
+  fireEvent.contextMenu(prose);
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Create ticket from selection…",
+    }),
+  );
+  expect(handler).toHaveBeenCalledWith({
+    body: "> Lock the account after five tries.\n\nFrom [T-KQ12](ticketd://ticket/T-KQ12) · Update by codex, 16 h ago\n",
+    project: "p1",
+    reference: "T-KQ12",
+  });
+});
+
+function stubHighlights() {
+  const store = new Map<string, unknown>();
+  vi.stubGlobal("CSS", { highlights: store });
+  vi.stubGlobal(
+    "Highlight",
+    class {
+      ranges: Range[];
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges;
+      }
+    },
+  );
+  return store;
+}
+
+test("the selection stays painted while the menu is open and is removed on close", async () => {
+  const store = stubHighlights();
+  try {
+    const prose = setup();
+    fireEvent.contextMenu(prose);
+    const menu = await screen.findByRole("menu", { name: "Selection actions" });
+    const painted = store.get("ctx-selection") as { ranges: Range[] };
+    expect(painted.ranges.map((range) => range.toString())).toEqual([
+      "Lock the account after five tries.",
+    ]);
+    // WebKit drops the real selection when focus enters the menu.
+    act(() => document.getSelection()?.removeAllRanges());
+    expect(store.has("ctx-selection")).toBe(true);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(store.has("ctx-selection")).toBe(false));
+    // Escape leaves the person's selection as it was.
+    await waitFor(() =>
+      expect(document.getSelection()?.toString()).toBe(
+        "Lock the account after five tries.",
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a click outside the menu keeps the selection the click made", async () => {
+  const store = stubHighlights();
+  try {
+    const prose = setup();
+    fireEvent.contextMenu(prose);
+    await screen.findByRole("menu", { name: "Selection actions" });
+    act(() => document.getSelection()?.removeAllRanges());
+    // Radix dismisses the menu on this press.
+    fireEvent.pointerDown(screen.getByText("Elsewhere"));
+    await waitFor(() => expect(store.has("ctx-selection")).toBe(false));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.getSelection()?.toString()).toBe("");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("without the Custom Highlight API the menu still opens", async () => {
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  expect(
+    await screen.findByRole("menu", { name: "Selection actions" }),
+  ).toBeTruthy();
 });
