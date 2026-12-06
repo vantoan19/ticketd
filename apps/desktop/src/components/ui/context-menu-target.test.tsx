@@ -297,6 +297,55 @@ describe("indicator column", () => {
   });
 });
 
+describe("keyboard placement", () => {
+  function stubGeometry(rowBox: { top: number; bottom: number }, menu: number) {
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const isMenu = this.getAttribute("role") === "menu";
+        const top = isMenu ? 0 : rowBox.top;
+        const height = isMenu ? menu : rowBox.bottom - rowBox.top;
+        return new DOMRect(10, top, isMenu ? 256 : 300, height);
+      },
+    );
+  }
+  function openByKey(): number[] {
+    render(<Row />);
+    const ys: number[] = [];
+    row().addEventListener("contextmenu", (e) => ys.push(e.clientY));
+    row().focus();
+    fireEvent.keyDown(row(), { key: "F10", shiftKey: true });
+    return ys;
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens below the row when the menu fits there", () => {
+    stubGeometry({ top: 100, bottom: 128 }, 300);
+    expect(openByKey()).toEqual([128]);
+  });
+
+  it("opens above the row, its bottom on the row's top, near the window bottom", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 300);
+    expect(openByKey()).toEqual([728, 400]);
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("takes the roomier side and caps the height when it fits neither", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 900);
+    expect(openByKey()).toEqual([728, 16]);
+    expect(screen.getByRole("menu").style.maxHeight).toContain("684px");
+  });
+
+  it("opens a right-click at the pointer, unplaced", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 300);
+    render(<Row />);
+    const ys: number[] = [];
+    row().addEventListener("contextmenu", (e) => ys.push(e.clientY));
+    fireEvent.contextMenu(row(), { clientX: 20, clientY: 710 });
+    expect(ys).toEqual([710]);
+  });
+});
+
 describe("narrow windows", () => {
   function setWidth(width: number) {
     vi.stubGlobal("innerWidth", width);
@@ -327,6 +376,79 @@ describe("narrow windows", () => {
     expect(parent?.hasAttribute("data-covered")).toBe(false);
     expect(document.activeElement).toBe(trigger);
     expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  function Choice({ current }: { current: string | null }) {
+    const { Sub, SubTrigger, SubContent, RadioGroup, RadioItem } =
+      useMenuParts();
+    return (
+      <Sub>
+        <SubTrigger>Status</SubTrigger>
+        <SubContent indicators>
+          <RadioGroup value={current ?? ""}>
+            <RadioItem value="todo">Todo</RadioItem>
+            <RadioItem value="doing">In progress</RadioItem>
+          </RadioGroup>
+        </SubContent>
+      </Sub>
+    );
+  }
+
+  function openChoice(current: string | null) {
+    render(
+      <ContextMenuTarget
+        label="T-1 actions"
+        indicators
+        menu={() => <Choice current={current} />}
+      >
+        <div role="row" aria-label="T-1" />
+      </ContextMenuTarget>,
+    );
+    fireEvent.contextMenu(row());
+    return screen.getByRole("menuitem", { name: /^Status/ });
+  }
+
+  const highlighted = (el: HTMLElement) =>
+    el.hasAttribute("data-highlighted") &&
+    el.querySelector('[data-slot="highlight"], .ui-glide') !== null;
+
+  it.each([
+    ["a click", (t: HTMLElement) => fireEvent.click(t)],
+    ["Enter", (t: HTMLElement) => fireEvent.keyDown(t, { key: "Enter" })],
+    [
+      "ArrowRight",
+      (t: HTMLElement) => fireEvent.keyDown(t, { key: "ArrowRight" }),
+    ],
+  ])(
+    "focuses the current choice, with its fill, after %s",
+    async (_n, open) => {
+      setWidth(480);
+      const trigger = openChoice("doing");
+      trigger.focus();
+      open(trigger);
+      const current = await screen.findByRole("menuitemradio", {
+        name: "In progress",
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(document.activeElement).toBe(current);
+      expect(highlighted(current)).toBe(true);
+    },
+  );
+
+  it("focuses the back row, with its fill, when nothing is current", async () => {
+    setWidth(480);
+    const trigger = openChoice(null);
+    fireEvent.click(trigger);
+    const back = await screen.findByRole("menuitem", {
+      name: "Back to Status",
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).toBe(back);
+    expect(highlighted(back)).toBe(true);
   });
 
   it("opens beside the menu with no back row in a wide window", async () => {

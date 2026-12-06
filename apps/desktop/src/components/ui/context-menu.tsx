@@ -487,15 +487,33 @@ function ContextMenuSubTrigger({
   );
 }
 
-/** On open in narrow mode, focus the current choice or the back row. */
+/**
+ * On open in narrow mode, focus the current choice (a checked radio or
+ * checkbox), else the back row. Radix's own open focus (it moves focus to the
+ * content, whose roving focus group hands it to the first row, the back row)
+ * runs in a parent effect after this component's, and Radix places its
+ * `onOpenAutoFocus` after any prop, so it cannot be replaced: this waits a
+ * microtask, until every mount effect has run, then takes focus. Focusing a
+ * row marks it `data-highlighted`, which RowHighlight fills.
+ */
 function FocusOnOpen() {
   const probe = React.useRef<HTMLSpanElement>(null);
   React.useEffect(() => {
     const menu = probe.current?.closest<HTMLElement>('[role="menu"]');
-    const current = menu?.querySelector<HTMLElement>(
-      '[role="menuitemradio"][aria-checked="true"], [role="menuitemcheckbox"][aria-checked="true"]',
-    );
-    (current ?? menu?.querySelector<HTMLElement>('[role="menuitem"]'))?.focus();
+    let live = true;
+    queueMicrotask(() => {
+      if (!live || !menu?.isConnected) return;
+      const current = menu.querySelector<HTMLElement>(
+        '[role="menuitemradio"][aria-checked="true"], [role="menuitemcheckbox"][aria-checked="true"]',
+      );
+      (current ?? menu.querySelector<HTMLElement>("[data-back]"))?.focus({
+        preventScroll: true,
+      });
+      current?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => {
+      live = false;
+    };
   }, []);
   return <span ref={probe} hidden />;
 }
