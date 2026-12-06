@@ -47,7 +47,11 @@ import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
-import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
+import {
+  agentCardName,
+  showsTrackedWork,
+  type TicketAgentState,
+} from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -256,7 +260,11 @@ export function TicketDecisionCard({
       reference={reference}
       active={active}
       compact={alongsideReview}
-      report={review || agentState.kind === "interrupted" ? update : null}
+      report={
+        (!alongsideReview && review) || agentState.kind === "interrupted"
+          ? update
+          : null
+      }
       onOpenUpdate={onOpenUpdate}
       onDismiss={async (id) => {
         restoreWorkFocus.current = true;
@@ -414,24 +422,37 @@ export function TicketDecisionCard({
       {ticket.status === "Done" && !decided && !ticket.trashed && doneFallback}
       {panel}
       {reportHost && (
-        <RecordOriginLine
-          parts={[
-            reportOrigin.checkout_label
-              ? `Chat on ${reportHost}`
-              : `Recorded on ${reportHost}`,
-            reportOrigin.checkout_label,
-          ]}
-        />
-      )}
-      {alongsideReview && agentState && (
-        <div
-          className="ticket-review-work"
-          role="region"
-          aria-label={agentCardName(agentState)}
-        >
-          {agentContent}
+        <div className="ticket-decision-origin">
+          <RecordOriginLine
+            parts={[
+              reportOrigin.checkout_label
+                ? `Chat on ${reportHost}`
+                : `Recorded on ${reportHost}`,
+              reportOrigin.checkout_label,
+            ]}
+          />
         </div>
       )}
+      {alongsideReview &&
+        agentState &&
+        (isCompactReviewWork(agentState) ? (
+          <div
+            className="ticket-review-work"
+            role="region"
+            aria-label={agentCardName(agentState)}
+          >
+            {agentContent}
+          </div>
+        ) : (
+          <DecisionPanel
+            state={agentCardName(agentState)}
+            stateKey={agentState.kind}
+            working={agentState.kind === "working"}
+            secondary
+          >
+            {agentContent}
+          </DecisionPanel>
+        ))}
     </>
   );
 }
@@ -653,10 +674,21 @@ function ReviewHandoffNote({
   );
 }
 
+function isCompactReviewWork(state: TicketAgentState) {
+  if (state.kind !== "working") return false;
+  const tracked = state.agents.find((agent) => agent.work);
+  if (!tracked?.work) return false;
+  const others =
+    state.agents.filter((agent) => agent.id !== tracked.id).length +
+    (state.interrupted?.length ?? 0);
+  return others === 0;
+}
+
 export function DecisionPanel({
   state,
   stateKey = state,
   working = false,
+  secondary = false,
   variant = "well",
   cardRef,
   children,
@@ -664,6 +696,7 @@ export function DecisionPanel({
   state: string;
   stateKey?: string;
   working?: boolean;
+  secondary?: boolean;
   variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
@@ -673,6 +706,7 @@ export function DecisionPanel({
       <section
         className="ticket-decision-card"
         data-working={working ? "" : undefined}
+        data-secondary={secondary ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
         aria-label={state}

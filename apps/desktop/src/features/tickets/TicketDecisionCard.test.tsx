@@ -760,6 +760,10 @@ test.each([
     const worker = screen.getByRole("region", {
       name: state === "working" ? "Working" : "Interrupted",
     });
+    expect(worker.classList.contains("ticket-decision-card")).toBe(
+      state === "interrupted",
+    );
+    expect(worker.hasAttribute("data-secondary")).toBe(state === "interrupted");
     expect(worker.textContent).toContain("Compare traces");
     if (unidentified)
       expect(worker.textContent).toContain("Sub-agent unidentified");

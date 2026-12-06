@@ -7,6 +7,10 @@
   padding: 16px 20px;
 }
 
+.ticket-decision-card[data-secondary] {
+  margin-top: 12px;
+}
+
 .ticket-decision-byline,
 .ticket-decision-row {
   display: flex;
@@ -49,8 +53,12 @@
   margin: 8px -20px -16px;
 }
 
+.ticket-decision-origin {
+  margin-top: 8px;
+}
+
 .ticket-review-work {
-  margin: 4px 20px 0;
+  margin-top: 8px;
 }
 
 .ticket-review-handoff {
@@ -137,16 +145,6 @@
 .ticket-agent-command {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.ticket-agent-last-report {
-  flex-wrap: nowrap;
-}
-
-.ticket-agent-last-report > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ticket-decision-row.ticket-approval-choices {

@@ -179,22 +179,6 @@ export function TicketAgentCard({
             )
           )}
           <div className="ticket-decision-row">{open}</div>
-          {state.kind === "working" && report && (
-            <div className="ticket-decision-byline ticket-agent-last-report">
-              <span>
-                Last report <Time value={report.reported_at} /> from{" "}
-                {report.editing_agent ?? "You"}
-              </span>
-              <span aria-hidden="true">·</span>
-              <Button
-                variant="ghost"
-                size="compact"
-                onClick={() => onOpenUpdate(report.activity_id)}
-              >
-                Show
-              </Button>
-            </div>
-          )}
         </>
       )}
     </div>

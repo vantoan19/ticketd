@@ -523,14 +523,22 @@ test.each([false, true])(
   },
 );
 
-test("working shows the report, current step, and other agents; O opens the main Chat", async () => {
+test("working alongside review keeps the review card above a secondary working card without repeating the report", async () => {
   vi.setSystemTime(new Date(now));
   agents = ticketAgentFixtures(Date.parse(now)).many;
   linked = [summary("working")];
   open({ ...ticket, status: "In review" });
-  const card = within(
-    await screen.findByRole("region", { name: "Agents on this ticket" }),
+  const reviewCard = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
   );
+  expect(reviewCard.getByText("Reviewed the rate limiter.")).toBeTruthy();
+  const region = await screen.findByRole("region", {
+    name: "Agents on this ticket",
+  });
+  expect(region.classList.contains("ticket-decision-card")).toBe(true);
+  expect(region.hasAttribute("data-secondary")).toBe(true);
+  expect(region.hasAttribute("data-working")).toBe(true);
+  const card = within(region);
   const working = card.getByRole("status");
   expect(working.getAttribute("aria-live")).toBe("polite");
   expect(working.textContent).toContain(
@@ -538,8 +546,7 @@ test("working shows the report, current step, and other agents; O opens the main
   );
   expect(working.textContent).toContain("Waiting for 2 sub-agents");
   expect(working.textContent).toContain("1m 31s");
-  expect(card.getByText(/Last report/).textContent).toContain("from codex");
-  expect(card.getByRole("button", { name: "Show" })).toBeTruthy();
+  expect(card.queryByText(/Last report/)).toBeNull();
   const openChat = card.getByRole("button", { name: "Open Chat" });
   openChat.focus();
   fireEvent.keyDown(openChat, { key: "o" });
