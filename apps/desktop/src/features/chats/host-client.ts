@@ -111,6 +111,7 @@ const failureSchema = z.object({
     "worktree_selection_required",
     "document_source_not_saved",
     "contact_lost",
+    "unconfirmed",
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema

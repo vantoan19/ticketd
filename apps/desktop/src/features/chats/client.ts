@@ -1219,7 +1219,8 @@ export interface Stopping {
  * A command the host couldn't complete. `stale` means the request, turn or runtime it
  * named is no longer current; the view shows the current state instead. `gone`
  * means the file it named is no longer there. `contact_lost` leaves the delivery
- * of an answer unknown.
+ * of an answer unknown. `unconfirmed`: a background task's Stop was asked for and did
+ * not confirm.
  */
 export class ChatError extends Error {
   constructor(
@@ -1231,7 +1232,8 @@ export class ChatError extends Error {
       | "project_archived"
       | "worktree_selection_required"
       | "document_source_not_saved"
-      | "contact_lost",
+      | "contact_lost"
+      | "unconfirmed",
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
   ) {
