@@ -1,7 +1,10 @@
 import * as React from "react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
-import { keepMenuInWindow } from "@/components/ui/context-menu-anchor";
+import {
+  keepMenuInWindow,
+  placeBesideRow,
+} from "@/components/ui/context-menu-anchor";
 import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
 import {
   dropPressSelection,
@@ -51,6 +54,18 @@ function isContextMenuKey(event: React.KeyboardEvent) {
 /** The menu's icons sit under the row's own leading icon: 5px inset + 8px row padding. */
 const ICON_INSET = 13;
 
+/** Opens (or moves) the menu of `record` at a point, as a keyboard gesture. */
+function redispatch(record: HTMLElement, clientX: number, clientY: number) {
+  const synthetic = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX,
+    clientY,
+  });
+  fromKeyboard.add(synthetic);
+  record.dispatchEvent(synthetic);
+}
+
 /** Rows are built lazily: a component only renders while the menu is mounted. */
 function Rows({ menu }: { menu: () => React.ReactNode }) {
   return menu();
@@ -80,6 +95,30 @@ export function ContextMenuTarget({
   const [open, setOpen] = React.useState(false);
   const openedByKey = React.useRef(false);
   const keyOpenedAt = React.useRef(-Infinity);
+  /** The record a keyboard open sits against, until the menu has been placed. */
+  const keyAnchor = React.useRef<{
+    record: HTMLElement;
+    box: { top: number; bottom: number };
+    x: number;
+  } | null>(null);
+  // Once the menu is mounted its height is known: if it would cover the row
+  // it opens above instead (or on the roomier side, capped), by moving the
+  // anchor before the first frame at its place.
+  const placeMenu = React.useCallback((node: HTMLElement | null) => {
+    const anchor = keyAnchor.current;
+    if (!node || !anchor) return;
+    keyAnchor.current = null;
+    const height =
+      node.scrollHeight + (node.offsetHeight - node.clientHeight) ||
+      node.getBoundingClientRect().height;
+    const placed = placeBesideRow(anchor.box, height, window.innerHeight);
+    if (placed.y === anchor.box.bottom && placed.maxHeight === undefined)
+      return;
+    if (placed.maxHeight !== undefined) {
+      node.style.maxHeight = `min(var(--radix-context-menu-content-available-height), ${placed.maxHeight}px)`;
+    }
+    redispatch(anchor.record, anchor.x, placed.y);
+  }, []);
   return (
     <ContextMenu
       onOpenChange={(next) => {
@@ -89,6 +128,7 @@ export function ContextMenuTarget({
           // The key's native echo arrives while its menu is open; once it has
           // closed, the next right-click is the person's own.
           keyOpenedAt.current = -Infinity;
+          keyAnchor.current = null;
         }
         onOpenChange?.(next);
       }}
@@ -144,21 +184,21 @@ export function ContextMenuTarget({
           event.stopPropagation();
           const box = focused.getBoundingClientRect();
           const icon = focused.querySelector("svg")?.getBoundingClientRect();
-          const synthetic = new MouseEvent("contextmenu", {
-            bubbles: true,
-            cancelable: true,
-            clientX: icon ? icon.left - ICON_INSET : box.left,
-            clientY: box.bottom,
-          });
-          fromKeyboard.add(synthetic);
+          const x = icon ? icon.left - ICON_INSET : box.left;
+          keyAnchor.current = {
+            record: event.currentTarget,
+            box: { top: box.top, bottom: box.bottom },
+            x,
+          };
           openedByKey.current = true;
           keyOpenedAt.current = performance.now();
-          event.currentTarget.dispatchEvent(synthetic);
+          redispatch(event.currentTarget, x, box.bottom);
         }}
       >
         {children}
       </ContextMenuPrimitive.Trigger>
       <ContextMenuContent
+        ref={placeMenu}
         aria-label={label}
         indicators={indicators}
         onOpenAutoFocus={(event) => {

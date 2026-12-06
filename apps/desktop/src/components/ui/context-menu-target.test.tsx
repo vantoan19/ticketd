@@ -297,6 +297,55 @@ describe("indicator column", () => {
   });
 });
 
+describe("keyboard placement", () => {
+  function stubGeometry(rowBox: { top: number; bottom: number }, menu: number) {
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const isMenu = this.getAttribute("role") === "menu";
+        const top = isMenu ? 0 : rowBox.top;
+        const height = isMenu ? menu : rowBox.bottom - rowBox.top;
+        return new DOMRect(10, top, isMenu ? 256 : 300, height);
+      },
+    );
+  }
+  function openByKey(): number[] {
+    render(<Row />);
+    const ys: number[] = [];
+    row().addEventListener("contextmenu", (e) => ys.push(e.clientY));
+    row().focus();
+    fireEvent.keyDown(row(), { key: "F10", shiftKey: true });
+    return ys;
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens below the row when the menu fits there", () => {
+    stubGeometry({ top: 100, bottom: 128 }, 300);
+    expect(openByKey()).toEqual([128]);
+  });
+
+  it("opens above the row, its bottom on the row's top, near the window bottom", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 300);
+    expect(openByKey()).toEqual([728, 400]);
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("takes the roomier side and caps the height when it fits neither", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 900);
+    expect(openByKey()).toEqual([728, 16]);
+    expect(screen.getByRole("menu").style.maxHeight).toContain("684px");
+  });
+
+  it("opens a right-click at the pointer, unplaced", () => {
+    stubGeometry({ top: 700, bottom: 728 }, 300);
+    render(<Row />);
+    const ys: number[] = [];
+    row().addEventListener("contextmenu", (e) => ys.push(e.clientY));
+    fireEvent.contextMenu(row(), { clientX: 20, clientY: 710 });
+    expect(ys).toEqual([710]);
+  });
+});
+
 describe("narrow windows", () => {
   function setWidth(width: number) {
     vi.stubGlobal("innerWidth", width);
