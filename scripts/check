@@ -80,18 +80,48 @@ fi
 runs() { [[ "$mode" == all || " $* " == *" $mode "* ]]; }
 
 if runs fast; then
-  npm exec --no -- markdownlint-cli2
+  fast_dir="$(mktemp -d)"
+  trap 'rm -rf "$fast_dir"' EXIT
+  fast_names=()
+  fast_pids=()
+  fast_logs=()
+  run_fast() {
+    local name="$1"
+    shift
+    local log="$fast_dir/${#fast_pids[@]}.log"
+    fast_names+=("$name")
+    fast_logs+=("$log")
+    ("$@") >"$log" 2>&1 &
+    fast_pids+=($!)
+  }
+
+  run_fast "markdownlint" npm exec --no -- markdownlint-cli2
   # The app, CLI check, and About page read the version from different files; keep them equal.
-  node scripts/check-versions.mjs
-  node --test scripts/*.test.mjs
-  git diff --check
-  git diff --cached --check
-  if [[ -f Cargo.toml ]]; then cargo fmt --all -- --check; fi
+  run_fast "check-versions" node scripts/check-versions.mjs
+  run_fast "script tests" node --test scripts/*.test.mjs
+  run_fast "git diff whitespace" bash -c 'git diff --check && git diff --cached --check'
+  if [[ -f Cargo.toml ]]; then run_fast "cargo fmt" cargo fmt --all -- --check; fi
   if [[ -f package.json ]]; then
-    npm run format:check
-    npm run lint
-    npm run typecheck
+    run_fast "prettier" npm run format:check
+    run_fast "eslint" npm run lint
+    run_fast "typecheck" npm run typecheck
   fi
+
+  fast_failed=0
+  for i in "${!fast_pids[@]}"; do
+    status=0
+    wait "${fast_pids[$i]}" || status=$?
+    if [[ -s "${fast_logs[$i]}" ]]; then
+      cat "${fast_logs[$i]}"
+    fi
+    if ((status != 0)); then
+      echo "fast check failed (${fast_names[$i]}, exit $status)" >&2
+      fast_failed=1
+    fi
+  done
+  rm -rf "$fast_dir"
+  trap - EXIT
+  if ((fast_failed != 0)); then exit 1; fi
 fi
 
 if runs slow clippy && [[ -f Cargo.toml ]]; then

@@ -10,7 +10,7 @@ const check = path.join(path.dirname(fileURLToPath(import.meta.url)), "check");
 
 // Runs scripts/check with stub `cargo` and `npm` first on PATH. The stubs only record the
 // command line they were given, so the test sees exactly what check asks the tools to do.
-function run(args, { nextest = true, env = {} } = {}) {
+function run(args, { nextest = true, env = {}, extraStubs = {} } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "check-test-"));
   const log = path.join(dir, "calls.log");
   const stub = (name, body) => {
@@ -24,6 +24,9 @@ function run(args, { nextest = true, env = {} } = {}) {
 echo "cargo $*" >> "${log}"`,
   );
   stub("npm", `echo "npm $*" >> "${log}"`);
+  for (const [name, body] of Object.entries(extraStubs)) {
+    stub(name, body(log));
+  }
   // The fast job runs these tests with real CI variables; scripts/check must not write to them.
   const inherited = { ...process.env };
   for (const name of [
@@ -185,4 +188,38 @@ test("slow runs Clippy, then the Rust tests, then the frontend tests", () => {
       "npm test",
     ],
   );
+});
+
+test("fast runs all independent checks in parallel and reports failures cleanly", () => {
+  const ok = run(["fast"], {
+    extraStubs: {
+      node: (log) => `echo "node $1" >> "${log}"`,
+      git: (log) => `echo "git $*" >> "${log}"`,
+    },
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual([...ok.calls].sort(), [
+    "cargo fmt --all -- --check",
+    "git diff --cached --check",
+    "git diff --check",
+    "node --test",
+    "node scripts/check-versions.mjs",
+    "npm exec --no -- markdownlint-cli2",
+    "npm run format:check",
+    "npm run lint",
+    "npm run typecheck",
+  ]);
+
+  const failed = run(["fast"], {
+    extraStubs: {
+      node: (log) => `echo "node $1" >> "${log}"`,
+      git: (log) => `echo "git $*" >> "${log}"`,
+      npm: (log) => `echo "npm $*" >> "${log}"
+if [[ "$*" == "run lint" ]]; then echo "lint boom"; exit 1; fi`,
+    },
+  });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /lint boom/);
+  assert.match(failed.stderr, /fast check failed \(eslint, exit 1\)/);
+  assert.ok(failed.calls.includes("npm run typecheck"));
 });

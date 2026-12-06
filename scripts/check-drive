@@ -18,7 +18,7 @@ cargo test --locked -p ticketd-core --test integration -- \
 cargo test --locked -p ticketd-cli --test integration -- attachment_command::
 
 npm run test --workspace @ticketd/desktop -- \
-  src/app/App.test.tsx \
+  src/app \
   src/features/attachments \
   src/features/markdown/AttachmentEditor.test.tsx \
   src/features/markdown/AttachmentHosts.test.tsx \
