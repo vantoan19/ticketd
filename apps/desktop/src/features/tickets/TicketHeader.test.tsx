@@ -251,7 +251,7 @@ test("the actions menu captions the update and orders the available actions", as
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText(/^Updated /)).toBeTruthy();
   expect(
-    ["menuitem", "menuitemcheckbox", "separator"]
+    ["menuitem", "separator"]
       .flatMap((role) => within(menu).getAllByRole(role))
       .sort((a, b) =>
         a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
@@ -267,7 +267,7 @@ test("the actions menu captions the update and orders the available actions", as
     "Copy as Markdown",
     "Copy for an agent",
     "",
-    "Follow",
+    "Unfollow",
     "Remind me…",
     "Chat about this ticket",
     "",
@@ -278,10 +278,7 @@ test("the actions menu captions the update and orders the available actions", as
     "",
     "Move to Trash",
   ]);
-  for (const row of [
-    ...within(menu).getAllByRole("menuitem"),
-    ...within(menu).getAllByRole("menuitemcheckbox"),
-  ]) {
+  for (const row of [...within(menu).getAllByRole("menuitem")]) {
     expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
       "svg",
     );
@@ -306,10 +303,8 @@ test("the actions menu captions the update and orders the available actions", as
   expect(
     within(menu).getByText("Updates and approvals reach your Inbox"),
   ).toBeTruthy();
-  await within(menu).findByRole("menuitemcheckbox", {
-    name: "Follow",
-    checked: true,
-  });
+  await within(menu).findByRole("menuitem", { name: "Unfollow" });
+  expect(within(menu).queryByRole("menuitemcheckbox")).toBeNull();
 });
 
 test("Follow offers its failed write again when the workspace unlocks", async () => {
@@ -322,9 +317,7 @@ test("Follow offers its failed write again when the workspace unlocks", async ()
   });
   header();
   openActions();
-  fireEvent.click(
-    await screen.findByRole("menuitemcheckbox", { name: "Follow" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Follow" }));
   await screen.findByRole("button", { name: "Retry" });
 
   act(() => {

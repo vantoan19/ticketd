@@ -14,17 +14,6 @@
 /* Below a 560px window a submenu opens in place of its menu, under a back row
    (drawn on the narrow boards), so nothing overlaps or leaves the window. */
 
-/* Proposed token: the tint under the Context Ring. The ring's edge is the
-   existing --ring blue. */
-:root,
-[data-theme-preview] {
-  --ctx-target: #0072f512;
-}
-:root[data-theme="dark"],
-[data-theme-preview="dark"] {
-  --ctx-target: #0072f52e;
-}
-
 /* Context Ring: the record a right-click menu acts on, while the menu is open
    and only when that record is not already the selection. 1px --ring edge and
    a faint blue tint: calmer than the 2px focus ring, unlike the grey
@@ -47,6 +36,14 @@
 /* While any right-click menu is open, the floating Add to chat bar steps aside
    so two overlays never stack; it returns when the menu closes. */
 body[data-ctx-open] .add-to-chat-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A level covered by a submenu standing in its place (narrow windows): it
+   stays mounted and focusable so Back returns to the row that opened it. */
+[data-slot="context-menu-content"][data-covered],
+[data-slot="context-menu-sub-content"][data-covered] {
   opacity: 0;
   pointer-events: none;
 }

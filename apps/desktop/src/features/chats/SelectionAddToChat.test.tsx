@@ -7,7 +7,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
@@ -231,4 +234,46 @@ test("the floating selection bar renders a compact button with a subtle mono sho
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("the Add to chat bar steps aside while a right-click menu is open and returns when it closes", async () => {
+  const css = readFileSync(
+    join(__dirname, "../../components/ui/context-menu.css"),
+    "utf8",
+  );
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+  const client = createMockChatClient({ chats: [] });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <div
+          {...chatSource("T-KQ12 · Description", { kind: "ticket", id: "t1" })}
+        >
+          <p>Lock the account after five tries.</p>
+        </div>
+        <ContextMenuTarget label="T-KQ12 actions" menu={() => null}>
+          <button type="button">T-KQ12</button>
+        </ContextMenuTarget>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  act(() => selectText(screen.getByText("Lock the account after five tries.")));
+  await waitFor(() =>
+    expect(document.querySelector(".add-to-chat-bar")).toBeTruthy(),
+  );
+  const bar = () => document.querySelector(".add-to-chat-bar")!;
+  expect(getComputedStyle(bar()).opacity).not.toBe("0");
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: "T-KQ12" }));
+  expect(document.body.dataset.ctxOpen).toBe("");
+  expect(getComputedStyle(bar()).opacity).toBe("0");
+  expect(getComputedStyle(bar()).pointerEvents).toBe("none");
+
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(document.body.dataset.ctxOpen).toBeUndefined();
+  expect(getComputedStyle(bar()).opacity).not.toBe("0");
+  style.remove();
 });

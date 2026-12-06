@@ -10,6 +10,11 @@ import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
 
+/** Whether this menu level reserves the indicator column on every row (see context-menu.tsx). */
+const IndicatorColumn = React.createContext(false);
+/** Room for the 14px indicator plus its 8px gap: keys and meta end 30px from the row edge. */
+const reserve = "pr-7.5";
+
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
@@ -55,9 +60,13 @@ function DropdownMenuContent({
   collisionPadding = 16,
   collisionBoundary,
   onCloseAutoFocus,
+  indicators = false,
   children,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  /** Reserve the indicator column: a row holds a submenu, check or radio. */
+  indicators?: boolean;
+}) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
   const group = React.useId();
@@ -80,7 +89,9 @@ function DropdownMenuContent({
           if (!event.defaultPrevented) preserveNewerFocus(event);
         }}
       >
-        <HighlightGroup value={group}>{children}</HighlightGroup>
+        <IndicatorColumn value={indicators}>
+          <HighlightGroup value={group}>{children}</HighlightGroup>
+        </IndicatorColumn>
       </ScrollingContent>
     </DropdownMenuPrimitive.Portal>
   );
@@ -112,6 +123,7 @@ function DropdownMenuItem({
   reason?: React.ReactNode;
 }) {
   const reasonId = React.useId();
+  const reserved = React.use(IndicatorColumn);
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
@@ -121,6 +133,7 @@ function DropdownMenuItem({
       {...(reason && { "aria-describedby": reasonId })}
       className={cn(
         "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        reserved && reserve,
         className,
       )}
       {...props}
@@ -156,7 +169,7 @@ function DropdownMenuCheckboxItem({
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
-        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-7.5 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       checked={checked}
@@ -208,7 +221,7 @@ function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-7.5 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         count !== undefined && "group/menu-radio data-[state=unchecked]:pr-2",
         fillSelected && "data-[state=checked]:bg-accent",
         className,
@@ -322,18 +335,28 @@ function DropdownMenuSubTrigger({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
   inset?: boolean;
 }) {
+  const reserved = React.use(IndicatorColumn);
   return (
     <DropdownMenuPrimitive.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
         "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[inset]:pl-8 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        reserved && reserve,
         className,
       )}
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto size-3.5" />
+      <ChevronRightIcon
+        className={cn(
+          "size-3.5",
+          // With the column reserved, the chevron hangs in it like a check.
+          reserved
+            ? "pointer-events-none absolute top-1/2 right-2 -translate-y-1/2"
+            : "ml-auto",
+        )}
+      />
       <RowHighlight />
     </DropdownMenuPrimitive.SubTrigger>
   );
@@ -345,9 +368,12 @@ function DropdownMenuSubContent({
   ref,
   collisionPadding = 16,
   collisionBoundary,
+  indicators = false,
   children,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
+  indicators?: boolean;
+}) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
   const group = React.useId();
@@ -365,7 +391,9 @@ function DropdownMenuSubContent({
         )}
         {...props}
       >
-        <HighlightGroup value={group}>{children}</HighlightGroup>
+        <IndicatorColumn value={indicators}>
+          <HighlightGroup value={group}>{children}</HighlightGroup>
+        </IndicatorColumn>
       </ScrollingSubContent>
     </DropdownMenuPrimitive.Portal>
   );

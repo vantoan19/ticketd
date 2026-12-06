@@ -30,7 +30,6 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useCopy } from "@/components/ui/use-copy";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -152,6 +151,9 @@ export function TicketHeader({
         actionsTrigger.current ?? undefined,
       );
   };
+  // H reminds only from the Inbox (see runHeaderShortcut): elsewhere the menu
+  // row has no key, so a key beside it is never a promise the page breaks.
+  const remindKey = returnLabel === "Inbox" && Boolean(openCommand);
   const runHeaderShortcut = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target;
     const pane = actionsTrigger.current?.closest(".ticket-detail");
@@ -173,11 +175,7 @@ export function TicketHeader({
     if (matchesShortcut(event, "ticket-follow") && !follow.blocked) {
       event.preventDefault();
       void follow.toggle();
-    } else if (
-      returnLabel === "Inbox" &&
-      matchesShortcut(event, "ticket-reminder") &&
-      openCommand
-    ) {
+    } else if (remindKey && matchesShortcut(event, "ticket-reminder")) {
       event.preventDefault();
       openReminder();
     }
@@ -460,21 +458,21 @@ export function TicketHeader({
                         <DropdownMenuGroup>
                           {!ticket.trashed && (
                             <>
-                              <DropdownMenuCheckboxItem
+                              <DropdownMenuItem
                                 className="items-start"
-                                aria-label="Follow"
+                                aria-label={
+                                  follow.following ? "Unfollow" : "Follow"
+                                }
                                 aria-keyshortcuts={ariaKeyShortcuts(
                                   "ticket-follow",
                                 )}
                                 aria-description="Updates and approvals reach your Inbox"
-                                checked={follow.following}
                                 disabled={follow.blocked}
-                                keepOpen={false}
-                                onCheckedChange={() => void follow.toggle()}
+                                onSelect={() => void follow.toggle()}
                               >
                                 <Eye aria-hidden="true" />
                                 <span className="flex min-w-0 flex-col">
-                                  Follow
+                                  {follow.following ? "Unfollow" : "Follow"}
                                   <span className="text-xs/4 text-muted-foreground">
                                     Updates and approvals reach your Inbox
                                   </span>
@@ -482,22 +480,23 @@ export function TicketHeader({
                                 <DropdownMenuShortcut>
                                   {shortcutLabel("ticket-follow")}
                                 </DropdownMenuShortcut>
-                              </DropdownMenuCheckboxItem>
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 aria-label="Remind me…"
-                                aria-keyshortcuts={ariaKeyShortcuts(
-                                  "ticket-reminder",
-                                )}
+                                aria-keyshortcuts={
+                                  remindKey
+                                    ? ariaKeyShortcuts("ticket-reminder")
+                                    : undefined
+                                }
                                 onSelect={openReminder}
                               >
-                                <Bell
-                                  aria-hidden="true"
-                                  className="text-icon-caution"
-                                />
+                                <Bell aria-hidden="true" />
                                 Remind me…
-                                <DropdownMenuShortcut>
-                                  {shortcutLabel("ticket-reminder")}
-                                </DropdownMenuShortcut>
+                                {remindKey && (
+                                  <DropdownMenuShortcut>
+                                    {shortcutLabel("ticket-reminder")}
+                                  </DropdownMenuShortcut>
+                                )}
                               </DropdownMenuItem>
                             </>
                           )}
