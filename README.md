@@ -49,7 +49,7 @@ directly. [Agent skill installation](docs/install.md#agent-cli-skill)
 | Find tickets, post updates, or automate edits   | [CLI workflows](docs/cli.md)                                                                       |
 | Understand where your data goes                 | [Privacy and local data](PRIVACY.md)                                                               |
 | Understand ticketd's behavior and terminology   | [Product description](docs/product.md) and [domain glossary](GLOSSARY.md)                          |
-| Explore the implementation or publish a release | [Architecture](docs/architecture.md) and [release guide](docs/releasing.md)                        |
+| Explore the implementation or publish a release | [Architecture](docs/internals/00-architecture.md) and [release guide](docs/releasing.md)           |
 
 ## Contribute
 
@@ -61,4 +61,4 @@ licenses. [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Repository layout
 
-The [component map](docs/architecture.md#module-responsibilities) links each desktop, CLI, and core module to its source.
+The [component map](docs/internals/00-architecture.md#module-responsibilities) links each desktop, CLI, and core module to its source.

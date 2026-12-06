@@ -41,7 +41,7 @@ cargo run -p ticketd-cli -- workspace   # verify path before any write
 | Implementing or reviewing any code           | [`docs/agents/quality.md`](docs/agents/quality.md)                                                                                                                 |
 | Building or changing desktop UI              | [`docs/agents/ui.md`](docs/agents/ui.md), [`DESIGN.md`](DESIGN.md)                                                                                                 |
 | Exploring or changing domain behavior        | [`docs/agents/domain.md`](docs/agents/domain.md), [`GLOSSARY.md`](GLOSSARY.md), [`docs/product.md`](docs/product.md)                                               |
-| Architecture, storage, sync, sources, Chats  | [`docs/architecture.md`](docs/architecture.md), [`docs/adr/README.md`](docs/adr/README.md)                                                                         |
+| Architecture, storage, sync, sources, Chats  | [`docs/internals/00-architecture.md`](docs/internals/00-architecture.md), [`docs/adr/README.md`](docs/adr/README.md)                                               |
 | Structured logging or CI workflows           | [`docs/internals/logging-and-ci.md`](docs/internals/logging-and-ci.md)                                                                                             |
 | Public issues, local tasks, or triage labels | [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md), [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)                                     |
 | Public file/wire contracts                   | [`docs/sync-file-format.md`](docs/sync-file-format.md), [`docs/export.md`](docs/export.md), [`docs/ticket-source-extensions.md`](docs/ticket-source-extensions.md) |
@@ -51,6 +51,6 @@ cargo run -p ticketd-cli -- workspace   # verify path before any write
 Most code changes do not need a doc update — code and tests record implementation details.
 
 - **Document why, boundaries, and traps** that reading the relevant code will not easily reveal; do not enumerate fields, methods, migration numbers, or file counts that drift.
-- **Rewrite in place** when a documented rule or subsystem changes; never append new accounts to the bottom of `docs/architecture.md` or duplicate user docs across `docs/` and `apps/docs/`.
+- **Rewrite in place** when a documented rule or subsystem changes; never append new accounts to `docs/internals/` or duplicate user docs across `docs/` and `apps/docs/`.
 - **Record consequential trade-offs** as a new numbered ADR (`docs/adr/NNNN-slug.md`) and list it in [`docs/adr/README.md`](docs/adr/README.md); never rewrite accepted ADR history.
 - **Never commit** plans, research notes, design-review HTML/PDF exports, or scratch files to Git.

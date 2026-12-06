@@ -1,7 +1,7 @@
 # Develop ticketd
 
 The desktop is a Tauri application with a React frontend. The desktop and CLI
-share the Rust core. See [architecture](architecture.md) for responsibilities
+share the Rust core. See [architecture](internals/00-architecture.md) for responsibilities
 and [contributing](../CONTRIBUTING.md) for the review workflow.
 
 ## Prerequisites

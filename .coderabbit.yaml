@@ -35,16 +35,30 @@ reviews:
   path_instructions:
     - path: "crates/**/*.rs"
       instructions: >-
-        Domain rules belong in ticketd-core behind the workflow interface (docs/architecture.md);
-        the desktop and CLI only translate requests and results. Flag unwrap, expect and panics
-        in production paths, SQL built from strings, and long transactions. Logging uses tracing
-        only, never println or eprintln, and must never include Ticket, Document, Plan or Chat
-        text, titles, tokens, authorization URLs or email addresses (docs/agents/quality.md).
+        Domain rules belong in ticketd-core behind the workflow interface
+        (docs/internals/00-architecture.md); the desktop and CLI only translate requests and
+        results. Flag unwrap, expect and panics in production paths, SQL built from strings, and
+        long transactions. Logging uses tracing only, never println or eprintln, and must never
+        include Ticket, Document, Plan or Chat text, titles, tokens, authorization URLs or email
+        addresses (docs/agents/quality.md, docs/internals/logging-and-ci.md).
     - path: "crates/ticketd-core/src/**"
       instructions: >-
         A change to the workspace format must extend the migration ladder (ADR 0014) with a new
         step and keep old format fixtures opening. Check that writes stay atomic and retries stay
-        deduplicated (ADR 0002).
+        deduplicated (ADR 0002; docs/internals/writes-and-storage.md).
+    - path: "crates/ticketd-core/src/{sync,drive,s3}/**"
+      instructions: >-
+        Check three-way merge safety, device-code collision handling, and never holding a SQLite
+        transaction across Drive or S3 network calls (docs/internals/workspace-sync.md).
+    - path: "crates/ticketd-core/src/source/**"
+      instructions: >-
+        Check external ticket authority vs. provenance, active-Project remote routing, scoped
+        GitHub rate-limit pauses, and Contract 2 extension isolation (docs/internals/ticket-sources.md).
+    - path: "crates/{ticketd-chat-host,ticketd-automation-runner}/**"
+      instructions: >-
+        Check harness supervision, Turn/sub-agent/background-task lane boundaries, unattended
+        permission bounds, and local-only observation/automation persistence
+        (docs/internals/chats-automations.md).
     - path: "apps/desktop/src/**"
       instructions: >-
         React owns view state and drafts only; domain decisions stay in Rust. Validate data that
@@ -78,5 +92,5 @@ knowledge_base:
       - AGENTS.md
       - GLOSSARY.md
       - docs/agents/*.md
-      - docs/architecture.md
-      - docs/adr/*.md
+      - docs/internals/00-architecture.md
+      - docs/adr/README.md

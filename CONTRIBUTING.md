@@ -55,13 +55,13 @@ Browse [ready, unassigned issues](https://github.com/vantoan19/ticketd/issues?q=
 | Domain behavior or persistence        | [Shared Rust core](crates/ticketd-core/src/), [integration tests](crates/ticketd-core/tests/), and [architectural decisions](docs/adr/)     | Run the test for the affected behavior. For backup review, use `cargo test -p ticketd-core --test backup_review`.                                                        |
 | Desktop interactions or accessibility | [Feature components](apps/desktop/src/features/), [Tauri adapter](apps/desktop/src-tauri/src/), and [interface guidance](docs/agents/ui.md) | Run the adjacent component test. For posting updates, use `npm test -w @ticketd/desktop -- src/features/tickets/Activity.test.tsx`, then try the interaction in the app. |
 
-For the full component map, see [architecture and module responsibilities](docs/architecture.md#source-layout).
+For the full component map, see [architecture and module responsibilities](docs/internals/00-architecture.md#module-responsibilities).
 
 ## Set up and make a change
 
 1. Fork the repository, clone your fork, and create a descriptive branch such as `fix/cli-error-message`.
 2. Follow [development setup](docs/development.md), including a disposable workspace. Use synthetic data in examples, screenshots, and issue reports.
-3. Read the [engineering guidelines](docs/agents/quality.md). The [product description](docs/product.md) and [glossary](GLOSSARY.md) define current behavior and terms. The [architecture guide](docs/architecture.md) and [decision records](docs/adr/) explain module boundaries. For a desktop change, consult the [interface guidance](docs/agents/ui.md) and [design guide](DESIGN.md).
+3. Read the [engineering guidelines](docs/agents/quality.md). The [product description](docs/product.md) and [glossary](GLOSSARY.md) define current behavior and terms. The [architecture guide](docs/internals/00-architecture.md) and [decision records](docs/adr/README.md) explain module boundaries. For a desktop change, consult the [interface guidance](docs/agents/ui.md) and [design guide](DESIGN.md).
 4. Solve one underlying problem per PR. If it requires changing an established behavior or architectural decision, name that decision on the issue, explain the trade-off, and get maintainer agreement. Update the durable documentation alongside the implementation.
 5. Start with focused checks, then run `npm run build` and `./scripts/check` before handoff. Report unavailable checks and why.
 

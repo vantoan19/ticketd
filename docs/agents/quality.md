@@ -4,7 +4,7 @@ High-signal rules that linters and compilers cannot check on their own. Formatti
 
 ## Design and boundaries
 
-- Keep domain rules behind the shared core workflow interface in [`docs/architecture.md`](../architecture.md); desktop and CLI translate requests and results only.
+- Keep domain rules behind the shared core workflow interface in [`docs/internals/00-architecture.md`](../internals/00-architecture.md); desktop and CLI translate requests and results only.
 - Keep implementation details private. Introduce abstractions for demonstrated variation, not hypothetical extensions.
 - Use [`GLOSSARY.md`](../../GLOSSARY.md) terms, explicit names, and comments only for non-obvious constraints or rationale.
 - Validate external input at entry points and enforce domain invariants in the core. Return actionable errors and preserve their underlying cause.
