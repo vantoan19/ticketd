@@ -166,6 +166,41 @@ test("an owner lists the latest five finished tasks and folds the rest behind Sh
   ).toHaveLength(5);
 });
 
+test("a finished sub-agent that owns a running task stays out of the earlier fold", () => {
+  const base = claudeTasks();
+  const first = base.chat.chat.sub_agents[0]!;
+  const agents = Array.from({ length: 7 }, (_, index) => ({
+    ...first,
+    id: `done-agent-${index}`,
+    title: `Finished agent ${index}`,
+    status: "completed" as const,
+    started_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+    ended_at: new Date(1_700_000_100_000 + index * 1000).toISOString(),
+  }));
+  const owned: BackgroundTask = {
+    ...base.chat.chat.background_tasks[0]!,
+    id: "oldest-owns",
+    owner: "done-agent-0",
+    state: "running",
+    title: "Old agent's server",
+  };
+  const fixture = {
+    ...base,
+    chat: {
+      ...base.chat,
+      chat: {
+        ...base.chat.chat,
+        sub_agents: agents,
+        background_tasks: [owned],
+      },
+    },
+  };
+  show(fixture, { tasks: [owned] });
+  expect(screen.getByText("Finished agent 0")).toBeTruthy();
+  // The other five oldest-but-one finished agents past the cap are held back.
+  expect(screen.getByRole("button", { name: "Show 1 earlier" })).toBeTruthy();
+});
+
 test("Live keeps running work, Tasks lists owners with their tasks", () => {
   show(claudeTasks());
   fireEvent.click(filter("Live"));

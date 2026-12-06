@@ -297,7 +297,7 @@ export function SubAgentTree({
   };
   const earlier = new Set(
     branches
-      .filter((branch) => !branch.live && !branch.needsApproval)
+      .filter((branch) => !branchHasLiveWork(branch, groups))
       .sort((a, b) =>
         (b.agent.ended_at ?? b.agent.started_at).localeCompare(
           a.agent.ended_at ?? a.agent.started_at,
