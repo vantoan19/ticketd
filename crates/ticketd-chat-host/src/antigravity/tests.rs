@@ -6289,6 +6289,16 @@ async fn a_steer_runs_beside_the_prompt_it_overtook_and_the_turn_ends_once() {
             .any(|k| matches!(k, EventKind::TurnEnded { .. })),
         "{shown:?}"
     );
+    // An earlier Prompt answering proves nothing about the steer written after it.
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence { submission, .. } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+
+    send(&mut peer, &end_turn_reply(&steer["id"])).await;
+    let shown = drain(&mut opened.events).await;
     assert!(
         shown
             .iter()
@@ -6297,9 +6307,6 @@ async fn a_steer_runs_beside_the_prompt_it_overtook_and_the_turn_ends_once() {
     } if submission.0 == "steer")),
         "{shown:?}"
     );
-
-    send(&mut peer, &end_turn_reply(&steer["id"])).await;
-    let shown = drain(&mut opened.events).await;
     let ends: Vec<_> = shown
         .iter()
         .filter_map(|k| match k {
@@ -6475,6 +6482,52 @@ async fn a_steer_refused_before_processing_is_rejected_and_the_turn_runs_on() {
     send(&mut peer, &end_turn_reply(&first["id"])).await;
     let (outcome, _) = prompt_end(&mut opened.events, "first").await;
     assert_eq!(outcome, TurnOutcome::Completed);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_steer_the_harness_rejects_as_an_invalid_request_is_rejected() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32600,"message":"No"}}),
+    )
+    .await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence {
+        submission, evidence: DeliveryEvidence::Rejected { .. } } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    prompt_end(&mut opened.events, "first").await;
+    opened.runtime.close().await;
+}
+
+/// An internal error can come after the harness started the steer, so it is neither
+/// rejected (the queue would send it again) nor shown as processing.
+#[tokio::test]
+async fn a_steer_that_fails_with_an_internal_error_is_left_unconfirmed() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32603,"message":"boom"}}),
+    )
+    .await;
+    let mut shown = drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    shown.extend(drain(&mut opened.events).await);
+    assert!(
+        !shown.iter().any(|k| matches!(
+            k,
+            EventKind::SubmissionEvidence { submission, .. } if submission.0 == "steer"
+        )),
+        "{shown:?}"
+    );
     opened.runtime.close().await;
 }
 

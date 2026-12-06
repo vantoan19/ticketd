@@ -1513,7 +1513,14 @@ impl Session {
         let refused = reply
             .as_ref()
             .err()
-            .is_some_and(|error| matches!(error.code, -32601 | -32602));
+            .is_some_and(|error| refused_before_processing(error, seq != 0));
+        // Any other error on a steer can come after Antigravity took it, and nothing else
+        // shows it did: leave the steer unconfirmed instead of calling it processing.
+        let processing = if seq != 0 && reply.is_err() && !refused {
+            None
+        } else {
+            processing
+        };
         if refused && processing.is_some() {
             let evidence = EventKind::SubmissionEvidence {
                 submission,
@@ -1545,25 +1552,15 @@ impl Session {
             return vec![evidence];
         }
         if !settled_last {
-            // An earlier Prompt answers when a steer overtakes it. The Turn is still running:
-            // the steers written after it are being worked on.
+            // An earlier Prompt answers when a steer overtakes it. The Turn is still running.
+            // That says nothing about the steers after it: each is shown as processing by
+            // its own answer.
             let outcome = prompt_outcome(reply);
             let mut events = self.drain_pending_brain_events();
             events.extend(processing);
             if let Some(prompt) = self.prompt.as_mut() {
                 if outcome != TurnOutcome::Completed && prompt.earlier_outcome.is_none() {
                     prompt.earlier_outcome = Some(outcome.clone());
-                }
-                if outcome == TurnOutcome::Completed {
-                    let later: Vec<_> = prompt
-                        .steers
-                        .iter()
-                        .filter(|(later, _)| **later > seq)
-                        .map(|(_, steer)| steer.clone())
-                        .collect();
-                    for steer in later {
-                        events.extend(self.runtime.processing(steer, turn.clone()));
-                    }
                 }
             }
             return events;
@@ -2052,6 +2049,19 @@ fn is_quota_diagnostic(text: &str) -> bool {
         .and_then(|text| text.strip_suffix("]\n"))
         .and_then(|text| text.rsplit_once(", Status: RESOURCE_EXHAUSTED, Details: ["))
         .is_some_and(|(message, _)| !message.is_empty())
+}
+
+/// Whether a JSON-RPC error shows the request never ran. The reserved request-validation
+/// codes (parse, invalid request, method not found, invalid params) are raised before the
+/// method does anything. A steer takes no others: an internal or server error can come after
+/// Antigravity started work, and ACP does not say which. A first Prompt also takes
+/// `-32601` and `-32602` only, so that authentication and quota errors stay Turn problems.
+fn refused_before_processing(error: &json_rpc::RpcError, steer: bool) -> bool {
+    match error.code {
+        -32601 | -32602 => true,
+        -32700 | -32600 => steer,
+        _ => false,
+    }
 }
 
 fn prompt_outcome(reply: &Reply) -> TurnOutcome {
