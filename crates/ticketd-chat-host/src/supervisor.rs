@@ -1557,6 +1557,10 @@ impl Supervisor {
                 value,
                 reply,
             } => {
+                let before = (
+                    self.recorded_settings.clone(),
+                    self.start_settings.permission.clone(),
+                );
                 let state = self.change_setting(setting, value);
                 let result = async {
                     if self.runtime.is_none()
@@ -1566,10 +1570,13 @@ impl Supervisor {
                         // An idle permission pick should survive a restart before
                         // the person sends the next message. A busy journal keeps
                         // it held: the admission retry saves it without another pick.
-                        if let Ok(admitted) =
+                        if let Ok(Err(error)) =
                             timeout(CLOSE_TIMEOUT, self.wait_for_admission()).await
                         {
-                            admitted?;
+                            // The journal refused the pick after staging it: it was
+                            // never saved, so the Chat keeps showing the mode it had.
+                            (self.recorded_settings, self.start_settings.permission) = before;
+                            return Err(error);
                         }
                     }
                     Ok(state)

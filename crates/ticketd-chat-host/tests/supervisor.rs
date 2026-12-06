@@ -6749,13 +6749,19 @@ async fn an_idle_pick_that_cannot_be_saved_is_refused() {
     let picked = f
         .host
         .change_setting(&f.chat.id, SettingKey::Permission, "ask")
-        .await
-        .unwrap();
+        .await;
 
-    assert!(matches!(
-        picked,
-        SettingChangeState::Done(SettingOutcome::Refused { .. })
-    ));
+    // The journal refuses the save either when the pick is recorded (a refusal) or, when
+    // it was busy at that moment, while the pick waits for admission (a storage error).
+    // Either way the pick is not applied and the problem is shown.
+    assert!(
+        matches!(
+            picked,
+            Ok(SettingChangeState::Done(SettingOutcome::Refused { .. }))
+                | Err(HostError::StorageFailed(_))
+        ),
+        "{picked:?}"
+    );
     let live = f.live().await;
     assert!(matches!(
         live.problem,
