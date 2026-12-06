@@ -484,7 +484,13 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             if text.is_empty() || !matches!(relation(&task, &run_id), Run::Current) {
                 return Ok(());
             }
-            let mut preview = task.output_preview.clone();
+            // Bytes dropped before this text leave a gap: what was kept before it would sit
+            // at the wrong offsets, so the preview starts again after the gap.
+            let mut preview = if dropped_bytes > 0 {
+                String::new()
+            } else {
+                task.output_preview.clone()
+            };
             preview.push_str(&text);
             if preview.len() > BACKGROUND_TASK_OUTPUT_LIMIT {
                 let mut start = preview.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
@@ -493,7 +499,10 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 }
                 preview.drain(..start);
             }
-            let total = task.output_bytes() + dropped_bytes + text.len() as u64;
+            let total = task
+                .output_bytes()
+                .saturating_add(dropped_bytes)
+                .saturating_add(text.len() as u64);
             let payload = payload_with(&task, |payload| {
                 payload.insert("output_bytes".into(), Value::from(total));
             });

@@ -3010,8 +3010,8 @@ impl Supervisor {
             // runs on; one it cannot stop alone ends with the harness, closed below.
             if self.tasks_all_stoppable() {
                 let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
-                if let Some(reason) = self.send_task_stops(tasks).await {
-                    return Err(HostError::BackgroundTaskNotStopped(reason));
+                if let Some(error) = self.send_task_stops(tasks).await {
+                    return Err(error);
                 }
                 return Ok(());
             }

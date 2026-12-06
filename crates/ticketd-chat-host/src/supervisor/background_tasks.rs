@@ -59,6 +59,9 @@ pub(super) struct LiveTask {
     pub stop: Option<TaskStop>,
     /// Since when the harness's snapshots no longer list it.
     pub missing_since: Option<Instant>,
+    /// The harness never answered the last request to stop it: the mark stays (its end
+    /// is still ticketd's ask) but a new Stop may ask again.
+    pub stop_unanswered: bool,
 }
 
 /// The words after "From ticketd:" in the note the next message carries.
@@ -167,6 +170,7 @@ impl Supervisor {
                         run: run.clone(),
                         stop: None,
                         missing_since: None,
+                        stop_unanswered: false,
                     });
                 // A replacement run is not the one that was asked to stop.
                 if entry.run.is_some() && run.is_some() && entry.run != run {
@@ -479,7 +483,7 @@ impl Supervisor {
         let mut tasks: Vec<(String, Option<String>)> = self
             .background_tasks
             .iter()
-            .filter(|(_, task)| task.stop.is_none())
+            .filter(|(_, task)| task.stop.is_none() || task.stop_unanswered)
             .filter(|(_, task)| {
                 owners.is_none_or(|owners| {
                     task.owner
@@ -498,6 +502,7 @@ impl Supervisor {
         for (native, _) in tasks {
             if let Some(task) = self.background_tasks.get_mut(native) {
                 task.stop = Some(by);
+                task.stop_unanswered = false;
             }
         }
     }
@@ -623,7 +628,7 @@ impl Supervisor {
     pub(super) async fn send_task_stops(
         &mut self,
         requests: Vec<StopBackgroundTaskRequest>,
-    ) -> Option<String> {
+    ) -> Option<HostError> {
         let handle = self
             .runtime
             .as_ref()
@@ -634,15 +639,30 @@ impl Supervisor {
             let outcome = self
                 .drive(timeout(CLOSE_TIMEOUT, handle.stop_background_task(request)))
                 .await;
-            let reason = match outcome {
-                Ok(StopBackgroundTaskOutcome::Refused { reason }) => reason,
-                Ok(StopBackgroundTaskOutcome::NotSent(refusal)) => refusal.reason().to_owned(),
+            let error = match outcome {
+                Ok(StopBackgroundTaskOutcome::Refused { reason }) => {
+                    HostError::BackgroundTaskNotStopped(reason)
+                }
+                Ok(StopBackgroundTaskOutcome::NotSent(refusal)) => {
+                    HostError::BackgroundTaskNotStopped(refusal.reason().to_owned())
+                }
+                // It may stop anyway, so its end still reads as asked; a new Stop may ask again.
+                Ok(StopBackgroundTaskOutcome::Unconfirmed) | Err(_) => {
+                    if let Some(task) = self.background_tasks.get_mut(&native) {
+                        task.stop_unanswered = true;
+                    }
+                    failed.get_or_insert(HostError::BackgroundTaskUnconfirmed);
+                    continue;
+                }
                 _ => continue,
             };
             if let Some(task) = self.background_tasks.get_mut(&native) {
                 task.stop = None;
             }
-            failed.get_or_insert(reason);
+            // A definite refusal outranks an unanswered request.
+            if !matches!(failed, Some(HostError::BackgroundTaskNotStopped(_))) {
+                failed = Some(error);
+            }
         }
         failed
     }
