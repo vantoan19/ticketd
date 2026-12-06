@@ -16,7 +16,7 @@ use std::sync::Weak;
 use ticketd_core::ChatAttachmentContent;
 use tokio::io::BufReader;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::attachment_input::AttachmentFiles;
 use crate::install::parse_version;
@@ -90,7 +90,7 @@ enum Kind {
     /// `stop_task`: one task asked to stop.
     StopTask,
     /// `task_output`: the output of one running task, asked for by the poller.
-    TaskOutput(String),
+    TaskOutput(String, u64),
     /// The change asked for: once applied, it is what the session runs with.
     Setting(SettingKey, String),
 }
@@ -646,7 +646,13 @@ impl Connection {
                 state.settle(by_id, Reply::Event(event.clone()));
             }
             "task_output_result" => {
-                state.commands.remove(id);
+                // The answer says which question it is for: one given up on is dropped.
+                let mut event = event.clone();
+                if let Some(Kind::TaskOutput(_, epoch)) =
+                    state.commands.remove(id).map(|command| command.kind)
+                {
+                    event["poll"] = json!(epoch);
+                }
                 return events(
                     state
                         .session
@@ -800,20 +806,22 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
             if state.closed || state.lost {
                 return;
             }
-            state.session.output_polls()
+            state
+                .session
+                .output_polls(Instant::now(), connection.options.reply_timeout)
         };
         let generation = connection.generation.0;
-        for task in tasks {
+        for (task, epoch) in tasks {
             let asked = task.clone();
             let written = connection
                 .write(false, move |_| {
                     let command =
                         json!({"cmd": "task_output", "generation": generation, "task_id": task});
-                    Ok((command, Kind::TaskOutput(task)))
+                    Ok((command, Kind::TaskOutput(task, epoch)))
                 })
                 .await;
             if written.is_err() {
-                connection.state().session.output_poll_failed(&asked);
+                connection.state().session.output_poll_failed(&asked, epoch);
                 return;
             }
         }
@@ -867,8 +875,8 @@ fn rejected(state: &mut State, id: &str, event: &Value) -> Vec<EventKind> {
             }
             Vec::new()
         }
-        Kind::TaskOutput(task) => {
-            state.session.output_poll_failed(&task);
+        Kind::TaskOutput(task, epoch) => {
+            state.session.output_poll_failed(&task, epoch);
             waiter_gone(command.waiter, reason);
             Vec::new()
         }

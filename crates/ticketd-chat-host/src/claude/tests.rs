@@ -3395,6 +3395,140 @@ mod background_tasks {
                "total_bytes": total, "truncated": false, "message": null})
     }
 
+    fn polls(session: &mut Session) -> Vec<String> {
+        session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .into_iter()
+            .map(|(task, _)| task)
+            .collect()
+    }
+
+    fn listed_without_run(task: &str) -> Value {
+        json!({"task_id": task, "run_id": null, "kind": "command", "parent_task_id": null,
+               "tool_use_id": null, "description": task, "command": null})
+    }
+
+    #[test]
+    fn a_snapshot_without_a_run_keeps_the_output_cursor_and_does_not_revive_an_ended_task() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        polls(&mut session);
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )),
+            ["one\n"]
+        );
+        // A snapshot that names no run is no evidence of a new one.
+        play(
+            &mut session,
+            "background_tasks_snapshot",
+            &json!({"running": [listed_without_run("bg")]}),
+        );
+        polls(&mut session);
+        assert!(
+            play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )
+            .is_empty()
+        );
+
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        let events = play(
+            &mut session,
+            "background_tasks_snapshot",
+            &json!({"running": [listed_without_run("bg")]}),
+        );
+        let [EventKind::BackgroundTasksSnapshot(snapshot)] = events.as_slice() else {
+            panic!("one snapshot: {events:?}");
+        };
+        assert!(snapshot.running.is_empty());
+        assert!(polls(&mut session).is_empty());
+    }
+
+    #[test]
+    fn an_answer_about_the_old_run_is_not_written_into_the_new_one() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let asked = session.output_polls(tokio::time::Instant::now(), Duration::from_secs(30));
+        assert_eq!(asked.len(), 1);
+        let old = asked[0].1;
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r2"), None),
+        );
+        let mut late = output("bg", "old tail\n", 9);
+        late["poll"] = json!(old);
+        assert!(play(&mut session, "task_output_result", &late).is_empty());
+        // The new run is asked afresh and its own answer counts.
+        let asked = session.output_polls(tokio::time::Instant::now(), Duration::from_secs(30));
+        assert_eq!(asked.len(), 1);
+        let mut fresh = output("bg", "new\n", 4);
+        fresh["poll"] = json!(asked[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &fresh)),
+            ["new\n"]
+        );
+    }
+
+    #[test]
+    fn an_unanswered_output_question_expires_and_is_asked_again_a_bounded_number_of_times() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let deadline = Duration::from_secs(30);
+        let t0 = tokio::time::Instant::now();
+        let first = session.output_polls(t0, deadline);
+        assert_eq!(first.len(), 1);
+        // Still within the deadline: not asked again.
+        assert!(
+            session
+                .output_polls(t0 + Duration::from_secs(5), deadline)
+                .is_empty()
+        );
+        // Past it: a new question, and the answer to the first is dropped.
+        let second = session.output_polls(t0 + Duration::from_secs(31), deadline);
+        assert_eq!(second.len(), 1);
+        assert_ne!(first[0].1, second[0].1);
+        let mut stale = output("bg", "x", 1);
+        stale["poll"] = json!(first[0].1);
+        assert!(play(&mut session, "task_output_result", &stale).is_empty());
+        let mut answer = output("bg", "y\n", 2);
+        answer["poll"] = json!(second[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &answer)),
+            ["y\n"]
+        );
+        // Never answered again: asked a few times, then left alone.
+        let mut now = t0 + Duration::from_secs(31);
+        let mut asks = 0;
+        for _ in 0..10 {
+            now += Duration::from_secs(31);
+            asks += session.output_polls(now, deadline).len();
+        }
+        assert!(asks > 0 && asks < 5, "asked {asks} times");
+    }
+
     fn deltas(events: Vec<EventKind>) -> Vec<String> {
         events
             .into_iter()
@@ -3420,9 +3554,9 @@ mod background_tasks {
                     "parent_task_id": null, "tool_use_id": null, "description": null, "command": null}),
         );
         // A task with no output to read is not asked.
-        assert_eq!(session.output_polls(), ["bg"]);
+        assert_eq!(polls(&mut session), ["bg"]);
         // One question is open at a time.
-        assert!(session.output_polls().is_empty());
+        assert!(polls(&mut session).is_empty());
 
         assert_eq!(
             deltas(play(
@@ -3432,7 +3566,7 @@ mod background_tasks {
             )),
             ["one\n"]
         );
-        assert_eq!(session.output_polls(), ["bg"]);
+        assert_eq!(polls(&mut session), ["bg"]);
         // Nothing new: no delta. Then growth: only the new bytes of the tail.
         assert!(
             play(
@@ -3442,7 +3576,7 @@ mod background_tasks {
             )
             .is_empty()
         );
-        session.output_polls();
+        polls(&mut session);
         assert_eq!(
             deltas(play(
                 &mut session,
@@ -3452,7 +3586,7 @@ mod background_tasks {
             ["two\n"]
         );
         // More than the tail holds grew: the tail is all there is.
-        session.output_polls();
+        polls(&mut session);
         assert_eq!(
             deltas(play(
                 &mut session,
@@ -3463,7 +3597,7 @@ mod background_tasks {
         );
 
         // An answer that arrives after the end adds nothing, and an ended task is not asked.
-        session.output_polls();
+        polls(&mut session);
         play(
             &mut session,
             "background_task_ended",
@@ -3477,7 +3611,7 @@ mod background_tasks {
             )
             .is_empty()
         );
-        assert!(session.output_polls().is_empty());
+        assert!(polls(&mut session).is_empty());
     }
 
     #[test]
@@ -3488,11 +3622,11 @@ mod background_tasks {
             "background_task_started",
             &start("bg", None, None),
         );
-        session.output_polls();
+        polls(&mut session);
         let refused = json!({"id": "c9", "task_id": "bg", "outcome": "refused", "output": "",
                              "total_bytes": 0, "truncated": false, "message": "no"});
         assert!(play(&mut session, "task_output_result", &refused).is_empty());
-        assert!(session.output_polls().is_empty());
+        assert!(polls(&mut session).is_empty());
     }
 
     // -- through the runtime ------------------------------------------------------------
