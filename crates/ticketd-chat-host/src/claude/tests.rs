@@ -1339,6 +1339,32 @@ fn a_failed_probe_is_not_a_verdict_and_an_older_version_is() {
     );
 }
 
+/// An installation passes the version check only at or above the Claude Code the bridge's
+/// SDK was built for, which has the steering input. When no version could be read, nothing
+/// shows steering works, so it is not claimed.
+#[test]
+fn steering_is_claimed_only_for_an_installation_whose_version_was_checked() {
+    let judge = |version: Value| {
+        verdict(
+            Path::new(CLAUDE),
+            &json!({"claude_version": version, "sdk_version": "0.3.322",
+                "sdk_claude_code_version": "2.1.322", "error": null}),
+        )
+    };
+    let steering = |inspection| match inspection {
+        Inspection::Installed { capabilities, .. } => capabilities.steering,
+        other => panic!("installed, got {other:?}"),
+    };
+    assert!(matches!(
+        steering(judge(json!("2.1.322"))),
+        Capability::Supported { .. }
+    ));
+    assert!(matches!(
+        steering(judge(Value::Null)),
+        Capability::Unknown { .. }
+    ));
+}
+
 #[test]
 fn path_wins_over_the_installer_folders_and_shims_are_not_selected() {
     let environment = LaunchEnvironment {

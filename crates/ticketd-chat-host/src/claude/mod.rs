@@ -393,7 +393,7 @@ fn verdict(executable: &Path, inspection: &Value) -> Inspection {
                 executable: executable.to_owned(),
                 version: version.map(str::to_owned),
                 login: LoginState::Unknown,
-                capabilities: capabilities(),
+                capabilities: unverified_capabilities(),
             },
         };
     };
@@ -414,7 +414,18 @@ fn verdict(executable: &Path, inspection: &Value) -> Inspection {
     }
 }
 
-/// What a session supports.
+/// What a session supports when no version could be read to check it against the one the
+/// bridge was built for: nothing shows that steering works, so it stays Queue-only.
+fn unverified_capabilities() -> Capabilities {
+    Capabilities {
+        steering: Capability::Unknown {
+            reason: "Claude Code's version could not be read".to_owned(),
+        },
+    }
+}
+
+/// What a session supports once the installed version passed the check against the one
+/// the bridge's Agent SDK was built for (which has the steering input).
 fn capabilities() -> Capabilities {
     Capabilities {
         steering: Capability::Supported {
