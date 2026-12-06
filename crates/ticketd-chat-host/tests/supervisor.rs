@@ -4859,14 +4859,20 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     })
     .await;
     assert_eq!(f.message(&first.id).text, "first");
-    let step = f
-        .items()
-        .into_iter()
-        .find_map(|item| match item {
+    // The journal writes the turn's end on its own thread: wait for the record to land
+    // instead of guessing how long that takes.
+    let mut step = None;
+    for _ in 0..500 {
+        step = f.items().into_iter().find_map(|item| match item {
             ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
             _ => None,
-        })
-        .unwrap();
+        });
+        if step.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let step = step.unwrap();
     assert!(step.input.is_empty());
     assert_eq!(
         step.output.as_deref(),
