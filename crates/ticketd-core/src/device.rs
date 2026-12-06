@@ -23,14 +23,26 @@ fn random_code() -> String {
         .collect()
 }
 
-pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
+pub(crate) fn initial_code() -> String {
     // Automated tests fix the code so the references they assert are stable. Only the
     // crates' dev-dependencies turn this feature on, so no built application has it.
-    let code = if cfg!(feature = "test-device-code") {
+    if cfg!(feature = "test-device-code") {
         "KQ".to_owned()
     } else {
         random_code()
-    };
+    }
+}
+
+/// Refreshes the single-row `device.code` on a brand-new Workspace cloned from the empty
+/// template so each new production Workspace gets its own random code (and test builds always
+/// get the fixed code even if the template file was built with a different feature set).
+pub(crate) fn reset_initial_code(tx: &Connection) -> Result<(), Error> {
+    tx.execute("UPDATE device SET code = ?1 WHERE id = 1", [initial_code()])?;
+    Ok(())
+}
+
+pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
+    let code = initial_code();
     let has_column = |table: &str, column: &str| {
         tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",

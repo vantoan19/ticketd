@@ -6635,6 +6635,7 @@ test("searches linked ticket references and projects and filters visible Chats",
     { chat: chatState({ id: "third", title: "Storefront backlog" }) },
   ]);
   const list = within(screen.getByRole("list", { name: "Chats" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: " t-83 " } });
   expect(list.getByRole("button", { name: /^Verify checkout/ }).tabIndex).toBe(
@@ -6646,14 +6647,18 @@ test("searches linked ticket references and projects and filters visible Chats",
     list.getByRole("button", { name: /^Storefront backlog/ }),
   ).toBeTruthy();
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Working" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Working/ }));
   expect(
     list.queryByRole("button", { name: /^Storefront backlog/ }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Unread/ }));
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
   fireEvent.change(search, { target: { value: "missing" } });
   expect(screen.getByText("No matching Chats")).toBeTruthy();
+  fireEvent.click(button("Close search"));
+  expect(screen.queryByRole("searchbox", { name: "Search Chats" })).toBeNull();
+  expect(document.activeElement).toBe(button("Search Chats"));
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
 });
 
 test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
@@ -6837,6 +6842,7 @@ test("preserves the conversation search below the file tabs when a preview takes
       }),
     },
   );
+  fireEvent.click(button("Search Chats"));
   fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search Chats" }), {
     key: "f",
     ctrlKey: true,
@@ -6898,6 +6904,7 @@ test("drops a screenshot from the transcript into the current draft", async () =
 
 test("folds the desktop Chat list to a rail without losing its search or the draft", async () => {
   await open(one({ id: "c1", title: "Release notes" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: "release" } });
   type("Keep this draft");
@@ -6908,4 +6915,46 @@ test("folds the desktop Chat list to a rail without losing its search or the dra
   fireEvent.click(rail);
   expect(document.activeElement).toBe(button("Collapse Chat list"));
   expect(search).toHaveProperty("value", "release");
+});
+
+test("opening a Chat shows its known title and a quiet centered spinner until it loads", async () => {
+  const reading = deferred<ChatSnapshot>();
+  const client = createMockChatClient({
+    chats: one({ id: "c1", title: "Release checklist" }, [
+      reply("r1", "Checklist ready."),
+    ]),
+  });
+  const snapshot = await client.openChat("c1");
+  vi.spyOn(client, "openChat").mockReturnValueOnce(reading.promise);
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Release checklist/ }),
+  );
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Release checklist",
+  );
+  const opening = screen.getByRole("status", { name: "Opening the Chat" });
+  expect(opening.getAttribute("aria-busy")).toBe("true");
+  expect(within(opening).getByText("Opening the Chat…")).toBeTruthy();
+  expect(opening.querySelector(".chat-spin")).not.toBeNull();
+
+  await act(async () => reading.resolve(snapshot));
+
+  await waitFor(() =>
+    expect(conversation().getByText("Checklist ready.")).toBeTruthy(),
+  );
+  expect(screen.queryByRole("status", { name: "Opening the Chat" })).toBeNull();
 });

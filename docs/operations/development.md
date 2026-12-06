@@ -103,8 +103,8 @@ with the fixed code; `cargo build` or `cargo run` replaces it with a normal one.
 npm run desktop -- dev                    # Native desktop with live frontend
 npm run dev                               # Frontend only; no native Tauri bridge
 cargo run -p ticketd-cli -- --help
-cargo test -p ticketd-core --test ticket_creation --locked
-cargo test -p ticketd-cli --test output --locked
+cargo test -p ticketd-core --test integration --locked -- ticket_creation::
+cargo test -p ticketd-cli --test integration --locked -- output::
 npm test --workspace @ticketd/desktop -- src/features/projects/Projects.test.tsx
 ```
 

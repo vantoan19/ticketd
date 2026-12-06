@@ -41,8 +41,8 @@ Before any mutation, run its read-only `workspace` probe with an explicit
 `TICKETD_TEST_WORKSPACE` path and verify that exact path is reported. Stop if the
 old CLI ignores the override. The current tests create their own temporary data.
 
-Run the relevant target with `cargo test -p ticketd-core --test TARGET -- --ignored`.
-The `drive_uploads` target needs both historical CLI variables. Record executable
+Run the relevant suite with `cargo test -p ticketd-core --test integration -- SUITE:: --ignored`.
+The `drive_uploads` suite needs both historical CLI variables. Record executable
 hashes and revisions with the results; do not substitute a current executable
 with its schema number edited in SQLite.
 

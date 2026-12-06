@@ -50,6 +50,13 @@
 .chat-pane > .detail-header {
   flex: none;
 }
+.chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
+  padding-inline-start: 8px;
+}
+.chat-list-filters {
+  flex: none;
+  padding: 8px;
+}
 .chat-rows {
   flex: 1;
   min-height: 0;
@@ -305,6 +312,17 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+/* Quiet centered spinner while opening a Chat; waits 300ms so fast opens never flash. */
+.chat-opening {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 24px;
+  animation: chat-history-reveal var(--dur-2) var(--ease-out)
+    var(--dur-loading-delay) both;
 }
 /* The reading position is held in code (useTranscriptScroll): WebKit has no
    CSS scroll anchoring. The spacer seats a short transcript at the bottom. */

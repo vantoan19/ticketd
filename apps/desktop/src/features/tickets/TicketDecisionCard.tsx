@@ -256,7 +256,11 @@ export function TicketDecisionCard({
       reference={reference}
       active={active}
       compact={alongsideReview}
-      report={review || agentState.kind === "interrupted" ? update : null}
+      report={
+        (!alongsideReview && review) || agentState.kind === "interrupted"
+          ? update
+          : null
+      }
       onOpenUpdate={onOpenUpdate}
       onDismiss={async (id) => {
         restoreWorkFocus.current = true;
@@ -311,6 +315,15 @@ export function TicketDecisionCard({
         variant={review ? "summary" : "well"}
         cardRef={card}
       >
+        {alongsideReview && agentState && (
+          <div
+            className="ticket-review-ribbon"
+            role="region"
+            aria-label={agentCardName(agentState)}
+          >
+            {agentContent}
+          </div>
+        )}
         <TicketReport
           review={review}
           select={select}
@@ -414,22 +427,15 @@ export function TicketDecisionCard({
       {ticket.status === "Done" && !decided && !ticket.trashed && doneFallback}
       {panel}
       {reportHost && (
-        <RecordOriginLine
-          parts={[
-            reportOrigin.checkout_label
-              ? `Chat on ${reportHost}`
-              : `Recorded on ${reportHost}`,
-            reportOrigin.checkout_label,
-          ]}
-        />
-      )}
-      {alongsideReview && agentState && (
-        <div
-          className="ticket-review-work"
-          role="region"
-          aria-label={agentCardName(agentState)}
-        >
-          {agentContent}
+        <div className="ticket-decision-origin">
+          <RecordOriginLine
+            parts={[
+              reportOrigin.checkout_label
+                ? `Chat on ${reportHost}`
+                : `Recorded on ${reportHost}`,
+              reportOrigin.checkout_label,
+            ]}
+          />
         </div>
       )}
     </>
