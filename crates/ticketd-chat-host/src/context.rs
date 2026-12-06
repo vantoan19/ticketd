@@ -100,7 +100,7 @@ fn append_linked_records(text: &mut String, records: &[ChatLinkedRecord]) {
             ),
             (ChatLinkKind::Plan, _) => writeln!(
                 text,
-                "- Plan {title:?}: `ticketd plan show {id}`; its spec and supporting Documents: `ticketd plan context {id}`"
+                "- Plan {title:?}: `ticketd plan show {id}`; its spec and supporting Documents: `ticketd plan context {id}`; record Plan progress, evidence and files on the Plan itself with `--plan {id}` (`ticketd activity add --plan {id}`, `ticketd evidence add --plan {id}`, `ticketd attachment add <PATH> --plan {id}`)"
             ),
             (ChatLinkKind::Project, _) => writeln!(
                 text,

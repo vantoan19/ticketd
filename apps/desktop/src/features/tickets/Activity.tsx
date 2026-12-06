@@ -1,4 +1,5 @@
 import { RecordOriginLine } from "./RecordOriginLine";
+import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -214,22 +215,6 @@ function loadDraft(reference: string): Draft {
 
 const hasDraft = (draft: Draft) =>
   draft.brief !== "" || draft.details !== null || draft.support !== "";
-
-/** The first sentence of an update, short enough to quote in a reply. */
-function quoteOf(brief: string): string {
-  const line =
-    brief
-      .split("\n")
-      .map((text) => text.replace(/^[#>\s*-]+/, "").trim())
-      .find(Boolean) ?? "";
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
-  const plain = sentence.replace(/\.$/, "");
-  if (plain.length <= 80) return plain;
-  // Cut at a word boundary so the quote never ends mid-word.
-  const cut = plain.slice(0, 79);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > 20 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
 
 type ActivityProps = {
   foldEmpty?: boolean;
@@ -1555,11 +1540,17 @@ function SubAgentCredit({
   );
 }
 
+/** The fields of an update that its actions use: tickets and Plans both fit. */
+export type UpdateActionsNote = Pick<
+  AuthoredActivity,
+  "id" | "brief" | "reported_at" | "supporting_document_id"
+>;
+
 /**
  * An update's "…" (Reply, Edit update, Delete update), revealed on row hover
  * and focus. Delete asks in a small popover anchored to the same "…" (P7).
  */
-function UpdateActions({
+export function UpdateActions<Note extends UpdateActionsNote>({
   note,
   disabled,
   editing,
@@ -1571,15 +1562,15 @@ function UpdateActions({
   onDelete,
   focusReplied,
 }: {
-  note: AuthoredActivity;
+  note: Note;
   disabled: boolean;
   editing: boolean;
   confirmingId: string | null;
   failure: FailureDescription | null;
   onReply: (brief: string) => void;
-  onEdit: (note: AuthoredActivity) => void;
+  onEdit: (note: Note) => void;
   onConfirm: (id: string, open: boolean) => void;
-  onDelete: (note: AuthoredActivity) => void;
+  onDelete: (note: Note) => void;
   focusReplied: () => boolean;
 }) {
   const confirm = (open: boolean) => onConfirm(note.id, open);
@@ -1671,12 +1662,15 @@ function UpdateActions({
 }
 
 /** An update's details: a Document chip named by what it holds (DB-14). */
-function DetailsChip({
+export function DetailsChip({
   info,
   open,
+  headingOnly,
 }: {
   info: { heading: string; trashed: boolean; attached: boolean } | undefined;
   open: () => void;
+  /** Name the chip by the Document's heading alone, without the "Attached ·" lead-in. */
+  headingOnly?: boolean;
 }) {
   return (
     <span className="activity-details-chip">
@@ -1692,9 +1686,11 @@ function DetailsChip({
         >
           <FileText aria-hidden="true" />
           <span className="truncate">
-            {info
-              ? `${info.attached ? "Attached" : "Details"} · ${info.heading}`
-              : "Details"}
+            {info && headingOnly
+              ? info.heading
+              : info
+                ? `${info.attached ? "Attached" : "Details"} · ${info.heading}`
+                : "Details"}
           </span>
         </button>
       </Badge>

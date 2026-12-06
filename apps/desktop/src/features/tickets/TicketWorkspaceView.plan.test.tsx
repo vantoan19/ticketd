@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
 import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planWorkFixture } from "@/test/plan-work-fixture";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketWorkspaceView } from "./TicketWorkspaceView";
 import { applyBoardScroll } from "./ticket-board-scroll";
@@ -1681,4 +1682,81 @@ test("returning to a Plan on Flow restores its Board scroll when switching to Bo
       )?.scrollTop,
     ).toBe(640),
   );
+});
+
+/** The Plan answers with its Overview's work, so the rail has ticket rows. */
+function withWork() {
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) =>
+      command === "show_plan"
+        ? {
+            plan,
+            members: [ticket],
+            documents: [],
+            counts,
+            work: planWorkFixture([ticket]),
+          }
+        : base(command, args),
+  );
+}
+
+test("a Plan's Overview is a record column beside the tickets rail, and the rail alone beside an open ticket", async () => {
+  withWork();
+  await openPlan();
+  act(() => handle.workspace!.setPlanView("overview"));
+  const rail = await screen.findByRole("complementary", {
+    name: "Plan tickets",
+  });
+  const column = screen.getByTestId("plan-record-column");
+  expect(rail.contains(column)).toBe(false);
+  expect(
+    document.querySelector(".plan-overview")?.getAttribute("data-layout"),
+  ).toBe("split");
+  // Plan updates and files belong to the column; the rail lists tickets only.
+  expect(within(rail).queryByRole("heading", { name: "Files" })).toBeNull();
+
+  fireEvent.click(
+    (await within(rail).findAllByRole("button", { name: /First/ }))[0]!,
+  );
+  await waitFor(() =>
+    expect(screen.queryByTestId("plan-record-column")).toBeNull(),
+  );
+  expect(
+    document.querySelector(".plan-overview")?.getAttribute("data-layout"),
+  ).toBe("navigator");
+  expect(
+    within(document.querySelector<HTMLElement>(".plan-overview")!).getByRole(
+      "complementary",
+      { name: "Plan tickets" },
+    ),
+  ).toBeTruthy();
+});
+
+test("a narrow Overview switches between Plan and Tickets, and an opened ticket wears its way back", async () => {
+  paneWidth = 480;
+  withWork();
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
+  act(() => {
+    resize(480);
+    handle.workspace!.scope("all", "all", plan.id);
+    handle.workspace!.setPlanView("overview");
+  });
+  const tickets = await screen.findByRole("radio", { name: /^Tickets/ });
+  expect(screen.getByRole("radio", { name: /^Plan$/ })).toBeTruthy();
+  fireEvent.click(tickets);
+  const rail = document.querySelector<HTMLElement>(".plan-overview-rail")!;
+  await waitFor(() => expect(rail.hasAttribute("hidden")).toBe(false));
+  fireEvent.click(
+    (await within(rail).findAllByRole("button", { name: /First/ }))[0]!,
+  );
+  const back = await screen.findByRole("button", { name: "Back to Launch" });
+  fireEvent.click(back);
+  await screen.findByRole("radio", { name: /^Tickets/ });
+  expect(document.querySelector(".plan-overview")).not.toBeNull();
 });

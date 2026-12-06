@@ -100,6 +100,40 @@ pub enum WriteRequest {
     RestoreDocument {
         id: String,
     },
+    AddPlanUpdate {
+        plan_id: String,
+        brief: String,
+        agent: Option<String>,
+        details: Option<String>,
+        existing_document_id: Option<String>,
+    },
+    EditPlanUpdate {
+        plan_id: String,
+        id: String,
+        patch: ActivityPatch,
+    },
+    DeletePlanUpdate {
+        plan_id: String,
+        id: String,
+    },
+    AddPlanEvidence {
+        plan_id: String,
+        input: EvidenceInput,
+    },
+    EditPlanEvidence {
+        plan_id: String,
+        id: String,
+        input: EvidenceInput,
+    },
+    DeletePlanEvidence {
+        plan_id: String,
+        id: String,
+    },
+    SetPlanAttachment {
+        plan_id: String,
+        attachment_id: String,
+        present: bool,
+    },
     AddEvidence {
         reference: String,
         input: EvidenceInput,
@@ -354,6 +388,7 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    PlanUpdate(crate::PlanUpdate),
     Evidence(Evidence),
     Project(Project),
     Plan(Plan),
@@ -597,6 +632,13 @@ impl Workspace {
             | WriteRequest::SetTicketDocument { .. }
             | WriteRequest::TrashDocument { .. }
             | WriteRequest::RestoreDocument { .. }
+            | WriteRequest::AddPlanUpdate { .. }
+            | WriteRequest::EditPlanUpdate { .. }
+            | WriteRequest::DeletePlanUpdate { .. }
+            | WriteRequest::AddPlanEvidence { .. }
+            | WriteRequest::EditPlanEvidence { .. }
+            | WriteRequest::DeletePlanEvidence { .. }
+            | WriteRequest::SetPlanAttachment { .. }
             | WriteRequest::AddEvidence { .. }
             | WriteRequest::EditEvidence { .. }
             | WriteRequest::DeleteEvidence { .. }
@@ -748,6 +790,41 @@ impl Workspace {
             WriteRequest::RestoreDocument { id } => {
                 WriteResult::Document(self.set_document_trashed(&id, false)?)
             }
+            WriteRequest::AddPlanUpdate {
+                plan_id,
+                brief,
+                agent,
+                details,
+                existing_document_id,
+            } => WriteResult::PlanUpdate(self.add_plan_update(
+                &plan_id,
+                &brief,
+                agent.as_deref(),
+                details.as_deref(),
+                existing_document_id.as_deref(),
+            )?),
+            WriteRequest::EditPlanUpdate { plan_id, id, patch } => {
+                WriteResult::PlanUpdate(self.edit_plan_update(&plan_id, &id, patch)?)
+            }
+            WriteRequest::DeletePlanUpdate { plan_id, id } => {
+                self.delete_plan_update(&plan_id, &id)?;
+                WriteResult::Deleted
+            }
+            WriteRequest::AddPlanEvidence { plan_id, input } => {
+                WriteResult::Evidence(self.add_plan_evidence(&plan_id, input)?)
+            }
+            WriteRequest::EditPlanEvidence { plan_id, id, input } => {
+                WriteResult::Evidence(self.edit_plan_evidence(&plan_id, &id, input)?)
+            }
+            WriteRequest::DeletePlanEvidence { plan_id, id } => {
+                self.delete_plan_evidence(&plan_id, &id)?;
+                WriteResult::Deleted
+            }
+            WriteRequest::SetPlanAttachment {
+                plan_id,
+                attachment_id,
+                present,
+            } => WriteResult::Plan(self.set_plan_attachment(&plan_id, &attachment_id, present)?),
             WriteRequest::AddEvidence { reference, input } => {
                 WriteResult::Evidence(self.add_evidence(&reference, input)?)
             }
