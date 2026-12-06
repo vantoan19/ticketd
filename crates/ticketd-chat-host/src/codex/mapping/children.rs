@@ -808,6 +808,8 @@ impl Session {
             if !matches!(outcome, SubAgentOutcome::Stopped(_)) {
                 events.extend(self.promote(thread, id));
             }
+            // A round already collecting may not list what it left running.
+            self.request_reconcile(false);
             let Some(child) = self.child_mut(thread) else {
                 return events;
             };

@@ -71,7 +71,10 @@ struct Round {
     pending: usize,
     /// What the pages listed, held back until every page is in: a failed round registers
     /// nothing, and a command that ends meanwhile is dropped from it.
-    found: Vec<(BackgroundTaskStart, Task)>,
+    found: Vec<(BackgroundTaskStart, Task, String)>,
+    /// Tasks and threads that ended since the round began: a page that names one is stale.
+    ended: Vec<String>,
+    ended_threads: Vec<String>,
     failed: bool,
 }
 
@@ -101,9 +104,17 @@ impl Tracker {
     }
 
     /// A task ended: a round still collecting must not publish it as running.
-    fn forget_listed(&mut self, keep: impl Fn(&BackgroundTaskStart, &Task) -> bool) {
+    fn forget_task(&mut self, id: &str) {
         if let Some(round) = self.round.as_mut() {
-            round.found.retain(|(start, task)| keep(start, task));
+            round.found.retain(|(start, ..)| start.task.0 != id);
+            round.ended.push(id.to_owned());
+        }
+    }
+
+    fn forget_thread(&mut self, thread: &str) {
+        if let Some(round) = self.round.as_mut() {
+            round.found.retain(|(_, task, _)| task.thread != thread);
+            round.ended_threads.push(thread.to_owned());
         }
     }
 
@@ -195,7 +206,7 @@ impl Session {
         let tracker = &mut self.background;
         tracker.commands.retain(|command| command.item != id);
         let task = task_id(thread, id);
-        tracker.forget_listed(|start, _| start.task.0 != task);
+        tracker.forget_task(&task);
         if tracker.tasks.remove(&task).is_none() {
             return Vec::new();
         }
@@ -231,6 +242,13 @@ impl Session {
             .find(|command| command.item == item)
         {
             bounded_push(&mut command.output, delta);
+        }
+        if let Some(round) = tracker.round.as_mut() {
+            for (_, task, output) in &mut round.found {
+                if task.item == item {
+                    bounded_push(output, delta);
+                }
+            }
         }
         let process = tracker.task_of_item(item)?;
         Some(EventKind::BackgroundTaskOutputDelta(
@@ -355,6 +373,8 @@ impl Session {
             id: round,
             pending: threads.len(),
             found: Vec::new(),
+            ended: Vec::new(),
+            ended_threads: Vec::new(),
             failed: false,
         });
         for thread in threads {
@@ -414,7 +434,14 @@ impl Session {
         let Some(current) = tracker.round.as_mut() else {
             return Vec::new();
         };
-        current.found.extend(listed);
+        listed.retain(|(start, task)| {
+            !current.ended.contains(&start.task.0) && !current.ended_threads.contains(&task.thread)
+        });
+        current.found.extend(
+            listed
+                .into_iter()
+                .map(|(start, task)| (start, task, String::new())),
+        );
         match next {
             Some(cursor) if page < MAX_LIST_PAGES => {
                 tracker.outbox.push(list_request(
@@ -439,16 +466,29 @@ impl Session {
             return Vec::new();
         }
         let mut running = Vec::new();
-        for (start, task) in done.found {
+        let mut outputs = Vec::new();
+        for (start, task, output) in done.found {
             let id = start.task.0.clone();
             if !self.background.tasks.contains_key(&id) {
                 self.background.track(id, task);
+                if !output.is_empty() {
+                    outputs.push(EventKind::BackgroundTaskOutputDelta(
+                        BackgroundTaskOutputDelta {
+                            task: start.task.clone(),
+                            run: None,
+                            text: output,
+                        },
+                    ));
+                }
             }
             running.push(start);
         }
-        vec![EventKind::BackgroundTasksSnapshot(
+        let mut events = vec![EventKind::BackgroundTasksSnapshot(
             BackgroundTasksSnapshot { running },
-        )]
+        )];
+        // Output that came while a task was only listed follows the snapshot that adds it.
+        events.extend(outputs);
+        events
     }
 
     // -- stopping -------------------------------------------------------------------
@@ -480,8 +520,7 @@ impl Session {
         let Some(ended) = self.background.tasks.remove(task) else {
             return Vec::new();
         };
-        self.background
-            .forget_listed(|start, _| start.task.0 != task);
+        self.background.forget_task(task);
         self.background
             .commands
             .retain(|command| command.item != ended.item || command.thread != ended.thread);
@@ -506,7 +545,7 @@ impl Session {
         }
         let tracker = &mut self.background;
         tracker.commands.retain(|command| command.thread != thread);
-        tracker.forget_listed(|_, task| task.thread != thread);
+        tracker.forget_thread(thread);
         let ended: Vec<String> = tracker
             .tasks
             .iter()
