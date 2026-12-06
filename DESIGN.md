@@ -1149,7 +1149,7 @@ Right-click is resolved in this order; the first that applies wins.
 1. An isolated HTML or ZIP preview keeps its own menu.
 2. Editable text keeps the system menu (cut, paste, spelling).
 3. Shift+right-click in a development build gives the WebView menu with Inspect Element.
-4. Selected read-only text gives ticketd's selection menu: Copy, Copy as Markdown quote · Add to chat, Create ticket from selection…. The ticket starts in the source ticket's project with an empty title; nothing saves until Create.
+4. Selected read-only text gives ticketd's selection menu: Copy, Copy as Markdown quote · Add to chat, Create ticket from selection…. The ticket starts in the source ticket's project with an empty title; nothing saves until Create. Its description ends with a footer, `From T-UB566` (a link; a Document links by its title), and `From T-UB566 · Update by codex, 16 h ago` when the text came from an update, naming the update's author and its age as the activity row shows them. While the menu is open the selected text stays highlighted (the range is painted in the system selection colours, because WebKit drops the real selection when focus enters the menu); Escape leaves the selection as it was.
 5. A record gives its menu (section 11).
 6. Empty space and window chrome give nothing: no Reload, Back or Inspect.
 

@@ -1150,7 +1150,17 @@ function RecoveredActivity({
                   {...chatSource(
                     `${reference} · Update`,
                     { kind: "ticket", id: ticketId },
-                    { link: `[${reference}](ticketd://ticket/${reference})` },
+                    {
+                      link: `[${reference}](ticketd://ticket/${reference})`,
+                      update: {
+                        author:
+                          updateAuthor(item.note) ??
+                          (wasEdited(item.note) || item.note.origin
+                            ? "Update"
+                            : "You"),
+                        at: item.note.reported_at,
+                      },
+                    },
                   )}
                 >
                   <div className="markdown-preview activity-note">

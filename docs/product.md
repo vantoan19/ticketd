@@ -580,7 +580,9 @@ position, and drafts stay as they are.
 - **Selected text.** Selecting read-only text and right-clicking offers Copy,
   Copy as Markdown quote, Add to chat, and Create ticket from selection…, which
   opens New ticket in the source ticket's project with an empty title and saves
-  nothing until Create. Editable text keeps the system menu, and empty space has
+  nothing until Create; the description ends with "From T-UB566", plus
+  " · Update by codex, 16 h ago" when the text came from an update. The selection
+  stays highlighted while the menu is open. Editable text keeps the system menu, and empty space has
   no menu.
 - **Open beside.** On a ticket reference, Open beside opens the ticket in a new
   pane next to the one being read; Back closes it.
