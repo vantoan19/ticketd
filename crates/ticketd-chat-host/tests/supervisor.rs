@@ -157,6 +157,21 @@ impl Fixture {
             .items
     }
 
+    /// Waits (bounded) until the journal has written the context record: it is applied on
+    /// another thread, so a fixed sleep after an event proves nothing.
+    async fn wait_for_context_record(&self) {
+        for _ in 0..500 {
+            let written = self.items().iter().any(
+                |item| matches!(item, ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME),
+            );
+            if written {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the context record was never written");
+    }
+
     fn message(&self, id: &str) -> ChatMessage {
         self.items()
             .into_iter()
@@ -8287,6 +8302,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     })
     .await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI and notifies views (`Command::Changed`), staying quiet.
     {
