@@ -1033,7 +1033,11 @@ impl Workspace {
             if version > FORMAT_VERSION {
                 return Err(Error::NewerSchema(version));
             }
-            if version < FORMAT_VERSION {
+            if version == 0 && format::is_empty_database(&connection)? {
+                drop(connection);
+                session::remove_wal_files(path)?;
+                format::clone_empty_workspace(path, flags)?;
+            } else if version < FORMAT_VERSION {
                 let backup = if version > 0 {
                     Some(
                         Self::migration_backup(&connection, path, &|percent| {

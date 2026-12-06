@@ -213,7 +213,7 @@ test("the Chats row reads Monitoring with a teal dot and a short detail, under W
   expect(
     status.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
   ).toBe("monitoring");
-  await user.click(screen.getByRole("radio", { name: "Working" }));
+  await user.click(screen.getByRole("radio", { name: /^Working/ }));
   expect(screen.getByRole("button", { name: /^Run the checks/ })).toBeTruthy();
 });
 

@@ -41,6 +41,21 @@ tauri-plugin-updater = "2"
 [patch.crates-io]
 wry = { path = "vendor/wry-0.57.1" }
 
+# Optimize SQLite and hot compression/search/hash dependencies even in dev and test builds, and
+# omit debug info from third-party crates while keeping workspace line tables intact. Built once
+# per Cargo.lock and cached across CI runs.
+[profile.dev.package]
+"*" = { debug = false }
+libsqlite3-sys = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+png = { opt-level = 3 }
+regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }
+aho-corasick = { opt-level = 3 }
+memchr = { opt-level = 3 }
+
 # Smaller, faster release binaries at the cost of a longer release build. Panics keep
 # unwinding: the desktop relies on tokio containing a task panic, and Cargo does not
 # allow `panic` in a per-package profile override, so the CLI cannot abort alone.
