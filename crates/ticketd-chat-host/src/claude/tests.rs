@@ -3824,14 +3824,22 @@ mod background_tasks {
         );
         peer.play().await;
         drain(&mut events).await;
+        // A question is asked again only after its reply deadline, which is longer than
+        // `written`'s five-second wait.
+        async fn asked(peer: &mut crate::scripted::Peer) -> Value {
+            peer.try_written_within(Duration::from_secs(120))
+                .await
+                .unwrap()
+                .expect("the adapter asked for the task's output")
+        }
         let answer = |id: &Value, tail: &str, total: u64| {
             format!(
                 "{{\"v\":1,\"generation\":7,\"event\":\"task_output_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"ok\",\"output\":\"{tail}\",\"total_bytes\":{total},\"truncated\":false,\"message\":null}}\n"
             )
         };
         // Two questions in a row get no answer in time: each is asked afresh.
-        let first = peer.written().await["id"].clone();
-        let second = peer.written().await["id"].clone();
+        let first = asked(&mut peer).await["id"].clone();
+        let second = asked(&mut peer).await["id"].clone();
         assert_ne!(first, second);
         // The first one's answer comes late: it is dropped, not delivered.
         peer.send(&answer(&first, "late", 4)).await;
@@ -3841,9 +3849,9 @@ mod background_tasks {
         assert_eq!(deltas(drain(&mut events).await), ["ok"]);
         // Then nobody answers three questions in a row: after the third the task is not
         // asked again, and the third's late answer is dropped too.
-        peer.written().await;
-        peer.written().await;
-        let last = peer.written().await["id"].clone();
+        asked(&mut peer).await;
+        asked(&mut peer).await;
+        let last = asked(&mut peer).await["id"].clone();
         sleep(Duration::from_secs(120)).await;
         assert!(peer.try_written().await.unwrap().is_none());
         peer.send(&answer(&last, "zzzzzz", 99)).await;
