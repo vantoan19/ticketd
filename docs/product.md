@@ -569,7 +569,9 @@ position, and drafts stay as they are.
   their linked records, responses, queued messages, and file tabs, Plans, projects,
   ticket files, Activity updates and evidence, blockers and subtickets, Inbox
   entries, sidebar items, ticket references, links, Graph nodes and canvas,
-  Automations, runs, and steps.
+  Automations, runs, and steps. A Plan's Overview has them too: its ticket rows
+  (the ticket menu, for that ticket alone), its linked Documents and spec (Open,
+  Copy Markdown link, Set as spec, Remove from Plan), and its pull request link.
 - **Rows.** Groups run Open, Change, Act, Copy, then a destructive row last. A
   ticket offers Open, Open in graph, Status, Project, Plan, Tags, Remind me,
   Follow, Chat about this ticket, Copy reference, Copy for an agent, and Move to
