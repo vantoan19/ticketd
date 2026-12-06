@@ -153,6 +153,22 @@ fn a_task_starts_updates_and_settles() {
 }
 
 #[test]
+fn a_start_of_the_same_run_corrects_what_kind_of_task_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    // A snapshot named it a command; the start, which names its tool, says a monitor.
+    observe(&mut workspace, &chat, vec![started("m1", Some("r1"))]);
+    let mut monitor = started("m1", Some("r1"));
+    if let ChatObservation::BackgroundTaskStarted { kind, .. } = &mut monitor {
+        *kind = BackgroundTaskKind::Monitor;
+    }
+    observe(&mut workspace, &chat, vec![monitor]);
+    let stored = task(&workspace, &chat, "m1");
+    assert_eq!(stored.kind, BackgroundTaskKind::Monitor);
+    assert_eq!(stored.state, BackgroundTaskState::Running);
+}
+
+#[test]
 fn stopped_by_is_kept_for_a_stopped_task_only() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

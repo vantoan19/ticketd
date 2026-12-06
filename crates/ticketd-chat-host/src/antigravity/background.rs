@@ -220,3 +220,60 @@ fn end(id: &acp::ToolCallId, failed: bool, exit_code: Option<i64>) -> EventKind 
         output_file: None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracked() -> (Executes, acp::ToolCallId, HashMap<acp::ToolCallId, Tool>) {
+        let id = acp::ToolCallId::new("tool-1");
+        let call = acp::ToolCall::new(id.clone(), "run")
+            .kind(acp::ToolKind::Execute)
+            .status(acp::ToolCallStatus::InProgress);
+        let mut tools = HashMap::new();
+        tools.insert(id.clone(), Tool::from_call(call));
+        let mut executes = Executes::default();
+        let mut events = Vec::new();
+        executes.observe(
+            &id,
+            Some(acp::ToolCallStatus::InProgress),
+            tools.get(&id),
+            None,
+            None,
+            &mut events,
+        );
+        executes.advance(Advance::Main, &tools, &mut events);
+        assert!(executes.tracks(&id));
+        (executes, id, tools)
+    }
+
+    fn told(events: &[EventKind]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EventKind::BackgroundTaskOutputDelta(delta) => Some(delta.text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn content_output_keeps_flowing_past_the_tail_limit() {
+        let (mut executes, id, _) = tracked();
+        let big = "x".repeat(ticketd_core::CHAT_TOOL_OUTPUT_LIMIT + 100);
+        let mut events = Vec::new();
+        for content in [big.clone(), format!("{big}more\n")] {
+            executes.observe(
+                &id,
+                Some(acp::ToolCallStatus::InProgress),
+                None,
+                None,
+                Some(content),
+                &mut events,
+            );
+        }
+        let texts = told(&events);
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert_eq!(texts[1], "more\n");
+    }
+}

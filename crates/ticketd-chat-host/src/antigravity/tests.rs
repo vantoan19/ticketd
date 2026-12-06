@@ -5886,6 +5886,34 @@ async fn a_final_status_without_an_exit_code_keeps_the_last_one_reported() {
 }
 
 #[tokio::test]
+async fn content_only_output_after_raw_output_reaches_the_log_during_a_prompt() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call",
+            "tool-1",
+            "in_progress",
+            Some(json!({"output": "one\n"})),
+        ),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    send(
+        &mut peer,
+        &content_frame("tool_call_update", "tool-1", "in_progress", "one\ntwo\n"),
+    )
+    .await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    let found = tasks(&events);
+    assert_eq!(found.len(), 3, "{events:?}");
+    assert_eq!(told(found[1]), "one\n");
+    assert_eq!(told(found[2]), "two\n");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
 async fn a_command_that_finishes_before_the_agent_moves_on_is_no_task() {
     let (mut peer, mut opened, prompt) = prompting().await;
     send(

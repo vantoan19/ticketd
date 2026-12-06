@@ -19,7 +19,7 @@ use crate::{
     reset_time,
 };
 
-use super::background::Tasks;
+use super::background::{Polls, Tasks};
 use super::report::{PLAN_TOOLS, Reports};
 
 /// Where the Chat's record keeps the permission mode a reopened session asks with
@@ -758,8 +758,12 @@ impl Session {
 
     /// The tasks whose output is asked for now.
     /// Each with the number naming the question, which its answer carries back as `poll`.
-    pub fn output_polls(&mut self, now: Instant, deadline: Duration) -> Vec<(String, u64)> {
+    pub(super) fn output_polls(&mut self, now: Instant, deadline: Duration) -> Polls {
         self.background.start_polls(now, deadline)
+    }
+
+    pub(super) fn output_poll_written(&mut self, task: &str, epoch: u64, now: Instant) {
+        self.background.poll_written(task, epoch, now);
     }
 
     pub fn output_poll_failed(&mut self, task: &str, epoch: u64) {

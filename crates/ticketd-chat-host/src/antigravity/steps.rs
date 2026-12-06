@@ -364,7 +364,7 @@ impl Tool {
                     _ => None,
                 })
                 .collect();
-            self.content_output = content_text(&content);
+            self.content_output = content_text(&content).map(|text| output_tail(&text));
         }
         self.native.update(update);
     }
@@ -678,7 +678,8 @@ pub(super) fn raw_facts(raw: &Value) -> RawFacts {
     }
 }
 
-/// The text parts of an update's `content`, joined and cut like any other output.
+/// The text parts of an update's `content`, joined. Whole: a task log is told what grew,
+/// which a tail of fixed length cannot show once the output is longer than it.
 pub(super) fn content_text(content: &[acp::ToolCallContent]) -> Option<String> {
     let texts: Vec<_> = content
         .iter()
@@ -691,7 +692,7 @@ pub(super) fn content_text(content: &[acp::ToolCallContent]) -> Option<String> {
             _ => None,
         })
         .collect();
-    (!texts.is_empty()).then(|| output_tail(&texts.join("\n")))
+    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 fn output_tail(output: &str) -> String {

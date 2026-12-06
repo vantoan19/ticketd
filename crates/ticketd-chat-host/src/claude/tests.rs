@@ -3398,6 +3398,7 @@ mod background_tasks {
     fn polls(session: &mut Session) -> Vec<String> {
         session
             .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked
             .into_iter()
             .map(|(task, _)| task)
             .collect()
@@ -3431,14 +3432,16 @@ mod background_tasks {
             "background_tasks_snapshot",
             &json!({"running": [listed_without_run("bg")]}),
         );
-        polls(&mut session);
-        assert!(
-            play(
-                &mut session,
-                "task_output_result",
-                &output("bg", "one\n", 4)
-            )
-            .is_empty()
+        // The next poll still happens, and only what grew past the cursor is new.
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
+        assert_eq!(asked.len(), 1);
+        let mut grown = output("bg", "one\ntwo\n", 8);
+        grown["poll"] = json!(asked[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &grown)),
+            ["two\n"]
         );
 
         play(
@@ -3459,6 +3462,36 @@ mod background_tasks {
     }
 
     #[test]
+    fn an_unnamed_restart_does_not_label_output_with_the_run_that_ended() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
+        polls(&mut session);
+        let events = play(
+            &mut session,
+            "task_output_result",
+            &output("bg", "new\n", 4),
+        );
+        let [EventKind::BackgroundTaskOutputDelta(delta)] = events.as_slice() else {
+            panic!("one delta: {events:?}");
+        };
+        assert_eq!(delta.run, None);
+    }
+
+    #[test]
     fn an_answer_about_the_old_run_is_not_written_into_the_new_one() {
         let mut session = Session::default();
         play(
@@ -3466,7 +3499,9 @@ mod background_tasks {
             "background_task_started",
             &start("bg", Some("r1"), None),
         );
-        let asked = session.output_polls(tokio::time::Instant::now(), Duration::from_secs(30));
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
         assert_eq!(asked.len(), 1);
         let old = asked[0].1;
         play(
@@ -3478,7 +3513,9 @@ mod background_tasks {
         late["poll"] = json!(old);
         assert!(play(&mut session, "task_output_result", &late).is_empty());
         // The new run is asked afresh and its own answer counts.
-        let asked = session.output_polls(tokio::time::Instant::now(), Duration::from_secs(30));
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
         assert_eq!(asked.len(), 1);
         let mut fresh = output("bg", "new\n", 4);
         fresh["poll"] = json!(asked[0].1);
@@ -3486,6 +3523,64 @@ mod background_tasks {
             deltas(play(&mut session, "task_output_result", &fresh)),
             ["new\n"]
         );
+    }
+
+    #[test]
+    fn a_start_corrects_the_kind_a_snapshot_guessed_and_a_later_snapshot_does_not_undo_it() {
+        let mut session = Session::default();
+        let kinds = |events: Vec<EventKind>| -> Vec<BackgroundTaskKind> {
+            events
+                .into_iter()
+                .flat_map(|event| match event {
+                    EventKind::BackgroundTaskStarted(start) => vec![start.kind],
+                    EventKind::BackgroundTasksSnapshot(snapshot) => {
+                        snapshot.running.iter().map(|start| start.kind).collect()
+                    }
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        let snapshot = json!({"running": [listed_without_run("mon")]});
+        assert_eq!(
+            kinds(play(&mut session, "background_tasks_snapshot", &snapshot)),
+            [BackgroundTaskKind::Command]
+        );
+        let mut monitor = start("mon", None, None);
+        monitor["kind"] = json!("monitor");
+        assert_eq!(
+            kinds(play(&mut session, "background_task_started", &monitor)),
+            [BackgroundTaskKind::Monitor]
+        );
+        assert_eq!(
+            kinds(play(&mut session, "background_tasks_snapshot", &snapshot)),
+            [BackgroundTaskKind::Monitor]
+        );
+    }
+
+    #[test]
+    fn the_answer_to_the_question_given_up_for_good_is_dropped() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let deadline = Duration::from_secs(30);
+        let mut now = tokio::time::Instant::now();
+        let mut last = 0;
+        for _ in 0..3 {
+            let polls = session.output_polls(now, deadline);
+            if let Some((_, epoch)) = polls.asked.first() {
+                last = *epoch;
+            }
+            now += Duration::from_secs(31);
+        }
+        let polls = session.output_polls(now, deadline);
+        assert!(polls.asked.is_empty());
+        assert_eq!(polls.expired.len(), 1);
+        let mut late = output("bg", "x", 1);
+        late["poll"] = json!(last);
+        assert!(play(&mut session, "task_output_result", &late).is_empty());
     }
 
     #[test]
@@ -3498,16 +3593,19 @@ mod background_tasks {
         );
         let deadline = Duration::from_secs(30);
         let t0 = tokio::time::Instant::now();
-        let first = session.output_polls(t0, deadline);
+        let first = session.output_polls(t0, deadline).asked;
         assert_eq!(first.len(), 1);
         // Still within the deadline: not asked again.
         assert!(
             session
                 .output_polls(t0 + Duration::from_secs(5), deadline)
+                .asked
                 .is_empty()
         );
         // Past it: a new question, and the answer to the first is dropped.
-        let second = session.output_polls(t0 + Duration::from_secs(31), deadline);
+        let second = session
+            .output_polls(t0 + Duration::from_secs(31), deadline)
+            .asked;
         assert_eq!(second.len(), 1);
         assert_ne!(first[0].1, second[0].1);
         let mut stale = output("bg", "x", 1);
@@ -3524,7 +3622,7 @@ mod background_tasks {
         let mut asks = 0;
         for _ in 0..10 {
             now += Duration::from_secs(31);
-            asks += session.output_polls(now, deadline).len();
+            asks += session.output_polls(now, deadline).asked.len();
         }
         assert!(asks > 0 && asks < 5, "asked {asks} times");
     }
@@ -3715,6 +3813,41 @@ mod background_tasks {
             [EventKind::BackgroundTaskEnded(end)]
                 if end.outcome == BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::MainAgent)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_output_question_nobody_answers_is_asked_again_then_given_up_and_late_answers_are_dropped()
+     {
+        let (mut peer, _runtime, mut events) = open().await;
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_started","task_id":"bg","run_id":null,"task_type":"local_bash","kind":"command","parent_task_id":null,"tool_use_id":null,"description":null,"command":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+        let answer = |id: &Value, tail: &str, total: u64| {
+            format!(
+                "{{\"v\":1,\"generation\":7,\"event\":\"task_output_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"ok\",\"output\":\"{tail}\",\"total_bytes\":{total},\"truncated\":false,\"message\":null}}\n"
+            )
+        };
+        // Two questions in a row get no answer in time: each is asked afresh.
+        let first = peer.written().await["id"].clone();
+        let second = peer.written().await["id"].clone();
+        assert_ne!(first, second);
+        // The first one's answer comes late: it is dropped, not delivered.
+        peer.send(&answer(&first, "late", 4)).await;
+        assert!(deltas(drain(&mut events).await).is_empty());
+        // The second is answered in time.
+        peer.send(&answer(&second, "ok", 2)).await;
+        assert_eq!(deltas(drain(&mut events).await), ["ok"]);
+        // Then nobody answers three questions in a row: after the third the task is not
+        // asked again, and the third's late answer is dropped too.
+        peer.written().await;
+        peer.written().await;
+        let last = peer.written().await["id"].clone();
+        sleep(Duration::from_secs(120)).await;
+        assert!(peer.try_written().await.unwrap().is_none());
+        peer.send(&answer(&last, "zzzzzz", 99)).await;
+        assert!(deltas(drain(&mut events).await).is_empty());
     }
 
     #[tokio::test(start_paused = true)]
