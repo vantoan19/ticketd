@@ -6320,6 +6320,15 @@ test("Plans rows show counts, status words and the latest member change", async 
         return tickets;
       if (command === "show_ticket")
         return tickets.find((ticket) => ticket.reference === args.reference);
+      if (command === "show_document")
+        return {
+          id: "spec",
+          title: "Launch specification",
+          body: "Body",
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          trashed: false,
+        };
       return bridgeDefault(command, args);
     },
   );

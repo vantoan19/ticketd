@@ -1,8 +1,8 @@
 @import "../../components/ui/surface-roles/plans-overview-work.css";
 
 .plan-overview {
-  --plan-overview-mark-column: 26px;
-  --plan-overview-reference-column: 72px;
+  --plan-overview-mark-column: 20px;
+  --plan-overview-reference-column: 64px;
 }
 
 .plan-overview-work-heading {
@@ -10,24 +10,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.plan-overview-work-heading [data-slot="status-dot"] {
-  position: absolute;
-  inset-inline-start: -17px;
-}
-
-.plan-overview-folded-section
-  > [data-slot="disclosure"]
-  > .ui-disclosure-trigger {
-  padding-inline-start: 6px;
-}
-
-.plan-overview-folded-section
-  > [data-slot="disclosure"]
-  > .ui-disclosure-trigger
-  > svg {
-  inset-inline-start: -14px;
 }
 
 /* Keep the rounded edges and focus outlines inside the disclosure's clip. */
@@ -188,4 +170,15 @@
   grid-row: 2;
   justify-self: start;
   margin: 0 0 4px;
+}
+
+.plan-overview-fold-note {
+  margin: 6px 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.plan-overview-files-heading ~ .plan-overview-fold-note {
+  margin: 0;
 }

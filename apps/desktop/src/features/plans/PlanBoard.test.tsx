@@ -116,6 +116,16 @@ beforeEach(() => {
           { id: "beta", name: "Beta", path: "/beta", paths: ["/beta"] },
         ];
       if (command === "list_plans") return plans;
+      if (command === "show_document")
+        return {
+          id: "spec",
+          title: "Release specification",
+          body: "",
+          heading: "Release specification",
+          updated_at: "2026-11-28T01:00:00Z",
+          created_at: "2026-11-28T01:00:00Z",
+          trashed: false,
+        };
       if (command === "change_plan") {
         plans = plans.map((item) =>
           item.id === args?.id &&
@@ -453,9 +463,7 @@ test("Plans keep their header and remember List or Board without repeating the O
       .getAttribute("aria-checked"),
   ).toBe("true");
   expect(screen.getByText("Ship across projects")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Spec: Release specification" }),
-  ).toBeTruthy();
+  // The Spec is the record column's (Files & Documents), not the head's.
   expect(screen.getByText("1 of 2 done")).toBeTruthy();
   await chooseView("Board");
   await settle();

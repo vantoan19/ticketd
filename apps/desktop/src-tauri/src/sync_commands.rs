@@ -388,6 +388,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 let name = match section(&record, &field.field).map(|section| section.kind) {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
+                    Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {

@@ -5,6 +5,8 @@ const places: Record<string, string> = {
   ticket_body: "In a ticket description",
   document_body: "In a Document",
   activity_brief: "In an update",
+  plan_attachment: "Attached to a Plan",
+  plan_update_brief: "In a Plan update",
   draft: "In an unsaved draft",
   undo: "Kept for Undo",
 };

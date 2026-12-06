@@ -143,6 +143,22 @@ fn the_chat_guide_documents_autonomous_and_explicit_linking() {
         );
     }
     assert!(!guide.contains("plan *"));
+    assert!(guide.contains("`--plan <ID>`) link that Plan"));
+}
+
+#[test]
+fn the_context_guide_documents_reporting_on_the_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let guide = run(dir.path(), &["skills", "get", "context"]);
+    for expected in [
+        "### Report on the Plan",
+        "ticketd activity add --plan PLAN_ID",
+        "ticketd evidence add --plan PLAN_ID",
+        "ticketd attachment add PATH --plan PLAN_ID",
+        "Plan records never mix with member tickets",
+    ] {
+        assert!(guide.contains(expected), "missing {expected:?}");
+    }
 }
 
 #[test]
