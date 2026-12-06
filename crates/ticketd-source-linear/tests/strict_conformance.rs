@@ -110,7 +110,7 @@ fn verify_connector() {
     registry.link(&package).unwrap();
     let draft = ConfigValues::new();
     let engine = registry.engine().unwrap();
-    let workspace = Workspace::open(root.path().join("draft.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(root.path().join("draft.sqlite3")).unwrap();
     let account = workspace
         .check_source_connection(&engine, "linear", None, &draft)
         .unwrap();

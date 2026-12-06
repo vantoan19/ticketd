@@ -71,7 +71,7 @@ fn statuses(workspace: &Workspace, automation: &Automation) -> Vec<AutomationRun
 
 #[test]
 fn two_runs_execute_at_once_until_the_setting_is_changed() {
-    let (_dir, workspace) = workspace();
+    let (_dir, mut workspace) = workspace();
     assert_eq!(workspace.automation_runs_at_once().unwrap(), 2);
 
     workspace.set_automation_runs_at_once(5).unwrap();
@@ -81,7 +81,7 @@ fn two_runs_execute_at_once_until_the_setting_is_changed() {
 
 #[test]
 fn runs_at_once_is_refused_outside_one_to_ten() {
-    let (_dir, workspace) = workspace();
+    let (_dir, mut workspace) = workspace();
 
     assert!(workspace.set_automation_runs_at_once(0).is_err());
     assert!(workspace.set_automation_runs_at_once(11).is_err());

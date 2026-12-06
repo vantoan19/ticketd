@@ -839,7 +839,7 @@ impl Workspace {
     /// Ensure the checkout for this first-send request exists. The durable reservation
     /// precedes Git changes, so a process that loses the response can reconcile by ID.
     pub fn create_managed_worktree(
-        &self,
+        &mut self,
         id: Uuid,
         source: &Path,
         ticket_id: Option<&str>,
@@ -924,7 +924,7 @@ impl Workspace {
     }
 
     fn reserve_worktree(
-        &self,
+        &mut self,
         root: &Path,
         id: Uuid,
         path: &Path,

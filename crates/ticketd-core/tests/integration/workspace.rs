@@ -2596,7 +2596,7 @@ fn version_sixteen_workspace_keeps_evidence_and_adds_inbox_attribution() {
     )
     .unwrap();
     drop(db);
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(
         workspace.evidence("T-KQ1", 10, 0).unwrap()[0].value,
         "abc123"
@@ -3725,7 +3725,7 @@ fn unread_inbox_filter_pages_over_unread_entries_only() {
 #[test]
 fn last_backup_records_successes_and_ignores_failures() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     assert_eq!(workspace.last_backup().unwrap(), None);
 
     let first = dir.path().join("first.sqlite3");
@@ -3752,7 +3752,7 @@ fn last_backup_records_successes_and_ignores_failures() {
 #[test]
 fn backup_and_export_name_an_existing_file_instead_of_blaming_the_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let existing = dir.path().join("existing.sqlite3");
     std::fs::write(&existing, b"keep me").unwrap();
     for error in [
@@ -3769,7 +3769,7 @@ fn backup_and_export_name_an_existing_file_instead_of_blaming_the_directory() {
 #[test]
 fn backup_reports_that_it_was_recorded() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     assert!(workspace.backup(dir.path().join("b.sqlite3")).unwrap());
 }
 
@@ -3779,7 +3779,7 @@ fn restoring_keeps_the_last_backup_record_from_before_the_restore() {
     let path = dir.path().join("workspace.sqlite3");
     let older = dir.path().join("older.sqlite3");
     let newer = dir.path().join("newer.sqlite3");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     workspace.backup(&older).unwrap();
     workspace.backup(&newer).unwrap();
     let recorded = workspace.last_backup().unwrap().unwrap();

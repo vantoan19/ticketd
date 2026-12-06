@@ -14,7 +14,7 @@ fn workspace(dir: &Path) -> Workspace {
 #[test]
 fn the_upload_limit_never_exceeds_what_a_backup_can_hold() {
     let dir = tempfile::tempdir().unwrap();
-    let w = workspace(dir.path());
+    let mut w = workspace(dir.path());
     let error = w
         .set_attachment_upload_limit(9_223_372_036_854_775_806)
         .unwrap_err()
@@ -109,7 +109,7 @@ fn a_backup_carries_no_free_pages_for_the_files_it_holds() {
 #[test]
 fn unusable_backups_are_worded_alike_by_inspection_and_restore() {
     let dir = tempfile::tempdir().unwrap();
-    let w = workspace(dir.path());
+    let mut w = workspace(dir.path());
     let backup = dir.path().join("good.sqlite3");
     w.backup(&backup).unwrap();
     let bytes = fs::read(&backup).unwrap();
@@ -185,7 +185,7 @@ fn a_damaged_attachment_inventory_has_one_failure_prefix() {
 #[test]
 fn the_backup_and_target_paths_are_named_when_they_are_wrong() {
     let dir = tempfile::tempdir().unwrap();
-    let w = workspace(dir.path());
+    let mut w = workspace(dir.path());
     let backup = dir.path().join("b.sqlite3");
     w.backup(&backup).unwrap();
     let missing = dir.path().join("missing.sqlite3");

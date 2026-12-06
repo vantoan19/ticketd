@@ -1293,7 +1293,7 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn choose_workflow_guide(&self, id: Option<&str>) -> Result<(), Error> {
+    pub(crate) fn choose_workflow_guide(&mut self, id: Option<&str>) -> Result<(), Error> {
         if let Some(id) = id {
             self.live_workflow_guide(id)?;
         }
@@ -1306,7 +1306,7 @@ impl Workspace {
     }
 
     /// Stop only the guide the caller named. A newer selection takes precedence.
-    pub(crate) fn stop_workflow_guide(&self, id: &str) -> Result<(), Error> {
+    pub(crate) fn stop_workflow_guide(&mut self, id: &str) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE workspace_instructions SET active_guide_id = NULL
              WHERE id = ?1 AND active_guide_id = ?2",

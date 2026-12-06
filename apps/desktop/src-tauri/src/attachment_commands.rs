@@ -292,7 +292,7 @@ pub fn attachment_workspace_id() -> Result<String, BridgeFailure> {
 #[tauri::command(async)]
 pub fn set_attachment_upload_limit(bytes: u64) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.set_attachment_upload_limit(bytes))
+        .and_then(|mut w| w.set_attachment_upload_limit(bytes))
         .map_err(BridgeFailure::from)
 }
 
@@ -427,7 +427,7 @@ pub fn list_attachments(limit: u32, offset: u32) -> Result<Vec<Attachment>, Brid
 #[tauri::command(async)]
 pub fn record_attachment_open(workspace: String, id: String) -> Result<String, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.record_attachment_open(&workspace, &id))
+        .and_then(|mut w| w.record_attachment_open(&workspace, &id))
         .map_err(BridgeFailure::from)
 }
 
@@ -438,7 +438,7 @@ pub fn record_attachment_pdf_pages(
     pages: u32,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.record_attachment_pdf_pages(&workspace, &id, pages))
+        .and_then(|mut w| w.record_attachment_pdf_pages(&workspace, &id, pages))
         .map_err(BridgeFailure::from)
 }
 
