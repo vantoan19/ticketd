@@ -25,7 +25,9 @@ tauri-plugin-dialog.workspace = true
 tauri-plugin-notification.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-autostart.workspace = true
+tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-updater.workspace = true
+base64 = "0.22"
 ticketd-chat-host.workspace = true
 ticketd-automation-runner.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

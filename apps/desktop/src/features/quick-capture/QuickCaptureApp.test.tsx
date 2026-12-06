@@ -1,0 +1,279 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QuickCaptureApp } from "./QuickCaptureApp";
+
+afterEach(cleanup);
+import type {
+  QuickCaptureClient,
+  QuickCaptureSubmitInput,
+  QuickCaptureSubmitResult,
+} from "./client";
+
+function makeClient(
+  overrides: Partial<QuickCaptureClient> = {},
+): QuickCaptureClient {
+  return {
+    context: vi.fn(async () => ({
+      activeProjectId: "proj-1",
+      uploadLimit: 100 * 1024 * 1024,
+      interactiveCaptureSupported: true,
+      platform: "macos",
+    })),
+    projects: vi.fn(async () => [
+      {
+        id: "proj-1",
+        name: "Ticketd",
+        path: "/repo/ticketd",
+        paths: ["/repo/ticketd"],
+        remote: null,
+        archived: false,
+      },
+      {
+        id: "proj-2",
+        name: "Docs",
+        path: "/repo/docs",
+        paths: ["/repo/docs"],
+        remote: null,
+        archived: false,
+      },
+    ]),
+    plans: vi.fn(async () => [
+      {
+        id: "plan-1",
+        name: "Tray icon and Quick Capture",
+        purpose: "",
+        archived: false,
+        spec_document_id: null,
+      },
+    ]),
+    tags: vi.fn(async () => ["bug", "ui"]),
+    submit: vi.fn(
+      async (
+        input: QuickCaptureSubmitInput,
+      ): Promise<QuickCaptureSubmitResult> => ({
+        kind: input.kind,
+        reference: input.kind === "ticket" ? "T-AA42" : null,
+        documentId: input.kind === "document" ? "doc-1" : null,
+        attachmentCount: input.images.length,
+        queuedForDrive: false,
+      }),
+    ),
+    hide: vi.fn(async () => {}),
+    setBlurGuard: vi.fn(async () => {}),
+    resize: vi.fn(async () => {}),
+    captureScreenshot: vi.fn(async () => ({
+      status: "captured" as const,
+      filename: "screenshot-1.png",
+      dataBase64: "iVBORw0KGgo=",
+      byteSize: 2048,
+    })),
+    screenCapturePermission: vi.fn(async () => ({
+      supported: true,
+      status: "granted" as const,
+    })),
+    openScreenCaptureSettings: vi.fn(async () => {}),
+    settings: vi.fn(async () => ({
+      trayEnabled: true,
+      keepInTrayOnClose: true,
+      shortcut: "Alt+Shift+T",
+    })),
+    setSettings: vi.fn(async (s) => s),
+    shortcutStatus: vi.fn(async () => ({
+      configured: "Alt+Shift+T",
+      active: true,
+      error: null,
+    })),
+    setActiveProject: vi.fn(async () => {}),
+    notifyCreated: vi.fn(async () => {}),
+    ...overrides,
+  };
+}
+
+describe("QuickCaptureApp", () => {
+  it("defaults Ticket Project from main window active project and hides Project in Document mode", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<QuickCaptureApp client={client} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Project: Ticketd" }),
+      ).toBeTruthy();
+    });
+
+    await user.click(screen.getByRole("radio", { name: "Document" }));
+    expect(screen.queryByRole("button", { name: /^Project:/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Plan: No Plan" })).toBeTruthy();
+  });
+
+  it("stages multiple screenshots and pasted images, allows removal, and submits with Cmd+Enter", async () => {
+    const user = userEvent.setup();
+    let captureCount = 0;
+    const client = makeClient({
+      captureScreenshot: vi.fn(async () => {
+        captureCount += 1;
+        return {
+          status: "captured" as const,
+          filename: `screenshot-${captureCount}.png`,
+          dataBase64: "iVBORw0KGgo=",
+          byteSize: 2048,
+        };
+      }),
+    });
+    render(<QuickCaptureApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
+    });
+
+    // Capture two screenshots
+    await user.click(screen.getByRole("button", { name: "Screenshot" }));
+    await waitFor(() => {
+      expect(screen.getByText("screenshot-1.png")).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Screenshot" }));
+    await waitFor(() => {
+      expect(screen.getByText("screenshot-2.png")).toBeTruthy();
+    });
+
+    // Paste an image from clipboard
+    const pasted = new File(["pngbytes"], "pasted.png", { type: "image/png" });
+    const titleInput = screen.getByLabelText("Ticket title");
+    fireEvent.paste(titleInput, {
+      clipboardData: {
+        items: [
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => pasted,
+          },
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByText("pasted.png")).toBeTruthy();
+    });
+
+    // Remove the first screenshot, leaving screenshot-2.png and pasted.png
+    await user.click(
+      screen.getByRole("button", { name: "Remove screenshot-1.png" }),
+    );
+    expect(screen.queryByText("screenshot-1.png")).toBeNull();
+
+    // Type title and body, then submit via Cmd+Enter
+    await user.type(titleInput, "Fix menu bar spacing");
+    await user.type(screen.getByLabelText("Notes"), "Captured from macOS.");
+    fireEvent.keyDown(titleInput, { key: "Enter", metaKey: true });
+
+    await waitFor(() => {
+      expect(client.submit).toHaveBeenCalledTimes(1);
+    });
+
+    const submitted = (client.submit as ReturnType<typeof vi.fn>).mock
+      .calls[0]?.[0] as QuickCaptureSubmitInput;
+    expect(submitted.kind).toBe("ticket");
+    expect(submitted.title).toBe("Fix menu bar spacing");
+    expect(submitted.projectId).toBe("proj-1");
+    expect(submitted.openAfter).toBe(false);
+    expect(submitted.images.map((img) => img.filename)).toEqual([
+      "screenshot-2.png",
+      "pasted.png",
+    ]);
+    expect(submitted.images.every((img) => Boolean(img.id))).toBe(true);
+    expect(client.notifyCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports Create & open and preserves draft on Esc or submit error with safe retry", async () => {
+    const user = userEvent.setup();
+    let failOnce = true;
+    const client = makeClient({
+      submit: vi.fn(async (input) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("Workspace is read-only");
+        }
+        return {
+          kind: input.kind,
+          reference: "T-AA99",
+          documentId: null,
+          attachmentCount: 0,
+          queuedForDrive: false,
+        };
+      }),
+    });
+    render(<QuickCaptureApp client={client} />);
+
+    const title = screen.getByLabelText("Ticket title");
+    await user.type(title, "Keep draft on error");
+
+    // Esc hides without discarding the draft
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(client.hide).toHaveBeenCalledTimes(1);
+    expect((title as HTMLInputElement).value).toBe("Keep draft on error");
+
+    // First submit fails -> inline error shown, draft preserved
+    await user.click(screen.getByRole("button", { name: "Create & open" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeTruthy();
+    });
+    expect((title as HTMLInputElement).value).toBe("Keep draft on error");
+
+    // Retry reuses the same requestId and succeeds
+    await user.click(screen.getByRole("button", { name: "Create & open" }));
+    await waitFor(() => {
+      expect((title as HTMLInputElement).value).toBe("");
+    });
+    const firstCall = (client.submit as ReturnType<typeof vi.fn>).mock
+      .calls[0]?.[0] as QuickCaptureSubmitInput;
+    const secondCall = (client.submit as ReturnType<typeof vi.fn>).mock
+      .calls[1]?.[0] as QuickCaptureSubmitInput;
+    expect(firstCall.requestId).toBe(secondCall.requestId);
+    expect(secondCall.openAfter).toBe(true);
+  });
+
+  it("shows inline Screen Recording permission banner when capture reports permission-denied", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      captureScreenshot: vi.fn(async () => ({
+        status: "permission-denied" as const,
+      })),
+    });
+    render(<QuickCaptureApp client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Screenshot" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Screen capture needs permission")).toBeTruthy();
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Open System Settings" }),
+    );
+    expect(client.openScreenCaptureSettings).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText("Screen capture needs permission")).toBeNull();
+  });
+
+  it("allows discarding the draft explicitly", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<QuickCaptureApp client={client} />);
+
+    await user.type(screen.getByLabelText("Ticket title"), "Temporary note");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(
+      (screen.getByLabelText("Ticket title") as HTMLInputElement).value,
+    ).toBe("");
+  });
+});

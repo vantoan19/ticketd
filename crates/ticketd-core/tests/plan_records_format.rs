@@ -46,7 +46,6 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
 
 #[test]
 fn upgrading_from_127_keeps_every_row_and_starts_the_plan_tables_empty() {
-    assert_eq!(FORMAT_VERSION, 128);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
     ticketd_core::create_workspace_at_format_version(&path, 127).unwrap();
@@ -87,7 +86,7 @@ fn upgrading_from_127_keeps_every_row_and_starts_the_plan_tables_empty() {
     let version: i64 = upgraded
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 128);
+    assert_eq!(version, FORMAT_VERSION);
     for (table, rows, columns) in &before {
         assert_eq!(
             &dump(&upgraded, table, columns),

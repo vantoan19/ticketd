@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SearchX } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
-import { KeyChords } from "@/components/ui/kbd";
+import { Kbd, KeyChords } from "@/components/ui/kbd";
 import { SearchInput } from "@/components/ui/search-input";
+import {
+  defaultQuickCaptureClient,
+  shortcutTokens,
+} from "@/features/quick-capture/client";
+import { modifierKeyLabel } from "@/lib/platform";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   SCOPE_CAPTIONS,
@@ -39,12 +44,59 @@ function matches(shortcut: Shortcut, query: string) {
 export function KeyboardShortcutsPage() {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  const macos = modifierKeyLabel() === "⌘";
+  const [quickCaptureState, setQuickCaptureState] = useState<
+    | { kind: "loading" }
+    | { kind: "loaded"; shortcut: string | null }
+    | { kind: "error" }
+  >({ kind: "loading" });
+  useEffect(() => {
+    let live = true;
+    void defaultQuickCaptureClient
+      .settings()
+      .then((prefs) => {
+        if (live) {
+          setQuickCaptureState({ kind: "loaded", shortcut: prefs.shortcut });
+        }
+      })
+      .catch(() => {
+        if (live) setQuickCaptureState({ kind: "error" });
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const quickCaptureShortcut =
+    quickCaptureState.kind === "loaded" ? quickCaptureState.shortcut : null;
+  const quickCaptureSearchLabel =
+    quickCaptureState.kind === "loaded"
+      ? (quickCaptureState.shortcut ?? "Off")
+      : quickCaptureState.kind === "error"
+        ? "Unavailable"
+        : "";
+  const quickCaptureMatches =
+    !needle ||
+    [
+      "Open Quick Capture",
+      "Works from any application. Configure in Preferences › Quick capture.",
+      quickCaptureSearchLabel,
+      "Everywhere",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
   const visible = SHORTCUT_SCOPES.map((scope: ShortcutScope) => ({
     scope,
     shortcuts: (SHORTCUTS as readonly Shortcut[]).filter(
       (item) => item.scope === scope && (!needle || matches(item, needle)),
     ),
-  })).filter((group) => group.shortcuts.length > 0);
+    includeQuickCapture: scope === "Everywhere" && quickCaptureMatches,
+  })).filter(
+    (group) => group.shortcuts.length > 0 || group.includeQuickCapture,
+  );
+  const quickCaptureTokens = quickCaptureShortcut
+    ? shortcutTokens(quickCaptureShortcut, macos)
+    : [];
   const none = emptyCopy("settings-shortcuts-search", { query: query.trim() });
   return (
     <SettingsPage {...sectionMeta("keyboard-shortcuts")}>
@@ -65,6 +117,31 @@ export function KeyboardShortcutsPage() {
           caption={SCOPE_CAPTIONS[group.scope]}
         >
           <SettingsList>
+            {group.includeQuickCapture && (
+              <SettingsRow
+                key="quick-capture-global"
+                tight
+                title="Open Quick Capture"
+                description="Works from any application. Configure in Preferences › Quick capture."
+                trailing={
+                  <span className="shortcut-keys">
+                    {quickCaptureState.kind === "loading" ? (
+                      <span className="text-muted-foreground">Loading…</span>
+                    ) : quickCaptureState.kind === "error" ? (
+                      <span className="text-muted-foreground">Unavailable</span>
+                    ) : quickCaptureTokens.length > 0 ? (
+                      <span className="ui-kbd-group">
+                        {quickCaptureTokens.map((token) => (
+                          <Kbd key={token}>{token}</Kbd>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Off</span>
+                    )}
+                  </span>
+                }
+              />
+            )}
             {group.shortcuts.map((item) => (
               <SettingsRow
                 key={item.id}

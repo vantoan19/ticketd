@@ -26,7 +26,18 @@ export function bridgeDefault(
 ): unknown {
   switch (command) {
     case "plugin:webview|set_webview_zoom":
+    case "set_active_project_context":
       return null;
+    case "quick_capture_settings":
+      return {
+        trayEnabled: true,
+        keepInTrayOnClose: true,
+        shortcut: "Alt+Shift+T",
+      };
+    case "quick_capture_shortcut_status":
+      return { configured: "Alt+Shift+T", active: true, error: null };
+    case "quick_capture_screen_permission":
+      return { supported: false, status: "unknown" };
     case "attachment_upload_destination":
       return { kind: "local" };
     case "attachment_upload_limit":

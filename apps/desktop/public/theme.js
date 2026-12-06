@@ -24,19 +24,26 @@
   const label = native?.metadata?.currentWindow?.label;
   if (native?.invoke && label) {
     const background = dark ? "#0A0A0A" : "#FAFAFA";
-    globalThis.ticketdThemePainted = Promise.allSettled([
+    const calls = [
       native.invoke("plugin:window|set_theme", {
         label,
         value: theme === "light" || theme === "dark" ? theme : null,
       }),
-      native.invoke("plugin:window|set_background_color", {
-        label,
-        value: background,
-      }),
-      native.invoke("plugin:webview|set_webview_background_color", {
-        label,
-        value: background,
-      }),
-    ]);
+    ];
+    // The floating Quick Capture window is transparent with rounded panel corners;
+    // painting an opaque native background would show square corners behind it.
+    if (label !== "quick-capture") {
+      calls.push(
+        native.invoke("plugin:window|set_background_color", {
+          label,
+          value: background,
+        }),
+        native.invoke("plugin:webview|set_webview_background_color", {
+          label,
+          value: background,
+        }),
+      );
+    }
+    globalThis.ticketdThemePainted = Promise.allSettled(calls);
   }
 })();
