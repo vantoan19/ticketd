@@ -2,15 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import {
-  Archive,
   ArchiveRestore,
   ChevronRight,
-  Copy,
   Folder,
   FolderOpen,
-  FolderPlus,
   MoreHorizontal,
-  Pencil,
   Plus,
   X,
 } from "lucide-react";
@@ -21,8 +17,6 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -33,6 +27,13 @@ import { ManagementPage, PageHeader } from "@/components/ui/page-header";
 import { PathText } from "@/components/ui/path-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { openMenuFromInside } from "@/lib/context-menu-keys";
+import {
+  ProjectActionRows,
+  ProjectRegisterCheckoutRow,
+  type ProjectActions,
+} from "./ProjectActionRows";
 import { useProjectLifecycle } from "./useProjectLifecycle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCopy } from "@/components/ui/use-copy";
@@ -434,6 +435,40 @@ export function Projects({
     );
   }
 
+  /** The Project's rows, the same for its ⋯ menu and its right-click menu. */
+  function actionsOf(item: Project, menu = false): ProjectActions {
+    const checkout = item.path || item.paths[0];
+    return {
+      ...(menu &&
+        onOpenTickets && { open: { run: () => onOpenTickets(item) } }),
+      showInFinder: {
+        run: () => revealProject(checkout ?? ""),
+        ...(!checkout && { reason: "No checkout is registered." }),
+      },
+      ...(!archived && {
+        edit: () => open({ kind: "edit", id: item.id }),
+        extra: (
+          <ProjectRegisterCheckoutRow
+            onSelect={() => open({ kind: "checkout", id: item.id })}
+          />
+        ),
+      }),
+      copyId: () => void copyId(item),
+      archive: { archived, run: () => changeArchiveState(item) },
+    };
+  }
+  function revealProject(path: string) {
+    void workspaceClient
+      .reveal(path)
+      .catch((reason) =>
+        reportFailure(
+          statusLine,
+          describeFailure(reason, `show it in ${fileManagerName()}`),
+          () => revealProject(path),
+        ),
+      );
+  }
+
   const newProject = (
     <Button type="button" size="sm" onClick={() => open({ kind: "project" })}>
       <Plus aria-hidden />
@@ -512,188 +547,173 @@ export function Projects({
                 const isOpen = expanded[item.id] ?? false;
                 const checkouts = `project-${item.id}-checkouts`;
                 return (
-                  <m.li
+                  <ContextMenuTarget
                     key={item.id}
-                    className="project-row"
-                    data-open={isOpen || undefined}
-                    onFocusCapture={(event) => {
-                      focusedRow.current = {
-                        id: item.id,
-                        owner: event.target,
-                        neighbor: (shown[index + 1] ?? shown[index - 1])?.id,
-                      };
-                    }}
-                    onBlurCapture={(event) => {
-                      if (
-                        event.relatedTarget &&
-                        !event.currentTarget.contains(event.relatedTarget)
-                      )
-                        focusedRow.current = null;
-                    }}
-
-                    {...arrival(0, { space: true }, tokens)}
-                    {...departure({ space: true }, tokens)}
+                    label={`${item.name} actions`}
+                    ring="card"
+                    menu={() => (
+                      <ProjectActionRows actions={actionsOf(item, true)} />
+                    )}
                   >
-                    <div {...enter(index + 1)}>
-                      <div className="project-row-main">
-                        <h2 className="project-row-heading">
-                          <button
-                            type="button"
-                            className="project-row-toggle"
-                            aria-expanded={isOpen}
-                            disabled={changing}
-                            aria-controls={checkouts}
-                            onClick={() =>
-                              setExpanded((old) => ({
-                                ...old,
-                                [item.id]: !isOpen,
-                              }))
-                            }
-                          >
-                            <ChevronRight
-                              aria-hidden="true"
-                              className="project-row-chevron"
-                            />
-                            <ProjectIcon
-                              project={{ id: item.id, title: item.name }}
-                              size={20}
-                            />
-                            <span className="project-row-text">
-                              <span
-                                className={
-                                  archived
-                                    ? "project-row-name text-muted-foreground"
-                                    : "project-row-name"
-                                }
-                              >
-                                {item.name}
-                              </span>
-                              <span className="project-row-meta">
-                                {changing && !archived
-                                  ? "Archiving…"
-                                  : projectMeta(item, counts[item.id])}
-                              </span>
-                            </span>
-                          </button>
-                        </h2>
-                        <span className="project-row-actions">
-                          {onOpenTickets && (
-                            <Button
+                    <m.li
+                      className="project-row"
+                      onKeyDown={openMenuFromInside}
+                      data-open={isOpen || undefined}
+                      onFocusCapture={(event) => {
+                        focusedRow.current = {
+                          id: item.id,
+                          owner: event.target,
+                          neighbor: (shown[index + 1] ?? shown[index - 1])?.id,
+                        };
+                      }}
+                      onBlurCapture={(event) => {
+                        if (
+                          event.relatedTarget &&
+                          !event.currentTarget.contains(event.relatedTarget)
+                        )
+                          focusedRow.current = null;
+                      }}
+
+                      {...arrival(0, { space: true }, tokens)}
+                      {...departure({ space: true }, tokens)}
+                    >
+                      <div {...enter(index + 1)}>
+                        <div className="project-row-main">
+                          <h2 className="project-row-heading">
+                            <button
                               type="button"
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Open tickets of ${item.name}`}
+                              className="project-row-toggle"
+                              aria-expanded={isOpen}
                               disabled={changing}
-                              onClick={() => onOpenTickets(item)}
-                            >
-                              Open tickets
-                            </Button>
-                          )}
-                          {archived ? (
-                            <Button
-                              ref={keepAction}
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="min-w-32"
-                              disabled={changing}
-                              aria-label={`Reactivate ${item.name}`}
-                              onClick={() => changeArchiveState(item)}
-                            >
-                              <ArchiveRestore aria-hidden />
-                              {changing ? "Reactivating…" : "Reactivate"}
-                            </Button>
-                          ) : (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <IconButton
-                                  ref={keepAction}
-                                  disabled={changing}
-                                  label={`Actions for ${item.name}`}
-                                >
-                                  <MoreHorizontal />
-                                </IconButton>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    open({ kind: "edit", id: item.id })
-                                  }
-                                >
-                                  <Pencil aria-hidden="true" /> Edit project…
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onSelect={() => void copyId(item)}
-                                >
-                                  <Copy aria-hidden="true" /> Copy project ID
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    open({ kind: "checkout", id: item.id })
-                                  }
-                                >
-                                  <FolderPlus aria-hidden="true" /> Register
-                                  checkout…
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onSelect={() => changeArchiveState(item)}
-                                >
-                                  <Archive aria-hidden="true" /> Archive project
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          )}
-                        </span>
-                      </div>
-                      <div
-                        id={checkouts}
-                        className="project-checkouts"
-                        hidden={!isOpen}
-                      >
-                        {item.paths.length === 0 && archived ? (
-                          <p className="project-checkouts-empty">
-                            No checkouts.
-                          </p>
-                        ) : item.paths.length === 0 ? (
-                          <p className="project-checkouts-empty">
-                            No checkouts. Register one so the command line finds{" "}
-                            {item.name} from its folder.{" "}
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="inline"
-                              disabled={changing}
+                              aria-controls={checkouts}
                               onClick={() =>
-                                open({ kind: "checkout", id: item.id })
+                                setExpanded((old) => ({
+                                  ...old,
+                                  [item.id]: !isOpen,
+                                }))
                               }
                             >
-                              Register checkout…
-                            </Button>
-                          </p>
-                        ) : (
-                          <ul
-                            className="checkout-list"
-                            aria-label={`Checkouts of ${item.name}`}
-                          >
-                            {item.paths.map((path) => (
-                              <CheckoutRow
-                                key={path}
-                                path={path}
-                                first={path === item.path}
-                                disabled={changing}
-                                {...(!archived && {
-                                  onRemove: () =>
-                                    void removeCheckout(item, path),
-                                })}
+                              <ChevronRight
+                                aria-hidden="true"
+                                className="project-row-chevron"
                               />
-                            ))}
-                          </ul>
-                        )}
+                              <ProjectIcon
+                                project={{ id: item.id, title: item.name }}
+                                size={20}
+                              />
+                              <span className="project-row-text">
+                                <span
+                                  className={
+                                    archived
+                                      ? "project-row-name text-muted-foreground"
+                                      : "project-row-name"
+                                  }
+                                >
+                                  {item.name}
+                                </span>
+                                <span className="project-row-meta">
+                                  {changing && !archived
+                                    ? "Archiving…"
+                                    : projectMeta(item, counts[item.id])}
+                                </span>
+                              </span>
+                            </button>
+                          </h2>
+                          <span className="project-row-actions">
+                            {onOpenTickets && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Open tickets of ${item.name}`}
+                                disabled={changing}
+                                onClick={() => onOpenTickets(item)}
+                              >
+                                Open tickets
+                              </Button>
+                            )}
+                            {archived ? (
+                              <Button
+                                ref={keepAction}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="min-w-32"
+                                disabled={changing}
+                                aria-label={`Reactivate ${item.name}`}
+                                onClick={() => changeArchiveState(item)}
+                              >
+                                <ArchiveRestore aria-hidden />
+                                {changing ? "Reactivating…" : "Reactivate"}
+                              </Button>
+                            ) : (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <IconButton
+                                    ref={keepAction}
+                                    disabled={changing}
+                                    label={`Actions for ${item.name}`}
+                                  >
+                                    <MoreHorizontal />
+                                  </IconButton>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <ProjectActionRows
+                                    actions={actionsOf(item)}
+                                  />
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </span>
+                        </div>
+                        <div
+                          id={checkouts}
+                          className="project-checkouts"
+                          hidden={!isOpen}
+                        >
+                          {item.paths.length === 0 && archived ? (
+                            <p className="project-checkouts-empty">
+                              No checkouts.
+                            </p>
+                          ) : item.paths.length === 0 ? (
+                            <p className="project-checkouts-empty">
+                              No checkouts. Register one so the command line
+                              finds {item.name} from its folder.{" "}
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="inline"
+                                disabled={changing}
+                                onClick={() =>
+                                  open({ kind: "checkout", id: item.id })
+                                }
+                              >
+                                Register checkout…
+                              </Button>
+                            </p>
+                          ) : (
+                            <ul
+                              className="checkout-list"
+                              aria-label={`Checkouts of ${item.name}`}
+                            >
+                              {item.paths.map((path) => (
+                                <CheckoutRow
+                                  key={path}
+                                  path={path}
+                                  first={path === item.path}
+                                  disabled={changing}
+                                  {...(!archived && {
+                                    onRemove: () =>
+                                      void removeCheckout(item, path),
+                                  })}
+                                />
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </m.li>
+                    </m.li>
+                  </ContextMenuTarget>
                 );
               })}
             </Presence>

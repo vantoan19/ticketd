@@ -2881,9 +2881,7 @@ test.each(["Chat actions", "Actions for Limiter"])(
       one({ id: "kept", title: "Limiter", activity: "working" }),
     );
     openMenu(opener);
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
     const dialog = within(
       await screen.findByRole("dialog", { name: "Rename Chat" }),
@@ -2924,9 +2922,7 @@ test("saving the displayed Chat title still sends a rename", async () => {
   const client = await open(one({ id: "kept", title: "Limiter" }));
   const rename = vi.spyOn(client, "rename");
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
   const dialog = await screen.findByRole("dialog", { name: "Rename Chat" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
@@ -3080,6 +3076,50 @@ test("the header says the full title in a tooltip only while the title is cut", 
   const tip = await screen.findByRole("tooltip");
   expect(tip.textContent).toBe(title);
 });
+
+test.each(["right-click", "Shift+F10"])(
+  "%s on a Chat row opens its shared actions without switching Chats",
+  async (how) => {
+    await open([
+      { chat: chatState({ id: "c1", title: "Alert on-call" }) },
+      {
+        chat: chatState({ id: "c2", title: "Limiter", unseen: true }),
+        items: [reply("r1", "All **done**")],
+      },
+    ]);
+    const rows = within(screen.getByRole("list", { name: "Chats" }));
+    const alert = rows.getByRole("button", { name: /^Alert on-call/ });
+    const before = rows.queryAllByRole("button", { current: "true" }).length;
+    const limiter = rows.getByRole("button", { name: /^Limiter/ });
+    if (how === "right-click") fireEvent.contextMenu(limiter);
+    else {
+      limiter.focus();
+      fireEvent.keyDown(limiter, { key: "F10", shiftKey: true });
+    }
+    const menu = await screen.findByRole("menu", {
+      name: "Actions for Limiter",
+    });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Open↵",
+      "Mark as read",
+      "Mute notifications",
+      "Pin Chat",
+      "Rename…",
+      "Link a record…",
+      "Archive",
+      "Move to Trash",
+    ]);
+    expect(limiter.getAttribute("data-ctx-target")).toBe("row");
+    expect(rows.queryAllByRole("button", { current: "true" }).length).toBe(
+      before,
+    );
+    expect(alert).toBeTruthy();
+  },
+);
 
 test("a row's actions mark it unread or read and mute it, and say a refusal", async () => {
   const client = await open([

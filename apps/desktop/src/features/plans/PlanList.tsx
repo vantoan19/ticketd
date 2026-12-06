@@ -22,6 +22,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { NewPlanDialog } from "./NewPlanDialog";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
+import { openMenuFromInside } from "@/lib/context-menu-keys";
+import { PlanRowMenu } from "./PlanRowMenu";
 import { PlanIndexRow, PlanIndexRowSkeleton } from "./PlanIndexRow";
 import { usePlanIndexData, type PlanIndexData } from "./plan-index-data";
 import "./plan-index.css";
@@ -343,18 +345,20 @@ function ReadPlanIndexRow({
   }, [current, failure, observe, plan.id, retry, value]);
 
   return (
-    <li {...enter(step)}>
-      {value || failure ? (
-        <PlanIndexRow
-          plan={plan}
-          data={value ?? unknownPlanData}
-          onOpen={onOpen}
-        >
-          {children}
-        </PlanIndexRow>
-      ) : (
-        <PlanIndexRowSkeleton />
-      )}
-    </li>
+    <PlanRowMenu plan={plan} ring="card" onOpen={onOpen}>
+      <li {...enter(step)} onKeyDown={openMenuFromInside}>
+        {value || failure ? (
+          <PlanIndexRow
+            plan={plan}
+            data={value ?? unknownPlanData}
+            onOpen={onOpen}
+          >
+            {children}
+          </PlanIndexRow>
+        ) : (
+          <PlanIndexRowSkeleton />
+        )}
+      </li>
+    </PlanRowMenu>
   );
 }
