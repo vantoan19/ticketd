@@ -1,3 +1,5 @@
+import { relativeDateTime } from "@/lib/format";
+
 /**
  * Asks the app to open New ticket with a passage already in its body: Create
  * ticket from selection. The title stays empty and nothing is saved until
@@ -34,8 +36,20 @@ export const markdownQuote = (text: string) =>
     .map((line) => `> ${line}`.trimEnd())
     .join("\n");
 
-/** A passage as a Markdown block quote, with where it came from beneath it. */
-export function quotedPassage(text: string, link: string | null): string {
+/**
+ * A passage as a Markdown block quote, with where it came from beneath it:
+ * `From T-UB566`, then ` · Update by codex, 16 h ago` when it came from an update.
+ */
+export function quotedPassage(
+  text: string,
+  link: string | null,
+  update: { author: string; at: string } | null = null,
+  now = Date.now(),
+): string {
   const quote = markdownQuote(text);
-  return link ? `${quote}\n\nSource: ${link}\n` : `${quote}\n`;
+  if (!link) return `${quote}\n`;
+  const by = update
+    ? ` · Update by ${update.author}, ${relativeDateTime(update.at, now)}`
+    : "";
+  return `${quote}\n\nFrom ${link}${by}\n`;
 }

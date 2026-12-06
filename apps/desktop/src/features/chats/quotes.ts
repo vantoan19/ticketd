@@ -108,10 +108,19 @@ export function quoteLinks(quotes: Quote[]): LinkRef[] {
 export const chatSource = (
   source: string,
   record: LinkRef | null,
-  origin?: { link?: string; project?: string | null },
+  origin?: {
+    link?: string;
+    project?: string | null;
+    /** An update's author (as its row shows it) and when it was reported. */
+    update?: { author: string; at: string };
+  },
 ) => ({
   "data-chat-source": source,
   ...(record && { "data-chat-record": `${record.kind}:${record.id}` }),
   ...(origin?.link && { "data-chat-link": origin.link }),
   ...(origin?.project && { "data-chat-project": origin.project }),
+  ...(origin?.update && {
+    "data-chat-update-author": origin.update.author,
+    "data-chat-update-at": origin.update.at,
+  }),
 });

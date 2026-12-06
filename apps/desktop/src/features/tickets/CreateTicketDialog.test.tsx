@@ -248,7 +248,7 @@ test("opening from a project scope preselects that project", () => {
 test("Create ticket from selection seeds the body in the source project, with an empty title, and saves nothing", async () => {
   const create = vi.fn().mockResolvedValue("T-KQ1");
   const body =
-    "> Lock the account.\n\nSource: [T-KQ12](ticketd://ticket/T-KQ12)\n";
+    "> Lock the account.\n\nFrom [T-KQ12](ticketd://ticket/T-KQ12)\n";
   render(
     <Harness
       create={create}

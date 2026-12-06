@@ -40,6 +40,15 @@ body[data-ctx-open] .add-to-chat-bar {
   pointer-events: none;
 }
 
+/* The selection menu's snapshot of the selected text (lib/selection-highlight):
+   WebKit collapses the real selection when focus moves into the menu, so the
+   range is painted in the system selection colours, light and dark, until the
+   menu closes. */
+::highlight(ctx-selection) {
+  background-color: Highlight;
+  color: HighlightText;
+}
+
 /* A level covered by a submenu standing in its place (narrow windows): it
    stays mounted and focusable so Back returns to the row that opened it. */
 [data-slot="context-menu-content"][data-covered],
