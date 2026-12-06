@@ -6,6 +6,7 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  type BackgroundTask,
   type BackgroundTaskKind,
   rankSchema,
   type ChatChange,
@@ -1000,6 +1001,31 @@ export function createMockChatClient(
     get(id)
       .chat.sub_agents.filter((agent) => agent.status === "running")
       .map((agent) => agent.id);
+  /**
+   * Ends the Chat's running background tasks that `owns` picks. `ticketd` is the
+   * cascade of a Trash or Quit; otherwise the person stopped them.
+   */
+  const stopTasks = (
+    id: string,
+    owns: (task: BackgroundTask) => boolean,
+    by: { reason: string } | "person" = "person",
+  ) => {
+    const at = new Date().toISOString();
+    patch(id, {
+      background_tasks: get(id).chat.background_tasks.map((one) =>
+        one.state === "running" && owns(one)
+          ? {
+              ...one,
+              state: "stopped",
+              stopped_by: by === "person" ? "person" : "ticketd",
+              ...(by !== "person" && { stop_reason: by.reason }),
+              ended_at: at,
+              stoppable: false,
+            }
+          : one,
+      ),
+    });
+  };
   /** With nothing left running, the Chat is at rest. */
   const restIfQuiet = (id: string) => {
     const { chat } = get(id);
@@ -1779,6 +1805,8 @@ export function createMockChatClient(
         throw new ChatError("stale", "That sub-agent is no longer running.");
       commit(entry, () => {
         stopAgents(id, [subAgent]);
+        // Its own background tasks stop with it; the Main Chat's and others' go on.
+        stopTasks(id, (task) => task.owner === subAgent);
         restIfQuiet(id);
       });
     },
@@ -1923,6 +1951,8 @@ export function createMockChatClient(
     async trash(id) {
       const entry = get(id);
       commit(entry, () => {
+        // Trash stops running background tasks first, with the Chat idle or not.
+        stopTasks(id, () => true, { reason: "trashed" });
         if (live(entry.chat)) halt(id, "stopped");
         patch(id, { retention: "trashed" });
       });
@@ -2172,8 +2202,10 @@ export function createMockChatClient(
     },
     async answerQuit(quit) {
       if (!quit) return;
-      for (const entry of chats.values())
+      for (const entry of chats.values()) {
+        stopTasks(entry.chat.id, () => true, { reason: "quit" });
         if (live(entry.chat)) halt(entry.chat.id, "quit");
+      }
       client.quit = true;
     },
   };
