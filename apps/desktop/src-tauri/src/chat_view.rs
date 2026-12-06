@@ -2326,12 +2326,20 @@ pub fn item(
             } else {
                 "note"
             },
-            message: Some(notice.text.clone()),
+            message: Some(readable_notice(&notice.text)),
             turn_id: None,
             owner: None,
             count: None,
         },
     })
+}
+
+/// The host marks a refused explicit steer with a `refused_steer:` text prefix; it is a
+/// marker for code, not words for the person.
+fn readable_notice(text: &str) -> String {
+    text.strip_prefix("refused_steer:")
+        .map_or(text, str::trim_start)
+        .to_owned()
 }
 
 fn report_item(tool: &ChatTool, report: Report, owner: Option<String>) -> Item {
@@ -5492,6 +5500,20 @@ mod tests {
         }
         tracker.note(&later);
         assert_eq!(tracker.stopped_sub_agents(), None);
+    }
+
+    #[test]
+    fn a_refused_steer_notice_reads_without_its_host_prefix() {
+        assert_eq!(
+            super::readable_notice(
+                "refused_steer: \"/compact\" was not sent into the running turn."
+            ),
+            "\"/compact\" was not sent into the running turn."
+        );
+        assert_eq!(
+            super::readable_notice("You stopped 2 sub-agents."),
+            "You stopped 2 sub-agents."
+        );
     }
 
     fn bg_task(
