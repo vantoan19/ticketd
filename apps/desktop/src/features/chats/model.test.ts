@@ -516,7 +516,7 @@ test("steps of the same kind and outcome merge, but commands never do", () => {
   expect(merged[0]?.output).toBeUndefined();
 });
 
-test("the send button reads Send, Steer or Queue, set by the turn", () => {
+test("the send button reads Send, or Queue while a turn runs, and steers only where it can", () => {
   const idle = chatState({ id: "c1", title: "x" });
   expect(composerControls(idle, "")).toEqual({ send: "send", enabled: false });
   expect(composerControls(idle, "hi")).toEqual({ send: "send", enabled: true });
@@ -531,15 +531,17 @@ test("the send button reads Send, Steer or Queue, set by the turn", () => {
   });
   // Nothing typed: the button still names what Enter would do.
   expect(composerControls(working, " ")).toEqual({
-    send: "steer",
+    send: "queue",
     enabled: false,
     queues: false,
+    steers: true,
     effect: "Joins after the current tool finishes",
   });
   expect(composerControls(working, "hi")).toMatchObject({
-    send: "steer",
+    send: "queue",
     enabled: true,
     queues: true,
+    steers: true,
   });
   const noSteer = { ...working, steering: { available: false } };
   expect(composerControls(noSteer, "hi")).toEqual({
@@ -572,7 +574,7 @@ test("the placeholder says what sending will do", () => {
   const idle = chatState({ id: "c1", title: "x" });
   expect(composerPlaceholder(idle, false)).toBe("Message Codex");
   const working = { ...idle, activity: "working" as const };
-  expect(composerPlaceholder(working, false)).toBe("Steer Codex");
+  expect(composerPlaceholder(working, false)).toBe("Queue for Codex");
   expect(composerPlaceholder(working, true)).toBe("Answer, or pick above");
   expect(composerPlaceholder({ ...working, stopping: true }, false)).toBe(
     "Message Codex",

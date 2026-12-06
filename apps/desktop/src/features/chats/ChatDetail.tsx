@@ -135,6 +135,7 @@ import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
   canPickHistoryMessage,
   composerControls,
+  steerableQueued,
   composerPlaceholder,
   firstNew,
   mainItems,
@@ -1472,6 +1473,14 @@ function Conversation({
                 onQueue={(text, links, attachments) =>
                   submitMessage("queue", text, links, attachments)
                 }
+                onSteerHead={() => {
+                  const head = steerableQueued(chat);
+                  if (head && turnRuns(chat))
+                    run(
+                      client.sendQueuedNow(id, head.id),
+                      "send the queued message",
+                    ).catch(() => {});
+                }}
                 {...(pending.length > 0 &&
                   !hasAttachments && {
                     onArrowUpFromEmpty: () => focusFirstChoice(dock.current),

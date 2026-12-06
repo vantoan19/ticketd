@@ -568,6 +568,7 @@ function Request({
 function QueueCard({
   queued,
   canSendNow,
+  steerEffect,
   adopted,
   canRemove,
   move,
@@ -577,6 +578,8 @@ function QueueCard({
 }: {
   queued: Queued;
   canSendNow: boolean;
+  /** Set while a turn runs: Send now steers it, and this says what that does. */
+  steerEffect?: string | undefined;
   adopted: boolean;
   canRemove: boolean;
   move?: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
@@ -644,7 +647,10 @@ function QueueCard({
             )}
             {canSendNow && (
               <IconButton
-                label="Send now"
+                label={steerEffect === undefined ? "Send now" : "Steer"}
+                {...(steerEffect && {
+                  tooltipLabel: `Steer now: ${steerEffect}`,
+                })}
                 aria-describedby={textId}
                 onClick={() => {
                   setSending(true);
@@ -850,6 +856,9 @@ export function ActivityDock({
                           ),
                         ))
                     }
+                    {...(live && {
+                      steerEffect: chat.steering.effect ?? "",
+                    })}
                     onSendNow={() => onSendNow(queued.id)}
                     onEdit={() => onEdit(queued.id)}
                     onRemove={() => onRemove(queued.id)}

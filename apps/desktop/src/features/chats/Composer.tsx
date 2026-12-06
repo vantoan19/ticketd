@@ -41,7 +41,9 @@ const NO_TOKENS: Token[] = [];
  * The message box and its control row. The send button's word comes from
  * `controls`; the text is kept until the action it was typed for succeeds, so
  * a refused send never loses what was written. Enter does what the button
- * says, Shift+Enter adds a line, Cmd/Ctrl+Enter queues while a turn runs.
+ * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
+ * steers the running turn where the harness can: the draft, or with an empty
+ * box the top queued message (`onSteerHead`).
  * Stop shows whenever `onStop` is given, whatever is typed.
  */
 export function Composer({
@@ -55,6 +57,7 @@ export function Composer({
   above,
   onSend,
   onQueue,
+  onSteerHead,
   onStop,
   stopLabel = "Stop",
   stopKey = true,
@@ -93,6 +96,8 @@ export function Composer({
    */
   onSend: Submit;
   onQueue?: Submit;
+  /** Cmd/Ctrl+Enter in an empty box while steerable: steer the top queued message. */
+  onSteerHead?: () => void;
   attachments?: ComposerAttachments;
   draft?: ComposerDraft;
   /** Pass only while a turn is in progress. */
@@ -174,6 +179,7 @@ export function Composer({
           ...available,
           enabled: false,
           ...(available.queues !== undefined && { queues: false }),
+          ...(available.steers !== undefined && { steers: false }),
         }
       : available;
   const submit = (action: Submit | undefined) => {
@@ -216,7 +222,11 @@ export function Composer({
       (state.queues || (state.send === "queue" && state.enabled))
     )
       submit(onQueue);
-    else if (failedAction === "send" && state.send !== "queue" && state.enabled)
+    else if (
+      failedAction === "send" &&
+      state.enabled &&
+      (state.send !== "queue" || state.steers)
+    )
       submit(onSend);
   });
   const primary = state.send === "queue" ? onQueue : onSend;
@@ -378,10 +388,14 @@ export function Composer({
             return;
           }
           if (event.key !== "Enter" || event.shiftKey) return;
-          const queueShortcut = event.metaKey || event.ctrlKey;
-          if (answeringQuestion && queueShortcut) return;
+          const steerShortcut = event.metaKey || event.ctrlKey;
+          if (answeringQuestion && steerShortcut) return;
           event.preventDefault();
-          if (queueShortcut && state.queues !== undefined) queue();
+          if (steerShortcut && state.steers !== undefined) {
+            if (!state.steers) return;
+            if (state.enabled) submit(onSend);
+            else if (text.trim() === "" && items.length === 0) onSteerHead?.();
+          } else if (steerShortcut && state.queues !== undefined) queue();
           else if (state.enabled) submit(primary);
         }}
       />
