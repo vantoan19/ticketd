@@ -299,3 +299,44 @@ async fn pending_output_of_many_tasks_is_written_early_and_keeps_the_dropped_cou
             if text.len() + *dropped_bytes as usize == 300 * 1024 && *dropped_bytes > 0
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn output_arriving_while_a_task_stop_waits_is_still_flushed_in_bounded_batches() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeAdapter::codex();
+    let (mut supervisor, chat) =
+        supervisor_with(dir.path().join("workspace.sqlite3"), fake.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    send(&mut supervisor, generation, started_event("a", None));
+    send(&mut supervisor, generation, started_event("b", None));
+    let release = fake.hold_next_stop_task();
+    let delta = |task: &str| {
+        EventKind::BackgroundTaskOutputDelta(crate::BackgroundTaskOutputDelta {
+            task: crate::NativeBackgroundTaskId::new(task),
+            run: None,
+            text: "x".repeat(256 * 1024),
+        })
+    };
+    let stopping = supervisor.stop_background_task("a");
+    let flooding = async {
+        // Alternating tasks never merge; the stop's reply is still pending throughout.
+        for index in 0..9 {
+            fake.emit(delta(if index % 2 == 0 { "a" } else { "b" }))
+                .await;
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let _ = release.send(());
+    };
+    let (stopped, ()) = tokio::join!(stopping, flooding);
+    stopped.unwrap();
+    // The buffer was written along the way, not held for the checkpoint.
+    let held: usize = supervisor
+        .task_output
+        .iter()
+        .map(|(_, _, text, _)| text.len())
+        .sum();
+    assert!(held < 2 * 1024 * 1024, "held {held} bytes");
+}

@@ -103,6 +103,32 @@ pub(crate) fn task_label(task: &ChatBackgroundTask) -> String {
         })
 }
 
+/// Asks the harness to stop each task; those it refuses (or that cannot be sent) are
+/// reported back so they take back their mark. Unanswered ones keep it: they may stop.
+pub(super) async fn ask_task_stops(
+    handle: &std::sync::Arc<dyn crate::HarnessRuntime>,
+    generation: crate::RuntimeGeneration,
+    done: &tokio::sync::mpsc::UnboundedSender<super::Done>,
+    requests: Vec<StopBackgroundTaskRequest>,
+) {
+    let mut refused = Vec::new();
+    for request in requests {
+        let native = request.task.0.clone();
+        if matches!(
+            handle.stop_background_task(request).await,
+            StopBackgroundTaskOutcome::Refused { .. } | StopBackgroundTaskOutcome::NotSent(_)
+        ) {
+            refused.push(native);
+        }
+    }
+    if !refused.is_empty() {
+        let _ = done.send(super::Done::TaskStopsRefused {
+            generation,
+            tasks: refused,
+        });
+    }
+}
+
 impl Supervisor {
     fn task_tool_id(run: &str, item: &crate::NativeItemId) -> String {
         format!("{run}:{}", item.0)
@@ -176,6 +202,23 @@ impl Supervisor {
         self.sync_task(&native, Some(announced));
         if let Some(task) = self.background_tasks.get_mut(&native) {
             task.missing_since = None;
+        }
+        // A task that appears while the person's Stop is under way (a turn's end promotes
+        // what it left running) is asked to stop too.
+        if self.stop.is_some() && !self.closing {
+            let requests = self.stop_requests_for(None, TaskStop::Person);
+            if !requests.is_empty()
+                && let Some(runtime) = &self.runtime
+            {
+                let (handle, generation, done) = (
+                    runtime.handle.clone(),
+                    runtime.generation,
+                    self.done.clone(),
+                );
+                tokio::spawn(async move {
+                    ask_task_stops(&handle, generation, &done, requests).await;
+                });
+            }
         }
         tracing::debug!(chat_id = %self.chat_id, running = self.background_tasks.len(), "background task started");
     }
@@ -455,6 +498,15 @@ impl Supervisor {
         for (native, _) in tasks {
             if let Some(task) = self.background_tasks.get_mut(native) {
                 task.stop = Some(by);
+            }
+        }
+    }
+
+    /// Takes back the mark of tasks whose stop was refused.
+    pub(super) fn unmark_stopping(&mut self, tasks: &[String]) {
+        for native in tasks {
+            if let Some(task) = self.background_tasks.get_mut(native) {
+                task.stop = None;
             }
         }
     }
