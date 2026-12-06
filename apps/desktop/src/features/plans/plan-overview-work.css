@@ -148,6 +148,14 @@
   margin-inline-start: 0;
 }
 
+/* The meta now owns the second line, so a note (such as a live Chat status)
+   moves to a third line instead of drawing over it. */
+:where([data-width~="max-600"])
+  .plan-overview-row-meta
+  ~ .plan-overview-row-note {
+  grid-row: 3;
+}
+
 :where([data-width~="max-600"])
   .plan-overview-ticket-row
   > [data-overview-request] {
