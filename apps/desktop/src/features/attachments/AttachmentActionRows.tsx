@@ -9,8 +9,6 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import type { Attachment } from "@/lib/api/attachments";
-import { libraryFileActions } from "./library-file-actions";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
 /**
@@ -130,29 +128,4 @@ export function AttachmentActionRows({
       )}
     </>
   );
-}
-
-/** The library's destructive rows in the preview's "…", where Export, Copy link, Restore and Download are the header's own. */
-export function PreviewFileActions({
-  file,
-  onRemoveRemote,
-  onPurge,
-}: {
-  file: Attachment;
-  onRemoveRemote: () => void;
-  onPurge: () => void;
-}) {
-  const none = () => undefined;
-  const actions = libraryFileActions(file, true, {
-    state: undefined,
-    download: none,
-    restore: none,
-    copyLink: none,
-    exportFile: none,
-    remove: onRemoveRemote,
-    purge: onPurge,
-  });
-  return Object.keys(actions).length ? (
-    <AttachmentActionRows actions={actions} />
-  ) : null;
 }

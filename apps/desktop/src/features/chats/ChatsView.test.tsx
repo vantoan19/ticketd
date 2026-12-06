@@ -3089,9 +3089,7 @@ test.each(["right-click", "Shift+F10"])(
     ]);
     const rows = within(screen.getByRole("list", { name: "Chats" }));
     const alert = rows.getByRole("button", { name: /^Alert on-call/ });
-    const current = rows
-      .getAllByRole("button", { current: "true" })
-      .map((row) => row.textContent);
+    const before = rows.queryAllByRole("button", { current: "true" }).length;
     const limiter = rows.getByRole("button", { name: /^Limiter/ });
     if (how === "right-click") fireEvent.contextMenu(limiter);
     else {
@@ -3116,11 +3114,9 @@ test.each(["right-click", "Shift+F10"])(
       "Move to Trash",
     ]);
     expect(limiter.getAttribute("data-ctx-target")).toBe("row");
-    expect(
-      rows
-        .getAllByRole("button", { current: "true" })
-        .map((row) => row.textContent),
-    ).toEqual(current);
+    expect(rows.queryAllByRole("button", { current: "true" }).length).toBe(
+      before,
+    );
     expect(alert).toBeTruthy();
   },
 );

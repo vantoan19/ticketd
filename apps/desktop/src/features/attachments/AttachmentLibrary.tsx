@@ -8,7 +8,22 @@ import {
   useState,
 } from "react";
 import type { PlaceStore } from "@/app/navigation";
-import { Archive, File, Paperclip, Plus, Search, SearchX } from "lucide-react";
+import {
+  Archive,
+  CloudDownload,
+  File,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  Search,
+  SearchX,
+  Trash2,
+  Unlink,
+} from "lucide-react";
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -74,11 +89,10 @@ import {
   type AttachmentStack,
 } from "./attachment-list-entries";
 import { useFileActions } from "./use-file-actions";
-import { PreviewFileActions } from "./AttachmentActionRows";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import { FILE_TYPE_LABELS } from "./file-words";
+import { FILE_TYPE_LABELS, purged } from "./file-words";
 import {
   applyAttachmentOpens,
   useAttachmentOpenTimes,
@@ -758,6 +772,58 @@ function Library({
         }),
       });
     });
+  }
+  /** The library's own actions on a file, for its row menu and the preview's "…". */
+  function fileActions(file: Attachment, inPreview: boolean) {
+    const quarantined =
+      Boolean(file.quarantined) && file.purge_state !== "purged";
+    const canDownload =
+      !inPreview && availability.of(file.id)?.state === "not_downloaded";
+    const canRestore = !inPreview && quarantined && !purged(file);
+    const canRemoveRemote = file.kind === "external_reference";
+    const hasDestructive = canRemoveRemote || quarantined;
+    if (!canDownload && !canRestore && !hasDestructive) return null;
+    return (
+      <>
+        {canDownload && (
+          <DropdownMenuItem onSelect={() => download(file)}>
+            <CloudDownload aria-hidden="true" />
+            Download
+          </DropdownMenuItem>
+        )}
+        {canRestore && (
+          <DropdownMenuItem onSelect={() => restore(file)}>
+            <RotateCcw aria-hidden="true" />
+            Restore
+          </DropdownMenuItem>
+        )}
+        {hasDestructive && (
+          <>
+            {!inPreview && <DropdownMenuSeparator />}
+            {canRemoveRemote && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setRemoving(file)}
+              >
+                <Unlink aria-hidden="true" />
+                Remove from ticketd…
+              </DropdownMenuItem>
+            )}
+            {quarantined && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setPurging(file)}
+              >
+                <Trash2 aria-hidden="true" />
+                {file.purge_state === "pending"
+                  ? "Finish deleting…"
+                  : "Delete permanently…"}
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
+      </>
+    );
   }
   const query = answered.search.trim();
   const chooseType = (next: AttachmentBrowseType) => {
@@ -1484,13 +1550,7 @@ function Library({
               }
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
-              menuItems={
-                <PreviewFileActions
-                  file={selected}
-                  onRemoveRemote={() => setRemoving(selected)}
-                  onPurge={() => setPurging(selected)}
-                />
-              }
+              menuItems={fileActions(selected, true)}
             />
           ) : (
             (showCurrent ? hasCurrentFiles : visibleFiles.length > 0) && (

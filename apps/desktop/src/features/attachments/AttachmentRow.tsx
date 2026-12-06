@@ -135,10 +135,16 @@ export function AttachmentRow({
   const ticketHome = "home" in row && row.home?.kind === "ticket";
   const captionId = useId();
   const unread = !row.opened;
-  /** A menu's Open releases its focus trap before the preview mounts. */
+  /**
+   * Open and Rename… hand focus to the preview. The ⋯ menu releases its focus
+   * trap first; the right-click menu hands focus back to the row on a timer
+   * once it unmounts, so the preview opens after that and keeps focus.
+   */
   const fromMenu = (run: () => void) => () => {
-    flushSync(() => setActionsOpen(false));
-    run();
+    if (actionsOpen) {
+      flushSync(() => setActionsOpen(false));
+      run();
+    } else setTimeout(run, 0);
   };
   const rows: AttachmentActions = {
     onOpen: fromMenu(onOpen),
