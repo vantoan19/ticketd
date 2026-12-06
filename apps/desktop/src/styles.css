@@ -4971,6 +4971,40 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   .dialog-shell-compact-actions {
   top: 4px;
 }
+@media (max-width: 480px) {
+  /* Share the first row with the actions while keeping their tab order. */
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, auto);
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form > * {
+    grid-column: 1 / -1;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-header {
+    grid-area: 1 / 1;
+    align-self: center;
+    padding-right: 8px;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-actions {
+    position: static;
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    max-width: none;
+    padding: 4px 8px 4px 0;
+  }
+  .ui-dialog[data-surface="modal-capture"]
+    .dialog-shell-compact-actions
+    > .document-status {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: visible;
+    white-space: normal;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+}
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-body {
   padding: 12px 20px 18px;

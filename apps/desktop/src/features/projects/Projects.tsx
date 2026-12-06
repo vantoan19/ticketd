@@ -51,6 +51,10 @@ import { plural } from "@/lib/format";
 import { allowRemoval } from "@/lib/removal-guard";
 import { fileManagerName } from "@/lib/platform";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { useProjectInstructionsSummaries } from "@/features/instructions/api";
+import { ProjectInstructionsEditor } from "@/features/instructions/ProjectInstructionsEditor";
+import { projectInstructionOverrides } from "@/features/instructions/project-summary";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { FolderPicker } from "@/features/projects/FolderPicker";
 import { ProjectFormDialog } from "@/features/projects/ProjectFormDialog";
 import "./projects.css";
@@ -76,11 +80,16 @@ const COUNT_FILTER = {
 };
 
 /** "10 tickets · 8 open · 2 checkouts", as far as it is known. */
-function projectMeta(project: Project, count: TicketCount | undefined) {
+function projectMeta(
+  project: Project,
+  count: TicketCount | undefined,
+  instructions: string,
+) {
   return [
     count && plural(count.total, "ticket"),
     count && count.total > 0 && `${count.open} open`,
     plural(project.paths.length, "checkout"),
+    instructions,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -191,6 +200,10 @@ export function Projects({
 }) {
   const statusLine = useStatusLine();
   const { copy } = useCopy();
+  const { value: summaries } = useProjectInstructionsSummaries(archived);
+  const byProject = new Map(
+    summaries?.map((summary) => [summary.project_id, summary]),
+  );
   const shown = projects.filter(
     (project) => Boolean(project.archived) === archived,
   );
@@ -261,6 +274,12 @@ export function Projects({
   }, [dialog]);
   const [closedForArchive, setClosedForArchive] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [captureProject, setCaptureProject] = useState<string | null>(null);
+  // Capture is portaled. Keep its expanded row mounted if an archive transition
+  // moves it out of the visible list while the editor has a draft.
+  const captureRow = projects.find(({ id }) => id === captureProject);
+  const rows =
+    captureRow && !shown.includes(captureRow) ? [...shown, captureRow] : shown;
   const [editingId, setEditingId] = useState<string | null>(null);
   const sourceReview = useRef<string | null>(null);
   const [checkoutDrafts, setCheckoutDrafts] = useState<Record<string, string>>(
@@ -477,7 +496,7 @@ export function Projects({
               </>
             ),
             lede: archived
-              ? "Archived projects keep their tickets, links and checkouts. Reactivate one to assign new work to it."
+              ? "Archived projects keep their tickets, links, checkouts and instructions. Reactivate one to edit its instructions or assign new work."
               : "A project is a repository on this computer. Tickets link to it, and the command line picks it from the folder you're in.",
           })}
         />
@@ -502,19 +521,21 @@ export function Projects({
       ) : (
         <>
           <ul className="project-list" aria-label="Projects">
-            <Presence key={String(archived)} initial={false}>
-              {shown.map((item, index) => {
+            <Presence initial={false}>
+              {rows.map((item, index) => {
                 const changing = lifecycle.pending.has(item.id);
                 const keepAction = (button: HTMLButtonElement | null) => {
                   if (button) rowActions.current.set(item.id, button);
                   else rowActions.current.delete(item.id);
                 };
                 const isOpen = expanded[item.id] ?? false;
-                const checkouts = `project-${item.id}-checkouts`;
+                const details = `project-${item.id}-details`;
+                const summary = byProject.get(item.id);
                 return (
                   <m.li
                     key={item.id}
                     className="project-row"
+                    hidden={Boolean(item.archived) !== archived}
                     data-open={isOpen || undefined}
                     onFocusCapture={(event) => {
                       focusedRow.current = {
@@ -542,7 +563,7 @@ export function Projects({
                             className="project-row-toggle"
                             aria-expanded={isOpen}
                             disabled={changing}
-                            aria-controls={checkouts}
+                            aria-controls={details}
                             onClick={() =>
                               setExpanded((old) => ({
                                 ...old,
@@ -571,7 +592,13 @@ export function Projects({
                               <span className="project-row-meta">
                                 {changing && !archived
                                   ? "Archiving…"
-                                  : projectMeta(item, counts[item.id])}
+                                  : projectMeta(
+                                      item,
+                                      counts[item.id],
+                                      summary
+                                        ? projectInstructionOverrides(summary)
+                                        : "",
+                                    )}
                               </span>
                             </span>
                           </button>
@@ -648,48 +675,71 @@ export function Projects({
                         </span>
                       </div>
                       <div
-                        id={checkouts}
+                        id={details}
                         className="project-checkouts"
                         hidden={!isOpen}
                       >
-                        {item.paths.length === 0 && archived ? (
-                          <p className="project-checkouts-empty">
-                            No checkouts.
-                          </p>
-                        ) : item.paths.length === 0 ? (
-                          <p className="project-checkouts-empty">
-                            No checkouts. Register one so the command line finds{" "}
-                            {item.name} from its folder.{" "}
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="inline"
-                              disabled={changing}
-                              onClick={() =>
-                                open({ kind: "checkout", id: item.id })
-                              }
-                            >
-                              Register checkout…
-                            </Button>
-                          </p>
-                        ) : (
-                          <ul
-                            className="checkout-list"
-                            aria-label={`Checkouts of ${item.name}`}
+                        <div className="mb-3">
+                          <SettingsSection title="Checkouts">
+                            {item.paths.length === 0 && archived ? (
+                              <p className="project-checkouts-empty">
+                                No checkouts.
+                              </p>
+                            ) : item.paths.length === 0 ? (
+                              <p className="project-checkouts-empty">
+                                No checkouts. Register one so the command line
+                                finds {item.name} from its folder.{" "}
+                                <Button
+                                  type="button"
+                                  variant="link"
+                                  size="inline"
+                                  disabled={changing}
+                                  onClick={() =>
+                                    open({ kind: "checkout", id: item.id })
+                                  }
+                                >
+                                  Register checkout…
+                                </Button>
+                              </p>
+                            ) : (
+                              <ul
+                                className="checkout-list"
+                                aria-label={`Checkouts of ${item.name}`}
+                              >
+                                {item.paths.map((path) => (
+                                  <CheckoutRow
+                                    key={path}
+                                    path={path}
+                                    first={path === item.path}
+                                    disabled={changing}
+                                    {...(!archived && {
+                                      onRemove: () =>
+                                        void removeCheckout(item, path),
+                                    })}
+                                  />
+                                ))}
+                              </ul>
+                            )}
+                          </SettingsSection>
+                        </div>
+                        {isOpen && (
+                          <SettingsSection
+                            title="Instructions"
+                            caption={
+                              archived
+                                ? `${item.name} is archived. Reactivate it to edit its instructions.`
+                                : undefined
+                            }
                           >
-                            {item.paths.map((path) => (
-                              <CheckoutRow
-                                key={path}
-                                path={path}
-                                first={path === item.path}
-                                disabled={changing}
-                                {...(!archived && {
-                                  onRemove: () =>
-                                    void removeCheckout(item, path),
-                                })}
-                              />
-                            ))}
-                          </ul>
+                            <ProjectInstructionsEditor
+                              projectId={item.id}
+                              inline
+                              archived={Boolean(item.archived)}
+                              onCaptureChange={(open) =>
+                                setCaptureProject(open ? item.id : null)
+                              }
+                            />
+                          </SettingsSection>
                         )}
                       </div>
                     </div>

@@ -38,8 +38,8 @@ mod current_work;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 mod documents;
 pub use documents::{
-    Document, DocumentPatch, DocumentPlanContext, DocumentSearchResult, DocumentSummary,
-    DocumentTicketContext,
+    Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
+    DocumentSummary, DocumentTicketContext,
 };
 mod duplicates;
 pub use duplicates::{
@@ -48,8 +48,10 @@ pub use duplicates::{
 };
 mod instructions;
 pub use instructions::{
-    DocumentRole, InstructionDocument, InstructionTarget, InstructionTopic, TopicInstructions,
-    WorkspaceInstructions,
+    DocumentRole, EffectiveGuideSource, EffectiveTopicEntry, EffectiveTopicInstructions,
+    EffectiveWorkflowGuide, InstructionDocument, InstructionMode, InstructionTarget,
+    InstructionTopic, ProjectInstructions, ProjectInstructionsSummary, ProjectTopicSlot,
+    ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode, TopicInstructions, WorkspaceInstructions,
 };
 mod evidence;
 mod provenance;
@@ -65,6 +67,7 @@ pub use pull_requests::{
 mod failure;
 pub use failure::FailureKind;
 mod export;
+mod instruction_export;
 mod portable_export;
 pub use portable_export::{
     ExportAttachment, ExportAttachmentKind, ExportStatus, MarkdownExport, MarkdownExportSource,
@@ -245,21 +248,21 @@ pub use chats::{
     CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
     ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatCatchUp, ChatChange,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
-    ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatHistoryPage,
-    ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInteraction, ChatInteractionKind,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget,
-    ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
-    ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch, ChatPlannedWrite,
-    ChatPlannedWriteKind, ChatQueueEdit, ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent,
-    ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide,
-    ChatWorkflowGuideStatus, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, FolderChat,
-    NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile,
-    SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
-    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
-    sub_agent_title,
+    ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatGuidePreview,
+    ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInstructionProject,
+    ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
+    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
+    ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
+    ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
+    ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
+    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
+    CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
+    ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent,
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -323,6 +326,18 @@ pub enum Error {
         "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
     )]
     UnknownInstructionTopic(String),
+    #[error("unknown instruction mode '{0}'; use append or replace")]
+    InvalidInstructionMode(String),
+    #[error(
+        "project already has instructions for {} (document '{id}'{})",
+        topic.as_str(),
+        if *trashed { ", in trash; restore it instead" } else { "" }
+    )]
+    TopicInstructionsAlreadyExist {
+        topic: InstructionTopic,
+        id: String,
+        trashed: bool,
+    },
     #[error("Chat '{0}' was not found")]
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]

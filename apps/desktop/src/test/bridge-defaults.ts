@@ -129,6 +129,7 @@ export function bridgeDefault(
     case "automation_run_list_all":
     case "automation_run_list_for_ticket":
     case "list_projects":
+    case "project_instructions_summaries":
     case "list_plans":
     case "find_tickets":
     case "search_tickets":
@@ -167,6 +168,13 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "preview_chat_workflow_guide":
+      return {
+        guide: null,
+        source: { kind: "workspace" },
+        project: null,
+        workspace_guide_title: null,
+      };
     case "attachment_stack_page":
       return { rows: [], next_offset: null };
     case "ticket_tag_vocabulary":

@@ -1,24 +1,12 @@
 //! What a hosted agent is told about its Chat's linked records and the ticketd CLI.
 use ticketd_chat_host::{cli::CliStatus, context};
+
+use crate::support::ready_cli as cli;
 use ticketd_core::{
     ChatItem, ChatLink, ChatLinkKind, ChatObservation, ChatRole, ChatSubmissionIntent,
-    DocumentPatch, NewChat, TicketPatch, Workspace,
+    DocumentPatch, InstructionMode, InstructionTopic, NewChat, TicketPatch, Workspace,
+    WriteRequest,
 };
-
-fn cli() -> CliStatus {
-    CliStatus {
-        found: true,
-        on_path: false,
-        path: Some("/opt/ticketd/bin/ticketd".into()),
-        version: Some("0.1.0".into()),
-        version_matches: Some(true),
-        workspace_path: None,
-        workspace_matches: Some(true),
-        app_version: "0.1.0".into(),
-        app_workspace_path: None,
-        suggested_directory: "~/.local/bin".into(),
-    }
-}
 
 fn new_chat(links: Vec<ChatLink>) -> NewChat {
     NewChat {
@@ -143,13 +131,90 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
 }
 
 #[test]
+fn linked_project_topic_commands_refresh_with_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let project = workspace
+        .create_project("App", checkout.to_str().unwrap())
+        .unwrap();
+    let project_link = link(ChatLinkKind::Project, &project.id);
+    workspace
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Documents,
+            },
+        )
+        .unwrap();
+    workspace
+        .create_project_topic_instructions(
+            &project.id,
+            InstructionTopic::Plans,
+            "Keep the rollout plan up to date.",
+            InstructionMode::Append,
+        )
+        .unwrap();
+    let chat = workspace
+        .create_chat(None, new_chat(vec![project_link]))
+        .unwrap();
+
+    let scoped = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    for topic in ["<topic>", "documents", "plans"] {
+        assert!(
+            scoped.contains(&format!(
+                "`ticketd instructions {topic} --project {}`",
+                project.id
+            )),
+            "{scoped}"
+        );
+    }
+
+    let other_checkout = dir.path().join("other-checkout");
+    std::fs::create_dir(&other_checkout).unwrap();
+    let other = workspace
+        .create_project("Other", other_checkout.to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Change Other", Some(&other.id))
+        .unwrap();
+    workspace
+        .set_chat_link(&chat.id, link(ChatLinkKind::Ticket, &ticket.id), true)
+        .unwrap();
+
+    let workspace_command = "`ticketd instructions documents --workspace`";
+    let ambiguous = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    assert!(ambiguous.contains(workspace_command), "{ambiguous}");
+    assert!(
+        !ambiguous.contains("`ticketd instructions plans"),
+        "{ambiguous}"
+    );
+
+    workspace.set_project_archived(&other.id, true).unwrap();
+    let scoped = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    assert!(scoped.contains(&format!(
+        "`ticketd instructions plans --project {}`",
+        project.id
+    )));
+
+    workspace.set_project_archived(&project.id, true).unwrap();
+    let archived = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    assert!(archived.contains(workspace_command), "{archived}");
+    assert!(
+        !archived.contains("`ticketd instructions plans"),
+        "{archived}"
+    );
+}
+
+#[test]
 fn a_chat_without_links_still_gets_the_operating_guidance() {
     let block = context::agent_context(&cli(), "claude-code", &[]);
     assert!(block.contains("`ticketd skills get chat`"), "{block}");
     assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
     assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
-        block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`."),
+        block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic> --workspace`."),
         "{block}"
     );
     assert!(

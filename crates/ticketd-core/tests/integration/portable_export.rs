@@ -1,6 +1,55 @@
 use ticketd_core::{MarkdownExportSource, Workspace};
 
 #[test]
+fn a_project_topic_markdown_bundle_keeps_its_scope_topic_and_mode() {
+    use serde_json::{Value, json};
+    use ticketd_core::{InstructionMode, InstructionTopic};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Website", dir.path().to_str().unwrap())
+        .unwrap();
+    let document = workspace
+        .create_project_topic_instructions(
+            &project.id,
+            InstructionTopic::Files,
+            "Review the screenshots.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    for (source, expected_body) in [
+        (
+            MarkdownExportSource::Document {
+                id: document.id.clone(),
+            },
+            "Review the screenshots.",
+        ),
+        (
+            MarkdownExportSource::DocumentContent {
+                id: document.id.clone(),
+                body: "Review the new screenshots.".into(),
+            },
+            "Review the new screenshots.",
+        ),
+    ] {
+        let export = workspace
+            .export_markdown_with_files(source, dir.path())
+            .unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(export.directory.join("manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["project_id"], json!(project.id));
+        assert_eq!(manifest["instruction_topic"], "files");
+        assert_eq!(manifest["instruction_mode"], "replace");
+        assert_eq!(
+            std::fs::read_to_string(export.directory.join("content.md")).unwrap(),
+            expected_body,
+        );
+    }
+}
+
+#[test]
 fn exports_repeated_snapshot_once_and_leaves_canonical_document_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

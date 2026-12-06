@@ -1,3 +1,4 @@
+import { instructionModeCopy } from "@/features/instructions/mode-copy";
 import { emptyCopy } from "@/lib/empty-copy";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Count } from "@/components/ui/count";
@@ -998,9 +999,13 @@ export function Documents({
             ? activeGuide
               ? "Active workflow guide"
               : "Workflow guide"
-            : grouped
-              ? groupRowContext(doc)
-              : documentRowContext(doc);
+            : doc.role?.kind === "instructions"
+              ? doc.instruction_project
+                ? `${doc.instruction_project.name}${doc.instruction_project.archived ? " (archived)" : ""} · ${instructionModeCopy(doc.instruction_mode ?? "append").state}`
+                : "Workspace"
+              : grouped
+                ? groupRowContext(doc)
+                : documentRowContext(doc);
         const occurrence = sectionKey
           ? tagOccurrence(sectionKey, doc.id)
           : doc.id;

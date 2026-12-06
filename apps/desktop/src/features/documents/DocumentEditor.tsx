@@ -1,3 +1,5 @@
+import { instructionModeCopy } from "@/features/instructions/mode-copy";
+import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
 import {
   useCallback,
@@ -304,6 +306,7 @@ type ModalCapture = {
   metadata?: ReactNode | ((afterSave: ModalCaptureAfterSave) => ReactNode);
   feedback?: ReactNode;
   readOnlyTitle?: boolean;
+  placeholder?: string;
   /** The saved starting outline is fresh, so show the first-edit prompt. */
   newlyCreated?: boolean;
   resolveReturnFocus?: () => HTMLElement | null;
@@ -324,6 +327,7 @@ type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
   modalCapture?: ModalCapture;
+  readOnlyReason?: string | null;
   onClose: () => void;
   onSaved?: (document: Document) => void;
   currentTicket?: string | null;
@@ -366,6 +370,7 @@ function RecoveredDocumentEditor({
   initial,
   reading,
   modalCapture,
+  readOnlyReason = null,
   onClose,
   onSaved,
   currentTicket,
@@ -383,6 +388,10 @@ function RecoveredDocumentEditor({
   preferReturnCrumb = false,
   children,
 }: DocumentEditorProps) {
+  const readOnly = useRef(readOnlyReason);
+  useLayoutEffect(() => {
+    readOnly.current = readOnlyReason;
+  }, [readOnlyReason]);
   const reader = modalCapture ? null : initial;
   const tagDisplay = useLibraryTagDisplay("documents", !!reader && active);
   const wrote = useWrote();
@@ -676,7 +685,7 @@ function RecoveredDocumentEditor({
   const finish = () => {
     const action = deferredAction.current;
     deferredAction.current = null;
-    action?.run();
+    if (!readOnly.current || action?.keepDraftOnFailure) action?.run();
   };
   const presence = useDialogPresence(onClose, capture);
   const close = useRef(capture ? presence.close : onClose);
@@ -753,6 +762,11 @@ function RecoveredDocumentEditor({
       if (deferredAction.current) finish();
       return;
     }
+    if (readOnly.current) {
+      const action = deferredAction.current;
+      if (action?.keepDraftOnFailure) void leaveKeepingDraft(action.run);
+      return;
+    }
     const request = pending.current ?? {
       id: id.current,
       title: snapshot.title.trim() ? snapshot.title : null,
@@ -782,6 +796,14 @@ function RecoveredDocumentEditor({
       await recovery.flush();
       await persistRecovery();
       await recovery.flush();
+      if (readOnly.current) {
+        window.clearTimeout(slow);
+        saving.current = false;
+        setStatus("Draft kept");
+        const action = deferredAction.current;
+        if (action?.keepDraftOnFailure) void leaveKeepingDraft(action.run);
+        return;
+      }
       const result = await documents.save(
         request.id,
         request.title,
@@ -870,7 +892,7 @@ function RecoveredDocumentEditor({
       void saveRef.current();
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [title, body, summary, suggestion]);
+  }, [title, body, summary, suggestion, readOnlyReason]);
   /**
    * Fold the stored Document into the editor. Returns true when it was settled (nothing
    * to resolve, or merged without touching the draft) and false when an outside change
@@ -1049,7 +1071,7 @@ function RecoveredDocumentEditor({
   };
   const navigate = (action: () => void) => leave(action);
   const runAfterSave: ModalCaptureAfterSave = (action) => {
-    if (trashedRef.current || blockWhileConflicted()) return;
+    if (readOnlyReason || trashedRef.current || blockWhileConflicted()) return;
     deferredAction.current = {
       run: () => {
         if (latestDocument.current) action(latestDocument.current);
@@ -1084,11 +1106,35 @@ function RecoveredDocumentEditor({
       startTransition(failedTransition.current);
     else void save();
   };
-  const locked = trashed || transitioning;
+  const instructionProject = row?.instruction_project;
+  const archivedProject = instructionProject?.archived ?? false;
+  const instructionLocked = archivedProject || (!!reader?.project_id && !row);
+  const locked =
+    trashed || transitioning || instructionLocked || !!readOnlyReason;
   const role = row ? row.role : reader?.role;
   const roleMetadata =
     role?.kind === "instructions" ? (
-      `Read before ${topicCopy[role.topic].before}`
+      instructionProject ? (
+        <>
+          <ProjectIcon
+            project={{
+              id: instructionProject.id,
+              title: instructionProject.name,
+            }}
+            size={16}
+          />
+          <span>
+            {instructionProject.name}
+            {archivedProject && " (archived)"}
+          </span>
+          <span aria-hidden>·</span>
+          <span>
+            {instructionModeCopy(row?.instruction_mode ?? "append").state}
+          </span>
+        </>
+      ) : (
+        `Read before ${topicCopy[role.topic].before}`
+      )
     ) : role?.kind === "workflow_guide" ? (
       !trashed && row?.active_workflow_guide ? (
         <>
@@ -1855,17 +1901,19 @@ function RecoveredDocumentEditor({
                 </IconButton>
               </div>
             )}
-            <Button
-              ref={editTrigger}
-              variant="ghost"
-              size="sm"
-              aria-keyshortcuts="E"
-              disabled={transitioning || writing || trashed}
-              onClick={() => setEditing(true)}
-            >
-              Edit
-              <Kbd aria-hidden="true">E</Kbd>
-            </Button>
+            {!instructionLocked && (
+              <Button
+                ref={editTrigger}
+                variant="ghost"
+                size="sm"
+                aria-keyshortcuts="E"
+                disabled={transitioning || writing || trashed}
+                onClick={() => setEditing(true)}
+              >
+                Edit
+                <Kbd aria-hidden="true">E</Kbd>
+              </Button>
+            )}
             {onTogglePin && (
               <IconButton
                 label={pinned ? "Unpin Document" : "Pin Document"}
@@ -1964,18 +2012,24 @@ function RecoveredDocumentEditor({
                         <Download aria-hidden="true" />
                         Export Markdown with files…
                       </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        {...(!trashed && { variant: "destructive" as const })}
-                        onSelect={toggleTrash}
-                      >
-                        {trashed ? (
-                          <Undo2 aria-hidden="true" />
-                        ) : (
-                          <Trash2 aria-hidden="true" />
-                        )}
-                        {trashed ? "Restore" : "Move to Trash"}
-                      </DropdownMenuItem>
+                      {!instructionLocked && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            {...(!trashed && {
+                              variant: "destructive" as const,
+                            })}
+                            onSelect={toggleTrash}
+                          >
+                            {trashed ? (
+                              <Undo2 aria-hidden="true" />
+                            ) : (
+                              <Trash2 aria-hidden="true" />
+                            )}
+                            {trashed ? "Restore" : "Move to Trash"}
+                          </DropdownMenuItem>
+                        </>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </span>
@@ -2078,23 +2132,35 @@ function RecoveredDocumentEditor({
           </DocumentRail>
         )}
         {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
+        {(readOnlyReason || instructionProject?.archived) && (
+          <div className="document-trash-notice">
+            <Alert role="status" size="compact">
+              <AlertDescription>
+                {readOnlyReason ??
+                  `${instructionProject?.name} is archived. Reactivate this Project to edit its instructions.`}
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
         {trashed && (
           <div className="document-trash-notice">
             <Alert role="status">
               <AlertDescription>In Trash</AlertDescription>
-              <AlertActions
-                trailing={
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={transitioning}
-                    onClick={toggleTrash}
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    Restore
-                  </Button>
-                }
-              />
+              {!instructionLocked && (
+                <AlertActions
+                  trailing={
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={transitioning}
+                      onClick={toggleTrash}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      Restore
+                    </Button>
+                  }
+                />
+              )}
             </Alert>
           </div>
         )}
@@ -2120,25 +2186,27 @@ function RecoveredDocumentEditor({
               tagsLocked={locked}
               onRemoveTag={(tag) => void removeTag(tag)}
               tagEditor={
-                <SavedItemTagPicker
-                  collection="documents"
-                  names={row?.tags ?? []}
-                  open={tagPickerOpen && !locked}
-                  onOpenChange={setTagPickerOpen}
-                  onToggle={changeTag}
-                  onGroupChange={changeTagGroup}
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="compact-caption"
-                    className="h-6"
-                    disabled={locked}
+                !instructionLocked && (
+                  <SavedItemTagPicker
+                    collection="documents"
+                    names={row?.tags ?? []}
+                    open={tagPickerOpen && !locked}
+                    onOpenChange={setTagPickerOpen}
+                    onToggle={changeTag}
+                    onGroupChange={changeTagGroup}
                   >
-                    <Tag aria-hidden="true" data-icon="inline-start" />
-                    {row?.tags?.length ? "Edit tags" : "Add tags"}
-                  </Button>
-                </SavedItemTagPicker>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact-caption"
+                      className="h-6"
+                      disabled={locked}
+                    >
+                      <Tag aria-hidden="true" data-icon="inline-start" />
+                      {row?.tags?.length ? "Edit tags" : "Add tags"}
+                    </Button>
+                  </SavedItemTagPicker>
+                )
               }
               onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
               onOpenTicket={(reference) =>
@@ -2252,6 +2320,7 @@ function RecoveredDocumentEditor({
         )}
         <div
           className="document-body"
+          data-wrap-placeholder={modalCapture?.placeholder ? "" : undefined}
           {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&
@@ -2272,7 +2341,9 @@ function RecoveredDocumentEditor({
               }}
               label={capture ? "Your thought" : "Document"}
               placeholder={
-                capture ? "Write a thought…" : "Write — type / for blocks"
+                capture
+                  ? (modalCapture?.placeholder ?? "Write a thought…")
+                  : "Write — type / for blocks"
               }
               readOnly={locked || restoringCapture}
               autoFocus={modalCapture ? focusBodyOnLoad : capture}
