@@ -453,22 +453,9 @@ function InboxRow({
                 event.stopPropagation();
                 return;
               }
-              if (
-                event.key === "ContextMenu" ||
-                (event.shiftKey && event.key === "F10")
-              ) {
-                // The menu belongs to the whole row, so open it from the button.
-                event.preventDefault();
-                const box = event.currentTarget.getBoundingClientRect();
-                event.currentTarget.dispatchEvent(
-                  new MouseEvent("contextmenu", {
-                    bubbles: true,
-                    cancelable: true,
-                    clientX: box.left,
-                    clientY: box.bottom,
-                  }),
-                );
-              } else if (event.key === "e" || event.key === "E") {
+              // Shift+F10 and the ContextMenu key bubble to the row's
+              // ContextMenuTarget, which opens the menu under this button.
+              if (event.key === "e" || event.key === "E") {
                 event.preventDefault();
                 event.stopPropagation();
                 onMark();

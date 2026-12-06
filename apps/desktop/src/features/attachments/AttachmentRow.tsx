@@ -15,7 +15,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
-import { openMenuFromInside } from "@/lib/context-menu-keys";
 import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
 import { handleLibraryRowTagNavigation } from "@/features/tags/library-tags";
 import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
@@ -170,10 +169,7 @@ export function AttachmentRow({
           className="attachment-mrow"
           data-open={open || undefined}
           data-library-tag-row
-          onKeyDown={(event) => {
-            handleLibraryRowTagNavigation(event);
-            if (!event.defaultPrevented) openMenuFromInside(event);
-          }}
+          onKeyDown={handleLibraryRowTagNavigation}
         >
           <button
             ref={primary}

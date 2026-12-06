@@ -22,6 +22,7 @@ import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient } from "@/lib/api/plans";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { PlanActionRows } from "./PlanActionRows";
+import { RECORD_ATTRIBUTE } from "@/lib/context-menu-policy";
 
 /**
  * A Plan card or sidebar item that opens the Plan's shared actions on
@@ -147,8 +148,11 @@ export function PlanRowMenu({
                 },
                 linkDocument: {
                   run: () => {
-                    anchor.current =
-                      document.querySelector<HTMLElement>("[data-ctx-target]");
+                    // The record whose menu is open (Radix marks its trigger
+                    // open); the ring is absent when the Plan is the selection.
+                    anchor.current = document.querySelector<HTMLElement>(
+                      `[${RECORD_ATTRIBUTE}][data-state="open"]`,
+                    );
                     setLinking(true);
                   },
                 },

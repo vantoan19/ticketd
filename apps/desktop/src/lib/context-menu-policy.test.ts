@@ -45,10 +45,14 @@ describe("routeContextMenu precedence", () => {
     ["search input", `<input type="search" />`, "input"],
     ["textarea", `<textarea></textarea>`, "textarea"],
     ["contenteditable", `<div contenteditable="true"><b>x</b></div>`, "b"],
-    ["Plate", `<div data-slate-editor="true"><p>x</p></div>`, "p"],
+    [
+      "Plate",
+      `<div data-slate-editor="true" contenteditable="true" role="textbox"><p>x</p></div>`,
+      "p",
+    ],
     [
       "CodeMirror",
-      `<div class="cm-editor"><div class="cm-line">x</div></div>`,
+      `<div class="cm-editor"><div class="cm-content" contenteditable="true" role="textbox"><div class="cm-line">x</div></div></div>`,
       ".cm-line",
     ],
   ])("lets %s keep the native menu, even inside a record", (_n, html, sel) => {
@@ -64,6 +68,32 @@ describe("routeContextMenu precedence", () => {
       }),
     ).toEqual({ kind: "native-edit" });
   });
+
+  it.each([
+    [
+      "Plate",
+      `<div data-slate-editor="true" contenteditable="false" role="textbox"><p>x</p></div>`,
+      "p",
+    ],
+    [
+      "CodeMirror",
+      `<div class="cm-editor"><div class="cm-content" contenteditable="false" role="textbox"><div class="cm-line">x</div></div></div>`,
+      ".cm-line",
+    ],
+  ])(
+    "treats a read-only %s as prose, so its selection gets the selection menu",
+    (_n, html, sel) => {
+      const host = el(html);
+      expect(
+        routeContextMenu({
+          ...base,
+          target: host.querySelector(sel),
+          selectionText: "picked",
+          record: true,
+        }),
+      ).toEqual({ kind: "selection", text: "picked" });
+    },
+  );
 
   it("does not treat a checkbox or button input as editable text", () => {
     const host = el(`<input type="checkbox" />`);

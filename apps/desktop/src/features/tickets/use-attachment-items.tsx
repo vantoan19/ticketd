@@ -5,7 +5,6 @@ import {
   AttachmentActionRows,
   type AttachmentActions,
 } from "@/features/attachments/AttachmentActionRows";
-import { openMenuFromInside } from "@/lib/context-menu-keys";
 import { AttachmentCard } from "@/features/attachments/AttachmentCard";
 import type { Attachment } from "@/lib/api/attachments";
 import { useAvailability } from "@/features/sync-review/availability";
@@ -30,11 +29,7 @@ export function useAttachmentItems(
   );
   return files.map((file) => {
     const card = (
-      <li
-        key={file.id}
-        className="file-card-item"
-        onKeyDown={openMenuFromInside}
-      >
+      <li key={file.id} className="file-card-item">
         <AttachmentCard
           file={file}
           storage={availability.of(file.id)}

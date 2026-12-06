@@ -4,6 +4,7 @@ import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
 import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
 import {
   hasSelectionMenuHandler,
+  isEditableTarget,
   openSelectionMenu,
   RECORD_ATTRIBUTE,
   routeContextMenu,
@@ -81,7 +82,12 @@ export function ContextMenuTarget({
     <ContextMenu
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) openedByKey.current = false;
+        if (!next) {
+          openedByKey.current = false;
+          // The key's native echo arrives while its menu is open; once it has
+          // closed, the next right-click is the person's own.
+          keyOpenedAt.current = -Infinity;
+        }
         onOpenChange?.(next);
       }}
     >
@@ -119,13 +125,19 @@ export function ContextMenuTarget({
         }}
         onKeyDown={(event) => {
           if (disabled || !isContextMenuKey(event)) return;
-          if (event.target !== event.currentTarget) return;
+          // Focus may sit on a control inside the record (a card's Open
+          // button): the record's menu opens under that control. Text fields
+          // keep the key; a nested record has already answered and stopped it.
+          const focused =
+            event.target instanceof HTMLElement
+              ? event.target
+              : event.currentTarget;
+          if (focused !== event.currentTarget && isEditableTarget(focused))
+            return;
           event.preventDefault();
           event.stopPropagation();
-          const box = event.currentTarget.getBoundingClientRect();
-          const icon = event.currentTarget
-            .querySelector("svg")
-            ?.getBoundingClientRect();
+          const box = focused.getBoundingClientRect();
+          const icon = focused.querySelector("svg")?.getBoundingClientRect();
           const synthetic = new MouseEvent("contextmenu", {
             bubbles: true,
             cancelable: true,

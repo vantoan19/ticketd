@@ -28,7 +28,6 @@ import { PathText } from "@/components/ui/path-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { openMenuFromInside } from "@/lib/context-menu-keys";
 import {
   ProjectActionRows,
   ProjectRegisterCheckoutRow,
@@ -557,7 +556,6 @@ export function Projects({
                   >
                     <m.li
                       className="project-row"
-                      onKeyDown={openMenuFromInside}
                       data-open={isOpen || undefined}
                       onFocusCapture={(event) => {
                         focusedRow.current = {

@@ -82,6 +82,28 @@ describe("ContextMenuTarget", () => {
     expect(row().hasAttribute("data-ctx-target")).toBe(false);
   });
 
+  it("opens from Shift+F10 on a control inside the record, with the first row ready", async () => {
+    render(
+      <Row>
+        <button type="button">Open T-1</button>
+        <input aria-label="Rename" />
+      </Row>,
+    );
+    const inner = screen.getByRole("button", { name: "Open T-1" });
+    inner.focus();
+    fireEvent.keyDown(inner, { key: "F10", shiftKey: true });
+    const item = screen.getByRole("menuitem", { name: "Open" });
+    await act(async () => {});
+    expect(document.activeElement).toBe(item);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await act(async () => {});
+    // A text field inside the record keeps the key for itself.
+    const field = screen.getByRole("textbox", { name: "Rename" });
+    field.focus();
+    fireEvent.keyDown(field, { key: "F10", shiftKey: true });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("opens from the ContextMenu key and returns focus to the record on Escape", async () => {
     render(<Row />);
     row().focus();

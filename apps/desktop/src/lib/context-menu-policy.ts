@@ -33,9 +33,14 @@ export type ContextMenuInput = {
 /** Text-entry inputs; buttons, checkboxes and the like have no native edit menu. */
 const NON_TEXT_INPUT =
   "button, checkbox, radio, submit, reset, image, file, range, color";
-/** Editable text: native inputs, contenteditable, PlateJS and CodeMirror. */
+/**
+ * Editable text: native text areas and anything contenteditable, which covers
+ * PlateJS and CodeMirror while they are editable. A read-only editor (a locked
+ * Document, a code block shown for reading) sets contenteditable=false and is
+ * read-only prose, so its selection gets the selection menu.
+ */
 const EDITABLE =
-  "textarea, [contenteditable]:not([contenteditable=false]), [role=textbox], [data-slate-editor], .cm-editor";
+  "textarea, [contenteditable]:not([contenteditable=false]), [role=textbox]:not([contenteditable=false]):not([aria-readonly=true])";
 /** Sandboxed preview frames render their own page and keep their own menu. */
 const PREVIEW = "iframe, embed, object, webview";
 

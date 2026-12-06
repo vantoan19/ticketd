@@ -14,7 +14,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { openMenuFromInside } from "@/lib/context-menu-keys";
 import { AttachmentActionRows } from "@/features/attachments/AttachmentActionRows";
 import { ChatActionRows } from "@/features/chats/ChatActionsMenu";
 import type { ChatActions } from "@/features/chats/use-chat-actions";
@@ -265,7 +264,7 @@ describe("right-click and Shift+F10", () => {
           />
         )}
       >
-        <li onKeyDown={openMenuFromInside}>
+        <li>
           <button type="button" onClick={open}>
             Open plan
           </button>
