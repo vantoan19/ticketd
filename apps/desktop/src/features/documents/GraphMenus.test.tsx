@@ -141,7 +141,27 @@ test("right-clicking the empty canvas offers the zoom control's four actions, an
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Zoom in", "Zoom out", "Zoom to 100%", "Fit to view"]);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "Zoom in" }));
+  ).toEqual(["Zoom in+", "Zoom out−", "Zoom to 100%", "Fit to view"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: /^Zoom in/ }));
   expect(instance.zoomTo).toHaveBeenCalledWith(1.2, { duration: 0 });
+});
+
+test("+ and = zoom in and - zooms out by the menu's step, only in the canvas and never typing or with a modifier", () => {
+  canvas();
+  const region = screen.getByRole("region", { name: "Connections canvas" });
+  const input = document.createElement("input");
+  region.append(input);
+  fireEvent.keyDown(region, { key: "+", shiftKey: true });
+  expect(instance.zoomTo).toHaveBeenLastCalledWith(1.2, { duration: 0 });
+  fireEvent.keyDown(region, { key: "=" });
+  expect(instance.zoomTo).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(region, { key: "-" });
+  expect(instance.zoomTo).toHaveBeenLastCalledWith(1 / 1.2, { duration: 0 });
+  instance.zoomTo.mockClear();
+  fireEvent.keyDown(region, { key: "=", metaKey: true });
+  fireEvent.keyDown(region, { key: "-", ctrlKey: true });
+  fireEvent.keyDown(region, { key: "+", altKey: true });
+  fireEvent.keyDown(input, { key: "+" });
+  fireEvent.keyDown(document.body, { key: "+" });
+  expect(instance.zoomTo).not.toHaveBeenCalled();
 });

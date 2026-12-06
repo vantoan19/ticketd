@@ -22,6 +22,7 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   GraphCanvas,
   GraphCanvasMenuRows,
+  GraphZoomKeys,
   AvailabilityMark,
   GraphIsland,
   GraphLegend,
@@ -875,6 +876,13 @@ export function ContextGraphCanvas({
             size={1}
           />
         </ReactFlow>
+        {(nodes.length > 0 || !!islands?.length) && (
+          <GraphZoomKeys
+            zoom={viewport.zoom}
+            onZoomOut={() => stepZoom(1 / ZOOM_STEP)}
+            onZoomIn={() => stepZoom(ZOOM_STEP)}
+          />
+        )}
       </GraphCanvas>
     </ContextMenuTarget>
   );

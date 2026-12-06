@@ -1,4 +1,11 @@
-import type { ComponentProps, CSSProperties, ReactNode, Ref } from "react";
+import {
+  useEffect,
+  useRef,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   ArrowUpRight,
   Copy,
@@ -20,6 +27,8 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { writeClipboard } from "@/lib/clipboard";
+import { isEditableTarget } from "@/lib/context-menu-policy";
+import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { GRAPH_ZOOM } from "./graph-zoom";
 import "./graph-kit.css";
 
@@ -550,7 +559,7 @@ export function GraphNodeMenuRows({
 
 /**
  * The rows of an empty graph canvas's right-click menu: the same four things
- * the zoom control does. No keys: the canvas has no zoom keys.
+ * the zoom control does. Zoom in and out show the keys `GraphZoomKeys` binds.
  */
 export function GraphCanvasMenuRows({
   zoom,
@@ -569,16 +578,18 @@ export function GraphCanvasMenuRows({
   min?: number;
   max?: number;
 }) {
-  const { Item } = useMenuParts();
+  const { Item, Shortcut } = useMenuParts();
   return (
     <>
       <Item onSelect={onZoomIn} disabled={zoom >= max - 0.001}>
         <Plus aria-hidden="true" />
         Zoom in
+        <Shortcut>{shortcutLabel("graph-zoom-in")}</Shortcut>
       </Item>
       <Item onSelect={onZoomOut} disabled={zoom <= min + 0.001}>
         <Minus aria-hidden="true" />
         Zoom out
+        <Shortcut>{shortcutLabel("graph-zoom-out")}</Shortcut>
       </Item>
       <Item onSelect={onReset}>
         <Scan aria-hidden="true" />
@@ -590,4 +601,54 @@ export function GraphCanvasMenuRows({
       </Item>
     </>
   );
+}
+
+/**
+ * Binds + (or =) and - to the canvas's Zoom in and Zoom out, the keys the
+ * right-click menu shows. Render it inside a `GraphCanvas`: it listens on that
+ * canvas, so the keys work only while focus is inside the graph. They never
+ * fire while typing, nor with Cmd, Ctrl or Alt held (those stay page zoom).
+ * Pass the same handlers and limits as the menu rows, so a key does exactly
+ * what the row does, and nothing at the zoom limits where the row is disabled.
+ */
+export function GraphZoomKeys({
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  min = GRAPH_ZOOM.min,
+  max = GRAPH_ZOOM.max,
+}: {
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  min?: number;
+  max?: number;
+}) {
+  const marker = useRef<HTMLSpanElement>(null);
+  const latest = useRef({ zoom, onZoomIn, onZoomOut, min, max });
+  useEffect(() => {
+    latest.current = { zoom, onZoomIn, onZoomOut, min, max };
+  });
+  useEffect(() => {
+    const canvas = marker.current?.closest<HTMLElement>(
+      '[data-slot="graph-canvas"]',
+    );
+    if (!canvas) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.target instanceof Element && isEditableTarget(event.target))
+        return;
+      const now = latest.current;
+      if (matchesShortcut(event, "graph-zoom-in")) {
+        event.preventDefault();
+        if (now.zoom < now.max - 0.001) now.onZoomIn();
+      } else if (matchesShortcut(event, "graph-zoom-out")) {
+        event.preventDefault();
+        if (now.zoom > now.min + 0.001) now.onZoomOut();
+      }
+    };
+    canvas.addEventListener("keydown", onKeyDown);
+    return () => canvas.removeEventListener("keydown", onKeyDown);
+  }, []);
+  return <span ref={marker} hidden />;
 }

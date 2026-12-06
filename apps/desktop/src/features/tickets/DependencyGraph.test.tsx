@@ -294,9 +294,13 @@ test("right-clicking the empty canvas offers the zoom control's four actions", a
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Zoom in", "Zoom out", "Zoom to 100%", "Fit to view"]);
-  // The canvas has no zoom keys, so the menu shows none.
-  expect(menu.querySelector("[data-slot='context-menu-shortcut']")).toBeNull();
+  ).toEqual(["Zoom in+", "Zoom out−", "Zoom to 100%", "Fit to view"]);
+  // Only the two rows with zoom keys show a hint: + and −.
+  expect(
+    [...menu.querySelectorAll("[data-slot='dropdown-menu-shortcut']")].map(
+      (hint) => hint.textContent,
+    ),
+  ).toEqual(["+", "−"]);
   // A card's own menu is the one that opens over a card.
   fireEvent.keyDown(menu, { key: "Escape" });
 });
