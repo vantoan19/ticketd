@@ -1,6 +1,22 @@
 import { RecordOriginLine } from "./RecordOriginLine";
 import { useContext } from "react";
-import { FileText, MessageSquareText, Pencil, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  FileText,
+  Link2,
+  MessageSquareText,
+  Pencil,
+  Unlink,
+  X,
+} from "lucide-react";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useCopyText } from "@/components/ui/use-copy-text";
+import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { IconButton } from "@/components/ui/icon-button";
 import { FileCard } from "@/features/attachments/FileCard";
@@ -32,6 +48,7 @@ export function DocumentRow({
   cardWidth: number;
 }) {
   const openDocument = useContext(DocumentNavigation);
+  const copy = useCopyText();
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const origin = link.explicit
     ? "Linked"
@@ -74,34 +91,70 @@ export function DocumentRow({
     </IconButton>
   );
   return (
-    <li className="file-card-item">
-      <FileCard
-        ref={ref}
-        glyph={<FileText aria-hidden="true" />}
-        label="DOC"
-        name={link.target_label}
-        caption={`Document · ${caption}`}
-        still={
-          <DocumentPage
-            id={link.target_id}
-            title={link.target_label}
-            wanted={near}
-          />
-        }
-        onOpen={() => openDocument?.(link.target_id)}
-        action={action}
-        width={cardWidth}
-      />
-      <RecordOriginLine
-        parts={[
-          link.origin?.source_label,
-          actorAction("Authored", link.origin) ??
-            (link.target_created_at
-              ? `Created ${relativeDateTime(link.target_created_at)}`
-              : null),
-          actorAction("Linked", link.link_origin),
-        ]}
-      />
-    </li>
+    <ContextMenuTarget
+      label={`${link.target_label} actions`}
+      ring="card"
+      menu={() => (
+        <>
+          {openDocument && (
+            <ContextMenuItem onSelect={() => openDocument(link.target_id)}>
+              <ArrowUpRight aria-hidden />
+              Open
+              <ContextMenuShortcut>↵</ContextMenuShortcut>
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            onSelect={() =>
+              copy(
+                "Markdown link",
+                documentLinkMarkdown(link.target_id, link.target_label),
+              )
+            }
+          >
+            <Link2 aria-hidden />
+            Copy Markdown link
+          </ContextMenuItem>
+          {link.explicit && !readOnly && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem variant="destructive" onSelect={onUnlink}>
+                <Unlink aria-hidden />
+                Detach from ticket
+              </ContextMenuItem>
+            </>
+          )}
+        </>
+      )}
+    >
+      <li className="file-card-item">
+        <FileCard
+          ref={ref}
+          glyph={<FileText aria-hidden="true" />}
+          label="DOC"
+          name={link.target_label}
+          caption={`Document · ${caption}`}
+          still={
+            <DocumentPage
+              id={link.target_id}
+              title={link.target_label}
+              wanted={near}
+            />
+          }
+          onOpen={() => openDocument?.(link.target_id)}
+          action={action}
+          width={cardWidth}
+        />
+        <RecordOriginLine
+          parts={[
+            link.origin?.source_label,
+            actorAction("Authored", link.origin) ??
+              (link.target_created_at
+                ? `Created ${relativeDateTime(link.target_created_at)}`
+                : null),
+            actorAction("Linked", link.link_origin),
+          ]}
+        />
+      </li>
+    </ContextMenuTarget>
   );
 }

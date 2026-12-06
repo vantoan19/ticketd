@@ -41,6 +41,7 @@ import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
+import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
 import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
@@ -565,6 +566,32 @@ function AppContent() {
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // Create ticket from selection: the passage the dialog starts with.
+  const [createSeed, setCreateSeed] = useState<{
+    key: number;
+    body: string;
+    project: string | null;
+  } | null>(null);
+  const seedCount = useRef(0);
+  useEffect(() => {
+    setNewTicketHandler((seed) => {
+      if (editingBlockedReason(workspaceProblem)) return;
+      void (async () => {
+        let project = seed.project ?? null;
+        if (!project && seed.reference)
+          project = await client
+            .showTicket(seed.reference)
+            .then((ticket) => ticket.project_id ?? null)
+            .catch(() => null);
+        createTriggerRef.current = null;
+        setCreateStatus(undefined);
+        seedCount.current += 1;
+        setCreateSeed({ key: seedCount.current, body: seed.body, project });
+        setCreating(true);
+      })();
+    });
+    return () => setNewTicketHandler(null);
+  }, [workspaceProblem]);
   // C opens New ticket over the current view, unless typing or another
   // dialog or menu has the keys (P18).
   useEffect(() => {
@@ -1513,12 +1540,17 @@ function AppContent() {
                                   <CreateTicketDialog
                                     key={`new-ticket:${recoveryGeneration}`}
                                     open={creating}
-                                    onOpenChange={setCreating}
+                                    onOpenChange={(next) => {
+                                      // The passage is consumed by the draft once.
+                                      if (!next) setCreateSeed(null);
+                                      setCreating(next);
+                                    }}
                                     triggerRef={createTriggerRef}
                                     navigation={navigation}
                                     {...(createStatus && {
                                       initialStatus: createStatus,
                                     })}
+                                    {...(createSeed && { seed: createSeed })}
                                     projects={projects}
                                     plans={plans}
                                     create={createTicket}

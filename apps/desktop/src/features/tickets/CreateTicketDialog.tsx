@@ -60,6 +60,12 @@ type CreateTicketDialogProps = {
   open: boolean;
   /** The status a status group's Add action starts the ticket with. */
   initialStatus?: string;
+  /**
+   * A passage to start the description with (Create ticket from selection).
+   * The title stays empty and nothing saves until Create; a new `key` seeds
+   * again, and an unsent draft keeps what it has and gains the passage below.
+   */
+  seed?: { key: number; body: string; project: string | null };
   onOpenChange: (open: boolean) => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
   navigation: { project: string; plan: string };
@@ -94,6 +100,7 @@ function RecoveredCreateTicketDialog({
   triggerRef,
   navigation,
   initialStatus,
+  seed,
   projects,
   plans,
   create,
@@ -162,19 +169,42 @@ function RecoveredCreateTicketDialog({
     if (open && savedDraft && initialStatus && !savedDraft.requestId)
       setDraft({ ...savedDraft, status: initialStatus });
   }
-  if (open && !savedDraft)
-    setDraft({
-      title: "",
-      body: "",
-      status: initialStatus ?? "Todo",
-      project:
-        projects.find(
-          (project) => project.id === navigation.project && !project.archived,
-        )?.id ?? "",
-      plan: navigation.plan,
-      tags: [],
-      restored: false,
-    });
+  const blankDraft = (): Draft => ({
+    title: "",
+    body: "",
+    status: initialStatus ?? "Todo",
+    project:
+      projects.find(
+        (project) => project.id === navigation.project && !project.archived,
+      )?.id ?? "",
+    plan: navigation.plan,
+    tags: [],
+    restored: false,
+  });
+  if (open && !savedDraft) setDraft(blankDraft());
+  const [seeded, setSeeded] = useState(0);
+  if (open && seed && seed.key !== seeded) {
+    setSeeded(seed.key);
+    const base = savedDraft ?? blankDraft();
+    // A ticket already being submitted is not edited under its retry.
+    if (!base.requestId) {
+      const used = base.title.trim() || base.body.trim();
+      const project = projects.find(
+        (candidate) => candidate.id === seed.project && !candidate.archived,
+      );
+      setEditorGeneration((value) => value + 1);
+      setDraft(
+        used
+          ? { ...base, body: `${base.body.trimEnd()}\n\n${seed.body}` }
+          : {
+              ...base,
+              body: seed.body,
+              project: project?.id ?? base.project,
+              restored: false,
+            },
+      );
+    }
+  }
   useEffect(() => {
     if (!open) return;
     let active = true;

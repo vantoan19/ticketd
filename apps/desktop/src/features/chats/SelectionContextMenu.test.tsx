@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChatClientContext } from "@/features/chats/client";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import { createMockChatClient } from "@/features/chats/mock-client";
+import {
+  NEW_CHAT,
+  chatSource,
+  clearQuotes,
+  useQuotes,
+} from "@/features/chats/quotes";
+import { chordLabel, shortcutLabel } from "@/lib/shortcuts";
+import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const written = vi.hoisted(() => ({ text: [] as string[] }));
+vi.mock("@/lib/clipboard", () => ({
+  writeClipboard: async (text: string) => {
+    written.text.push(text);
+    return null;
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  clearQuotes(NEW_CHAT);
+  setNewTicketHandler(null);
+  written.text = [];
+});
+
+function Quotes() {
+  const { quotes } = useQuotes(NEW_CHAT);
+  return (
+    <output aria-label="Quotes">
+      {quotes.map((quote) => `${quote.source}: ${quote.text}`).join("|")}
+    </output>
+  );
+}
+
+function setup() {
+  render(
+    <ChatClientContext value={createMockChatClient({ chats: [] })}>
+      <ChatProvider>
+        <div
+          {...chatSource(
+            "T-KQ12 · Description",
+            { kind: "ticket", id: "t1" },
+            {
+              link: "[T-KQ12](ticketd://ticket/T-KQ12)",
+              project: "p1",
+            },
+          )}
+        >
+          <p>Lock the account after five tries.</p>
+        </div>
+        <p>Elsewhere</p>
+        <Quotes />
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  const prose = screen.getByText("Lock the account after five tries.");
+  act(() => {
+    const range = document.createRange();
+    range.selectNodeContents(prose);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  return prose;
+}
+
+test("right-clicking selected prose opens Copy, quote, Add to chat and Create ticket, and flags the body while open", async () => {
+  const prose = setup();
+  fireEvent.contextMenu(prose, { clientX: 40, clientY: 50 });
+  const menu = await screen.findByRole("menu", { name: "Selection actions" });
+  expect(
+    screen.getAllByRole("menuitem").map((item) => item.textContent),
+  ).toEqual([
+    `Copy${chordLabel(["Mod", "C"])}`,
+    "Copy as Markdown quote",
+    `Add to chat${shortcutLabel("add-to-chat")}`,
+    "Create ticket from selection…",
+  ]);
+  // The floating Add to chat bar steps aside (CSS on this flag) while open.
+  expect(document.body.dataset.ctxOpen).toBe("");
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() => expect(document.body.dataset.ctxOpen).toBeUndefined());
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("a right-click outside the quotable source leaves the menu alone", () => {
+  setup();
+  fireEvent.contextMenu(screen.getByText("Elsewhere"));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("Copy writes the selected text", async () => {
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Copy(?!\s*as)/ }),
+  );
+  await waitFor(() =>
+    expect(written.text).toEqual(["Lock the account after five tries."]),
+  );
+});
+
+test("Copy as Markdown quote writes the selection as a block quote", async () => {
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Copy as Markdown quote" }),
+  );
+  await waitFor(() =>
+    expect(written.text).toEqual(["> Lock the account after five tries."]),
+  );
+});
+
+test("Add to chat reuses the bar: it offers the Chats and quotes the selection into the one picked", async () => {
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Add to chat/ }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New Chat" }));
+  expect(screen.getByRole("status", { name: "Quotes" }).textContent).toBe(
+    "T-KQ12 · Description: Lock the account after five tries.",
+  );
+});
+
+test("Create ticket from selection asks for New ticket with the quote and source link, saving nothing", async () => {
+  const handler = vi.fn();
+  setNewTicketHandler(handler);
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Create ticket from selection…",
+    }),
+  );
+  expect(handler).toHaveBeenCalledWith({
+    body: "> Lock the account after five tries.\n\nSource: [T-KQ12](ticketd://ticket/T-KQ12)\n",
+    project: "p1",
+    reference: "T-KQ12",
+  });
+});

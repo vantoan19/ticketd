@@ -1,6 +1,7 @@
 import { m } from "motion/react";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusIcon } from "./StatusIcon";
@@ -30,6 +31,7 @@ export function ReferenceRow({
   kind,
   animated = false,
   layoutDependency,
+  menu,
 }: {
   reference: string;
   title: string;
@@ -48,8 +50,30 @@ export function ReferenceRow({
   animated?: boolean;
   /** Changes when the list's order does, so the row is measured then only. */
   layoutDependency?: string;
+  /** The row's right-click menu rows, built while it is open. */
+  menu?: { label: string; rows: () => ReactNode };
 }) {
-  return (
+  // The ContextMenu key and Shift+F10 on the focused title open the row's menu.
+  const openMenu = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      !menu ||
+      !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const row = event.currentTarget.closest("li");
+    const box = event.currentTarget.getBoundingClientRect();
+    row?.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: box.left,
+        clientY: box.bottom,
+      }),
+    );
+  };
+  const item = (
     <m.li
       className="reference-row"
       {...(animated && {
@@ -71,7 +95,12 @@ export function ReferenceRow({
       </span>
       <Reference>{reference}</Reference>
       <Tooltip content={title} overflowOnly side="top">
-        <button type="button" className="reference-row-title" onClick={onOpen}>
+        <button
+          type="button"
+          className="reference-row-title"
+          onClick={onOpen}
+          onKeyDown={openMenu}
+        >
           {title}
         </button>
       </Tooltip>
@@ -80,5 +109,12 @@ export function ReferenceRow({
       </span>
       {action && <span className="reference-row-action">{action}</span>}
     </m.li>
+  );
+  return menu ? (
+    <ContextMenuTarget label={menu.label} menu={menu.rows}>
+      {item}
+    </ContextMenuTarget>
+  ) : (
+    item
   );
 }

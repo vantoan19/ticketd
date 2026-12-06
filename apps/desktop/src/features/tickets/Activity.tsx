@@ -52,12 +52,15 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import {
   Bot,
   ChevronRight,
+  Copy,
   FileText,
   History,
   Link2,
@@ -1023,133 +1026,153 @@ function RecoveredActivity({
               <span>New since you last looked</span>
             </li>
           )}
-          <CommentRow
-            layoutDependency={order}
-            transformTemplate={activityRowTransform}
-            arriving={shownThrough !== null && item.timestamp > shownThrough}
-            icon={
-              updateAuthor(item.note) && item.note.origin?.actor !== "Person"
-                ? Bot
-                : MessageSquare
-            }
-            mark={
-              editingHarness(updateAuthor(item.note)) ? (
-                <HarnessMark
-                  harness={editingHarness(updateAuthor(item.note))}
-                  name={updateAuthor(item.note) ?? ""}
-                  decorative
-                />
-              ) : undefined
-            }
-            label={
-              updateAuthor(item.note)
-                ? `Update by ${updateAuthor(item.note)}`
-                : wasEdited(item.note) || item.note.origin
-                  ? "Update"
-                  : "Update by you"
-            }
-            tabIndex={
-              active && item.note.id === targetId && targetNote?.id === targetId
-                ? -1
-                : undefined
-            }
-            aria-label={
-              active && item.note.id === targetId && targetNote?.id === targetId
-                ? "Selected update"
-                : undefined
-            }
-            data-update-id={item.note.id}
-            data-open={confirmDelete === item.note.id || undefined}
-            header={
-              // One line: who · when · edited, then Latest (DB-12, DB-18).
-              <span className="activity-author">
-                <strong>
-                  {updateAuthor(item.note) ??
-                    (wasEdited(item.note) || item.note.origin
-                      ? "Update"
-                      : "You")}
-                </strong>
-                <SubAgentCredit
-                  credit={item.note.credited_to}
-                  reference={reference}
-                />
-                <span aria-hidden="true">·</span>
-                <Time value={item.note.reported_at} />
-                {isNewUpdate(item.note, seenTime) && <NewUpdateDot />}
-                {item.note.updated_at !== item.note.reported_at && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <Tooltip
-                      content={[
-                        `Edited ${formatDateTime(item.note.updated_at)}`,
-                        item.note.editing_agent &&
-                          `by ${item.note.editing_agent}`,
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                    >
-                      <span tabIndex={0}>edited</span>
-                    </Tooltip>
-                  </>
-                )}
-                <Presence initial={false}>
-                  {item.note.id === latestBadgeId && (
-                    <m.span
-                      key="latest"
-                      exit={{ opacity: 0, transition: exitTransition() }}
-                    >
-                      <Badge size="sm">Latest</Badge>
-                    </m.span>
-                  )}
-                </Presence>
-              </span>
-            }
-            actions={
-              !trashed &&
-              edit?.id !== item.note.id && (
-                <UpdateActions {...updateActions} note={item.note} />
-              )
-            }
-          >
-            <RecordOriginLine
-              parts={[
-                originContext(item.note.origin),
-                !item.note.origin &&
-                wasEdited(item.note) &&
-                item.note.editing_agent
-                  ? `Last edited by ${item.note.editing_agent}`
-                  : null,
-              ]}
-            />
-            {edit?.id === item.note.id ? (
-              // Edit in place: the row's body becomes the editor (DB-08).
-              editForm(edit, item.note.brief)
-            ) : (
-              <div
-                {...chatSource(`${reference} · Update`, {
-                  kind: "ticket",
-                  id: ticketId,
-                })}
-              >
-                <div className="markdown-preview activity-note">
-                  <Clamp
-                    lines={updateClampLines(
-                      item.note.brief,
-                      view === "updates" ? 6 : 8,
-                    )}
-                  >
-                    <MarkdownDocument
-                      source={item.note.brief}
-                      select={select}
-                      revision={revision}
-                      attachmentCards
-                    />
-                  </Clamp>
-                </div>
-              </div>
+          <ContextMenuTarget
+            label="Update actions"
+            disabled={trashed || edit?.id === item.note.id || pending}
+            menu={() => (
+              <UpdateRows
+                note={item.note}
+                editing={Boolean(edit)}
+                onReply={updateActions.onReply}
+                onEdit={updateActions.onEdit}
+                // Delete asks in the popover anchored to the row's "…".
+                onDelete={() => updateActions.onConfirm(item.note.id, true)}
+              />
             )}
-            {detailsFor(item.note.supporting_document_id)}
-          </CommentRow>
+          >
+            <CommentRow
+              layoutDependency={order}
+              transformTemplate={activityRowTransform}
+              arriving={shownThrough !== null && item.timestamp > shownThrough}
+              icon={
+                updateAuthor(item.note) && item.note.origin?.actor !== "Person"
+                  ? Bot
+                  : MessageSquare
+              }
+              mark={
+                editingHarness(updateAuthor(item.note)) ? (
+                  <HarnessMark
+                    harness={editingHarness(updateAuthor(item.note))}
+                    name={updateAuthor(item.note) ?? ""}
+                    decorative
+                  />
+                ) : undefined
+              }
+              label={
+                updateAuthor(item.note)
+                  ? `Update by ${updateAuthor(item.note)}`
+                  : wasEdited(item.note) || item.note.origin
+                    ? "Update"
+                    : "Update by you"
+              }
+              tabIndex={
+                active &&
+                item.note.id === targetId &&
+                targetNote?.id === targetId
+                  ? -1
+                  : undefined
+              }
+              aria-label={
+                active &&
+                item.note.id === targetId &&
+                targetNote?.id === targetId
+                  ? "Selected update"
+                  : undefined
+              }
+              data-update-id={item.note.id}
+              data-open={confirmDelete === item.note.id || undefined}
+              header={
+                // One line: who · when · edited, then Latest (DB-12, DB-18).
+                <span className="activity-author">
+                  <strong>
+                    {updateAuthor(item.note) ??
+                      (wasEdited(item.note) || item.note.origin
+                        ? "Update"
+                        : "You")}
+                  </strong>
+                  <SubAgentCredit
+                    credit={item.note.credited_to}
+                    reference={reference}
+                  />
+                  <span aria-hidden="true">·</span>
+                  <Time value={item.note.reported_at} />
+                  {isNewUpdate(item.note, seenTime) && <NewUpdateDot />}
+                  {item.note.updated_at !== item.note.reported_at && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <Tooltip
+                        content={[
+                          `Edited ${formatDateTime(item.note.updated_at)}`,
+                          item.note.editing_agent &&
+                            `by ${item.note.editing_agent}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                      >
+                        <span tabIndex={0}>edited</span>
+                      </Tooltip>
+                    </>
+                  )}
+                  <Presence initial={false}>
+                    {item.note.id === latestBadgeId && (
+                      <m.span
+                        key="latest"
+                        exit={{ opacity: 0, transition: exitTransition() }}
+                      >
+                        <Badge size="sm">Latest</Badge>
+                      </m.span>
+                    )}
+                  </Presence>
+                </span>
+              }
+              actions={
+                !trashed &&
+                edit?.id !== item.note.id && (
+                  <UpdateActions {...updateActions} note={item.note} />
+                )
+              }
+            >
+              <RecordOriginLine
+                parts={[
+                  originContext(item.note.origin),
+                  !item.note.origin &&
+                  wasEdited(item.note) &&
+                  item.note.editing_agent
+                    ? `Last edited by ${item.note.editing_agent}`
+                    : null,
+                ]}
+              />
+              {edit?.id === item.note.id ? (
+                // Edit in place: the row's body becomes the editor (DB-08).
+                editForm(edit, item.note.brief)
+              ) : (
+                <div
+                  {...chatSource(
+                    `${reference} · Update`,
+                    { kind: "ticket", id: ticketId },
+                    { link: `[${reference}](ticketd://ticket/${reference})` },
+                  )}
+                >
+                  <div className="markdown-preview activity-note">
+                    <Clamp
+                      lines={updateClampLines(
+                        item.note.brief,
+                        view === "updates" ? 6 : 8,
+                      )}
+                    >
+                      <MarkdownDocument
+                        source={item.note.brief}
+                        select={select}
+                        revision={revision}
+                        attachmentCards
+                      />
+                    </Clamp>
+                  </div>
+                </div>
+              )}
+              {detailsFor(item.note.supporting_document_id)}
+            </CommentRow>
+          </ContextMenuTarget>
         </Fragment>
       )
     ) : (
@@ -1556,6 +1579,49 @@ function SubAgentCredit({
 }
 
 /**
+ * An update's rows, written once for its "…" menu and its right-click menu:
+ * Reply, Edit update, Copy text, then Delete update… (it asks in a popover
+ * anchored to the row's "…").
+ */
+function UpdateRows({
+  note,
+  editing,
+  onReply,
+  onEdit,
+  onDelete,
+}: {
+  note: AuthoredActivity;
+  editing: boolean;
+  onReply: (brief: string) => void;
+  onEdit: (note: AuthoredActivity) => void;
+  onDelete: () => void;
+}) {
+  const { Item, Separator } = useMenuParts();
+  const copy = useCopyText();
+  return (
+    <>
+      <Item disabled={editing} onSelect={() => onReply(note.brief)}>
+        <Reply aria-hidden="true" />
+        Reply
+      </Item>
+      <Item disabled={editing} onSelect={() => onEdit(note)}>
+        <Pencil aria-hidden="true" />
+        Edit update
+      </Item>
+      <Item onSelect={() => copy("update text", note.brief)}>
+        <Copy aria-hidden="true" />
+        Copy text
+      </Item>
+      <Separator />
+      <Item variant="destructive" onSelect={onDelete}>
+        <Trash2 aria-hidden="true" />
+        Delete update…
+      </Item>
+    </>
+  );
+}
+
+/**
  * An update's "…" (Reply, Edit update, Delete update), revealed on row hover
  * and focus. Delete asks in a small popover anchored to the same "…" (P7).
  */
@@ -1643,27 +1709,15 @@ function UpdateActions({
             if (focusReplied()) event.preventDefault();
           }}
         >
-          <DropdownMenuItem
-            disabled={editing}
-            onSelect={() => onReply(note.brief)}
-          >
-            <Reply aria-hidden="true" />
-            Reply
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
-            <Pencil aria-hidden="true" />
-            Edit update
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => {
+          <UpdateRows
+            note={note}
+            editing={editing}
+            onReply={onReply}
+            onEdit={onEdit}
+            onDelete={() => {
               requested.current = true;
             }}
-          >
-            <Trash2 aria-hidden="true" />
-            Delete update
-          </DropdownMenuItem>
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </span>

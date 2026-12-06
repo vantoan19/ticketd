@@ -11,6 +11,8 @@ import {
   Workflow,
   Trash2,
   SquarePen,
+  ArrowUpRight,
+  CheckCheck,
   Folder,
   Layers,
   FileText,
@@ -74,6 +76,10 @@ import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { inboxClient } from "@/lib/api/inbox";
+import { useInboxAction } from "@/features/tickets/use-inbox-action";
 import { Kbd } from "@/components/ui/kbd";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
@@ -87,6 +93,66 @@ const mainPane = {
   },
   set current(_element: HTMLElement | null) {},
 };
+
+/**
+ * A sidebar nav item's right-click menu: Open, then the item's one quick
+ * action when it has one (New ticket, New Chat, Mark all as read).
+ */
+function SidebarNavMenu({
+  label,
+  onOpen,
+  action,
+  children,
+}: {
+  label: string;
+  onOpen: () => void;
+  action?: {
+    label: string;
+    icon: ReactNode;
+    run: () => void;
+    disabled?: boolean;
+    reason?: string;
+  };
+  children: ReactElement;
+}) {
+  return (
+    <ContextMenuTarget
+      label={`${label} actions`}
+      menu={() => <SidebarNavRows onOpen={onOpen} action={action} />}
+    >
+      {children}
+    </ContextMenuTarget>
+  );
+}
+
+function SidebarNavRows({
+  onOpen,
+  action,
+}: {
+  onOpen: () => void;
+  action: Parameters<typeof SidebarNavMenu>[0]["action"];
+}) {
+  const { Item, Shortcut } = useMenuParts();
+  return (
+    <>
+      <Item onSelect={onOpen}>
+        <ArrowUpRight aria-hidden="true" />
+        Open
+        <Shortcut>↵</Shortcut>
+      </Item>
+      {action && (
+        <Item
+          disabled={action.disabled ?? false}
+          {...(action.reason && { reason: action.reason })}
+          onSelect={action.run}
+        >
+          {action.icon}
+          {action.label}
+        </Item>
+      )}
+    </>
+  );
+}
 
 /** A secondary, trailing count; it is part of the row's name for assistive technology. */
 function SidebarCount({ value }: { value: number }) {
@@ -303,6 +369,27 @@ export function WorkspaceSidebar({
     };
   }, [plans, change]);
   const attention = useInboxAttention();
+  const { perform: performInbox } = useInboxAction(
+    () => attention?.reload(),
+    undefined,
+    true,
+  );
+  const unreadEntries = attention?.entries.filter((entry) => !entry.read) ?? [];
+  const markAllRead = () => {
+    const ids = unreadEntries.map((entry) => entry.id);
+    if (!ids.length) return;
+    void performInbox(
+      "Marked Inbox entries read",
+      async () => {
+        for (let start = 0; start < ids.length; start += 100)
+          await inboxClient.setRead(ids.slice(start, start + 100), true);
+      },
+      async () => {
+        for (let start = 0; start < ids.length; start += 100)
+          await inboxClient.setRead(ids.slice(start, start + 100), false);
+      },
+    );
+  };
   const needsCount = attention?.needsCount ?? 0;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount
@@ -476,44 +563,76 @@ export function WorkspaceSidebar({
           <nav aria-label="Workspace views" className="sidebar-nav">
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={view === "inbox"}
-                  tooltip={inboxLabel}
-                  aria-label={inboxLabel}
-                  onClick={() => setView("inbox")}
+                <SidebarNavMenu
+                  label="Inbox"
+                  onOpen={() => setView("inbox")}
+                  action={{
+                    label: "Mark all as read",
+                    icon: <CheckCheck aria-hidden="true" />,
+                    run: markAllRead,
+                    disabled: unreadEntries.length === 0,
+                    ...(unreadEntries.length === 0 && {
+                      reason: "Nothing unread.",
+                    }),
+                  }}
                 >
-                  <Inbox size={16} />{" "}
-                  <span className="sidebar-label">Inbox</span>
-                  {(needsCount > 0 || unread) && (
-                    <span className="sidebar-count" aria-hidden="true">
-                      <StatusDot
-                        tone={needsCount ? "attention" : "unread"}
-                        size={6}
-                      />
-                      {needsCount > 0 && (
-                        <CrossfadeText>{String(needsCount)}</CrossfadeText>
-                      )}
-                    </span>
-                  )}
-                </SidebarMenuButton>
+                  <SidebarMenuButton
+                    isActive={view === "inbox"}
+                    tooltip={inboxLabel}
+                    aria-label={inboxLabel}
+                    onClick={() => setView("inbox")}
+                  >
+                    <Inbox size={16} />{" "}
+                    <span className="sidebar-label">Inbox</span>
+                    {(needsCount > 0 || unread) && (
+                      <span className="sidebar-count" aria-hidden="true">
+                        <StatusDot
+                          tone={needsCount ? "attention" : "unread"}
+                          size={6}
+                        />
+                        {needsCount > 0 && (
+                          <CrossfadeText>{String(needsCount)}</CrossfadeText>
+                        )}
+                      </span>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarNavMenu>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={
-                    navigation.kind === "all" &&
-                    navigation.project === "all" &&
-                    !navigation.plan &&
-                    view === "tickets"
-                  }
-                  tooltip="All tickets"
-                  onClick={() => scope("all")}
+                <SidebarNavMenu
+                  label="All tickets"
+                  onOpen={() => scope("all")}
+                  action={{
+                    label: "New ticket",
+                    icon: <SquarePen aria-hidden="true" />,
+                    run: () => {
+                      if (createDisabledReason) return;
+                      createTriggerRef.current = null;
+                      setCreating(true);
+                    },
+                    disabled: !!createDisabledReason,
+                    ...(createDisabledReason && {
+                      reason: createDisabledReason,
+                    }),
+                  }}
                 >
-                  <ListTodo size={16} />{" "}
-                  <span className="sidebar-label">All tickets</span>
-                  {counts?.total !== undefined && (
-                    <SidebarCount value={counts.total} />
-                  )}
-                </SidebarMenuButton>
+                  <SidebarMenuButton
+                    isActive={
+                      navigation.kind === "all" &&
+                      navigation.project === "all" &&
+                      !navigation.plan &&
+                      view === "tickets"
+                    }
+                    tooltip="All tickets"
+                    onClick={() => scope("all")}
+                  >
+                    <ListTodo size={16} />{" "}
+                    <span className="sidebar-label">All tickets</span>
+                    {counts?.total !== undefined && (
+                      <SidebarCount value={counts.total} />
+                    )}
+                  </SidebarMenuButton>
+                </SidebarNavMenu>
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -540,27 +659,39 @@ export function WorkspaceSidebar({
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={view === "chats"}
-                  tooltip={chatsLabel}
-                  aria-label={chatsName}
-                  onClick={() => setView("chats")}
+                <SidebarNavMenu
+                  label="Chats"
+                  onOpen={() => setView("chats")}
+                  action={{
+                    label: "New Chat",
+                    icon: <SquarePen aria-hidden="true" />,
+                    run: () => chat.requestChat({ kind: "new" }),
+                  }}
                 >
-                  <MessagesSquare size={16} />{" "}
-                  <span className="sidebar-label">Chats</span>
-                  {(working > 0 || unreadChats > 0) && (
-                    <span className="sidebar-count" aria-hidden="true">
-                      {working > 0 && (
-                        <LoaderCircle
-                          className="sidebar-working animate-spin"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {working > 0 && <span>{working}</span>}
-                      {unreadChats > 0 && <StatusDot tone="unread" size={6} />}
-                    </span>
-                  )}
-                </SidebarMenuButton>
+                  <SidebarMenuButton
+                    isActive={view === "chats"}
+                    tooltip={chatsLabel}
+                    aria-label={chatsName}
+                    onClick={() => setView("chats")}
+                  >
+                    <MessagesSquare size={16} />{" "}
+                    <span className="sidebar-label">Chats</span>
+                    {(working > 0 || unreadChats > 0) && (
+                      <span className="sidebar-count" aria-hidden="true">
+                        {working > 0 && (
+                          <LoaderCircle
+                            className="sidebar-working animate-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {working > 0 && <span>{working}</span>}
+                        {unreadChats > 0 && (
+                          <StatusDot tone="unread" size={6} />
+                        )}
+                      </span>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarNavMenu>
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton

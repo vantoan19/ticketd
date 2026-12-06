@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -59,6 +60,46 @@ test("adds and removes a verification result", async () => {
     { button: 0, ctrlKey: false },
   );
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await waitFor(() =>
+    expect(screen.queryByText("Unit tests passed")).toBeNull(),
+  );
+  view.unmount();
+});
+
+test("right-clicking evidence offers Edit, Copy and Delete, and Delete keeps its Undo", async () => {
+  const view = render(<OpenEvidence reference="T-KQ1" />);
+  Element.prototype.scrollIntoView = vi.fn();
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Type" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: /^Verification/ }));
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "Tests" },
+  });
+  fireEvent.change(screen.getByLabelText("What was checked and its outcome"), {
+    target: { value: "Unit tests passed" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  await screen.findByText("Unit tests passed");
+  // The save settles after the row appears; a pending row has no menu.
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Actions for Tests",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.contextMenu(screen.getByText("Tests", { selector: "strong" }));
+  const menu = await screen.findByRole("menu", { name: "Tests actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Edit", "Copy", "Delete"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
   await waitFor(() =>
     expect(screen.queryByText("Unit tests passed")).toBeNull(),
   );
