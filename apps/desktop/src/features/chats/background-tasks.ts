@@ -129,6 +129,13 @@ export function detailsSignal(
       count,
       words: `Failed · ${running} still running`,
     };
+  // An interrupted turn is not masked by its tasks, like a failed one (Rank: Failed).
+  if (chat.activity === "interrupted")
+    return {
+      signal: "attention",
+      count,
+      words: `Interrupted · ${running} still running`,
+    };
   if (chat.activity === "working" || chat.activity === "waiting")
     return { signal: "working", count, words: `Working · ${count} running` };
   if (tasks.some(holdsMonitoring))

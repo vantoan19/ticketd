@@ -244,6 +244,17 @@ test("Failed stays unmasked while tasks run", async () => {
   ).toBe("attention");
 });
 
+test("an interrupted Turn is not masked by its running tasks on the header toggle", async () => {
+  await open(chatOf([shell, second], { activity: "interrupted" }));
+  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  expect(toggle.getAttribute("aria-label")).toBe(
+    "Show Chat details. Interrupted · 2 background tasks still running",
+  );
+  expect(
+    toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
+  ).toBe("attention");
+});
+
 test("a monitor beside a Chat that is done shows a quiet count, not a status", async () => {
   await open(chatOf([monitor]));
   const row = screen.getByRole("button", { name: /^Run the checks/ });
