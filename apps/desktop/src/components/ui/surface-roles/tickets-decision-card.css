@@ -40,13 +40,34 @@
 
 .ticket-report-meta .ui-button,
 .ticket-report-proof .ui-button,
+.ticket-review-ribbon-actions .ui-button,
 .ticket-decision-report .ui-clamp-toggle .ui-button {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
 
-.ticket-report-meta .ui-button {
+.ticket-report-meta .ui-button,
+.ticket-review-ribbon-actions .ui-button {
   color: var(--foreground);
+}
+
+.ticket-review-ribbon {
+  background: var(--well);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.ticket-review-ribbon-who {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.ticket-review-ribbon-state {
+  color: var(--icon-caution);
+  font-weight: 500;
 }
 
 .ticket-decision-report .ui-clamp-toggle .ui-button {

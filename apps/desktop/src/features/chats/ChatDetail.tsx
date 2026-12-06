@@ -2070,9 +2070,19 @@ export function ChatDetail({
       {error && !snapshot && <FailureState failure={error} onRetry={retry} />}
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
-        <p className="chat-list-empty" role="status">
-          Opening the Chat…
-        </p>
+        <div
+          className="chat-opening"
+          role="status"
+          aria-label="Opening the Chat"
+          aria-busy="true"
+        >
+          <span className="sr-only">Opening the Chat…</span>
+          <LoaderCircle
+            size={18}
+            className="chat-spin text-muted-foreground"
+            aria-hidden="true"
+          />
+        </div>
       )}
       {snapshot && (
         <BackgroundTasksContext value={taskContext}>

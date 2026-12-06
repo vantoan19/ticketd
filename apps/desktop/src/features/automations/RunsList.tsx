@@ -149,7 +149,8 @@ export function AllRunsList({
   openId: string | null;
   onOpen: (runId: string) => void;
 }) {
-  if (runs.length === 0) return <p className="chat-list-empty">No runs yet.</p>;
+  if (runs.length === 0)
+    return <EmptyState size="hint" className="my-12" title="No runs yet." />;
   return (
     <>
       <div className="chat-rows" {...enter(1)}>

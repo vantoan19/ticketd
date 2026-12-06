@@ -757,9 +757,11 @@ test.each([
       "disabled",
       false,
     );
-    const worker = screen.getByRole("region", {
+    expect(document.querySelectorAll(".ticket-decision-card")).toHaveLength(1);
+    const worker = card.getByRole("region", {
       name: state === "working" ? "Working" : "Interrupted",
     });
+    expect(worker.classList.contains("ticket-review-ribbon")).toBe(true);
     expect(worker.textContent).toContain("Compare traces");
     if (unidentified)
       expect(worker.textContent).toContain("Sub-agent unidentified");
