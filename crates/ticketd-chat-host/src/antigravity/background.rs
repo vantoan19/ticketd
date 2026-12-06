@@ -35,6 +35,8 @@ struct Execute {
     background: bool,
     /// Bytes of output already told. `rawOutput.output` is the whole output so far.
     told: usize,
+    /// The last exit code any update reported: a final status may come without one.
+    exit_code: Option<i64>,
 }
 
 #[derive(Default)]
@@ -55,6 +57,7 @@ impl Executes {
         status: Option<acp::ToolCallStatus>,
         tool: Option<&Tool>,
         raw: Option<&Value>,
+        content: Option<String>,
         events: &mut Vec<EventKind>,
     ) {
         let status = status.or_else(|| tool.map(Tool::status));
@@ -63,22 +66,36 @@ impl Executes {
             Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
         );
         let facts = raw.map(raw_facts);
+        // Output may come as ACP `content` with no `rawOutput`: the Step shows it, so the
+        // task's log does too.
+        let reported = facts
+            .as_ref()
+            .and_then(|facts| facts.output.clone())
+            .or(content)
+            .or_else(|| tool.and_then(Tool::content_output).map(str::to_owned));
         let Some(call) = self.calls.get_mut(id) else {
-            if tool.is_some_and(Tool::is_execute) && !finished {
+            // A call that has not started (`pending`) is no task yet: it is admitted by the
+            // update that says it runs.
+            if tool.is_some_and(Tool::is_execute) && status == Some(acp::ToolCallStatus::InProgress)
+            {
                 let mut call = Execute {
                     owner: child_of(id).map(str::to_owned),
                     command: tool.and_then(Tool::command),
                     background: false,
                     told: 0,
+                    exit_code: facts.as_ref().and_then(|facts| facts.exit_code),
                 };
-                if let Some(text) = facts.as_ref().and_then(|facts| facts.output.as_deref()) {
+                if let Some(text) = &reported {
                     call.told = text.len();
                 }
                 self.calls.insert(id.clone(), call);
             }
             return;
         };
-        if let Some(text) = facts.as_ref().and_then(|facts| facts.output.as_deref()) {
+        if let Some(code) = facts.as_ref().and_then(|facts| facts.exit_code) {
+            call.exit_code = Some(code);
+        }
+        if let Some(text) = reported.as_deref() {
             if call.background {
                 if let Some(delta) = call.delta(text) {
                     events.push(output(id, delta));
@@ -94,7 +111,7 @@ impl Executes {
             events.push(end(
                 id,
                 status == Some(acp::ToolCallStatus::Failed),
-                facts.and_then(|facts| facts.exit_code),
+                facts.and_then(|facts| facts.exit_code).or(call.exit_code),
             ));
         }
     }

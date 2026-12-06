@@ -325,7 +325,17 @@ impl Tool {
 
     /// The tail of the output the call has reported so far.
     pub(super) fn output(&self) -> Option<&str> {
-        self.raw_output.as_deref()
+        self.raw_output
+            .as_deref()
+            .or(self.content_output.as_deref())
+    }
+
+    /// The text the call reported as ACP `content`, when it reported no `rawOutput`.
+    pub(super) fn content_output(&self) -> Option<&str> {
+        self.raw_output
+            .is_none()
+            .then_some(self.content_output.as_deref())
+            .flatten()
     }
 
     pub(super) fn merge(&mut self, mut update: acp::ToolCallUpdateFields) {
@@ -340,7 +350,10 @@ impl Tool {
         }
         if let Some(output) = update.raw_output.take() {
             let facts = raw_facts(&output);
-            self.raw_output = facts.output.as_deref().map(output_tail);
+            // An update with no output string says nothing about the output so far.
+            if let Some(output) = facts.output.as_deref() {
+                self.raw_output = Some(output_tail(output));
+            }
             self.native.raw_output = facts.exit_code.map(|code| json!({"exit_code": code}));
         }
         if let Some(content) = update.content.take() {
@@ -351,18 +364,7 @@ impl Tool {
                     _ => None,
                 })
                 .collect();
-            let texts: Vec<_> = content
-                .iter()
-                .filter_map(|part| match part {
-                    acp::ToolCallContent::Content(content)
-                        if let acp::ContentBlock::Text(text) = &content.content =>
-                    {
-                        Some(text.text.as_str())
-                    }
-                    _ => None,
-                })
-                .collect();
-            self.content_output = (!texts.is_empty()).then(|| output_tail(&texts.join("\n")));
+            self.content_output = content_text(&content);
         }
         self.native.update(update);
     }
@@ -674,6 +676,22 @@ pub(super) fn raw_facts(raw: &Value) -> RawFacts {
             .as_i64()
             .or_else(|| raw["exitCode"].as_i64()),
     }
+}
+
+/// The text parts of an update's `content`, joined and cut like any other output.
+pub(super) fn content_text(content: &[acp::ToolCallContent]) -> Option<String> {
+    let texts: Vec<_> = content
+        .iter()
+        .filter_map(|part| match part {
+            acp::ToolCallContent::Content(content)
+                if let acp::ContentBlock::Text(text) = &content.content =>
+            {
+                Some(text.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    (!texts.is_empty()).then(|| output_tail(&texts.join("\n")))
 }
 
 fn output_tail(output: &str) -> String {

@@ -5723,14 +5723,166 @@ async fn each_planner_advance_promotes_a_running_command() {
         )
         .await;
         send(&mut peer, &advance).await;
+        // The advance alone promotes it: the start arrives before the Prompt replies.
+        let promoted = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = opened.events.recv().await.expect("event stream closed");
+                if let EventKind::BackgroundTaskStarted(start) = event.kind {
+                    return start;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{advance}: no start before the reply"));
+        assert_eq!(promoted.task.0, "tool-1");
         reply(&mut peer, &prompt, "end_turn").await;
         let (_, events) = prompt_end(&mut opened.events, "bg").await;
-        let found = tasks(&events);
-        assert_eq!(found.len(), 1, "{advance}: {events:?}");
-        assert_eq!(started(found[0]).task.0, "tool-1");
-        // The advance came first: the start precedes the reply's own events.
+        assert!(tasks(&events).is_empty(), "{advance}: {events:?}");
         opened.runtime.close().await;
     }
+}
+
+fn content_frame(kind: &str, id: &str, status: &str, text: &str) -> Value {
+    let mut frame = execute_frame(kind, id, status, None);
+    frame["params"]["update"]["content"] =
+        json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+    frame
+}
+
+#[tokio::test]
+async fn a_command_that_has_not_started_is_no_task_until_it_runs() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "pending", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Waiting.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    assert!(tasks(&events).is_empty(), "{events:?}");
+    opened.runtime.close().await;
+
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "pending", None),
+    )
+    .await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call_update", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Waiting.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    assert_eq!(tasks(&events).len(), 1, "{events:?}");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn output_an_update_without_output_leaves_behind_still_reaches_the_task_log() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call",
+            "tool-1",
+            "in_progress",
+            Some(json!({"output": "first\n"})),
+        ),
+    )
+    .await;
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "in_progress",
+            Some(json!({"status": "running"})),
+        ),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    let found = tasks(&events);
+    assert_eq!(found.len(), 2, "{events:?}");
+    assert_eq!(told(found[1]), "first\n");
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "in_progress",
+            Some(json!({"output": "first\nsecond\n"})),
+        ),
+    )
+    .await;
+    assert_eq!(
+        told(&next_tasks(&mut opened.events, 1).await[0]),
+        "second\n"
+    );
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn output_reported_only_as_content_reaches_the_task_log() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &content_frame("tool_call", "tool-1", "in_progress", "hi\n"),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, events) = prompt_end(&mut opened.events, "bg").await;
+    let found = tasks(&events);
+    assert_eq!(found.len(), 2, "{events:?}");
+    assert_eq!(told(found[1]), "hi\n");
+    // Between Prompts, a content-only update extends it.
+    send(
+        &mut peer,
+        &content_frame("tool_call_update", "tool-1", "in_progress", "hi\nmore\n"),
+    )
+    .await;
+    assert_eq!(told(&next_tasks(&mut opened.events, 1).await[0]), "more\n");
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_final_status_without_an_exit_code_keeps_the_last_one_reported() {
+    let (mut peer, mut opened, prompt) = prompting().await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call", "tool-1", "in_progress", None),
+    )
+    .await;
+    send(&mut peer, &text_update("agent_message_chunk", "Later.")).await;
+    reply(&mut peer, &prompt, "end_turn").await;
+    let (_, before) = prompt_end(&mut opened.events, "bg").await;
+    assert_eq!(tasks(&before).len(), 1);
+    send(
+        &mut peer,
+        &execute_frame(
+            "tool_call_update",
+            "tool-1",
+            "in_progress",
+            Some(json!({"exit_code": 3})),
+        ),
+    )
+    .await;
+    send(
+        &mut peer,
+        &execute_frame("tool_call_update", "tool-1", "completed", None),
+    )
+    .await;
+    let after = next_tasks(&mut opened.events, 1).await;
+    let end = ended(&after[0]);
+    assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
+    assert_eq!(end.exit_code, Some(3));
+    opened.runtime.close().await;
 }
 
 #[tokio::test]

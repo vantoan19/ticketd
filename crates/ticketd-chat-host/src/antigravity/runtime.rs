@@ -1005,6 +1005,11 @@ impl Session {
                     update.fields.status,
                     None,
                     update.fields.raw_output.as_ref(),
+                    update
+                        .fields
+                        .content
+                        .as_deref()
+                        .and_then(steps::content_text),
                     &mut events,
                 );
             }
@@ -1133,6 +1138,7 @@ impl Session {
                             None,
                             prompt.tools.get(&id),
                             raw.as_ref(),
+                            None,
                             &mut events,
                         );
                     }
@@ -1212,6 +1218,7 @@ impl Session {
                             status,
                             prompt.tools.get(&id),
                             raw.as_ref(),
+                            None,
                             &mut events,
                         );
                         if let Some(caller) = &owner_child
