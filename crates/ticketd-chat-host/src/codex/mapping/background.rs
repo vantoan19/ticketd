@@ -8,9 +8,10 @@
 //! the owner is the sub-agent whose thread it runs on (`None` for the Chat's own thread).
 //!
 //! What makes one:
-//! - a command with a process still running when its turn completes or fails (not when the
-//!   turn was interrupted: ticketd cleans a child's terminals then, and `list` settles the
-//!   rest);
+//! - a command with a process still running when its turn completes, fails or is interrupted
+//!   on the Chat's thread (an interrupt does not end Codex's terminals), or completes or
+//!   fails on a sub-agent's (a stopped one has its terminals cleaned, and `list` settles
+//!   the rest);
 //! - a process `terminalInteraction` names after its own turn is over, or one ticketd never
 //!   saw start;
 //! - a terminal `thread/backgroundTerminals/list` reports.
@@ -68,7 +69,9 @@ struct Round {
     id: u64,
     /// Chains of pages not yet finished.
     pending: usize,
-    running: Vec<BackgroundTaskStart>,
+    /// What the pages listed, held back until every page is in: a failed round registers
+    /// nothing, and a command that ends meanwhile is dropped from it.
+    found: Vec<(BackgroundTaskStart, Task)>,
     failed: bool,
 }
 
@@ -80,9 +83,6 @@ pub(in crate::codex) struct Tracker {
     commands: Vec<Command>,
     /// By task id (see [`task_id`]).
     tasks: HashMap<String, Task>,
-    /// The `processId` of every task this session made, kept after it ends: a stop may
-    /// still reach for one a moment after it was cleaned.
-    processes: HashMap<String, String>,
     rounds: u64,
     round: Option<Round>,
     outbox: Vec<(String, Value, Call)>,
@@ -92,14 +92,19 @@ impl Tracker {
     pub(super) fn clear(&mut self) {
         self.commands.clear();
         self.tasks.clear();
-        self.processes.clear();
         self.round = None;
         self.outbox.clear();
     }
 
     fn track(&mut self, id: String, task: Task) {
-        self.processes.insert(id.clone(), task.process.clone());
         self.tasks.insert(id, task);
+    }
+
+    /// A task ended: a round still collecting must not publish it as running.
+    fn forget_listed(&mut self, keep: impl Fn(&BackgroundTaskStart, &Task) -> bool) {
+        if let Some(round) = self.round.as_mut() {
+            round.found.retain(|(start, task)| keep(start, task));
+        }
     }
 
     fn task_of_item(&self, item: &str) -> Option<&str> {
@@ -165,13 +170,15 @@ impl Session {
         item: &Value,
         completed: bool,
     ) -> Vec<EventKind> {
-        let (Some(process), Some(id)) = (
-            text(item, &["processId"]).filter(|process| !process.is_empty()),
-            text(item, &["id"]),
-        ) else {
+        let Some(id) = text(item, &["id"]) else {
             return Vec::new();
         };
+        // A completion may omit the process id: it still ends what the item started.
+        let process = text(item, &["processId"]).filter(|process| !process.is_empty());
         if !completed {
+            let Some(process) = process else {
+                return Vec::new();
+            };
             let tracker = &mut self.background;
             if !tracker.commands.iter().any(|command| command.item == id) {
                 tracker.commands.push(Command {
@@ -188,6 +195,7 @@ impl Session {
         let tracker = &mut self.background;
         tracker.commands.retain(|command| command.item != id);
         let task = task_id(thread, id);
+        tracker.forget_listed(|start, _| start.task.0 != task);
         if tracker.tasks.remove(&task).is_none() {
             return Vec::new();
         }
@@ -346,7 +354,7 @@ impl Session {
         tracker.round = Some(Round {
             id: round,
             pending: threads.len(),
-            running: Vec::new(),
+            found: Vec::new(),
             failed: false,
         });
         for thread in threads {
@@ -372,7 +380,6 @@ impl Session {
         }
         let mut next = None;
         let mut listed = Vec::new();
-        let mut registered = Vec::new();
         match reply {
             Ok(result) => {
                 for terminal in result["data"].as_array().into_iter().flatten() {
@@ -381,13 +388,19 @@ impl Session {
                     else {
                         continue;
                     };
-                    listed.push(started(
-                        thread,
-                        item,
-                        self.task_owner(thread),
-                        text(terminal, &["command"]),
+                    listed.push((
+                        started(
+                            thread,
+                            item,
+                            self.task_owner(thread),
+                            text(terminal, &["command"]),
+                        ),
+                        Task {
+                            thread: thread.to_owned(),
+                            item: item.to_owned(),
+                            process: process.to_owned(),
+                        },
                     ));
-                    registered.push((process.to_owned(), item.to_owned()));
                 }
                 next = text(result, &["nextCursor"]).map(str::to_owned);
             }
@@ -398,23 +411,10 @@ impl Session {
             }
         }
         let tracker = &mut self.background;
-        for (process, item) in registered {
-            let id = task_id(thread, &item);
-            if !tracker.tasks.contains_key(&id) {
-                tracker.track(
-                    id,
-                    Task {
-                        thread: thread.to_owned(),
-                        item,
-                        process,
-                    },
-                );
-            }
-        }
         let Some(current) = tracker.round.as_mut() else {
             return Vec::new();
         };
-        current.running.extend(listed);
+        current.found.extend(listed);
         match next {
             Some(cursor) if page < MAX_LIST_PAGES => {
                 tracker.outbox.push(list_request(
@@ -438,10 +438,16 @@ impl Session {
         if done.failed {
             return Vec::new();
         }
+        let mut running = Vec::new();
+        for (start, task) in done.found {
+            let id = start.task.0.clone();
+            if !self.background.tasks.contains_key(&id) {
+                self.background.track(id, task);
+            }
+            running.push(start);
+        }
         vec![EventKind::BackgroundTasksSnapshot(
-            BackgroundTasksSnapshot {
-                running: done.running,
-            },
+            BackgroundTasksSnapshot { running },
         )]
     }
 
@@ -475,17 +481,20 @@ impl Session {
             return Vec::new();
         };
         self.background
+            .forget_listed(|start, _| start.task.0 != task);
+        self.background
             .commands
             .retain(|command| command.item != ended.item || command.thread != ended.thread);
         vec![stopped(task)]
     }
 
-    /// The `processId` `terminate` names for a task, from what ticketd tracks for it.
+    /// The `processId` `terminate` names for a task, from what ticketd tracks for it now. An
+    /// ended task has none: Codex may have given its process id to another command.
     pub(in crate::codex) fn terminal_process(&self, task: &str) -> Result<String, crate::Refusal> {
         self.background
-            .processes
+            .tasks
             .get(task)
-            .cloned()
+            .map(|task| task.process.clone())
             .ok_or(crate::Refusal::UnknownBackgroundTask)
     }
 
@@ -497,6 +506,7 @@ impl Session {
         }
         let tracker = &mut self.background;
         tracker.commands.retain(|command| command.thread != thread);
+        tracker.forget_listed(|_, task| task.thread != thread);
         let ended: Vec<String> = tracker
             .tasks
             .iter()

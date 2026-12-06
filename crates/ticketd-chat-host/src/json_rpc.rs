@@ -441,7 +441,12 @@ impl<P: Peer> Connection<P> {
     /// Writes requests nobody waits for; the reader applies their replies like late ones.
     pub(crate) async fn write_follow_ups(&self, follow_ups: Vec<(String, Value, P::Call)>) {
         for (method, params, call) in follow_ups {
-            let _ = self.send_request(&method, |_| Ok((params, call))).await;
+            if let Ok((id, receiver)) = self.send_request(&method, |_| Ok((params, call))).await {
+                // Nobody waits: keep it as a bounded tombstone so a late reply still
+                // reaches the peer, and an unanswered one cannot pile up.
+                drop(receiver);
+                self.state().pending.abandon(id);
+            }
         }
     }
 
@@ -688,6 +693,39 @@ mod tests {
         }
 
         fn disconnected(&mut self) {}
+    }
+
+    #[tokio::test]
+    async fn unanswered_follow_ups_stay_bounded_and_a_late_reply_still_resolves() {
+        let (mut peer, io) = crate::scripted::pipes();
+        let (connection, _events, _) = Connection::start(
+            io,
+            EchoPeer,
+            RuntimeGeneration(1),
+            Options {
+                harness: &ticketd_core::harnesses::CLAUDE_CODE,
+                include_version: false,
+                reply_timeout: Duration::from_secs(5),
+            },
+        );
+        let many = MAX_TOMBSTONES * 2;
+        let follow_ups = (0..many)
+            .map(|_| ("example/list".to_owned(), json!({}), ()))
+            .collect();
+        connection.write_follow_ups(follow_ups).await;
+        for _ in 0..many {
+            peer.written().await;
+        }
+        {
+            let state = connection.state();
+            assert!(state.pending.waiting.is_empty());
+            assert_eq!(state.pending.tombstones.len(), MAX_TOMBSTONES);
+        }
+        // The newest is still remembered: its reply is late evidence, not unknown.
+        assert!(matches!(
+            connection.state().pending.resolve(&json!(many as u64)),
+            Resolved::Late(())
+        ));
     }
 
     #[tokio::test]
