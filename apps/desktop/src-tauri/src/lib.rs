@@ -19,6 +19,7 @@ mod folder_probe;
 mod github_commands;
 mod html_preview;
 mod notification_permission;
+mod plan_record_commands;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;
@@ -3537,6 +3538,18 @@ pub fn run() -> Result<(), tauri::Error> {
             pull_request_refresh::ticket_pull_requests,
             pull_request_refresh::set_foreground_pull_request_ticket,
             add_evidence,
+            plan_record_commands::plan_record,
+            plan_record_commands::plan_record_feed,
+            plan_record_commands::plan_evidence_page,
+            plan_record_commands::get_plan_update,
+            plan_record_commands::add_plan_update,
+            plan_record_commands::edit_plan_update,
+            plan_record_commands::delete_plan_update,
+            plan_record_commands::add_plan_evidence,
+            plan_record_commands::edit_plan_evidence,
+            plan_record_commands::delete_plan_evidence,
+            plan_record_commands::set_plan_attachment,
+            plan_record_commands::mark_plan_updates_read,
             edit_evidence,
             delete_evidence,
             ticket_backlinks,

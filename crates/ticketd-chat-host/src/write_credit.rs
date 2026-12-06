@@ -43,8 +43,47 @@ pub(crate) fn shell_step_writes(
     )
 }
 
+/// An `activity add|edit` or `evidence add|edit` aimed at a Plan with `--plan X` or `--plan=X`.
+fn plan_record_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
+    if !matches!(arguments.first()?.as_str(), "activity" | "evidence")
+        || !matches!(arguments.get(1)?.as_str(), "add" | "edit")
+    {
+        return None;
+    }
+    let mut words = arguments[2..].iter();
+    while let Some(word) = words.next() {
+        let plan = match word.strip_prefix("--plan=") {
+            Some(plan) => Some(plan),
+            None if word == "--plan" => words.next().map(String::as_str),
+            None => {
+                // The value of another option (`--brief "--plan=x"`) is not a flag.
+                if word.starts_with("--")
+                    && !word.contains('=')
+                    && words
+                        .as_slice()
+                        .first()
+                        .is_some_and(|next| next != "--plan")
+                {
+                    words.next();
+                }
+                None
+            }
+        };
+        if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
+            return Some(ChatPlannedWrite {
+                kind: ChatPlannedWriteKind::Plan,
+                references: vec![plan.to_owned()],
+            });
+        }
+    }
+    None
+}
+
 /// What one `ticketd` call (its arguments after the program) could write.
 fn planned_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
+    if let Some(plan) = plan_record_write(arguments) {
+        return Some(plan);
+    }
     match arguments.first()?.as_str() {
         "change" => {
             if arguments
@@ -269,6 +308,34 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].kind, ChatPlannedWriteKind::Activity);
         assert!(found[0].references.contains(&"T-UB237".to_owned()));
+    }
+
+    #[test]
+    fn a_plan_record_write_names_the_plan() {
+        for command in [
+            r#"ticketd activity add --plan P-1 --brief "Shipped""#,
+            r#"ticketd activity add --plan=P-1 --brief "Shipped""#,
+            "ticketd activity edit --plan P-1 U-9 --brief Fixed",
+            "ticketd evidence add --plan P-1 --kind commit --name c --value abc",
+            "ticketd evidence edit --plan=P-1 E-2 --kind commit --name c --value abc",
+        ] {
+            let found = writes(command).unwrap();
+            assert_eq!(found.len(), 1, "{command}");
+            assert_eq!(found[0].kind, ChatPlannedWriteKind::Plan, "{command}");
+            assert_eq!(found[0].references, vec!["P-1".to_owned()], "{command}");
+        }
+        // Reads and file writes are not planned writes; a ticket write stays a ticket write.
+        assert!(writes("ticketd activity list --plan P-1").is_none_or(|found| found.is_empty()));
+        assert!(
+            writes("ticketd attachment add f.png --plan P-1").is_none_or(|found| found.is_empty())
+        );
+        let ticket = writes("ticketd activity add T-UB237 --brief x").unwrap();
+        assert_eq!(ticket[0].kind, ChatPlannedWriteKind::Activity);
+        // Another option's value that merely looks like `--plan=` does not aim at a Plan.
+        let valued = writes(r#"ticketd activity add T-UB237 --brief "--plan=P-1""#).unwrap();
+        assert_eq!(valued[0].kind, ChatPlannedWriteKind::Activity);
+        let later = writes(r#"ticketd activity add --brief "--plan=P-9" --plan P-1"#).unwrap();
+        assert_eq!(later[0].references, vec!["P-1".to_owned()]);
     }
 
     #[test]

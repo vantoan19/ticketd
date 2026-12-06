@@ -88,7 +88,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
             project.id
         ),
         &format!(
-            "- Plan \"Launch\": `ticketd plan show {0}`; its spec and supporting Documents: `ticketd plan context {0}`",
+            "- Plan \"Launch\": `ticketd plan show {0}`; its spec and supporting Documents: `ticketd plan context {0}`; record Plan progress, evidence and files on the Plan itself with `--plan {0}` (`ticketd activity add --plan {0}`, `ticketd evidence add --plan {0}`, `ticketd attachment add <PATH> --plan {0}`)",
             plan.id
         ),
     ] {

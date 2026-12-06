@@ -76,6 +76,20 @@ fn one(args: &[String]) -> Option<Call> {
         .map(String::as_str)
         .collect();
     let rest = &args[lead.len()..];
+    // A call aimed at a Plan itself reads as a sentence about that Plan.
+    if let Some(id) = flag(rest, "--plan").filter(|id| !id.is_empty()) {
+        let plan = match lead.as_slice() {
+            ["activity", "add"] => Some(("post", "a Plan update on")),
+            ["activity", "list"] => Some(("read", "the updates on Plan")),
+            ["evidence", "add"] => Some(("add", "evidence to Plan")),
+            ["evidence", "list"] => Some(("read", "the evidence on Plan")),
+            ["attachment", "add" | "link", _] => Some(("add", "a file to Plan")),
+            _ => None,
+        };
+        if let Some((verb, sentence)) = plan {
+            return call(verb, vec![text(sentence), record("plan", id)]);
+        }
+    }
     match lead.as_slice() {
         ["show", reference] => call("read", vec![code(reference)]),
         ["context", reference] => call("read", vec![text("the context of"), code(reference)]),
@@ -230,6 +244,30 @@ mod tests {
             (
                 &["activity", "add", "T-MP4", "--brief", "Started"],
                 Some("post an update on T-MP4"),
+            ),
+            (
+                &["activity", "add", "--plan", "p1", "--brief", "Shipped"],
+                Some("post a Plan update on p1"),
+            ),
+            (
+                &["activity", "list", "--plan=p1"],
+                Some("read the updates on Plan p1"),
+            ),
+            (
+                &["evidence", "add", "--plan", "p1", "--kind", "commit"],
+                Some("add evidence to Plan p1"),
+            ),
+            (
+                &["evidence", "list", "--plan", "p1"],
+                Some("read the evidence on Plan p1"),
+            ),
+            (
+                &["attachment", "add", "a.png", "--plan", "p1"],
+                Some("add a file to Plan p1"),
+            ),
+            (
+                &["attachment", "link", "f1", "--plan", "p1"],
+                Some("add a file to Plan p1"),
             ),
             (&["project", "show", "f33f"], Some("read Project f33f")),
             (&["document", "show", "d1"], Some("read Document d1")),

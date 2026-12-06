@@ -1735,6 +1735,7 @@ A future server may call the same core workflow interface. Personal sync between
 - [S3 sync storage, signed in through the AWS CLI](adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)
 - [Grouped ticket tag choices use sync fields](adr/0034-grouped-ticket-tag-choices-use-sync-fields.md)
 - [Sync scoped tag choices and managed Attachment tags](adr/0036-sync-scoped-tag-choices-and-managed-attachment-tags.md)
+- [Plans keep their own updates, evidence and files](adr/0043-plans-keep-their-own-updates-evidence-and-files.md)
 - [Sync file format](sync-file-format.md)
 
 A caller that needs retries uses the core `write` workflow with a typed write request and optional request ID. The CLI exposes the same workflow as `ticketd write --request-id ID FILE` (use `-` for standard input). For example, `{"operation":"create_ticket","title":"Investigate","project_id":null}` creates a ticket, and `{"operation":"batch","operations":[...]}` applies a batch. Results contain a `kind` and `value` (the delete result has no value). Existing individual commands remain available without retry IDs.
@@ -2064,6 +2065,39 @@ uploaded-copy entries, retaining old manifest compatibility. Omissions make the
 result partial without changing canonical Markdown or current-source links.
 Local inputs are copied from the existing protected snapshot before network
 reads; no provider call holds a SQLite transaction or attachment file barrier.
+
+## Plan records
+
+A Plan owns its updates, Implementation evidence and direct files; there is no
+master ticket. See [ADR 0043](adr/0043-plans-keep-their-own-updates-evidence-and-files.md).
+
+- **Storage.** Format step 128 adds `plan_updates`, `plan_evidence`, `plan_events`,
+  `plan_attachments` and the device-local `plan_update_reads`, plus
+  `documents.originating_plan_update_id`. `plan_records.rs` owns the Plan API and
+  event writing. `activities.rs` and `evidence.rs` take a crate-private owner
+  (`RecordOwner::Ticket` or `Plan`) so the rules exist once. Nothing is backfilled.
+- **Zero mixing.** Plan reads never touch `activities`, `evidence`,
+  `ticket_attachments` or `ticket_history`, and ticket reads never touch the Plan
+  tables. Plan records get no `record_origins`, mentions, Inbox entries, Chat credit,
+  Automation events or search rows.
+- **Events.** `plans.rs` emits the five automatic Plan events through one helper, only
+  on a real change. Sync applies rows directly and emits none.
+- **Archived Plans** accept Plan update, evidence and file writes. Purpose, supporting
+  Document and spec writes keep refusing them.
+- **Unread.** `unread` is true when the latest Plan update is newer than
+  `plan_update_reads.seen_through` for this device. The desktop marks it read when the
+  Plan record is on screen and after the person posts. The CLI does not. It changes no
+  Inbox, Plans page or sidebar state and does not move the change token.
+- **Retention and exports.** Plan files and embedded files in Plan updates protect
+  their Attachments. Backup copies the SQLite file, and the JSON export includes all
+  Plan tables. The per-ticket Markdown export is unchanged.
+- **Sync.** Sync file format 10 adds the Plan `attachments` set, `activity`,
+  `evidence` and `plan_event` parts, and the Document `origin_plan_update` field. See
+  the [sync file format](sync-file-format.md). GitHub publication never reads Plan records.
+- **Desktop.** Tauri commands in `plan_record_commands.rs` wrap the core API, and the
+  `plansClient` record methods wrap them. The Plan Overview is two panes: the Plan
+  record column and the member tickets rail (see the
+  [design note](design/collections-and-graphs.md)).
 
 ## Workspace sync
 

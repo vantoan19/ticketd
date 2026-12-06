@@ -19,6 +19,68 @@ pub struct Activity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
 }
+/// Who a record belongs to: one ticket or one Plan. The rules for updates, evidence and
+/// Details Documents are written once and read the owner's tables from here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordOwner {
+    Ticket,
+    Plan,
+}
+
+impl RecordOwner {
+    /// The column of `documents` that points at the update a Details Document came from.
+    fn origin_column(self) -> &'static str {
+        match self {
+            Self::Ticket => "originating_activity_id",
+            Self::Plan => "originating_plan_update_id",
+        }
+    }
+}
+
+/// Creates the Details Document of an update and returns its id. A Plan's Document has no
+/// origin record: Plan records carry only `editing_agent`.
+pub(crate) fn create_details_document(
+    tx: &Connection,
+    owner: RecordOwner,
+    update_id: &str,
+    body: &str,
+    agent: Option<&str>,
+) -> Result<String, Error> {
+    let id = Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
+        [&id],
+    )?;
+    let created_at: String = tx.query_row(
+        &format!(
+            "INSERT INTO documents (id, body, {}) VALUES (?1, ?2, ?3) RETURNING created_at",
+            owner.origin_column()
+        ),
+        params![id, body, update_id],
+        |row| row.get(0),
+    )?;
+    if owner == RecordOwner::Ticket {
+        let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
+        provenance::save(tx, Kind::Document, &id, None, &origin, None)?;
+    }
+    crate::document_links::index_body(tx, &id, body)?;
+    Ok(id)
+}
+
+/// An existing Document an update may link: it must exist and not be in Trash.
+pub(crate) fn linkable_document(tx: &Connection, id: &str) -> Result<(), Error> {
+    let trashed: Option<bool> = tx
+        .query_row("SELECT trashed FROM documents WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    match trashed {
+        None => Err(Error::DocumentNotFound(id.to_owned())),
+        Some(true) => Err(Error::DocumentTrashed(id.to_owned())),
+        Some(false) => Ok(()),
+    }
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ActivityPatch {
     pub brief: Option<String>,
