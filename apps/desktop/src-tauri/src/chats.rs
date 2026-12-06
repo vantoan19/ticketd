@@ -1369,7 +1369,8 @@ impl Chats {
             .started_host()
             .map(|host| host.live())
             .unwrap_or_default();
-        live.retain(|_, live| live.activity != Activity::Idle);
+        // A background task keeps running with the Chat idle; Quit stops it, so it counts.
+        live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
         let going = self
             .workspace()
             .ok()
