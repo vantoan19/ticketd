@@ -4,8 +4,10 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 
 use crate::runtime::RuntimeState;
 use crate::{
@@ -755,12 +757,13 @@ impl Session {
     }
 
     /// The tasks whose output is asked for now.
-    pub fn output_polls(&mut self) -> Vec<String> {
-        self.background.start_polls()
+    /// Each with the number naming the question, which its answer carries back as `poll`.
+    pub fn output_polls(&mut self, now: Instant, deadline: Duration) -> Vec<(String, u64)> {
+        self.background.start_polls(now, deadline)
     }
 
-    pub fn output_poll_failed(&mut self, task: &str) {
-        self.background.output_unavailable(task);
+    pub fn output_poll_failed(&mut self, task: &str, epoch: u64) {
+        self.background.output_unavailable(task, Some(epoch));
     }
 
     fn sub_agent_started(&mut self, event: &Value, events: &mut Vec<EventKind>) {

@@ -13,8 +13,10 @@
 //! it stopped listing after a grace window, so a trailing `task_notification` keeps its outcome.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::session::text;
 use crate::{
@@ -41,9 +43,19 @@ struct Task {
     seen_bytes: u64,
     /// A `task_output` is written and not answered yet.
     polling: bool,
+    /// When the open `task_output` was written.
+    polled_at: Option<Instant>,
+    /// Names the question that is open: a new run or a retry opens a new one, and an answer
+    /// to an older one is dropped (it may be about another run's output).
+    epoch: u64,
+    /// Questions in a row that got no answer in time.
+    unanswered: u8,
     /// Claude Code refused to give its output: it is not asked again.
     no_output: bool,
 }
+
+/// Questions about one task's output left unanswered in a row before it is not asked again.
+const MAX_UNANSWERED: u8 = 3;
 
 /// Whether the SDK can give the output of a task of this kind (shells and monitors).
 fn has_output(kind: BackgroundTaskKind) -> bool {
@@ -87,21 +99,29 @@ impl Tasks {
     }
 
     /// Notes a start the harness reported. `false` when it changes nothing: a late run, or
-    /// the run of a task that already ended.
-    fn observe_start(&mut self, start: &BackgroundTaskStart) -> bool {
+    /// the run of a task that already ended. A `snapshot` entry that names no run cannot
+    /// restart a task that ended: only a newer named run can.
+    fn observe_start(&mut self, start: &BackgroundTaskStart, snapshot: bool) -> bool {
         let task = &start.task.0;
         if self.late(task, start.run.as_deref()) {
             return false;
         }
         match self.known.get_mut(task) {
+            Some(known) if snapshot && !known.running && start.run.is_none() => {
+                return false;
+            }
             Some(known) if !known.running && start.run.is_some() && known.run == start.run => {
                 return false;
             }
             Some(known) => {
-                if !known.running || start.run != known.run {
+                // An event that names no run is no evidence of a new one.
+                if !known.running || (start.run.is_some() && start.run != known.run) {
                     known.seen_bytes = 0;
                     known.stop_asked = false;
                     known.no_output = false;
+                    known.polling = false;
+                    known.unanswered = 0;
+                    known.epoch += 1;
                 }
                 known.running = true;
                 known.kind = start.kind;
@@ -119,6 +139,9 @@ impl Tasks {
                         stop_asked: false,
                         seen_bytes: 0,
                         polling: false,
+                        polled_at: None,
+                        epoch: 0,
+                        unanswered: 0,
                         no_output: false,
                     },
                 );
@@ -136,7 +159,7 @@ impl Tasks {
             return Vec::new();
         };
         let start = start_of(event, task, owner_known);
-        if self.observe_start(&start) {
+        if self.observe_start(&start, false) {
             vec![EventKind::BackgroundTaskStarted(start)]
         } else {
             Vec::new()
@@ -239,7 +262,7 @@ impl Tasks {
                 Some(start_of(entry, task, owner_known))
             })
             // A task this session saw end, or an older run of one, is not running.
-            .filter(|start| self.observe_start(start))
+            .filter(|start| self.observe_start(start, true))
             .collect();
         vec![EventKind::BackgroundTasksSnapshot(
             BackgroundTasksSnapshot { running },
@@ -265,22 +288,44 @@ impl Tasks {
     }
 
     /// The running tasks whose output is asked for now; each is marked as waiting for its answer.
-    pub(super) fn start_polls(&mut self) -> Vec<String> {
-        self.known
-            .iter_mut()
-            .filter(|(_, task)| {
-                task.running && !task.polling && !task.no_output && has_output(task.kind)
-            })
-            .map(|(id, task)| {
-                task.polling = true;
-                id.clone()
-            })
-            .collect()
+    ///
+    /// A question still open after `deadline` is given up and asked again, as a new
+    /// question (its late answer is dropped); after [`MAX_UNANSWERED`] in a row the task's
+    /// output is not asked for again.
+    pub(super) fn start_polls(&mut self, now: Instant, deadline: Duration) -> Vec<(String, u64)> {
+        let mut asked = Vec::new();
+        for (id, task) in &mut self.known {
+            if !task.running || task.no_output || !has_output(task.kind) {
+                continue;
+            }
+            if task.polling {
+                let expired = task
+                    .polled_at
+                    .is_some_and(|at| now.saturating_duration_since(at) >= deadline);
+                if !expired {
+                    continue;
+                }
+                task.unanswered += 1;
+                if task.unanswered >= MAX_UNANSWERED {
+                    task.polling = false;
+                    task.no_output = true;
+                    continue;
+                }
+                task.epoch += 1;
+            }
+            task.polling = true;
+            task.polled_at = Some(now);
+            asked.push((id.clone(), task.epoch));
+        }
+        asked
     }
 
-    /// A `task_output` was refused or never answered: the task's output is not asked for again.
-    pub(super) fn output_unavailable(&mut self, task: &str) {
-        if let Some(known) = self.known.get_mut(task) {
+    /// A `task_output` was refused or could not be written: the task's output is not asked
+    /// for again. Nothing happens when `epoch` names a question that is no longer open.
+    pub(super) fn output_unavailable(&mut self, task: &str, epoch: Option<u64>) {
+        if let Some(known) = self.known.get_mut(task)
+            && epoch.is_none_or(|epoch| epoch == known.epoch)
+        {
             known.polling = false;
             known.no_output = true;
         }
@@ -294,7 +339,16 @@ impl Tasks {
         let Some(known) = self.known.get_mut(task) else {
             return Vec::new();
         };
+        // The runtime names the question this answers; one that was given up on, or asked
+        // before the task's run changed, says nothing about the run now.
+        if event["poll"]
+            .as_u64()
+            .is_some_and(|epoch| epoch != known.epoch)
+        {
+            return Vec::new();
+        }
         known.polling = false;
+        known.unanswered = 0;
         if event["outcome"] != "ok" {
             known.no_output = true;
             return Vec::new();
