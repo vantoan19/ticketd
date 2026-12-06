@@ -20,11 +20,9 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
-  ContextMenuShortcut,
 } from "@/components/ui/context-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { writeClipboard } from "@/lib/clipboard";
-import { shortcutLabel } from "@/lib/shortcuts";
 import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
 import {
   ArrowDown,
@@ -464,8 +462,8 @@ const Response = memo(function Response({
 /**
  * The right-click menu of a response (design: Copy response, Save as Document,
  * Add to chat). On a code block it leads with Copy code. Add to chat quotes the
- * whole response, or the selection inside it, where ⌘L shows because it would
- * do the same.
+ * whole response: a right-click on selected text opens the selection menu
+ * instead, so ⌘L never applies here.
  */
 function ResponseMenu({
   item,
@@ -478,11 +476,8 @@ function ResponseMenu({
 }) {
   const { chatId } = useContext(ChatFilesContext);
   const statusLine = useStatusLine();
-  // What the right-click landed on, read before the menu opens.
-  const [landed, setLanded] = useState<{
-    code: string | null;
-    selection: string;
-  }>({ code: null, selection: "" });
+  // The code block the right-click landed on, read before the menu opens.
+  const [code, setCode] = useState<string | null>(null);
   const source = (
     <div
       className="chat-ai"
@@ -493,17 +488,7 @@ function ResponseMenu({
           event.target instanceof Element
             ? event.target.closest(".markdown-code-block pre")
             : null;
-        const selection = document.getSelection();
-        const inside =
-          selection &&
-          !selection.isCollapsed &&
-          event.currentTarget.contains(selection.anchorNode)
-            ? selection.toString().trim()
-            : "";
-        setLanded({
-          code: block ? block.textContent : null,
-          selection: inside,
-        });
+        setCode(block ? block.textContent : null);
       }}
     >
       {children}
@@ -523,7 +508,6 @@ function ResponseMenu({
       label="Response actions"
       ring="card"
       menu={() => {
-        const { code, selection } = landed;
         return (
           <>
             {code !== null && (
@@ -546,17 +530,12 @@ function ResponseMenu({
               onSelect={() =>
                 addQuote(chatId ?? NEW_CHAT, {
                   source: "Chat response",
-                  text: selection || item.text,
+                  text: item.text,
                   record: null,
                 })
               }
             >
               <MessageSquarePlus aria-hidden /> Add to chat
-              {selection && (
-                <ContextMenuShortcut>
-                  {shortcutLabel("add-to-chat")}
-                </ContextMenuShortcut>
-              )}
             </ContextMenuItem>
           </>
         );

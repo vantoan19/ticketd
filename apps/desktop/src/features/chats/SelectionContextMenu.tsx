@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/context-menu";
 import {
   readSelection,
-  setSelectionMenuOpener,
   requestAddToChat,
   type Selected,
 } from "@/features/chats/selection-source";
@@ -18,6 +17,7 @@ import {
   requestNewTicket,
 } from "@/features/tickets/new-ticket-request";
 import { writeClipboard } from "@/lib/clipboard";
+import { setSelectionMenuHandler } from "@/lib/context-menu-policy";
 import { chordLabel, shortcutLabel } from "@/lib/shortcuts";
 
 type Opened = {
@@ -31,7 +31,7 @@ type Opened = {
  * The right-click menu of selected read-only text (description, Document,
  * Activity update, Chat response): Copy, Copy as Markdown quote, Add to chat,
  * Create ticket from selection. Mounted once. It opens at the pointer through
- * `openSelectionMenu`, over an invisible anchor, and as a ContextMenuTarget it
+ * the right-click policy's selection handler, over an invisible anchor, and as a ContextMenuTarget it
  * wears the same menu, and sets `body[data-ctx-open]` so the floating Add to
  * chat bar steps aside while it is open and returns when it closes.
  */
@@ -62,27 +62,11 @@ export function SelectionContextMenu() {
         }),
       );
     };
-    setSelectionMenuOpener(open);
-    // TODO(S1 integration): replace with setSelectionMenuHandler(openSelectionMenu)
-    // and delete this listener; the global guard then calls it at level 3.
-    // Captured, so a selection wins over the menu of the row or card it sits in.
-    const onContextMenu = (event: MouseEvent) => {
-      if (event.target === anchor.current) return;
-      if (!(event.target instanceof Element)) return;
-      const selection = readSelection();
-      if (!selection || !selection.element.contains(event.target)) return;
-      // A chip or link that is itself the selection keeps its own menu: a
-      // right-click selects the word under it on some platforms.
-      const range = document.getSelection()?.getRangeAt(0);
-      const link = event.target.closest("a, button, [role=link]");
-      if (link && range && link.contains(range.commonAncestorContainer)) return;
-      event.stopPropagation();
-      open(event, selection.text);
-    };
-    document.addEventListener("contextmenu", onContextMenu, true);
+    // The shell guard and every ContextMenuTarget route a right-click on
+    // selected read-only text here (level 3 of the right-click order).
+    setSelectionMenuHandler(open);
     return () => {
-      document.removeEventListener("contextmenu", onContextMenu, true);
-      setSelectionMenuOpener(null);
+      setSelectionMenuHandler(null);
     };
   }, []);
   return (

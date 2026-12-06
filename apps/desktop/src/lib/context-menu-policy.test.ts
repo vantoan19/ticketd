@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   guardContextMenu,
   isEditableTarget,
+  notePointerPress,
   openSelectionMenu,
   routeContextMenu,
   selectedProse,
@@ -104,6 +105,19 @@ describe("routeContextMenu precedence", () => {
 });
 
 describe("selectedProse", () => {
+  it("ignores a selection the right-click itself made (macOS selects the word)", () => {
+    const host = el(`<p id="a">Hello world</p>`);
+    const a = host.querySelector("#a")!;
+    notePointerPress({ button: 2 }); // nothing selected when the button went down
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    window.getSelection()?.addRange(range);
+    expect(selectedProse(window.getSelection(), a)).toBe("");
+    notePointerPress({ button: 2 }); // selected before this right-click
+    expect(selectedProse(window.getSelection(), a)).toBe("Hello world");
+    notePointerPress({ button: 0 });
+  });
+
   it("reads a non-collapsed selection that touches the clicked element", () => {
     const host = el(`<p id="a">Hello world</p><p id="b">Other</p>`);
     const a = host.querySelector("#a")!;

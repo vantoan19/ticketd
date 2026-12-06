@@ -19,6 +19,7 @@ import {
 } from "@/features/chats/quotes";
 import { chordLabel, shortcutLabel } from "@/lib/shortcuts";
 import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
+import { useContextMenuGuard } from "@/app/use-context-menu-guard";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -46,10 +47,17 @@ function Quotes() {
   );
 }
 
+/** The shell's right-click guard, which routes selected prose to the menu. */
+function Guard() {
+  useContextMenuGuard();
+  return null;
+}
+
 function setup() {
   render(
     <ChatClientContext value={createMockChatClient({ chats: [] })}>
       <ChatProvider>
+        <Guard />
         <div
           {...chatSource(
             "T-KQ12 · Description",

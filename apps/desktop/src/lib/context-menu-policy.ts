@@ -81,6 +81,9 @@ export function selectedProse(
 ) {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return "";
+  // The right-click itself selected the word under it (macOS WebKit does): no
+  // selection was there when the button went down, so the record keeps its menu.
+  if (selectionAtRightPress === false) return "";
   const anchor = selection.anchorNode;
   const focus = selection.focusNode;
   const parent = (node: Node | null) =>
@@ -94,6 +97,28 @@ export function selectedProse(
     if (!touches) return "";
   }
   return selection.toString();
+}
+
+/**
+ * Whether a selection existed when the latest right button went down, before
+ * the platform's default action could select the word under the pointer. Null
+ * when the latest press was not the right button (a ContextMenu key, a test).
+ */
+let selectionAtRightPress: boolean | null = null;
+
+/**
+ * Remembers, at each pointer press, whether text was already selected (the
+ * shell guard installs it in the capture phase, so it runs before the press's
+ * default action). Only a selection the person made before right-clicking
+ * routes to the selection menu.
+ */
+export function notePointerPress(event: Pick<PointerEvent, "button">) {
+  if (event.button !== 2) {
+    selectionAtRightPress = null;
+    return;
+  }
+  const selection = window.getSelection();
+  selectionAtRightPress = Boolean(selection && !selection.isCollapsed);
 }
 
 export type SelectionMenuHandler = (event: MouseEvent, text: string) => void;
