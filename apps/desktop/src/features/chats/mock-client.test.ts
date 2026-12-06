@@ -1078,3 +1078,12 @@ test("Trash stops an idle Chat's running background tasks before it moves", asyn
     chat.background_tasks.find((task) => task.id === "bt-run"),
   ).toMatchObject({ state: "stopped", stopped_by: "ticketd" });
 });
+
+test("Quit counts an idle Chat that has a running background task", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const seen: { chats: number }[] = [];
+  client.onQuitRequested((stopping) => seen.push(stopping));
+  client.requestQuit();
+  expect(seen).toEqual([expect.objectContaining({ chats: 1 })]);
+});
