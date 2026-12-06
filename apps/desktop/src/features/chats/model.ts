@@ -782,6 +782,8 @@ function rowsOf(
   // records item (it holds the whole turn's).
   let net: RecordChange[] | undefined;
   let steps: ViewStep[] = [];
+  // The last step pushed started a background task.
+  let sealed = false;
   // One line for every warning, where the first one came.
   let warnings: Extract<TurnRow, { kind: "warnings" }> | undefined;
   const flush = () => {
@@ -803,7 +805,10 @@ function rowsOf(
         const key = `${item.id}:${index}`;
         const view = { ...step, sourceKeys: [key], toolId: item.id };
         // The step that started a background task keeps its own row, and its badge.
-        if (index === 0 && launched.has(item.id)) flush();
+        // ... and nothing merges into it afterwards.
+        const launching = index === 0 && launched.has(item.id);
+        if (launching || sealed) flush();
+        sealed = launching;
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();

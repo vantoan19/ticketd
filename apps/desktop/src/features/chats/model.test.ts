@@ -1701,3 +1701,23 @@ test("two adjacent steps that each started a background task keep a row each", (
     "m2",
   ]);
 });
+
+test("a step that started a background task does not merge with the step after it", () => {
+  const monitor = (): Step => ({ kind: "other", target: "Monitor" });
+  const rows = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("completed", "2026-11-10T10:02:13Z"),
+        did("m1", monitor()),
+        did("m2", monitor()),
+        said("r1", "Watching."),
+      ],
+      { ...idle, background_tasks: [{ tool_id: "m1" }] as never },
+    ),
+  )[0]!.rows.filter((row) => row.kind === "step");
+  expect(rows.map((row) => row.kind === "step" && row.step.toolId)).toEqual([
+    "m1",
+    "m2",
+  ]);
+});
