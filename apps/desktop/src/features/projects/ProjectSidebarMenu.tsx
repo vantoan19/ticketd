@@ -1,5 +1,8 @@
-import type { ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { requestNewTicket } from "@/features/tickets/new-ticket-request";
+import { allowRemoval } from "@/lib/removal-guard";
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import type { Project } from "@/lib/api/client";
@@ -7,25 +10,40 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
 import { ProjectActionRows } from "./ProjectActionRows";
+import { ProjectFormDialog } from "./ProjectFormDialog";
+import { useProjectLifecycle } from "./useProjectLifecycle";
 
 /**
  * A sidebar Project item that opens the Project's shared actions on
- * right-click or Shift+F10. Edit and Archive live on the Projects page, which
- * owns their dialogs and focus recovery.
+ * right-click or Shift+F10. Edit uses the Projects page's own dialog, and
+ * Archive its shared lifecycle (same messages, Undo and failures).
  */
 export function ProjectSidebarMenu({
   project,
   active,
   onOpen,
+  onChange,
+  onCommitted,
+  newTicketDisabledReason = null,
   children,
 }: {
   project: Project;
   active: boolean;
   onOpen: () => void;
+  /** Refreshes the workspace after an edit or an archive. */
+  onChange: () => Promise<void>;
+  onCommitted?: ((project: Project) => void) | undefined;
+  /** Why New ticket can't open now, if it can't. */
+  newTicketDisabledReason?: string | null;
   children: ReactElement;
 }) {
   const statusLine = useStatusLine();
   const { copy } = useCopy();
+  const { requestChat } = useChatFeature();
+  const lifecycle = useProjectLifecycle(onChange, onCommitted);
+  const lastArchive = useRef(0);
+  const [editing, setEditing] = useState(false);
+  const archived = Boolean(project.archived);
   const checkout = project.path || project.paths[0];
   const reveal = () =>
     void workspaceClient.reveal(checkout ?? "").catch((reason: unknown) => {
@@ -43,34 +61,73 @@ export function ProjectSidebarMenu({
       });
     });
   return (
-    <ContextMenuTarget
-      label={`${project.name} actions`}
-      selected={active}
-      menu={() => (
-        <ProjectActionRows
-          actions={{
-            open: { run: onOpen, key: true },
-            showInFinder: {
-              run: reveal,
-              ...(!checkout && { reason: "No checkout is registered." }),
-            },
-            copyId: () =>
-              void copy("Project ID", project.id).then((done) =>
-                statusLine.show(
-                  done
-                    ? { message: `Copied the project ID of ${project.name}` }
-                    : {
-                        tone: "error",
-                        message:
-                          "Couldn't copy the project ID. Your clipboard refused it.",
+    <>
+      <ContextMenuTarget
+        label={`${project.name} actions`}
+        selected={active}
+        menu={() => (
+          <ProjectActionRows
+            actions={{
+              open: { run: onOpen, key: true },
+              showInFinder: {
+                run: reveal,
+                ...(!checkout && { reason: "No checkout is registered." }),
+              },
+              ...(!archived && {
+                newTicket: {
+                  run: () =>
+                    void requestNewTicket({ body: "", project: project.id }),
+                  ...(newTicketDisabledReason && {
+                    reason: newTicketDisabledReason,
+                  }),
+                },
+                newChat: () =>
+                  requestChat({
+                    kind: "new",
+                    start: {
+                      project: {
+                        kind: "project",
+                        id: project.id,
+                        title: project.name,
                       },
+                      folder: checkout ?? null,
+                    },
+                  }),
+                edit: () => setEditing(true),
+              }),
+              copyId: () =>
+                void copy("Project ID", project.id).then((done) =>
+                  statusLine.show(
+                    done
+                      ? { message: `Copied the project ID of ${project.name}` }
+                      : {
+                          tone: "error",
+                          message:
+                            "Couldn't copy the project ID. Your clipboard refused it.",
+                        },
+                  ),
                 ),
-              ),
-          }}
+              archive: {
+                archived,
+                run: () => {
+                  if (!archived && !allowRemoval(lastArchive)) return;
+                  void lifecycle.change(project, !archived);
+                },
+              },
+            }}
+          />
+        )}
+      >
+        {children}
+      </ContextMenuTarget>
+      {editing && (
+        <ProjectFormDialog
+          open
+          project={project}
+          onOpenChange={(next) => !next && setEditing(false)}
+          onSaved={() => void onChange()}
         />
       )}
-    >
-      {children}
-    </ContextMenuTarget>
+    </>
   );
 }

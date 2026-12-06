@@ -1448,6 +1448,8 @@ function AppContent() {
                               }}
                               navigation={navigation}
                               onError={workspace.setError}
+                              onProjectChange={workspace.refreshCurrentScope}
+                              onProjectCommitted={workspace.patchProject}
                               setCreating={(value) => {
                                 if (value) setCreateStatus(undefined);
                                 setCreating(value);
@@ -1716,6 +1718,9 @@ function AppContent() {
                                             workspace.patchProject
                                           }
                                           onConnectSource={reviewProjectSource}
+                                          createDisabledReason={
+                                            createDisabledReason
+                                          }
                                           onOpenTickets={(item) => {
                                             scope("all", item.id);
                                           }}

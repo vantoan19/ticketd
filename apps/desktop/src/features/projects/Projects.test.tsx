@@ -14,6 +14,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { ChatFeatureContext } from "@/features/chats/use-chats";
+import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
 import { Projects } from "./Projects";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -649,6 +651,68 @@ test("removing a checkout acts at once and Undo registers it again", async () =>
   await waitFor(() =>
     expect(register).toHaveBeenCalledWith("p1", "/other/checkout"),
   );
+});
+
+test("lists a project's menu rows in the approved groups", async () => {
+  render(<Projects {...props} />);
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: "Actions for Original" }),
+    { button: 0, ctrlKey: false },
+  );
+  const menu = (await screen.findByRole("menu")) as HTMLElement;
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Show in /),
+    "New ticket",
+    "New Chat",
+    "Edit project…",
+    "Register checkout…",
+    "Copy project ID",
+    "Archive project",
+  ]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(3);
+});
+
+test("New ticket opens New ticket in this project", async () => {
+  const handler = vi.fn();
+  setNewTicketHandler(handler);
+  try {
+    render(<Projects {...props} />);
+    await chooseAction("New ticket");
+    expect(handler).toHaveBeenCalledWith({ body: "", project: "p1" });
+  } finally {
+    setNewTicketHandler(null);
+  }
+});
+
+test("New Chat starts a Chat linked to this project in its checkout", async () => {
+  const requestChat = vi.fn();
+  render(
+    <ChatFeatureContext
+      value={
+        {
+          overview: {},
+          revision: 0,
+          openRequest: null,
+          chatRequest: null,
+          requestChat,
+        } as never
+      }
+    >
+      <Projects {...props} />
+    </ChatFeatureContext>,
+  );
+  await chooseAction("New Chat");
+  expect(requestChat).toHaveBeenCalledWith({
+    kind: "new",
+    start: {
+      project: { kind: "project", id: "p1", title: "Original" },
+      folder: "/old",
+    },
+  });
 });
 
 test("opens the tickets of a project from its row", () => {
