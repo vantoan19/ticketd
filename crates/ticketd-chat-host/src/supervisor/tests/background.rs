@@ -160,3 +160,142 @@ async fn a_task_that_is_not_running_or_cannot_be_stopped_alone_is_refused() {
     ));
     assert!(stop_requests(&antigravity).is_empty());
 }
+
+fn started_event(task: &str, run: Option<&str>) -> EventKind {
+    let mut started = start(task, BackgroundTaskKind::Command, None);
+    started.run = run.map(str::to_owned);
+    EventKind::BackgroundTaskStarted(started)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_chat_stop_of_a_task_is_reported_and_asked_again_next_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeAdapter::codex();
+    let (mut supervisor, chat) =
+        supervisor_with(dir.path().join("workspace.sqlite3"), fake.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    send(&mut supervisor, generation, started_event("t1", None));
+
+    fake.script_stop_task(StopBackgroundTaskOutcome::Refused {
+        reason: "no".to_owned(),
+    });
+    assert!(matches!(
+        supervisor.stop_sub_agents_or_pending_start().await,
+        Err(HostError::BackgroundTaskNotStopped(reason)) if reason == "no"
+    ));
+    // The refused request took back its mark, so the next Stop asks again.
+    assert!(supervisor.stop_sub_agents_or_pending_start().await.is_ok());
+    assert_eq!(stop_requests(&fake).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_taken_before_an_unwritten_end_does_not_reopen_the_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let (mut supervisor, chat) = supervisor_with(path.clone(), FakeAdapter::codex());
+    let generation = open(&mut supervisor, &chat).await;
+    send(&mut supervisor, generation, started_event("t1", None));
+    task(&path, &chat, "t1").await;
+
+    // The end and the older list arrive before the store has applied the end.
+    send(
+        &mut supervisor,
+        generation,
+        EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Failed)),
+    );
+    send(
+        &mut supervisor,
+        generation,
+        EventKind::BackgroundTasksSnapshot(crate::BackgroundTasksSnapshot {
+            running: vec![start("t1", BackgroundTaskKind::Command, None)],
+        }),
+    );
+    assert!(supervisor.background_tasks.is_empty());
+    assert_eq!(
+        task(&path, &chat, "t1").await.state,
+        BackgroundTaskState::Failed
+    );
+
+    // A started frame still begins it again.
+    send(&mut supervisor, generation, started_event("t1", None));
+    assert!(supervisor.background_tasks.contains_key("t1"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unnamed_restart_of_an_ended_task_stays_live_before_the_store_applies_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let (mut supervisor, chat) = supervisor_with(path.clone(), FakeAdapter::codex());
+    let generation = open(&mut supervisor, &chat).await;
+    send(&mut supervisor, generation, started_event("t1", None));
+    send(
+        &mut supervisor,
+        generation,
+        EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Completed)),
+    );
+    assert_eq!(
+        task(&path, &chat, "t1").await.state,
+        BackgroundTaskState::Completed
+    );
+
+    send(&mut supervisor, generation, started_event("t1", None));
+    assert!(supervisor.background_tasks.contains_key("t1"));
+    assert_eq!(
+        task(&path, &chat, "t1").await.state,
+        BackgroundTaskState::Running
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replacement_run_is_not_marked_as_already_asked_to_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeAdapter::codex();
+    let (mut supervisor, chat) =
+        supervisor_with(dir.path().join("workspace.sqlite3"), fake.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    send(&mut supervisor, generation, started_event("t1", Some("r1")));
+    supervisor.stop_background_task("t1").await.unwrap();
+
+    send(&mut supervisor, generation, started_event("t1", Some("r2")));
+    assert!(supervisor.background_tasks["t1"].stop.is_none());
+    supervisor.stop_sub_agents_or_pending_start().await.unwrap();
+    assert_eq!(stop_requests(&fake).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_output_of_many_tasks_is_written_early_and_keeps_the_dropped_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut supervisor, chat) =
+        supervisor_with(dir.path().join("workspace.sqlite3"), FakeAdapter::codex());
+    let generation = open(&mut supervisor, &chat).await;
+    let delta = |task: &str, bytes: usize| {
+        EventKind::BackgroundTaskOutputDelta(crate::BackgroundTaskOutputDelta {
+            task: crate::NativeBackgroundTaskId::new(task),
+            run: None,
+            text: "x".repeat(bytes),
+        })
+    };
+    // Alternating tasks never merge; the buffer is still bounded.
+    for index in 0..9 {
+        send(
+            &mut supervisor,
+            generation,
+            delta(if index % 2 == 0 { "a" } else { "b" }, 256 * 1024),
+        );
+    }
+    assert!(
+        supervisor
+            .checkpoint_at
+            .is_some_and(|at| at <= tokio::time::Instant::now())
+    );
+
+    // What one task's burst drops is counted.
+    supervisor.task_output.clear();
+    send(&mut supervisor, generation, delta("a", 300 * 1024));
+    let written = supervisor.drain_task_output();
+    assert!(matches!(
+        written.as_slice(),
+        [ticketd_core::ChatObservation::BackgroundTaskOutput { text, dropped_bytes, .. }]
+            if text.len() + *dropped_bytes as usize == 300 * 1024 && *dropped_bytes > 0
+    ));
+}

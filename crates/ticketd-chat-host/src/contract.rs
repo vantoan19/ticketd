@@ -934,7 +934,8 @@ pub enum BackgroundTaskStopper {
     Harness,
 }
 
-/// The running tasks of one scope.
+/// The running tasks of the whole Chat, whoever owns them: a snapshot is never scoped to one
+/// sub-agent, so a task missing from it is stale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundTasksSnapshot {
     /// The tasks the harness lists as running, in any order.
