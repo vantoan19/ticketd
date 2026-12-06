@@ -2,11 +2,16 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
+import { rawBytes } from "@/lib/api/attachments";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  backgroundTaskOutputSchema,
+  chatAttachmentPreviewSchema,
   chatChangeSchema,
+  chatFileDiffSchema,
+  chatImageSource,
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
@@ -101,9 +106,12 @@ const failureSchema = z.object({
     "stale",
     "gone",
     "failed",
+    "workspace_locked",
     "project_archived",
     "worktree_selection_required",
+    "document_source_not_saved",
     "contact_lost",
+    "unconfirmed",
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema
@@ -113,6 +121,14 @@ const failureSchema = z.object({
 const invalidAttachment = z.object({
   code: z.literal("invalid_attachment"),
   message: z.string(),
+});
+const droppedFilesSchema = z.tuple([
+  z.object({ id: z.uuid(), names: z.array(z.string()) }),
+  z.object({ x: z.number(), y: z.number() }),
+]);
+const capturedAttachmentSchema = z.object({
+  name: z.string(),
+  dataUrl: z.string(),
 });
 const stoppingSchema = z.object({
   chats: z.number().int().nonnegative(),
@@ -364,6 +380,34 @@ export function createHostChatClient(
         return z.string().parse(reply);
       });
     },
+    onDroppedFiles: (listener) =>
+      subscribeTo(
+        "chat-files-dropped",
+        droppedFilesSchema,
+        ([batch, position]) => listener({ ...batch, position }),
+      ),
+    async captureDroppedFile(batch, index) {
+      try {
+        return capturedAttachmentSchema.parse(
+          await bridge.invoke("chat_capture_dropped_file", { batch, index }),
+        );
+      } catch (reason) {
+        const failure = invalidAttachment.safeParse(reason);
+        if (failure.success) throw new CaptureError(failure.data.message);
+        throw reason;
+      }
+    },
+    async attachmentPreview(chatId, attachmentId) {
+      const args = { chatId, attachmentId };
+      const preview = chatAttachmentPreviewSchema.parse(
+        await call("chat_attachment_preview", args),
+      );
+      if (preview.kind !== "pdf") return preview;
+      return {
+        kind: "pdf",
+        bytes: rawBytes(await call("chat_attachment_pdf", args), "PDF"),
+      };
+    },
     async exportAttachment(id, file) {
       const destination = await bridge.saveFile(file.name);
       if (destination)
@@ -393,6 +437,8 @@ export function createHostChatClient(
         .parse(await call("chat_files", { path: folder, query })),
     removeQueued: (id, queuedId) =>
       run("chat_remove_queued", { chatId: id, queuedId }),
+    reorderQueued: (id, expectedOrder, order) =>
+      run("chat_reorder_queued", { chatId: id, expectedOrder, order }),
     editQueued: async (id, queuedId) =>
       z
         .object({
@@ -428,6 +474,18 @@ export function createHostChatClient(
     stop: (id) => run("chat_stop", { chatId: id }),
     stopSubAgent: (id, subAgent) =>
       run("chat_stop_sub_agent", { chatId: id, subAgent }),
+    stopBackgroundTask: (id, task) =>
+      run("chat_stop_background_task", { chatId: id, taskId: task }),
+    backgroundTaskOutput: async (id, task, offset) =>
+      backgroundTaskOutputSchema.parse(
+        await call("chat_background_task_output", {
+          chatId: id,
+          taskId: task,
+          offset: offset ?? null,
+        }),
+      ),
+    sendSubAgent: (id, subAgent, text) =>
+      run("chat_send_sub_agent", { chatId: id, subAgent, text }),
     answer: (id, requestId, answer) =>
       run("chat_answer", { chatId: id, requestId, answer }),
     resolveUncertain: (id, messageId, decision) =>
@@ -464,24 +522,57 @@ export function createHostChatClient(
       run("chat_set_link", { chatId: id, link, present: true }),
     removeLink: (id, link) =>
       run("chat_set_link", { chatId: id, link, present: false }),
+    setSubAgentTicketLink: (chatId, subAgentId, ticketId, present) =>
+      run("chat_set_sub_agent_ticket_link", {
+        chatId,
+        subAgentId,
+        ticketId,
+        present,
+      }),
     resume: (id, history) => run("chat_resume", { chatId: id, history }),
     changeSetting: async (id, setting, value) =>
       settingChangeSchema.parse(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
     openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
+    readLocalImage: async (id, path) =>
+      chatImageSource.parse(
+        await call("chat_read_local_image", { chatId: id, path }),
+      ),
+    fileDiff: async (id, path, toolId) =>
+      chatFileDiffSchema.parse(
+        await call("chat_file_diff", {
+          chatId: id,
+          path,
+          ...(toolId !== undefined && { toolId }),
+        }),
+      ),
     stepOutput: async (id, toolId) =>
       z
         .string()
         .nullable()
         .parse(await call("chat_step_output", { chatId: id, toolId })),
     openFolder: (id) => run("chat_open_folder", { chatId: id }),
-    saveAsDocument: async (id, responseId, title) =>
+    saveAsDocument: async (id, itemId, title, selection) =>
       z.string().parse(
         await call("chat_save_as_document", {
           chatId: id,
-          responseId,
+          itemId,
           title,
+          selection:
+            selection.kind === "response"
+              ? {
+                  kind: selection.kind,
+                  text: selection.text,
+                  ...(selection.sourceIds && {
+                    source_ids: [...selection.sourceIds],
+                  }),
+                }
+              : {
+                  kind: selection.kind,
+                  steps: selection.steps,
+                  explanation: selection.explanation,
+                },
         }),
       ),
     suggestions: async (folder, linked) =>
@@ -493,6 +584,7 @@ export function createHostChatClient(
     readThrough: (id, itemId) =>
       run("chat_read_through", { chatId: id, itemId }),
     setMuted: (id, muted) => run("chat_set_muted", { chatId: id, muted }),
+    setPinned: (id, pinned) => run("chat_set_pinned", { chatId: id, pinned }),
     setNotify: (enabled) => run("chat_set_notify", { enabled }),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),

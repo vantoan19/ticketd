@@ -263,6 +263,14 @@ pub(crate) fn protection_cte(ids: &str) -> String {
             FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
             JOIN activities n ON n.id = a.source_id JOIN tickets t ON t.id = n.ticket_id
             UNION ALL
+            SELECT a.attachment_id, 'plan_attachment', p.id, NULL, 0
+            FROM {ids} f JOIN plan_attachments a ON a.attachment_id = f.attachment_id
+            JOIN plans p ON p.id = a.plan_id
+            UNION ALL
+            SELECT a.attachment_id, 'plan_update_brief', u.id, NULL, 0
+            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+            JOIN plan_updates u ON u.id = a.source_id
+            UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
             FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
             JOIN attachment_drafts d ON d.owner = a.owner

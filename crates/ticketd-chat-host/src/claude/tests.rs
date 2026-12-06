@@ -1866,6 +1866,28 @@ mod sub_agents {
     }
 
     #[test]
+    fn usage_progress_and_completion_belong_to_the_sub_agent_run() {
+        let mut session = Session::default();
+        session.event("sub_agent_started", &started("t1", "toolu_a", true));
+        for (frame, total) in [("sub_agent_updated", 250), ("sub_agent_ended", 420)] {
+            let (events, _) = session
+                .event(
+                    frame,
+                    &json!({
+                        "task_id": "t1", "run_id": "r1",
+                        "status": (frame == "sub_agent_ended").then_some("completed"),
+                        "usage": {"total_tokens": total},
+                    }),
+                )
+                .expect("modeled");
+            assert!(events.iter().any(|event| matches!(event,
+                EventKind::SubAgentUpdated { sub_agent, run: Some(run), native: Some(native), .. }
+                if sub_agent.0 == "t1" && run == "r1" && native["usage"] == json!({"total_tokens": total})
+            )), "{events:?}");
+        }
+    }
+
+    #[test]
     fn a_sub_agents_frames_open_no_turn_and_are_its_own() {
         let mut session = Session::default();
         session.event("sub_agent_started", &started("t1", "toolu_a", false));
@@ -3106,4 +3128,768 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
     // A replaced executable is asked again.
     std::fs::write(&claude, "version 2").unwrap();
     session(asked).await;
+}
+
+/// Background tasks (shells, monitors, ...): the bridge's `background_task_*` frames as
+/// host events, the stop, and the polled output.
+mod background_tasks {
+    use super::*;
+    use crate::claude::session::Session;
+    use crate::{
+        BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskStopper, NativeBackgroundTaskId,
+        NativeSubAgentId, StopBackgroundTaskOutcome, StopBackgroundTaskRequest,
+    };
+
+    fn play(session: &mut Session, name: &str, frame: &Value) -> Vec<EventKind> {
+        session.event(name, frame).expect("modeled").0
+    }
+
+    fn start(task: &str, run: Option<&str>, parent: Option<&str>) -> Value {
+        json!({"task_id": task, "run_id": run, "task_type": "local_bash", "kind": "command",
+               "parent_task_id": parent, "tool_use_id": "toolu_bg", "description": "npm test",
+               "command": null})
+    }
+
+    fn end(task: &str, run: Option<&str>, status: &str) -> Value {
+        json!({"task_id": task, "run_id": run, "tool_use_id": null, "status": status,
+               "reason": null, "summary": null, "output_file": "/work/out", "exit_code": null})
+    }
+
+    #[test]
+    fn a_started_task_carries_its_kind_tool_and_title_and_the_sub_agent_that_owns_it() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "sub_agent_started",
+            &json!({"task_id": "sa", "run_id": "r1", "tool_use_id": "toolu_sa", "parent_task_id": null,
+                    "description": "Look", "subagent_type": "Explore", "background": true,
+                    "prompt": "Look around.", "spawn_depth": 1}),
+        );
+
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), Some("sa")),
+        );
+        let [EventKind::BackgroundTaskStarted(started)] = events.as_slice() else {
+            panic!("one start: {events:?}");
+        };
+        assert_eq!(started.kind, BackgroundTaskKind::Command);
+        assert_eq!(started.owner, Some(NativeSubAgentId::new("sa")));
+        assert_eq!(started.tool, Some(crate::NativeItemId::new("toolu_bg")));
+        assert_eq!(started.title.as_deref(), Some("npm test"));
+        assert_eq!(started.run.as_deref(), Some("r1"));
+
+        // A parent that is no known sub-agent owns nothing: the Main Chat does.
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg2", None, Some("nobody")),
+        );
+        let [EventKind::BackgroundTaskStarted(started)] = events.as_slice() else {
+            panic!("one start: {events:?}");
+        };
+        assert_eq!(started.owner, None);
+    }
+
+    #[test]
+    fn frames_of_an_older_run_are_late_and_a_newer_run_replaces_the_task() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r2"), None),
+        );
+
+        assert!(
+            play(
+                &mut session,
+                "background_task_started",
+                &start("bg", Some("r1"), None)
+            )
+            .is_empty()
+        );
+        assert!(
+            play(
+                &mut session,
+                "background_task_ended",
+                &end("bg", Some("r1"), "completed")
+            )
+            .is_empty()
+        );
+        assert!(
+            play(
+                &mut session,
+                "background_task_updated",
+                &json!({"task_id": "bg", "run_id": "r1", "description": "old", "summary": null,
+                        "tool_use_id": null, "background": null, "usage": null})
+            )
+            .is_empty()
+        );
+
+        let events = play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r2"), "completed"),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskEnded(_)]
+        ));
+        // The end settles once; a repeat says nothing new.
+        assert!(
+            play(
+                &mut session,
+                "background_task_ended",
+                &end("bg", Some("r2"), "completed")
+            )
+            .is_empty()
+        );
+        // A newer run brings it back.
+        let events = play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r3"), None),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskStarted(_)]
+        ));
+    }
+
+    #[test]
+    fn an_update_carries_what_changed_and_progress_what_it_reports() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
+        let nothing = json!({"task_id": "bg", "run_id": null, "description": null, "summary": null,
+                             "tool_use_id": null, "background": null, "usage": null});
+        assert!(play(&mut session, "background_task_updated", &nothing).is_empty());
+
+        let events = play(
+            &mut session,
+            "background_task_updated",
+            &json!({"task_id": "bg", "run_id": null, "description": "Run all tests",
+                    "summary": "12 of 40", "tool_use_id": null, "background": null,
+                    "usage": {"total_tokens": 9, "tool_uses": null, "duration_ms": 5}}),
+        );
+        let [
+            EventKind::BackgroundTaskUpdated(update),
+            EventKind::BackgroundTaskProgress(progress),
+        ] = events.as_slice()
+        else {
+            panic!("an update and progress: {events:?}");
+        };
+        assert_eq!(update.title.as_deref(), Some("Run all tests"));
+        assert_eq!(progress.summary.as_deref(), Some("12 of 40"));
+        assert_eq!(progress.usage.map(|usage| usage.total_tokens), Some(9));
+    }
+
+    #[test]
+    fn how_a_task_ended_comes_from_the_notification_and_a_stop_ticketd_asked_for_is_the_persons() {
+        let mut session = Session::default();
+        for task in ["done", "bad", "killed", "asked"] {
+            play(
+                &mut session,
+                "background_task_started",
+                &start(task, None, None),
+            );
+        }
+        session.task_stop_asked("asked").unwrap();
+
+        let outcome = |session: &mut Session, task: &str, status: &str| match play(
+            session,
+            "background_task_ended",
+            &end(task, None, status),
+        )
+        .as_slice()
+        {
+            [EventKind::BackgroundTaskEnded(end)] => {
+                assert_eq!(end.output_file.as_deref(), Some("/work/out"));
+                end.outcome
+            }
+            other => panic!("one end: {other:?}"),
+        };
+        assert_eq!(
+            outcome(&mut session, "done", "completed"),
+            BackgroundTaskOutcome::Completed
+        );
+        assert_eq!(
+            outcome(&mut session, "bad", "failed"),
+            BackgroundTaskOutcome::Failed
+        );
+        assert_eq!(
+            outcome(&mut session, "killed", "stopped"),
+            BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::MainAgent)
+        );
+        assert_eq!(
+            outcome(&mut session, "asked", "stopped"),
+            BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::Person)
+        );
+        // Nothing is running to stop now.
+        assert_eq!(
+            session.task_stop_asked("asked"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
+        assert_eq!(
+            session.task_stop_asked("never"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
+    }
+
+    #[test]
+    fn a_snapshot_lists_what_runs_and_never_brings_back_or_ends_a_task() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("a", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_started",
+            &start("b", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("b", Some("r1"), "completed"),
+        );
+
+        let listed = |task: &str, run: &str| {
+            json!({"task_id": task, "run_id": run, "kind": "monitor", "parent_task_id": null,
+                   "tool_use_id": null, "description": task, "command": null})
+        };
+        let events = play(
+            &mut session,
+            "background_tasks_snapshot",
+            // `b` ended in this session: the list is behind its notification. `c` is new.
+            &json!({"running": [listed("a", "r1"), listed("b", "r1"), listed("c", "r1")]}),
+        );
+        let [EventKind::BackgroundTasksSnapshot(snapshot)] = events.as_slice() else {
+            panic!("one snapshot: {events:?}");
+        };
+        let named: Vec<_> = snapshot
+            .running
+            .iter()
+            .map(|start| start.task.0.as_str())
+            .collect();
+        assert_eq!(named, ["a", "c"]);
+        // `a` was listed after ticketd saw it end? No: it still runs, so its end still counts.
+        let events = play(
+            &mut session,
+            "background_task_ended",
+            &end("a", Some("r1"), "failed"),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::BackgroundTaskEnded(_)]
+        ));
+    }
+
+    fn output(task: &str, tail: &str, total: u64) -> Value {
+        json!({"id": "c9", "task_id": task, "outcome": "ok", "output": tail,
+               "total_bytes": total, "truncated": false, "message": null})
+    }
+
+    fn polls(session: &mut Session) -> Vec<String> {
+        session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked
+            .into_iter()
+            .map(|(task, _)| task)
+            .collect()
+    }
+
+    fn listed_without_run(task: &str) -> Value {
+        json!({"task_id": task, "run_id": null, "kind": "command", "parent_task_id": null,
+               "tool_use_id": null, "description": task, "command": null})
+    }
+
+    #[test]
+    fn a_snapshot_without_a_run_keeps_the_output_cursor_and_does_not_revive_an_ended_task() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        polls(&mut session);
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )),
+            ["one\n"]
+        );
+        // A snapshot that names no run is no evidence of a new one.
+        play(
+            &mut session,
+            "background_tasks_snapshot",
+            &json!({"running": [listed_without_run("bg")]}),
+        );
+        // The next poll still happens, and only what grew past the cursor is new.
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
+        assert_eq!(asked.len(), 1);
+        let mut grown = output("bg", "one\ntwo\n", 8);
+        grown["poll"] = json!(asked[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &grown)),
+            ["two\n"]
+        );
+
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        let events = play(
+            &mut session,
+            "background_tasks_snapshot",
+            &json!({"running": [listed_without_run("bg")]}),
+        );
+        let [EventKind::BackgroundTasksSnapshot(snapshot)] = events.as_slice() else {
+            panic!("one snapshot: {events:?}");
+        };
+        assert!(snapshot.running.is_empty());
+        assert!(polls(&mut session).is_empty());
+    }
+
+    #[test]
+    fn an_unnamed_restart_does_not_label_output_with_the_run_that_ended() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
+        polls(&mut session);
+        let events = play(
+            &mut session,
+            "task_output_result",
+            &output("bg", "new\n", 4),
+        );
+        let [EventKind::BackgroundTaskOutputDelta(delta)] = events.as_slice() else {
+            panic!("one delta: {events:?}");
+        };
+        assert_eq!(delta.run, None);
+    }
+
+    #[test]
+    fn an_answer_about_the_old_run_is_not_written_into_the_new_one() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
+        assert_eq!(asked.len(), 1);
+        let old = asked[0].1;
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r2"), None),
+        );
+        let mut late = output("bg", "old tail\n", 9);
+        late["poll"] = json!(old);
+        assert!(play(&mut session, "task_output_result", &late).is_empty());
+        // The new run is asked afresh and its own answer counts.
+        let asked = session
+            .output_polls(tokio::time::Instant::now(), Duration::from_secs(30))
+            .asked;
+        assert_eq!(asked.len(), 1);
+        let mut fresh = output("bg", "new\n", 4);
+        fresh["poll"] = json!(asked[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &fresh)),
+            ["new\n"]
+        );
+    }
+
+    #[test]
+    fn a_start_corrects_the_kind_a_snapshot_guessed_and_a_later_snapshot_does_not_undo_it() {
+        let mut session = Session::default();
+        let kinds = |events: Vec<EventKind>| -> Vec<BackgroundTaskKind> {
+            events
+                .into_iter()
+                .flat_map(|event| match event {
+                    EventKind::BackgroundTaskStarted(start) => vec![start.kind],
+                    EventKind::BackgroundTasksSnapshot(snapshot) => {
+                        snapshot.running.iter().map(|start| start.kind).collect()
+                    }
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        let snapshot = json!({"running": [listed_without_run("mon")]});
+        assert_eq!(
+            kinds(play(&mut session, "background_tasks_snapshot", &snapshot)),
+            [BackgroundTaskKind::Command]
+        );
+        let mut monitor = start("mon", None, None);
+        monitor["kind"] = json!("monitor");
+        assert_eq!(
+            kinds(play(&mut session, "background_task_started", &monitor)),
+            [BackgroundTaskKind::Monitor]
+        );
+        assert_eq!(
+            kinds(play(&mut session, "background_tasks_snapshot", &snapshot)),
+            [BackgroundTaskKind::Monitor]
+        );
+    }
+
+    #[test]
+    fn the_answer_to_the_question_given_up_for_good_is_dropped() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let deadline = Duration::from_secs(30);
+        let mut now = tokio::time::Instant::now();
+        let mut last = 0;
+        for _ in 0..3 {
+            let polls = session.output_polls(now, deadline);
+            if let Some((_, epoch)) = polls.asked.first() {
+                last = *epoch;
+            }
+            now += Duration::from_secs(31);
+        }
+        let polls = session.output_polls(now, deadline);
+        assert!(polls.asked.is_empty());
+        assert_eq!(polls.expired.len(), 1);
+        let mut late = output("bg", "x", 1);
+        late["poll"] = json!(last);
+        assert!(play(&mut session, "task_output_result", &late).is_empty());
+    }
+
+    #[test]
+    fn an_unanswered_output_question_expires_and_is_asked_again_a_bounded_number_of_times() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        let deadline = Duration::from_secs(30);
+        let t0 = tokio::time::Instant::now();
+        let first = session.output_polls(t0, deadline).asked;
+        assert_eq!(first.len(), 1);
+        // Still within the deadline: not asked again.
+        assert!(
+            session
+                .output_polls(t0 + Duration::from_secs(5), deadline)
+                .asked
+                .is_empty()
+        );
+        // Past it: a new question, and the answer to the first is dropped.
+        let second = session
+            .output_polls(t0 + Duration::from_secs(31), deadline)
+            .asked;
+        assert_eq!(second.len(), 1);
+        assert_ne!(first[0].1, second[0].1);
+        let mut stale = output("bg", "x", 1);
+        stale["poll"] = json!(first[0].1);
+        assert!(play(&mut session, "task_output_result", &stale).is_empty());
+        let mut answer = output("bg", "y\n", 2);
+        answer["poll"] = json!(second[0].1);
+        assert_eq!(
+            deltas(play(&mut session, "task_output_result", &answer)),
+            ["y\n"]
+        );
+        // Never answered again: asked a few times, then left alone.
+        let mut now = t0 + Duration::from_secs(31);
+        let mut asks = 0;
+        for _ in 0..10 {
+            now += Duration::from_secs(31);
+            asks += session.output_polls(now, deadline).asked.len();
+        }
+        assert!(asks > 0 && asks < 5, "asked {asks} times");
+    }
+
+    fn deltas(events: Vec<EventKind>) -> Vec<String> {
+        events
+            .into_iter()
+            .map(|event| match event {
+                EventKind::BackgroundTaskOutputDelta(delta) => delta.text,
+                other => panic!("an output delta: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn polled_output_becomes_the_text_that_grew_and_only_while_the_task_runs() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", Some("r1"), None),
+        );
+        play(
+            &mut session,
+            "background_task_started",
+            &json!({"task_id": "mcp", "run_id": null, "task_type": "mcp_task", "kind": "mcp_task",
+                    "parent_task_id": null, "tool_use_id": null, "description": null, "command": null}),
+        );
+        // A task with no output to read is not asked.
+        assert_eq!(polls(&mut session), ["bg"]);
+        // One question is open at a time.
+        assert!(polls(&mut session).is_empty());
+
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )),
+            ["one\n"]
+        );
+        assert_eq!(polls(&mut session), ["bg"]);
+        // Nothing new: no delta. Then growth: only the new bytes of the tail.
+        assert!(
+            play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\n", 4)
+            )
+            .is_empty()
+        );
+        polls(&mut session);
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "one\ntwo\n", 8)
+            )),
+            ["two\n"]
+        );
+        // More than the tail holds grew: the tail is all there is.
+        polls(&mut session);
+        assert_eq!(
+            deltas(play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "xyz", 5000)
+            )),
+            ["[4989 bytes of output were not captured]\nxyz"]
+        );
+
+        // An answer that arrives after the end adds nothing, and an ended task is not asked.
+        polls(&mut session);
+        play(
+            &mut session,
+            "background_task_ended",
+            &end("bg", Some("r1"), "completed"),
+        );
+        assert!(
+            play(
+                &mut session,
+                "task_output_result",
+                &output("bg", "late", 5004)
+            )
+            .is_empty()
+        );
+        assert!(polls(&mut session).is_empty());
+    }
+
+    #[test]
+    fn a_task_whose_output_is_refused_is_not_asked_again() {
+        let mut session = Session::default();
+        play(
+            &mut session,
+            "background_task_started",
+            &start("bg", None, None),
+        );
+        polls(&mut session);
+        let refused = json!({"id": "c9", "task_id": "bg", "outcome": "refused", "output": "",
+                             "total_bytes": 0, "truncated": false, "message": "no"});
+        assert!(play(&mut session, "task_output_result", &refused).is_empty());
+        assert!(polls(&mut session).is_empty());
+    }
+
+    // -- through the runtime ------------------------------------------------------------
+
+    fn stop(task: &str) -> StopBackgroundTaskRequest {
+        StopBackgroundTaskRequest {
+            generation: GENERATION,
+            task: NativeBackgroundTaskId::new(task),
+            owner: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_a_task_asks_the_bridge_and_its_end_is_the_persons() {
+        let (mut peer, runtime, mut events) = open().await;
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_started","task_id":"bg","run_id":null,"task_type":"local_bash","kind":"command","parent_task_id":null,"tool_use_id":null,"description":"npm test","command":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+
+        let answering = async {
+            let written = peer.written().await;
+            assert_eq!(written["cmd"], "stop_task");
+            assert_eq!(written["task_id"], "bg");
+            let id = written["id"].clone();
+            peer.send(&format!(
+                "{{\"v\":1,\"generation\":7,\"event\":\"stop_task_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"asked\",\"message\":null}}\n"
+            ))
+            .await;
+        };
+        let (outcome, ()) = tokio::join!(runtime.stop_background_task(stop("bg")), answering);
+        assert_eq!(outcome, StopBackgroundTaskOutcome::Asked);
+
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_ended","task_id":"bg","run_id":null,"tool_use_id":null,"status":"stopped","reason":null,"summary":null,"output_file":null,"exit_code":null}}"#,
+        );
+        peer.play().await;
+        let ended = drain(&mut events).await;
+        assert!(matches!(
+            ended.as_slice(),
+            [EventKind::BackgroundTaskEnded(end)]
+                if end.outcome == BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::Person)
+        ));
+        // Nothing runs now, and nothing unknown ever did.
+        assert_eq!(
+            runtime.stop_background_task(stop("bg")).await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
+        assert_eq!(
+            runtime.stop_background_task(stop("nope")).await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_stop_says_why_and_leaves_the_end_to_the_harness() {
+        let (mut peer, runtime, mut events) = open().await;
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_started","task_id":"bg","run_id":null,"task_type":"local_bash","kind":"command","parent_task_id":null,"tool_use_id":null,"description":null,"command":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+        let answering = async {
+            let written = peer.written().await;
+            let id = written["id"].clone();
+            peer.send(&format!(
+                "{{\"v\":1,\"generation\":7,\"event\":\"stop_task_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"refused\",\"message\":\"no such task\"}}\n"
+            ))
+            .await;
+        };
+        let (outcome, ()) = tokio::join!(runtime.stop_background_task(stop("bg")), answering);
+        assert_eq!(
+            outcome,
+            StopBackgroundTaskOutcome::Refused {
+                reason: "no such task".to_owned()
+            }
+        );
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_ended","task_id":"bg","run_id":null,"tool_use_id":null,"status":"stopped","reason":null,"summary":null,"output_file":null,"exit_code":null}}"#,
+        );
+        peer.play().await;
+        // Nobody asked: the main agent's.
+        assert!(matches!(
+            drain(&mut events).await.as_slice(),
+            [EventKind::BackgroundTaskEnded(end)]
+                if end.outcome == BackgroundTaskOutcome::Stopped(BackgroundTaskStopper::MainAgent)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_output_question_nobody_answers_is_asked_again_then_given_up_and_late_answers_are_dropped()
+     {
+        let (mut peer, _runtime, mut events) = open().await;
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_started","task_id":"bg","run_id":null,"task_type":"local_bash","kind":"command","parent_task_id":null,"tool_use_id":null,"description":null,"command":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+        // A question is asked again only after its reply deadline, which is longer than
+        // `written`'s five-second wait.
+        async fn asked(peer: &mut crate::scripted::Peer) -> Value {
+            peer.try_written_within(Duration::from_secs(120))
+                .await
+                .unwrap()
+                .expect("the adapter asked for the task's output")
+        }
+        let answer = |id: &Value, tail: &str, total: u64| {
+            format!(
+                "{{\"v\":1,\"generation\":7,\"event\":\"task_output_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"ok\",\"output\":\"{tail}\",\"total_bytes\":{total},\"truncated\":false,\"message\":null}}\n"
+            )
+        };
+        // Two questions in a row get no answer in time: each is asked afresh.
+        let first = asked(&mut peer).await["id"].clone();
+        let second = asked(&mut peer).await["id"].clone();
+        assert_ne!(first, second);
+        // The first one's answer comes late: it is dropped, not delivered.
+        peer.send(&answer(&first, "late", 4)).await;
+        assert!(deltas(drain(&mut events).await).is_empty());
+        // The second is answered in time.
+        peer.send(&answer(&second, "ok", 2)).await;
+        assert_eq!(deltas(drain(&mut events).await), ["ok"]);
+        // Then nobody answers three questions in a row: after the third the task is not
+        // asked again, and the third's late answer is dropped too.
+        asked(&mut peer).await;
+        asked(&mut peer).await;
+        let last = asked(&mut peer).await["id"].clone();
+        sleep(Duration::from_secs(120)).await;
+        assert!(peer.try_written().await.unwrap().is_none());
+        peer.send(&answer(&last, "zzzzzz", 99)).await;
+        assert!(deltas(drain(&mut events).await).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_task_is_asked_for_its_output_every_second_and_its_growth_is_delivered() {
+        let (mut peer, _runtime, mut events) = open().await;
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_started","task_id":"bg","run_id":null,"task_type":"local_bash","kind":"command","parent_task_id":null,"tool_use_id":null,"description":null,"command":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+
+        for (tail, total) in [("one\n", 4), ("one\ntwo\n", 8)] {
+            let written = peer.written().await;
+            assert_eq!(
+                (written["cmd"].as_str(), written["task_id"].as_str()),
+                (Some("task_output"), Some("bg"))
+            );
+            let id = written["id"].clone();
+            peer.send(&format!(
+                "{{\"v\":1,\"generation\":7,\"event\":\"task_output_result\",\"id\":{id},\"task_id\":\"bg\",\"outcome\":\"ok\",\"output\":\"{}\",\"total_bytes\":{total},\"truncated\":false,\"message\":null}}\n",
+                tail.replace('\n', "\\n")
+            ))
+            .await;
+        }
+        let texts = deltas(drain(&mut events).await);
+        assert_eq!(texts, ["one\n", "two\n"]);
+
+        peer.load(
+            r#"{"server":{"v":1,"generation":7,"event":"background_task_ended","task_id":"bg","run_id":null,"tool_use_id":null,"status":"completed","reason":null,"summary":null,"output_file":null,"exit_code":null}}"#,
+        );
+        peer.play().await;
+        drain(&mut events).await;
+        // Over: no more questions.
+        sleep(Duration::from_secs(10)).await;
+        assert!(peer.try_written().await.unwrap().is_none());
+    }
 }

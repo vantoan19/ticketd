@@ -168,7 +168,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
   expect(groups).toEqual([
     // Above the groups, with no heading, until it is finished or hidden.
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
-    ["Preferences", ["Appearance", "Attention"]],
+    ["Preferences", ["Appearance", "Attention", "Quick capture"]],
     ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
     [
       "AI",
@@ -197,6 +197,10 @@ test("every page opens with its title and one job line, and no page says changes
   const jobs: [string, string][] = [
     ["Appearance", "How ticketd looks on this computer."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
+    [
+      "Quick capture",
+      "Create tickets and Documents from the menu bar or any app on this computer.",
+    ],
     ["Storage", "Local worktrees and attachment storage."],
     [
       "Backups & export",

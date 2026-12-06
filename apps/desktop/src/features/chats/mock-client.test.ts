@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type {
   ChatChange,
+  ItemOf,
   RecordChange,
   TranscriptItem,
 } from "@/features/chats/client";
@@ -9,6 +10,7 @@ import {
   createMockChatClient,
   HARNESS_OPTIONS,
 } from "@/features/chats/mock-client";
+import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import { subAgentPartFixtures } from "@/features/chats/sub-agent-part-fixtures";
 
 const at = "2026-11-10T10:00:00Z";
@@ -37,6 +39,84 @@ const working = (over = {}) =>
       },
     ],
   });
+
+test("saving a plan in the mock requires the selected checklist to match", async () => {
+  const plan: ItemOf<"plan"> = {
+    id: "plan-1",
+    at,
+    kind: "plan",
+    turn_id: "turn-1",
+    state: "ended",
+    explanation: "Verify the release.",
+    steps: [{ text: "Read the report", status: "pending" }],
+  };
+  const client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Release" }), items: [plan] }],
+  });
+  const title = "Release plan";
+  const save = () => client.saveAsDocument("c1", plan.id, title, plan);
+
+  for (const current of [
+    { ...plan, explanation: "Verify the deploy." },
+    { ...plan, steps: [{ text: "Read the report", status: "completed" }] },
+    { ...plan, steps: [{ text: "Read the logs", status: "pending" }] },
+  ] satisfies ItemOf<"plan">[]) {
+    client.push("c1", current);
+    await expect(save()).rejects.toMatchObject({
+      code: "document_source_not_saved",
+    });
+  }
+  expect(client.savedDocuments).toEqual([]);
+
+  // The host compares the checklist it will copy. Both statuses are unchecked.
+  client.push("c1", {
+    ...plan,
+    steps: [{ text: "Read the report", status: "in_progress" }],
+  });
+  await expect(save()).resolves.toBe("document-1");
+  expect(client.savedDocuments).toEqual([title]);
+});
+
+test("saving a merged response in the mock requires all complete source messages to match", async () => {
+  const first: ItemOf<"response"> = {
+    id: "r1",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "First part.",
+    state: "complete",
+  };
+  const second: ItemOf<"response"> = {
+    id: "r2",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "Second part",
+    state: "streaming",
+  };
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c1", title: "Release" }),
+        items: [first, second],
+      },
+    ],
+  });
+  const save = () =>
+    client.saveAsDocument("c1", first.id, "Merged notes", {
+      kind: "response",
+      text: "First part.\n\nSecond part.",
+      sourceIds: [first.id, second.id],
+    });
+
+  await expect(save()).rejects.toMatchObject({
+    code: "document_source_not_saved",
+  });
+
+  client.push("c1", { ...second, text: "Second part.", state: "complete" });
+  await expect(save()).resolves.toBe("document-1");
+  expect(client.savedDocuments).toEqual(["Merged notes"]);
+});
 
 test("renaming a preview Chat follows the native title rules", async () => {
   const client = working();
@@ -970,4 +1050,40 @@ test("stopping one sub-agent leaves another's request pending", async () => {
   expect(items.find((item) => item.id === "req-tests")).toMatchObject({
     state: "pending",
   });
+});
+
+test("stopping a sub-agent stops the background tasks it owns and no others", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const id = fixture.chat.chat.id;
+  const agent = fixture.chat.chat.sub_agents[0]!.id;
+  await client.stopSubAgent(id, agent);
+  const tasks = (await client.openChat(id)).chat.background_tasks;
+  const state = (task: string) => tasks.find((one) => one.id === task)?.state;
+  expect(state("bt-mcp")).toBe("stopped");
+  expect(state("bt-run")).toBe("running");
+});
+
+test("Trash stops an idle Chat's running background tasks before it moves", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const id = fixture.chat.chat.id;
+  await client.trash(id);
+  const { chat } = await client.openChat(id);
+  expect(chat.retention).toBe("trashed");
+  expect(chat.background_tasks.some((task) => task.state === "running")).toBe(
+    false,
+  );
+  expect(
+    chat.background_tasks.find((task) => task.id === "bt-run"),
+  ).toMatchObject({ state: "stopped", stopped_by: "ticketd" });
+});
+
+test("Quit counts an idle Chat that has a running background task", async () => {
+  const fixture = claudeTasks();
+  const client = createMockChatClient({ chats: [fixture.chat] });
+  const seen: { chats: number }[] = [];
+  client.onQuitRequested((stopping) => seen.push(stopping));
+  client.requestQuit();
+  expect(seen).toEqual([expect.objectContaining({ chats: 1 })]);
 });

@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+
 use crate::ticket_change::{self, Deadline, Names};
 use crate::write_scope;
-use crate::{Error, Ticket, TicketChange, Workspace};
+use crate::{ChatLinkKind, Error, Ticket, TicketChange, Workspace};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchOperation {
     Create {
@@ -66,6 +68,8 @@ impl Workspace {
             let mut names = Names::new();
             let mut results = Vec::new();
             let mut created = Vec::new();
+            let mut created_set = HashSet::new();
+            let mut existing_changes = Vec::new();
             for (index, operation) in operations.into_iter().enumerate() {
                 let result = (|| {
                     deadline.check()?;
@@ -84,12 +88,26 @@ impl Workspace {
                             let ticket =
                                 ticket_change::create(scope, &title, project_id.as_deref(), None)?;
                             names.insert(name, ticket.reference.clone());
+                            created_set.insert(ticket.id.clone());
                             created.push(ticket.id.clone());
                             Ok(ticket)
                         }
                         BatchOperation::Change { ticket, change } => {
                             let reference = ticket_change::resolve(&names, &ticket)?;
-                            ticket_change::apply(scope, &reference, *change, &names, &deadline)
+                            let has_activities = !change.activities.is_empty();
+                            let has_status_flag = change.patch.status.is_some();
+                            let (updated, delta) = ticket_change::apply(
+                                scope, &reference, *change, &names, &deadline,
+                            )?;
+                            if !created_set.contains(&updated.id) {
+                                existing_changes.push((
+                                    updated.clone(),
+                                    delta,
+                                    has_status_flag,
+                                    has_activities,
+                                ));
+                            }
+                            Ok(updated)
                         }
                     }
                 })();
@@ -97,6 +115,28 @@ impl Workspace {
                     index,
                     source: Box::new(name_created(source, &names)),
                 })?);
+            }
+            for id in &created {
+                if let Some(ticket) = results.iter().rev().find(|ticket| ticket.id == *id) {
+                    crate::chats::auto_link::record_write(
+                        scope,
+                        ChatLinkKind::Ticket,
+                        &ticket.id,
+                        Some(&ticket.reference),
+                        crate::chats::auto_link::AutoWriteOp::Any,
+                        ticket.plan_id.is_some(),
+                        ticket.plan_id.as_deref(),
+                    )?;
+                }
+            }
+            for (ticket, delta, has_status_flag, has_activities) in &existing_changes {
+                ticket_change::record_patch_auto_link(
+                    scope,
+                    ticket,
+                    delta,
+                    *has_status_flag,
+                    *has_activities,
+                )?;
             }
             if follow_created {
                 for id in created {

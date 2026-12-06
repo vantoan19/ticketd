@@ -57,7 +57,7 @@ pub struct EvidenceViewPage {
     pub pull_requests: Vec<LinkedPullRequest>,
 }
 
-fn validate(input: &EvidenceInput) -> Result<(), Error> {
+pub(crate) fn validate(input: &EvidenceInput) -> Result<(), Error> {
     if input.name.trim().is_empty() || input.value.trim().is_empty() {
         return Err(Error::InvalidEvidence(
             "name and value must not be empty".into(),
@@ -82,7 +82,7 @@ fn validate(input: &EvidenceInput) -> Result<(), Error> {
     }
     Ok(())
 }
-fn kind_string(kind: EvidenceKind) -> &'static str {
+pub(crate) fn kind_string(kind: EvidenceKind) -> &'static str {
     match kind {
         EvidenceKind::PullRequest => "pull_request",
         EvidenceKind::Commit => "commit",
@@ -91,7 +91,7 @@ fn kind_string(kind: EvidenceKind) -> &'static str {
         EvidenceKind::Verification => "verification",
     }
 }
-fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
+pub(crate) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
     let kind: String = row.get(1)?;
     let kind = match kind.as_str() {
         "pull_request" => EvidenceKind::PullRequest,
@@ -112,7 +112,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
         origin: provenance::projected(row, 7)?,
     })
 }
-fn source(input: &EvidenceInput) -> Option<String> {
+pub(crate) fn source(input: &EvidenceInput) -> Option<String> {
     match input.kind {
         EvidenceKind::PullRequest => {
             let url = url::Url::parse(&input.value).ok()?;
@@ -222,6 +222,13 @@ impl Workspace {
                 &input.name,
                 input.editing_agent.as_deref(),
             )?;
+            crate::chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                crate::chats::auto_link::AutoWriteOp::Evidence,
+                false,
+                None,
+            )?;
             get(tx, &ticket, &id)
         })
     }
@@ -235,6 +242,8 @@ impl Workspace {
         write_scope::run(&self.connection, |tx| {
             let ticket = tx.editable(reference)?;
             let old = get(tx, &ticket, id)?;
+            let content_changed =
+                old.kind != input.kind || old.name != input.name || old.value != input.value;
             tx.execute("UPDATE evidence SET kind=?1,name=?2,value=?3,editing_agent=?4,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ticket_id=?5 AND id=?6", params![kind_string(input.kind),input.name,input.value,crate::history::clean_agent(input.editing_agent.as_deref()),ticket,id])?;
             history::record(
                 tx,
@@ -244,6 +253,15 @@ impl Workspace {
                 &input.name,
                 input.editing_agent.as_deref(),
             )?;
+            if content_changed {
+                crate::chats::auto_link::record_ticket_write(
+                    tx,
+                    &ticket,
+                    crate::chats::auto_link::AutoWriteOp::Evidence,
+                    false,
+                    None,
+                )?;
+            }
             get(tx, &ticket, id)
         })
     }

@@ -135,7 +135,11 @@ use ticketd_core::{
 };
 
 #[cfg(test)]
+mod antigravity_background;
+#[cfg(test)]
 mod antigravity_sub_agents;
+#[cfg(test)]
+mod codex_background;
 #[cfg(test)]
 mod codex_sub_agents;
 #[cfg(test)]
@@ -192,6 +196,8 @@ pub(crate) struct Runtime {
 pub(crate) enum Harness {
     Claude,
     Codex,
+    /// Codex with the connection's own `thread/backgroundTerminals/list` rounds on.
+    CodexReconciling,
     Antigravity,
 }
 
@@ -200,6 +206,7 @@ impl Harness {
         match self {
             Self::Claude => crate::claude::scripted(),
             Self::Codex => crate::codex::scripted(),
+            Self::CodexReconciling => crate::codex::scripted_reconciling(),
             Self::Antigravity => crate::antigravity::scripted(),
         }
     }
@@ -525,6 +532,12 @@ impl HostScript {
         Self::builder(Harness::Codex)
     }
 
+    /// Codex as `codex()`, but the connection also writes the list requests a turn end,
+    /// a cleaned child or an unseen terminal asks for (the fixture must play them).
+    pub fn codex_reconciling() -> Builder {
+        Self::builder(Harness::CodexReconciling)
+    }
+
     pub fn antigravity() -> Builder {
         Self::builder(Harness::Antigravity)
     }
@@ -729,6 +742,47 @@ impl HostScript {
             .expect_err("the host did not report success")
     }
 
+    /// The person presses Stop on one background task, by its native ID, and the host
+    /// accepts it. The harness's answer is the fixture's: play to it with `play_to`.
+    pub async fn stop_background_task(&mut self, native_id: &str) {
+        let (host, chat, native_id) = (
+            self.host.clone(),
+            self.chat.id.clone(),
+            native_id.to_owned(),
+        );
+        self.call("stop a background task", async move {
+            host.stop_background_task(&chat, &native_id).await
+        })
+        .await;
+    }
+
+    /// The person presses Stop on one background task and the host refuses it before the
+    /// harness is asked anything.
+    pub async fn stop_background_task_refused(&mut self, native_id: &str) -> HostError {
+        self.settle().await;
+        self.host
+            .stop_background_task(&self.chat.id, native_id)
+            .await
+            .expect_err("the host refuses it")
+    }
+
+    /// The person presses Stop on one background task, the fixture plays on to `mark` (the
+    /// harness answers the host's request), and the host's answer is returned.
+    pub async fn stop_background_task_then(
+        &mut self,
+        native_id: &str,
+        mark: &str,
+    ) -> Result<(), HostError> {
+        let (host, chat, native_id) = (
+            self.host.clone(),
+            self.chat.id.clone(),
+            native_id.to_owned(),
+        );
+        let call = tokio::spawn(async move { host.stop_background_task(&chat, &native_id).await });
+        self.play_to(mark).await;
+        call.await.expect("the call ran")
+    }
+
     /// Whether the adapter has closed the harness's input, waiting a bounded time for it.
     pub async fn harness_input_closed(&mut self) -> bool {
         let mut peer = self.peer().await;
@@ -785,6 +839,7 @@ impl HostScript {
     /// Lets every task run until all of them wait, and reports a failed call.
     pub async fn settle(&mut self) {
         tokio::time::sleep(Duration::from_millis(1)).await;
+        self.drain_saved().await;
         let mut waiting = Vec::new();
         for (name, call) in std::mem::take(&mut self.calls) {
             if call.is_finished() {
@@ -799,6 +854,38 @@ impl HostScript {
         }
         self.calls = waiting;
         self.check();
+    }
+
+    /// Waits for journaled observations to finish committing to SQLite when no
+    /// in-flight stop call is holding the supervisor inside `close_runtime`.
+    async fn drain_saved(&self) {
+        if self.calls.iter().any(|(name, call)| {
+            matches!(*name, "stop" | "stop all" | "stop a sub-agent") && !call.is_finished()
+        }) {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut spins = 0u32;
+        while self.host.live().get(&self.chat.id).is_some_and(|live| {
+            live.saving && !matches!(live.problem, Some(crate::ChatProblem::StorageFailed { .. }))
+        }) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            // Let in-flight spawn_blocking SQLite commits finish without moving
+            // virtual time first; if admission/workspace retry is waiting on a
+            // paused 125ms Tokio timer (Admission::Busy / WorkspaceLocked), nudge
+            // virtual time so the retry fires.
+            if spins > 0 && spins.is_multiple_of(5) {
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+            }
+            spins += 1;
+        }
     }
 
     /// Lets `duration` pass on the paused clock, running every timer that falls in it.
@@ -910,6 +997,13 @@ impl HostScript {
             .chat_snapshot(&self.chat.id, 5_000)
             .expect("the Chat's history")
             .sub_agents
+    }
+
+    /// The Chat's background tasks, oldest first.
+    pub fn background_tasks(&self) -> Vec<ticketd_core::ChatBackgroundTask> {
+        self.core()
+            .chat_background_tasks(&self.chat.id)
+            .expect("the Chat's background tasks")
     }
 
     /// What one sub-agent's own view shows, in history order: `tool <name> <state>` for
@@ -1075,6 +1169,7 @@ impl HostScript {
                 .next_back()
                 .filter(|(position, _)| last_turn.is_none_or(|turn| turn.position < *position))
                 .map(|(_, count)| count),
+            background_tasks: &view.snapshot.background_tasks,
         })
     }
 

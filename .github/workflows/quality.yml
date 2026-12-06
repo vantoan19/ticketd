@@ -98,15 +98,16 @@ jobs:
           rust: true
           desktop: true
           cache: clippy
-      # Tauri embeds ../dist at compile time, so the frontend must be built before cargo runs.
-      - run: npm run build
+      # Tauri embeds ../dist at compile time, so the frontend bundle must exist before cargo runs.
+      # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
+      - run: npm run build:bundle
       - run: ./scripts/check clippy
 
   rust:
     # The Rust tests on all three release platforms, split into shards that run side by side.
     # Every shard compiles its own tests and runs its share of them; the shards of one OS share
-    # one build cache. Shard 1 of each OS also runs the doc-tests; the last shard also builds the
-    # desktop and CLI, so the extra work is not all in one shard.
+    # one build cache. Linux shard 1 also runs the doc-tests (macOS and Windows pass --no-doc);
+    # the last shard also builds the desktop and CLI, so the extra work is not all in one shard.
     name: Rust tests (${{ matrix.name }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: needs.plan.outputs.rust == 'true'
@@ -136,10 +137,14 @@ jobs:
           desktop: ${{ runner.os == 'Linux' }}
           nextest: true
           cache: test
-      # Tauri embeds ../dist at compile time, so the frontend must be built before cargo runs.
-      - run: npm run build
+      # Tauri embeds ../dist at compile time, so the frontend bundle must exist before cargo runs.
+      # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
+      - run: npm run build:bundle
       - name: Test Rust workspace
-        run: ./scripts/check rust --partition ${{ matrix.shard }}/${{ matrix.shards }}
+        run: |
+          args=(--partition "${{ matrix.shard }}/${{ matrix.shards }}")
+          if [[ "$RUNNER_OS" != "Linux" ]]; then args+=(--no-doc); fi
+          ./scripts/check rust "${args[@]}"
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -213,7 +218,7 @@ jobs:
       - name: Test the S3 adapter on MinIO
         env:
           TICKETD_S3_TEST_REQUIRED: "1"
-        run: cargo test -p ticketd-core --locked --no-fail-fast --test remote_contract --test s3_live -- live_
+        run: cargo test -p ticketd-core --locked --no-fail-fast --test integration -- remote_contract::live_ s3_live::live_
       - name: MinIO log
         if: failure()
         run: docker logs ticketd-minio-test

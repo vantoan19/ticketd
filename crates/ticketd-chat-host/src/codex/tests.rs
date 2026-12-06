@@ -254,6 +254,7 @@ fn options() -> Options {
         client_version: "0.0.0-test".to_owned(),
         // Only the settings fixture plays the list requests.
         list_settings: false,
+        reconcile_terminals: false,
         ..Options::default()
     }
 }
@@ -285,6 +286,419 @@ async fn open() -> (Peer, Arc<dyn HarnessRuntime>, EventStream) {
         ["session thr_1", SETTINGS, "notice EffectiveSettings"]
     );
     (peer, opened.runtime, opened.events)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_codex_child_requires_a_current_explicit_direct_input_grant() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"child-turn"}}}"#,
+        "\n"
+    ))
+    .await;
+    assert!(
+        drain(&mut events)
+            .await
+            .iter()
+            .any(|event| matches!(event, EventKind::SubAgentStarted(_)))
+    );
+
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("test-input"),
+        kind: SubmissionKind::Steer {
+            expected_turn: NativeTurnId::new("child-turn"),
+        },
+        text: "Please check the result.".to_owned(),
+    };
+    for change in [
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":false}}}"#,
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":null}}}"#,
+        r#"{"method":"thread/started","params":{"thread":{"id":"child"}}}"#,
+        r#"{"method":"thread/status/changed","params":{"threadId":"child","status":{"type":"notLoaded"}}}"#,
+        r#"{"method":"thread/closed","params":{"threadId":"child"}}"#,
+    ] {
+        peer.send(concat!(
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#,
+            "\n"
+        )).await;
+        assert!(drain(&mut events).await.iter().any(|event| matches!(
+            event,
+            EventKind::SubAgentDirectInput {
+                available: true,
+                ..
+            }
+        )));
+        peer.send(&format!("{change}\n")).await;
+        assert!(drain(&mut events).await.iter().any(|event| matches!(
+            event,
+            EventKind::SubAgentDirectInput {
+                available: false,
+                ..
+            }
+        )));
+        assert_eq!(
+            runtime.send_sub_agent(request.clone()).await,
+            DispatchOutcome::NotSent(Refusal::Unsupported)
+        );
+    }
+    assert!(
+        peer.try_written()
+            .await
+            .expect("check the client pipe")
+            .is_none()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_concurrent_parent_run_keeps_its_origin_and_does_not_release_a_direct_start() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "\n",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("direct-start"),
+        kind: SubmissionKind::StartTurn,
+        text: "Please check the result.".to_owned(),
+    };
+    let written = {
+        let runtime = runtime.clone();
+        let request = request.clone();
+        tokio::spawn(async move { runtime.send_sub_agent(request).await })
+    };
+    let frame = peer.try_written().await.unwrap().expect("the start frame");
+    assert_eq!(frame["method"], "turn/start");
+    assert_eq!(frame["params"]["threadId"], "child");
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"from-parent","rootTurnId":"parent-root"}}}"#,
+        "\n",
+    )).await;
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start) if !start.started_by_person
+            && start.run.as_deref() == Some("from-parent"))));
+    assert_eq!(
+        runtime
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("second-input"),
+                kind: SubmissionKind::Steer {
+                    expected_turn: NativeTurnId::new("from-parent")
+                },
+                ..request.clone()
+            })
+            .await,
+        DispatchOutcome::NotSent(Refusal::StartUnconfirmed)
+    );
+    let reply = |id: &Value, turn: &str| {
+        format!(
+            "{}\n",
+            json!({
+                "id": id,
+                "result": {"turn": {"id": turn, "rootTurnId": "parent-root", "status": "inProgress"}}
+            })
+        )
+    };
+    peer.send(&reply(&frame["id"], "from-parent")).await;
+    assert_eq!(
+        written.await.unwrap(),
+        DispatchOutcome::Acknowledged {
+            turn: NativeTurnId::new("from-parent")
+        }
+    );
+    assert!(
+        !drain(&mut events)
+            .await
+            .iter()
+            .any(|event| matches!(event, EventKind::SubAgentStarted(_)))
+    );
+
+    // The reply can be the first frame describing a run started by the parent.
+    peer.send(concat!(
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"from-parent","status":"completed"}}}"#,
+        "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let following = tokio::spawn(async move {
+        runtime
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("following"),
+                ..request
+            })
+            .await
+    });
+    let frame = peer
+        .try_written()
+        .await
+        .unwrap()
+        .expect("the following start frame");
+    peer.send(&reply(&frame["id"], "from-parent-again")).await;
+    assert_eq!(
+        following.await.unwrap(),
+        DispatchOutcome::Acknowledged {
+            turn: NativeTurnId::new("from-parent-again")
+        }
+    );
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start) if !start.started_by_person
+            && start.run.as_deref() == Some("from-parent-again")
+            && start.native["root_turn"] == "parent-root")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_direct_run_that_ended_during_another_run_is_recorded_once_in_any_arrival_order() {
+    const END: &str = r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"person-run","status":"completed","rootTurnId":"person-run"}}}"#;
+    const ECHO: &str = r#"{"method":"item/completed","params":{"threadId":"child","turnId":"person-run","item":{"id":"echo","type":"userMessage","clientId":"direct-start"}}}"#;
+    const STARTED: &str = r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"person-run","rootTurnId":"person-run"}}}"#;
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [2, 0, 1],
+        [1, 0, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+    ] {
+        let (mut peer, runtime, mut events) = open().await;
+        peer.send(concat!(
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "
+",
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "
+",
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
+        )).await;
+        let _ = drain(&mut events).await;
+        let request = crate::SendSubAgentRequest {
+            generation: GENERATION,
+            sub_agent: crate::NativeSubAgentId::new("child"),
+            submission: SubmissionId::new("direct-start"),
+            kind: SubmissionKind::StartTurn,
+            text: "Check again".to_owned(),
+        };
+        let sending = runtime.clone();
+        let sent = tokio::spawn(async move { sending.send_sub_agent(request).await });
+        let start = peer.try_written().await.unwrap().expect("the start frame");
+        assert_eq!(start["method"], "turn/start");
+        peer.send(concat!(
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"parent-run","rootTurnId":"main"}}}"#, "
+",
+            r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"child","turnId":"parent-run","itemId":"exec","command":"ls"}}"#, "
+",
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"stale","status":"completed"}}}"#, "
+",
+        )).await;
+        let during = drain(&mut events).await;
+        assert!(during.iter().any(|event| matches!(
+            event, EventKind::InteractionRequested(request) if request.request.0 == "90"
+                && request.owner.as_ref().is_some_and(|owner| owner.0 == "child")
+        )));
+        assert!(!during.iter().any(|event| matches!(
+            event,
+            EventKind::InteractionResolved { .. }
+                | EventKind::SubAgentEnded { .. }
+                | EventKind::SubAgentInputEnded { .. }
+        )));
+        let reply = json!({
+            "id": start["id"],
+            "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
+        }).to_string();
+        peer.send(&format!("{STARTED}\n")).await;
+        let frames = [END, &reply, ECHO];
+        for frame in order {
+            peer.send(&format!("{}\n", frames[frame])).await;
+        }
+        assert_eq!(
+            sent.await.unwrap(),
+            DispatchOutcome::Acknowledged {
+                turn: NativeTurnId::new("person-run"),
+            }
+        );
+        peer.send(&format!("{STARTED}\n{END}\n{ECHO}\n")).await;
+        let after = drain(&mut events).await;
+        let ended: Vec<_> = after
+            .iter()
+            .filter_map(|event| match event {
+                EventKind::SubAgentInputEnded {
+                    submission,
+                    run,
+                    outcome,
+                    ..
+                } => Some((submission.0.as_str(), run.0.as_str(), *outcome)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [(
+                "direct-start",
+                "person-run",
+                crate::SubAgentOutcome::Completed
+            )],
+            "{order:?}"
+        );
+        assert!(
+            !after.iter().any(|event| matches!(
+                event,
+                EventKind::SubAgentStarted(_) | EventKind::InteractionResolved { .. }
+            )),
+            "{order:?}"
+        );
+        assert_eq!(
+            runtime
+                .respond(approve("90", ApprovalDecision::Allow))
+                .await,
+            RespondOutcome::Sent
+        );
+        let answered = peer
+            .try_written()
+            .await
+            .unwrap()
+            .expect("the approval answer");
+        assert_eq!(
+            answered,
+            json!({"id": 90, "result": {"decision": "accept"}})
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conflicting_child_start_and_end_leave_the_live_turns_approval_answerable() {
+    let (mut peer, runtime, mut events) = open().await;
+    let started = |turn: &str| json!({"method":"turn/started","params":{"threadId":"child","turn":{"id":turn}}});
+    let ended = |turn: &str| json!({"method":"turn/completed","params":{"threadId":"child","turn":{"id":turn,"status":"completed"}}});
+    let approval = json!({
+        "id": 90,
+        "method": "item/commandExecution/requestApproval",
+        "params": {"threadId": "child", "turnId": "live", "itemId": "exec", "command": "ls"}
+    });
+    peer.send(&format!("{}\n{approval}\n", started("live")))
+        .await;
+    assert!(drain(&mut events).await.iter().any(|event| matches!(
+        event, EventKind::InteractionRequested(request) if request.request.0 == "90"
+    )));
+
+    let other_approval = json!({
+        "id": 91,
+        "method": "item/commandExecution/requestApproval",
+        "params": {"threadId": "child", "turnId": "overlap", "itemId": "other", "command": "pwd"}
+    });
+    peer.send(&format!(
+        "{}\n{other_approval}\n{}\n",
+        started("overlap"),
+        ended("overlap")
+    ))
+    .await;
+    let overlap = drain(&mut events).await;
+    let rejected = peer
+        .try_written()
+        .await
+        .unwrap()
+        .expect("the overlapping request was rejected");
+    assert_eq!(rejected["id"], 91);
+    assert!(rejected["error"].is_object());
+    assert_eq!(
+        runtime
+            .respond(approve("90", ApprovalDecision::Allow))
+            .await,
+        RespondOutcome::Sent
+    );
+    assert_eq!(
+        peer.try_written().await.unwrap(),
+        Some(json!({"id": 90, "result": {"decision": "accept"}}))
+    );
+    assert!(overlap.is_empty(), "{overlap:?}");
+
+    // A subsequent run announced early becomes current when the earlier turn ends.
+    peer.send(&format!("{}\n", started("next"))).await;
+    assert!(drain(&mut events).await.is_empty());
+    peer.send(&format!("{}\n{}\n", ended("live"), started("overlap")))
+        .await;
+    let later = drain(&mut events).await;
+    assert!(
+        matches!(later.as_slice(), [
+        EventKind::SubAgentEnded { run: Some(ended), .. },
+        EventKind::SubAgentStarted(next),
+    ] if ended == "live" && next.run.as_deref() == Some("next")),
+        "{later:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_terminal_direct_reply_cannot_claim_a_new_start_reservation() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first"}}}"#, "
+",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "
+",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
+    )).await;
+    let _ = drain(&mut events).await;
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("old"),
+        kind: SubmissionKind::StartTurn,
+        text: "Check again".to_owned(),
+    };
+    let sender = runtime.clone();
+    let old = request.clone();
+    let sent_old = tokio::spawn(async move { sender.send_sub_agent(old).await });
+    let old = peer.try_written().await.unwrap().expect("the old request");
+    peer.send(concat!(
+        r#"{"method":"thread/closed","params":{"threadId":"child"}}"#, "
+",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "
+",
+    )).await;
+    let _ = drain(&mut events).await;
+
+    let sent_new = tokio::spawn(async move {
+        runtime
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("new"),
+                ..request
+            })
+            .await
+    });
+    let new = peer.try_written().await.unwrap().expect("the new request");
+    let old_reply = json!({
+        "id": old["id"],
+        "result": {"turn": {"id": "old-run", "rootTurnId": "old-run", "status": "completed"}}
+    });
+    peer.send(&format!("{old_reply}\n")).await;
+    assert!(matches!(
+        sent_old.await.unwrap(),
+        DispatchOutcome::Acknowledged { .. }
+    ));
+    let kinds = drain(&mut events).await;
+    assert!(kinds.iter().any(|event| matches!(event,
+        EventKind::SubAgentInputEnded { submission, run, .. }
+            if submission.0 == "old" && run.0 == "old-run"
+    )));
+    assert!(!kinds.iter().any(|event| matches!(
+        event,
+        EventKind::SubAgentStarted(_) | EventKind::SubAgentEnded { .. }
+    )));
+
+    let new_reply = json!({
+        "id": new["id"],
+        "result": {"turn": {"id": "new-run", "rootTurnId": "new-run", "status": "inProgress"}}
+    });
+    peer.send(&format!("{new_reply}\n")).await;
+    assert!(matches!(
+        sent_new.await.unwrap(),
+        DispatchOutcome::Acknowledged { .. }
+    ));
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start)
+            if start.started_by_person && start.run.as_deref() == Some("new-run")
+    )));
 }
 
 /// Runs everything until idle, then returns the events so far in short form.
@@ -1620,6 +2034,40 @@ fn a_command_that_failed_after_a_stop_is_reported_as_such() {
     );
 }
 
+#[test]
+fn a_child_token_report_updates_its_own_sub_agent_after_the_turn_ends() {
+    let mut session = Session::default();
+    open_thread(&mut session);
+    let start = |turn: &str| json!({"threadId": "thr_child", "turn": {"id": turn}});
+    let usage = |turn: &str| {
+        json!({
+            "threadId": "thr_child", "turnId": turn,
+            "tokenUsage": {"total": {"totalTokens": 731}, "last": {"totalTokens": 18}},
+        })
+    };
+    session.notification("turn/started", &start("first"));
+    session.notification(
+        "turn/completed",
+        &json!({
+            "threadId": "thr_child", "turn": {"id": "first", "status": "completed"},
+        }),
+    );
+    let events = session.notification("thread/tokenUsage/updated", &usage("first"));
+    assert!(
+        matches!(&events[..], [EventKind::SubAgentUpdated {
+        sub_agent, run: Some(run), native: Some(native), ..
+    }] if sub_agent.0 == "thr_child" && run == "first"
+        && native["usage"] == json!({"total_tokens": 731})),
+        "{events:?}"
+    );
+    session.notification("turn/started", &start("second"));
+    assert!(
+        session
+            .notification("thread/tokenUsage/updated", &usage("first"))
+            .is_empty()
+    );
+}
+
 /// F-X5 (live Codex run): Stop on a sub-agent cuts its command off, and Codex reports the
 /// command failed (exit code -1). That is the Stop, not a failure, whichever frame comes
 /// first: the command's completion or its turn's end as interrupted.
@@ -1740,7 +2188,9 @@ fn a_late_end_of_an_older_turn_leaves_the_current_turns_approvals_and_commands_a
     open_thread(&mut session);
     let started =
         |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "rootTurnId": "turn_1"}});
+    let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     session.notification("turn/started", &started("turn_a"));
+    session.notification("turn/completed", &ended("turn_a"));
     session.notification("turn/started", &started("turn_b"));
     session.notification(
         "item/started",
@@ -1758,7 +2208,6 @@ fn a_late_end_of_an_older_turn_leaves_the_current_turns_approvals_and_commands_a
         "{asked:?}"
     );
 
-    let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     let late = session.notification("turn/completed", &ended("turn_a"));
     assert!(
         late.iter().all(|event| !matches!(
@@ -1813,6 +2262,10 @@ fn terminal_cleanup_is_refused_for_a_turn_a_later_turn_has_replaced_even_when_it
     let ended = |turn: &str| json!({"threadId": "thr_c", "turn": {"id": turn, "status": "completed", "items": [], "error": null}});
     session.notification("turn/started", &started("turn_a"));
     assert!(session.child_cleanup_asked("thr_c", "turn_a").is_ok());
+    session.notification("turn/started", &started("overlap"));
+    session.notification("turn/completed", &ended("overlap"));
+    assert!(session.child_cleanup_asked("thr_c", "turn_a").is_err());
+    session.notification("turn/completed", &ended("turn_a"));
     session.notification("turn/started", &started("turn_b"));
     session.notification("turn/completed", &ended("turn_b"));
     assert!(session.child_cleanup_asked("thr_c", "turn_a").is_err());
@@ -2963,4 +3416,898 @@ async fn a_usage_timeout_cannot_confirm_the_account_read_before_an_update() {
     assert!(usage.identity.is_none());
     assert!(usage.read_at.is_none());
     assert!(usage.windows.is_empty());
+}
+
+// -- background terminals as background tasks ----------------------------------------
+
+mod background_tasks {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::codex::mapping::Call;
+    use crate::{
+        BackgroundTaskOutcome, BackgroundTaskStopper, NativeBackgroundTaskId, NativeSubAgentId,
+        StopBackgroundTaskOutcome, StopBackgroundTaskRequest, SubAgentOutcome,
+    };
+
+    fn opened() -> Session {
+        let mut session = Session::default();
+        let reply = Ok(json!({"thread": {"id": "thr_1"}}));
+        session.reply(&Call::OpenThread, &reply, false);
+        session
+    }
+
+    fn note(session: &mut Session, method: &str, params: Value) -> Vec<EventKind> {
+        session.notification(method, &params)
+    }
+
+    fn command(id: &str, process: Option<&str>, status: &str) -> Value {
+        let mut item = json!({
+            "type": "commandExecution", "id": id, "command": "sleep 60", "cwd": "/work",
+            "status": status, "commandActions": [],
+        });
+        if let Some(process) = process {
+            item["processId"] = json!(process);
+        }
+        item
+    }
+
+    fn item(
+        session: &mut Session,
+        thread: &str,
+        turn: &str,
+        item: Value,
+        done: bool,
+    ) -> Vec<EventKind> {
+        let method = if done {
+            "item/completed"
+        } else {
+            "item/started"
+        };
+        note(
+            session,
+            method,
+            json!({"item": item, "threadId": thread, "turnId": turn}),
+        )
+    }
+
+    fn turn(
+        session: &mut Session,
+        method: &str,
+        thread: &str,
+        turn: &str,
+        status: &str,
+    ) -> Vec<EventKind> {
+        note(
+            session,
+            method,
+            json!({"threadId": thread, "turn": {"id": turn, "status": status, "items": [], "error": null}}),
+        )
+    }
+
+    /// The background-task events as short lines.
+    fn tasks(events: &[EventKind]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EventKind::BackgroundTaskStarted(start) => Some(format!(
+                    "started {} tool={} owner={} command={}",
+                    start.task.0,
+                    start.tool.as_ref().map_or("-", |tool| &tool.0),
+                    start.owner.as_ref().map_or("main", |owner| &owner.0),
+                    start.command.as_deref().unwrap_or("-"),
+                )),
+                EventKind::BackgroundTaskOutputDelta(delta) => {
+                    Some(format!("output {} {:?}", delta.task.0, delta.text))
+                }
+                EventKind::BackgroundTaskEnded(end) => Some(format!(
+                    "ended {} {:?} exit={:?}",
+                    end.task.0, end.outcome, end.exit_code
+                )),
+                EventKind::BackgroundTasksSnapshot(snapshot) => {
+                    let mut running: Vec<String> = snapshot
+                        .running
+                        .iter()
+                        .map(|start| {
+                            format!(
+                                "{}@{}",
+                                start.task.0,
+                                start.owner.as_ref().map_or("main", |owner| &owner.0)
+                            )
+                        })
+                        .collect();
+                    running.sort();
+                    Some(format!("snapshot {}", running.join(",")))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn main_command_running_at_turn_end(session: &mut Session) {
+        turn(session, "turn/started", "thr_1", "t1", "inProgress");
+        item(
+            session,
+            "thr_1",
+            "t1",
+            command("exec1", Some("p1"), "inProgress"),
+            false,
+        );
+    }
+
+    #[test]
+    fn a_main_command_still_running_at_turn_end_becomes_a_task_before_the_turn_ends() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "thr_1", "turnId": "t1", "itemId": "exec1", "delta": "ready\n"}),
+        );
+        // Before it is a task, output belongs to the Step alone.
+        assert!(tasks(&events).is_empty());
+
+        let events = turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        assert_eq!(
+            tasks(&events),
+            [
+                "started thr_1:exec1 tool=exec1 owner=main command=sleep 60",
+                "output thr_1:exec1 \"ready\\n\"",
+            ]
+        );
+        let started = events
+            .iter()
+            .position(|event| matches!(event, EventKind::BackgroundTaskStarted(_)))
+            .unwrap();
+        let ended = events
+            .iter()
+            .position(|event| matches!(event, EventKind::TurnEnded { .. }))
+            .expect("the turn ends");
+        assert!(started < ended);
+
+        // Now its output streams to the task as well as the Step.
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "thr_1", "turnId": "t1", "itemId": "exec1", "delta": "more"}),
+        );
+        assert!(matches!(events[0], EventKind::ToolUpdated { .. }));
+        assert_eq!(tasks(&events), ["output thr_1:exec1 \"more\""]);
+
+        let mut done = command("exec1", Some("p1"), "completed");
+        done["exitCode"] = json!(0);
+        let events = item(&mut session, "thr_1", "t1", done, true);
+        assert!(matches!(events[0], EventKind::ToolUpdated { .. }));
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Completed exit=Some(0)"]);
+    }
+
+    #[test]
+    fn a_command_that_fails_ends_its_task_as_failed() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut done = command("exec1", Some("p1"), "failed");
+        done["exitCode"] = json!(2);
+        let events = item(&mut session, "thr_1", "t1", done, true);
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Failed exit=Some(2)"]);
+    }
+
+    #[test]
+    fn a_process_id_reused_by_a_later_command_is_a_different_task() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut done = command("exec1", Some("p1"), "failed");
+        done["exitCode"] = json!(2);
+        item(&mut session, "thr_1", "t1", done, true);
+        // Codex hands the same process id to the next command.
+        turn(&mut session, "turn/started", "thr_1", "t2", "inProgress");
+        item(
+            &mut session,
+            "thr_1",
+            "t2",
+            command("exec2", Some("p1"), "inProgress"),
+            false,
+        );
+        let events = turn(&mut session, "turn/completed", "thr_1", "t2", "completed");
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec2 tool=exec2 owner=main command=sleep 60"]
+        );
+    }
+
+    #[test]
+    fn a_command_that_ends_inside_its_turn_is_never_a_task() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        let mut done = command("exec1", Some("p1"), "completed");
+        done["exitCode"] = json!(0);
+        let mut events = item(&mut session, "thr_1", "t1", done, true);
+        events.extend(turn(
+            &mut session,
+            "turn/completed",
+            "thr_1",
+            "t1",
+            "completed",
+        ));
+        // One with no process is a plain command.
+        events.extend(item(
+            &mut session,
+            "thr_1",
+            "t2",
+            command("exec2", None, "inProgress"),
+            false,
+        ));
+        events.extend(turn(
+            &mut session,
+            "turn/completed",
+            "thr_1",
+            "t2",
+            "completed",
+        ));
+        assert!(tasks(&events).is_empty());
+    }
+
+    #[test]
+    fn an_interrupted_turn_still_tracks_the_process_it_left_running() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        let events = turn(&mut session, "turn/completed", "thr_1", "t1", "interrupted");
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
+        );
+    }
+
+    #[test]
+    fn a_completion_without_a_process_id_still_ends_the_task() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut done = command("exec1", None, "completed");
+        done["exitCode"] = json!(0);
+        let events = item(&mut session, "thr_1", "t1", done, true);
+        assert_eq!(tasks(&events), ["ended thr_1:exec1 Completed exit=Some(0)"]);
+    }
+
+    #[test]
+    fn a_process_id_an_ended_task_gave_up_is_not_stopped_through_it() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        assert_eq!(session.terminal_process("thr_1:exec1").as_deref(), Ok("p1"));
+        let mut done = command("exec1", Some("p1"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        // Codex hands p1 to the next command; a stop for the first must not reach it.
+        assert_eq!(
+            session.terminal_process("thr_1:exec1"),
+            Err(Refusal::UnknownBackgroundTask)
+        );
+    }
+
+    #[test]
+    fn a_terminal_interaction_from_an_unseen_child_registers_it_first() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "child", "turnId": "c9", "itemId": "execX", "processId": "pX", "stdin": ""}),
+        );
+        assert!(matches!(events[0], EventKind::SubAgentStarted { .. }));
+        assert_eq!(
+            tasks(&events),
+            ["started child:execX tool=execX owner=child command=-"]
+        );
+        assert!(
+            session
+                .terminal_thread(Some(&NativeSubAgentId::new("child")))
+                .is_ok()
+        );
+        let asked = session.take_follow_ups();
+        assert_eq!(asked.len(), 2, "the Chat's thread and the child's");
+    }
+
+    #[test]
+    fn a_failed_round_registers_nothing_and_an_ended_listing_is_not_published() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c1",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        main_command_running_at_turn_end(&mut session);
+        // A round over two threads; the Chat's list names exec1, the child's list fails.
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        let events = session.reply(
+            &main,
+            &list_reply(&[("exec1", "p1"), ("exec2", "p2")], None),
+            true,
+        );
+        assert!(events.is_empty());
+        // exec2 ends while the child's page is outstanding, though it was never announced.
+        let mut done = command("exec2", Some("p2"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        let events = session.reply(&child, &list_reply(&[], None), true);
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
+
+        // A failed round leaves nothing registered: the child's turn end still announces it.
+        turn(&mut session, "turn/started", "child", "c2", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c2",
+            command("exec7", Some("p7"), "inProgress"),
+            false,
+        );
+        session.take_follow_ups();
+        turn(&mut session, "turn/started", "thr_1", "t2", "inProgress");
+        turn(&mut session, "turn/completed", "thr_1", "t2", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        session.reply(&child, &list_reply(&[("exec7", "p7")], None), true);
+        let error = Err(crate::json_rpc::RpcError {
+            code: -32603,
+            message: "no".to_owned(),
+            data: Value::Null,
+        });
+        assert!(session.reply(&main, &error, true).is_empty());
+        let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
+        assert!(
+            tasks(&events)
+                .iter()
+                .any(|line| line.starts_with("started child:exec7"))
+        );
+    }
+
+    #[test]
+    fn a_page_that_lists_a_terminal_already_ended_this_round_is_ignored() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let main = session.take_follow_ups().remove(0).2;
+        // exec2 ends before the page that captured it as running arrives.
+        let mut done = command("exec2", Some("p2"), "completed");
+        done["exitCode"] = json!(0);
+        item(&mut session, "thr_1", "t1", done, true);
+        let events = session.reply(
+            &main,
+            &list_reply(&[("exec1", "p1"), ("exec2", "p2")], None),
+            true,
+        );
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
+    }
+
+    #[test]
+    fn output_that_arrives_while_a_listed_task_is_provisional_follows_the_snapshot() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let mut asked = session
+            .take_follow_ups()
+            .into_iter()
+            .map(|(_, _, call)| call);
+        let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
+        session.reply(&child, &list_reply(&[("execZ", "pZ")], None), true);
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "child", "turnId": "c1", "itemId": "execZ", "delta": "early"}),
+        );
+        assert!(tasks(&events).is_empty());
+        let events = session.reply(&main, &list_reply(&[], None), true);
+        assert_eq!(
+            tasks(&events),
+            ["snapshot child:execZ@child", "output child:execZ \"early\""]
+        );
+    }
+
+    #[test]
+    fn a_child_run_ending_out_of_turn_asks_for_a_new_round_whether_stopped_or_not() {
+        for status in ["completed", "interrupted"] {
+            let mut session = opened();
+            session.background.reconcile = true;
+            turn(&mut session, "turn/started", "child", "c1", "inProgress");
+            turn(&mut session, "turn/started", "child", "c2", "inProgress");
+            item(
+                &mut session,
+                "child",
+                "c2",
+                command("exec9", Some("p9"), "inProgress"),
+                false,
+            );
+            session.take_follow_ups();
+            turn(&mut session, "turn/completed", "child", "c2", status);
+            assert!(
+                !session.take_follow_ups().is_empty(),
+                "{status}: a round lists what the run left"
+            );
+        }
+    }
+
+    #[test]
+    fn a_process_left_by_an_overlapping_child_run_that_ends_first_is_tracked() {
+        let mut session = opened();
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        turn(&mut session, "turn/started", "child", "c2", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c2",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
+        assert_eq!(
+            tasks(&events),
+            ["started child:exec9 tool=exec9 owner=child command=sleep 60"]
+        );
+    }
+
+    #[test]
+    fn a_child_threads_command_is_owned_by_that_sub_agent() {
+        let mut session = opened();
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c1",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        // The Chat's own turn ending takes nothing of the child's.
+        main_command_running_at_turn_end(&mut session);
+        let events = turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
+        );
+
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "child", "turnId": "c1", "itemId": "exec9", "delta": "x"}),
+        );
+        assert!(tasks(&events).is_empty());
+        let events = turn(&mut session, "turn/completed", "child", "c1", "completed");
+        assert_eq!(
+            tasks(&events),
+            [
+                "started child:exec9 tool=exec9 owner=child command=sleep 60",
+                "output child:exec9 \"x\"",
+            ]
+        );
+        // The task is announced before its owner's run ends.
+        let started = events
+            .iter()
+            .position(|event| matches!(event, EventKind::BackgroundTaskStarted(_)))
+            .unwrap();
+        let ended = events
+            .iter()
+            .position(|event| matches!(event, EventKind::SubAgentEnded { .. }))
+            .unwrap();
+        assert!(started < ended);
+
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "child", "turnId": "c1", "itemId": "exec9", "delta": "y"}),
+        );
+        assert_eq!(tasks(&events), ["output child:exec9 \"y\""]);
+        let mut done = command("exec9", Some("p9"), "completed");
+        done["exitCode"] = json!(0);
+        let events = item(&mut session, "child", "c1", done, true);
+        assert_eq!(tasks(&events), ["ended child:exec9 Completed exit=Some(0)"]);
+    }
+
+    #[test]
+    fn a_stopped_child_run_promotes_nothing() {
+        let mut session = opened();
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c1",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        let events = turn(&mut session, "turn/completed", "child", "c1", "interrupted");
+        assert!(tasks(&events).is_empty());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            EventKind::SubAgentEnded {
+                outcome: SubAgentOutcome::Stopped(_),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn a_terminal_interaction_makes_a_task_of_a_process_after_its_turn_or_never_seen() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        main_command_running_at_turn_end(&mut session);
+        // In the turn that started it, the turn's end decides.
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "thr_1", "turnId": "t1", "itemId": "exec1", "processId": "p1", "stdin": "q"}),
+        );
+        assert!(tasks(&events).is_empty());
+        // A later turn writes to it: it outlived its turn.
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "thr_1", "turnId": "t2", "itemId": "exec1", "processId": "p1", "stdin": ""}),
+        );
+        assert_eq!(
+            tasks(&events),
+            ["started thr_1:exec1 tool=exec1 owner=main command=sleep 60"]
+        );
+        assert!(session.take_follow_ups().is_empty());
+        // The same process again says nothing new.
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "thr_1", "turnId": "t3", "itemId": "exec1", "processId": "p1", "stdin": ""}),
+        );
+        assert!(tasks(&events).is_empty());
+
+        // One never seen start is a task too, and Codex is asked about it.
+        turn(&mut session, "turn/started", "child", "c8", "inProgress");
+        let events = note(
+            &mut session,
+            "item/commandExecution/terminalInteraction",
+            json!({"threadId": "child", "turnId": "c9", "itemId": "execX", "processId": "pX", "stdin": ""}),
+        );
+        assert_eq!(
+            tasks(&events),
+            ["started child:execX tool=execX owner=child command=-"]
+        );
+        let asked = session.take_follow_ups();
+        assert_eq!(asked.len(), 2, "the Chat's thread and the child's");
+        assert_eq!(asked[0].0, "thread/backgroundTerminals/list");
+    }
+
+    fn list_reply(terminals: &[(&str, &str)], next: Option<&str>) -> crate::json_rpc::Reply {
+        let data: Vec<Value> = terminals
+            .iter()
+            .map(|(item, process)| {
+                json!({"itemId": item, "processId": process, "command": "sleep 60", "cwd": "/work",
+                       "osPid": null, "cpuPercent": null, "rssKb": null})
+            })
+            .collect();
+        Ok(json!({"data": data, "nextCursor": next}))
+    }
+
+    #[test]
+    fn a_turn_end_with_a_running_process_lists_every_thread_and_reports_one_snapshot() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+
+        let asked = session.take_follow_ups();
+        let threads: Vec<&str> = asked
+            .iter()
+            .map(|(method, params, _)| {
+                assert_eq!(method, "thread/backgroundTerminals/list");
+                params["threadId"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(threads, ["thr_1", "child"]);
+        let mut calls = asked.into_iter().map(|(_, _, call)| call);
+        let (main, child) = (calls.next().unwrap(), calls.next().unwrap());
+
+        // The Chat's thread has a second page.
+        let events = session.reply(&main, &list_reply(&[("exec1", "p1")], Some("c2")), true);
+        assert!(events.is_empty());
+        let more = session.take_follow_ups();
+        assert_eq!(more.len(), 1);
+        assert_eq!(more[0].1, json!({"threadId": "thr_1", "cursor": "c2"}));
+        let events = session.reply(&child, &list_reply(&[("exec9", "p9")], None), true);
+        assert!(events.is_empty(), "not until every page is in");
+        let events = session.reply(&more[0].2, &list_reply(&[("exec3", "p3")], None), true);
+        assert_eq!(
+            tasks(&events),
+            ["snapshot child:exec9@child,thr_1:exec1@main,thr_1:exec3@main"]
+        );
+
+        // What it listed streams and ends like any task.
+        let events = note(
+            &mut session,
+            "item/commandExecution/outputDelta",
+            json!({"threadId": "child", "turnId": "c1", "itemId": "exec9", "delta": "z"}),
+        );
+        assert_eq!(tasks(&events), ["output child:exec9 \"z\""]);
+    }
+
+    #[test]
+    fn a_failed_or_superseded_round_reports_nothing() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let first = session.take_follow_ups().remove(0).2;
+        let error = Err(crate::json_rpc::RpcError {
+            code: -32603,
+            message: "no".to_owned(),
+            data: Value::Null,
+        });
+        assert!(session.reply(&first, &error, true).is_empty());
+
+        // A newer round replaces an older one, whose late reply is ignored.
+        turn(&mut session, "turn/started", "thr_1", "t2", "inProgress");
+        turn(&mut session, "turn/completed", "thr_1", "t2", "completed");
+        let second = session.take_follow_ups().remove(0).2;
+        turn(&mut session, "turn/started", "thr_1", "t3", "inProgress");
+        turn(&mut session, "turn/completed", "thr_1", "t3", "completed");
+        let third = session.take_follow_ups().remove(0).2;
+        assert!(
+            session
+                .reply(&second, &list_reply(&[], None), true)
+                .is_empty()
+        );
+        let events = session.reply(&third, &list_reply(&[("exec1", "p1")], None), true);
+        assert_eq!(tasks(&events), ["snapshot thr_1:exec1@main"]);
+    }
+
+    #[test]
+    fn nothing_is_listed_when_no_process_is_tracked() {
+        let mut session = opened();
+        session.background.reconcile = true;
+        turn(&mut session, "turn/started", "thr_1", "t1", "inProgress");
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        assert!(session.take_follow_ups().is_empty());
+    }
+
+    #[test]
+    fn a_terminate_that_took_ends_the_task_as_the_persons() {
+        let mut session = opened();
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let call = Call::Terminate {
+            task: "thr_1:exec1".to_owned(),
+        };
+        assert!(
+            session
+                .reply(&call, &Ok(json!({"terminated": false})), false)
+                .is_empty()
+        );
+        let events = session.reply(&call, &Ok(json!({"terminated": true})), false);
+        assert_eq!(
+            tasks(&events),
+            ["ended thr_1:exec1 Stopped(Person) exit=None"]
+        );
+        // Codex's own completion afterwards is not a second end.
+        let mut done = command("exec1", Some("p1"), "failed");
+        done["exitCode"] = json!(137);
+        assert!(tasks(&item(&mut session, "thr_1", "t1", done, true)).is_empty());
+    }
+
+    #[test]
+    fn cleaning_a_child_ends_its_tasks_and_no_other() {
+        let mut session = opened();
+        turn(&mut session, "turn/started", "child", "c1", "inProgress");
+        item(
+            &mut session,
+            "child",
+            "c1",
+            command("exec9", Some("p9"), "inProgress"),
+            false,
+        );
+        turn(&mut session, "turn/completed", "child", "c1", "completed");
+        main_command_running_at_turn_end(&mut session);
+        turn(&mut session, "turn/completed", "thr_1", "t1", "completed");
+        let call = Call::Clean {
+            thread: "child".to_owned(),
+        };
+        let events = session.reply(&call, &Ok(json!({})), false);
+        assert_eq!(
+            tasks(&events),
+            ["ended child:exec9 Stopped(Person) exit=None"]
+        );
+        let _ = (
+            BackgroundTaskOutcome::Completed,
+            BackgroundTaskStopper::Person,
+        );
+    }
+
+    // -- through the runtime ------------------------------------------------------------
+
+    fn stop(task: &str, owner: Option<&str>) -> StopBackgroundTaskRequest {
+        StopBackgroundTaskRequest {
+            generation: GENERATION,
+            task: NativeBackgroundTaskId::new(task),
+            owner: owner.map(NativeSubAgentId::new),
+        }
+    }
+
+    async fn stop_answered(
+        peer: &mut Peer,
+        runtime: &Arc<dyn HarnessRuntime>,
+        request: StopBackgroundTaskRequest,
+        thread: &str,
+        process: &str,
+        reply: &str,
+    ) -> StopBackgroundTaskOutcome {
+        let answering = async {
+            let written = peer.written().await;
+            assert_eq!(written["method"], "thread/backgroundTerminals/terminate");
+            assert_eq!(
+                written["params"],
+                json!({"threadId": thread, "processId": process})
+            );
+            let id = written["id"].clone();
+            peer.send(&format!("{{\"id\":{id},{reply}}}\n")).await;
+        };
+        let (outcome, ()) = tokio::join!(runtime.stop_background_task(request), answering);
+        outcome
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_one_task_terminates_its_process_on_the_thread_that_runs_it() {
+        let (mut peer, runtime, mut events) = open().await;
+        // A task is named by its item, whatever process it runs; an unknown one is not running.
+        let outcome = runtime
+            .stop_background_task(stop("thr_1:exec1", None))
+            .await;
+        assert_eq!(outcome, StopBackgroundTaskOutcome::NotRunning);
+        for frame in [
+            json!({"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"t1"}}}),
+            json!({"method":"item/started","params":{"item":command("exec1", Some("p1"), "inProgress"),"threadId":"thr_1","turnId":"t1"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"t1","status":"completed","items":[],"error":null}}}),
+            json!({"method":"turn/started","params":{"threadId":"child","turn":{"id":"c1"}}}),
+            json!({"method":"item/started","params":{"item":command("exec9", Some("p9"), "inProgress"),"threadId":"child","turnId":"c1"}}),
+            json!({"method":"turn/completed","params":{"threadId":"child","turn":{"id":"c1","status":"completed","items":[],"error":null}}}),
+        ] {
+            peer.send(&format!("{frame}\n")).await;
+        }
+        drain(&mut events).await;
+        // The Chat's own thread.
+        let outcome = stop_answered(
+            &mut peer,
+            &runtime,
+            stop("thr_1:exec1", None),
+            "thr_1",
+            "p1",
+            r#""result":{"terminated":true}"#,
+        )
+        .await;
+        assert_eq!(outcome, StopBackgroundTaskOutcome::Asked);
+        // Its process id is no longer its own: a second stop writes nothing.
+        assert_eq!(
+            runtime
+                .stop_background_task(stop("thr_1:exec1", None))
+                .await,
+            StopBackgroundTaskOutcome::NotRunning
+        );
+        peer.assert_nothing_written().await;
+        for frame in [
+            json!({"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"t2"}}}),
+            json!({"method":"item/started","params":{"item":command("exec2", Some("p2"), "inProgress"),"threadId":"thr_1","turnId":"t2"}}),
+            json!({"method":"item/started","params":{"item":command("exec3", Some("p3"), "inProgress"),"threadId":"thr_1","turnId":"t2"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"t2","status":"completed","items":[],"error":null}}}),
+        ] {
+            peer.send(&format!("{frame}\n")).await;
+        }
+        drain(&mut events).await;
+        // A sub-agent's: the child must be one the Chat knows.
+        let outcome = stop_answered(
+            &mut peer,
+            &runtime,
+            stop("child:exec9", Some("child")),
+            "child",
+            "p9",
+            r#""result":{"terminated":false}"#,
+        )
+        .await;
+        assert_eq!(outcome, StopBackgroundTaskOutcome::NotRunning);
+        let outcome = stop_answered(
+            &mut peer,
+            &runtime,
+            stop("thr_1:exec2", None),
+            "thr_1",
+            "p2",
+            r#""error":{"code":-32603,"message":"no such terminal"}"#,
+        )
+        .await;
+        assert!(matches!(outcome, StopBackgroundTaskOutcome::Refused { .. }));
+        let outcome = stop_answered(
+            &mut peer,
+            &runtime,
+            stop("thr_1:exec3", None),
+            "thr_1",
+            "p3",
+            r#""result":{}"#,
+        )
+        .await;
+        assert_eq!(outcome, StopBackgroundTaskOutcome::Unconfirmed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_for_an_unknown_owner_or_an_old_generation_writes_nothing() {
+        let (mut peer, runtime, _events) = open().await;
+        assert_eq!(
+            runtime
+                .stop_background_task(stop("nobody:exec9", Some("nobody")))
+                .await,
+            StopBackgroundTaskOutcome::NotSent(Refusal::UnknownSubAgent)
+        );
+        let mut stale = stop("thr_1:exec1", None);
+        stale.generation = RuntimeGeneration(1);
+        assert_eq!(
+            runtime.stop_background_task(stale).await,
+            StopBackgroundTaskOutcome::NotSent(Refusal::StaleGeneration {
+                current: GENERATION
+            })
+        );
+        peer.assert_nothing_written().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_connection_writes_the_round_a_turn_end_asks_for_and_reports_its_snapshot() {
+        let (mut peer, io) = pipes();
+        peer.load(fixture!("handshake"));
+        let request = OpenRequest {
+            generation: GENERATION,
+            chat_id: "chat-1".into(),
+            working_directory: PathBuf::from("/work/chat-1"),
+            session: SessionStart::New,
+            unattended: None,
+            ticketd_cli: None,
+            taken_over: false,
+            recorded_settings: None,
+            settings: StartSettings::default(),
+        };
+        let options = Options {
+            reconcile_terminals: true,
+            ..options()
+        };
+        let (opened, ()) = tokio::join!(open_over(io, &request, options), peer.play());
+        let mut opened = opened.expect("the handshake succeeds");
+        drain(&mut opened.events).await;
+        for frame in [
+            json!({"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"t1"}}}),
+            json!({"method":"item/started","params":{"item":command("exec1", Some("p1"), "inProgress"),"threadId":"thr_1","turnId":"t1"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"t1","status":"completed","items":[],"error":null}}}),
+        ] {
+            peer.send(&format!("{frame}\n")).await;
+        }
+        let written = peer.written().await;
+        assert_eq!(written["method"], "thread/backgroundTerminals/list");
+        assert_eq!(written["params"], json!({"threadId": "thr_1"}));
+        let id = written["id"].clone();
+        let reply = json!({"id": id, "result": {
+            "data": [{"itemId":"exec1","processId":"p1","command":"sleep 60","cwd":"/work",
+                      "osPid":1,"cpuPercent":0.0,"rssKb":10}],
+            "nextCursor": null}});
+        peer.send(&format!("{reply}\n")).await;
+        let seen = drain(&mut opened.events).await;
+        assert_eq!(
+            tasks(&seen),
+            [
+                "started thr_1:exec1 tool=exec1 owner=main command=sleep 60",
+                "snapshot thr_1:exec1@main",
+            ]
+        );
+    }
 }

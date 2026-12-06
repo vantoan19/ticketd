@@ -50,9 +50,12 @@ runs:
         ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         "D:\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+    # setup-node v6+ auto-caches npm whenever packageManager is declared; disable it because we
+    # restore node_modules directly below and skip npm ci on a hit.
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version-file: .nvmrc
+        package-manager-cache: false
 
     - name: Install pinned npm
       shell: bash
@@ -108,6 +111,8 @@ runs:
         shared-key: ${{ inputs.cache }}
         # Only main writes the cache. PRs read it and never fill the shared storage.
         save-if: ${{ github.ref == 'refs/heads/main' }}
+        # Avoid caching cargo/rustup bin symlinks (Swatinem/rust-cache#341).
+        cache-bin: "false"
     # install-action checks the download against the SHA-256 in its own manifest, which is part of
     # the pinned commit, so a changed release asset fails the job. Bump the action and the version
     # together.

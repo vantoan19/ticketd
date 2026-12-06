@@ -9,7 +9,7 @@ import {
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import type { Attachment } from "@/lib/api/attachments";
+import type { StageFile } from "./stage-source";
 import { fitScale, type Size } from "./image-layout";
 import { stepZoom } from "./pdf-layout";
 import type { StageKeys } from "./PdfStage";
@@ -38,7 +38,7 @@ export function ImageStage({
   scrollerRef,
   keysRef,
 }: {
-  file: Attachment;
+  file: StageFile;
   url: string;
   onError: () => void;
   onNaturalSize?: (size: Size) => void;

@@ -107,6 +107,15 @@ class FakeQuery {
     this.stopped.push(taskId);
   };
 
+  requests: unknown[] = [];
+  /** `request`'s answer: a response payload, or an error it throws. */
+  requestReply: unknown = { output: "", total_bytes: 0, truncated: false };
+  request = async (inner: unknown) => {
+    this.requests.push(inner);
+    if (this.requestReply instanceof Error) throw this.requestReply;
+    return { response: this.requestReply };
+  };
+
   async initializationResult() {
     return {
       claude_code_version: "2.1.322",
@@ -1813,6 +1822,7 @@ describe("reasoning, files, context and settings", () => {
         change: null,
         added_lines: 2,
         removed_lines: 1,
+        patch: "@@ -1,2 +1,3 @@\n-a\n+b\n+c\n d\n",
       },
       {
         kind: "file",
@@ -1820,6 +1830,7 @@ describe("reasoning, files, context and settings", () => {
         change: "create",
         added_lines: 2,
         removed_lines: 0,
+        patch: "@@ -0,0 +1,2 @@\n+one\n+two\n",
       },
       { kind: "task_created", task_id: "1", subject: "Write tests" },
       null,
@@ -2021,6 +2032,34 @@ describe("sub-agents", () => {
     ]);
   });
 
+  it("only forwards reported token totals for registered sub-agent tasks", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(started());
+    const progress = {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "agent-1",
+      run_id: "run-a",
+      usage: { total_tokens: 250, tool_uses: 2, duration_ms: 500 },
+    };
+    fake.push({ ...progress, task_id: "shell-1" });
+    fake.push(progress);
+    fake.push({
+      ...progress,
+      subtype: "task_notification",
+      status: "completed",
+      usage: { total_tokens: 420, tool_uses: 3, duration_ms: 1000 },
+    });
+    await settle();
+    expect(h.named("sub_agent_updated")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 250 } },
+    ]);
+    expect(h.named("sub_agent_ended")).toMatchObject([
+      { task_id: "agent-1", run_id: "run-a", usage: { total_tokens: 420 } },
+    ]);
+  });
+
   it("names the sub-agent that started a nested one", async () => {
     const h = harness();
     const fake = await h.open();
@@ -2031,38 +2070,31 @@ describe("sub-agents", () => {
     ]);
   });
 
-  it("keeps shells, monitors, ambient and transcript-less tasks out", async () => {
+  it("keeps ambient and transcript-less tasks, and their later frames, out", async () => {
     const h = harness();
     const fake = await h.open();
-    fake.push({
-      type: "system",
-      subtype: "task_started",
-      task_id: "shell-1",
-      description: "npm test",
-      task_type: "local_bash",
-    });
     fake.push(started({ task_id: "ambient-1", ambient: true }));
     fake.push(started({ task_id: "quiet-1", skip_transcript: true }));
-    // Neither a shell's later frames nor an unknown task's name a sub-agent.
     fake.push({
       type: "system",
       subtype: "task_updated",
-      task_id: "shell-1",
+      task_id: "ambient-1",
       patch: { status: "completed" },
     });
     fake.push({
       type: "system",
       subtype: "task_notification",
-      task_id: "shell-1",
+      task_id: "quiet-1",
       status: "completed",
       output_file: "/x",
       summary: "done",
     });
     await settle();
     expect(h.named("sub_agent_started")).toHaveLength(0);
-    expect(h.named("sub_agent_updated")).toHaveLength(0);
-    expect(h.named("sub_agent_ended")).toHaveLength(0);
-    expect(h.named("sdk_message_unmapped")).toHaveLength(5);
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_task_updated")).toHaveLength(0);
+    expect(h.named("background_task_ended")).toHaveLength(0);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(4);
   });
 
   it("takes a task with no type for a sub-agent only when it carries a prompt", async () => {
@@ -2081,7 +2113,11 @@ describe("sub-agents", () => {
     expect(h.named("sub_agent_started")).toMatchObject([
       { task_id: "plain-1" },
     ]);
-    expect(h.named("sdk_message_unmapped")).toHaveLength(1);
+    // The bare one is no agent: it is a background task of no known kind.
+    expect(h.named("background_task_started")).toMatchObject([
+      { task_id: "bare-1", kind: "other", task_type: null },
+    ]);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
   });
 
   it("forwards the whole prompt up to a bound, and says when it cut it", async () => {
@@ -2176,5 +2212,582 @@ describe("output backpressure", () => {
     drain();
     await settle();
     expect(h.named("compacted")).toHaveLength(2);
+  });
+});
+
+describe("background tasks", () => {
+  const frame = (subtype: string, extra: Record<string, unknown>) => ({
+    type: "system",
+    subtype,
+    ...extra,
+  });
+
+  it("forwards a shell from its start to its end", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-1",
+        run_id: "run-1",
+        tool_use_id: "toolu_sh",
+        description: "npm test",
+        task_type: "local_bash",
+        parent_task_id: "agent-1",
+        is_backgrounded: true,
+      }),
+    );
+    fake.push(
+      frame("task_progress", {
+        task_id: "sh-1",
+        run_id: "run-1",
+        tool_use_id: "toolu_sh",
+        description: "npm test",
+        summary: "12 passing",
+        usage: { total_tokens: 40, tool_uses: 2, duration_ms: 900 },
+      }),
+    );
+    fake.push(
+      frame("task_updated", {
+        task_id: "sh-1",
+        run_id: "run-1",
+        patch: { description: "npm run test", is_backgrounded: false },
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "sh-1",
+        run_id: "run-1",
+        tool_use_id: "toolu_sh",
+        status: "failed",
+        reason: "worker_restart",
+        output_file: "/tmp/out/sh-1.log",
+        summary: "npm test failed",
+        exit_code: 2,
+      }),
+    );
+    await settle();
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+    expect(h.named("background_task_started")).toEqual([
+      expect.objectContaining({
+        v: expect.anything(),
+        generation: 1,
+        task_id: "sh-1",
+        run_id: "run-1",
+        task_type: "local_bash",
+        kind: "command",
+        parent_task_id: "agent-1",
+        tool_use_id: "toolu_sh",
+        description: "npm test",
+        command: null,
+      }),
+    ]);
+    expect(h.named("background_task_started")[0]).not.toHaveProperty(
+      "output_file",
+    );
+    expect(h.named("background_task_updated")).toMatchObject([
+      {
+        task_id: "sh-1",
+        run_id: "run-1",
+        description: "npm test",
+        summary: "12 passing",
+        tool_use_id: "toolu_sh",
+        background: null,
+        usage: { total_tokens: 40, tool_uses: 2, duration_ms: 900 },
+      },
+      {
+        task_id: "sh-1",
+        description: "npm run test",
+        summary: null,
+        background: false,
+        usage: null,
+      },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      {
+        task_id: "sh-1",
+        run_id: "run-1",
+        tool_use_id: "toolu_sh",
+        status: "failed",
+        reason: "worker_restart",
+        summary: "npm test failed",
+        output_file: "/tmp/out/sh-1.log",
+        exit_code: 2,
+      },
+    ]);
+  });
+
+  it("classifies the kind from the task type", async () => {
+    const h = harness();
+    const fake = await h.open();
+    const types: [string | undefined, string][] = [
+      ["local_bash", "command"],
+      ["monitor", "monitor"],
+      ["monitor_mcp", "monitor"],
+      ["mcp_task", "mcp_task"],
+      ["local_workflow", "workflow"],
+      ["daemon", "daemon"],
+      ["remote_agent", "other"],
+      [undefined, "other"],
+    ];
+    types.forEach(([task_type], index) =>
+      fake.push(frame("task_started", { task_id: `t${index}`, task_type })),
+    );
+    await settle();
+    expect(
+      h.named("background_task_started").map((e) => [e.task_type, e.kind]),
+    ).toEqual(types.map(([type, kind]) => [type ?? null, kind]));
+  });
+
+  const toolUse = (id: string, name: string) => ({
+    type: "assistant",
+    uuid: `a-${id}`,
+    message: {
+      id: `m-${id}`,
+      model: "m",
+      content: [{ type: "tool_use", id, name, input: {} }],
+    },
+  });
+
+  it("classifies a task started by the Monitor tool as a monitor, whatever its task_type", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(toolUse("toolu_mon", "Monitor"));
+    fake.push(toolUse("toolu_bash", "Bash"));
+    fake.push(
+      frame("task_started", {
+        task_id: "mon-1",
+        task_type: "local_bash",
+        tool_use_id: "toolu_mon",
+      }),
+    );
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-1",
+        task_type: "local_bash",
+        tool_use_id: "toolu_bash",
+      }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          {
+            task_id: "mon-1",
+            task_type: "local_bash",
+            tool_use_id: "toolu_mon",
+          },
+          {
+            task_id: "mon-2",
+            task_type: "local_bash",
+            tool_use_id: "toolu_mon",
+          },
+        ],
+      }),
+    );
+    await settle();
+    expect(
+      h.named("background_task_started").map((e) => [e.task_id, e.kind]),
+    ).toEqual([
+      ["mon-1", "monitor"],
+      ["sh-1", "command"],
+    ]);
+    expect(
+      (
+        h.named("background_tasks_snapshot")[0]?.running as { kind: string }[]
+      ).map((r) => r.kind),
+    ).toEqual(["monitor", "monitor"]);
+  });
+
+  it("holds a foreground task back until it moves to the background", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "fg-1",
+        task_type: "local_bash",
+        is_backgrounded: false,
+        description: "Count",
+      }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          { task_id: "fg-1", task_type: "local_bash", is_backgrounded: false },
+        ],
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-gone", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_tasks_snapshot")[0]?.running).toEqual([]);
+    fake.push(
+      frame("task_updated", {
+        task_id: "fg-1",
+        patch: { is_backgrounded: true },
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-1", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toMatchObject([
+      { task_id: "fg-1", kind: "command", description: "Count" },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      { task_id: "fg-1", status: "completed" },
+    ]);
+  });
+
+  it("never reports a foreground task that ends in the foreground", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "fg-2",
+        task_type: "local_bash",
+        is_backgrounded: false,
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-2", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_task_ended")).toHaveLength(0);
+  });
+
+  it("promotes a known foreground shell the snapshot lists, which carries no is_backgrounded", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "fg-3",
+        task_type: "local_bash",
+        is_backgrounded: false,
+        description: "Count",
+        command: "seq 9",
+      }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [{ task_id: "fg-3", task_type: "local_bash" }],
+      }),
+    );
+    fake.push(
+      frame("task_notification", { task_id: "fg-3", status: "completed" }),
+    );
+    await settle();
+    expect(h.named("background_tasks_snapshot")).toMatchObject([
+      {
+        running: [
+          {
+            task_id: "fg-3",
+            kind: "command",
+            description: "Count",
+            command: "seq 9",
+          },
+        ],
+      },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      { task_id: "fg-3" },
+    ]);
+  });
+
+  it("lets a start say a Monitor is one after a snapshot listed it first, and keeps a Bash task a command", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(toolUse("toolu_mon", "Monitor"));
+    fake.push(toolUse("toolu_bash", "Bash"));
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          { task_id: "mon-3", task_type: "local_bash" },
+          { task_id: "sh-3", task_type: "local_bash" },
+        ],
+      }),
+    );
+    fake.push(
+      frame("task_started", {
+        task_id: "mon-3",
+        task_type: "local_bash",
+        tool_use_id: "toolu_mon",
+      }),
+    );
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-3",
+        task_type: "local_bash",
+        tool_use_id: "toolu_bash",
+      }),
+    );
+    await settle();
+    // The snapshot could not tell a Monitor from a shell; the starts say, and the host
+    // corrects the kind of the same run.
+    expect(
+      (
+        h.named("background_tasks_snapshot")[0]?.running as {
+          task_id: string;
+          kind: string;
+        }[]
+      ).map((r) => [r.task_id, r.kind]),
+    ).toEqual([
+      ["mon-3", "command"],
+      ["sh-3", "command"],
+    ]);
+    expect(
+      h.named("background_task_started").map((e) => [e.task_id, e.kind]),
+    ).toEqual([
+      ["mon-3", "monitor"],
+      ["sh-3", "command"],
+    ]);
+  });
+
+  it("keeps the current run registered when an older run ends", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-4",
+        task_type: "monitor",
+        run_id: "r1",
+      }),
+    );
+    fake.push(
+      frame("task_started", {
+        task_id: "sh-4",
+        task_type: "monitor",
+        run_id: "r2",
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "sh-4",
+        run_id: "r1",
+        status: "stopped",
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "sh-4",
+        run_id: "r2",
+        status: "completed",
+        output_file: "/out",
+      }),
+    );
+    await settle();
+    expect(h.named("background_task_ended")).toMatchObject([
+      {
+        task_id: "sh-4",
+        run_id: "r2",
+        status: "completed",
+        output_file: "/out",
+      },
+    ]);
+  });
+
+  it("keeps sub-agents on their own events", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", {
+        task_id: "agent-1",
+        task_type: "local_agent",
+        description: "x",
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "agent-1",
+        status: "completed",
+        output_file: "/x",
+        summary: "done",
+      }),
+    );
+    await settle();
+    expect(h.named("sub_agent_started")).toHaveLength(1);
+    expect(h.named("sub_agent_ended")).toHaveLength(1);
+    expect(h.named("background_task_started")).toHaveLength(0);
+    expect(h.named("background_task_ended")).toHaveLength(0);
+  });
+
+  it("drops frames for a task it never saw start", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(frame("task_updated", { task_id: "ghost", patch: {} }));
+    fake.push(
+      frame("task_notification", {
+        task_id: "ghost",
+        status: "completed",
+        output_file: "/x",
+        summary: "",
+      }),
+    );
+    await settle();
+    expect(h.named("sdk_message_unmapped")).toHaveLength(2);
+    expect(h.named("background_task_ended")).toHaveLength(0);
+  });
+
+  it("forwards the live set, without agents or ambient tasks", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          {
+            task_id: "sh-1",
+            run_id: "run-1",
+            task_type: "local_bash",
+            description: "npm test",
+            parent_task_id: "agent-1",
+          },
+          { task_id: "mon-1", task_type: "monitor", description: "tail" },
+          {
+            task_id: "watch-1",
+            task_type: "monitor",
+            description: "watch",
+            ambient: true,
+          },
+          { task_id: "agent-1", task_type: "local_agent", description: "a" },
+        ],
+      }),
+    );
+    fake.push(frame("background_tasks_changed", { tasks: [] }));
+    await settle();
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+    expect(h.named("background_tasks_snapshot")).toMatchObject([
+      {
+        generation: 1,
+        running: [
+          {
+            task_id: "sh-1",
+            run_id: "run-1",
+            kind: "command",
+            parent_task_id: "agent-1",
+            tool_use_id: null,
+            description: "npm test",
+            command: null,
+          },
+          {
+            task_id: "mon-1",
+            run_id: null,
+            kind: "monitor",
+            parent_task_id: null,
+          },
+        ],
+      },
+      { running: [] },
+    ]);
+  });
+
+  it("follows a task first seen in a snapshot to its end, and never claims a sub-agent", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(
+      frame("task_started", { task_id: "agent-2", task_type: "local_agent" }),
+    );
+    fake.push(
+      frame("background_tasks_changed", {
+        tasks: [
+          { task_id: "sh-9", task_type: "local_bash", description: "make" },
+          { task_id: "agent-2", task_type: "local_bash", description: "x" },
+        ],
+      }),
+    );
+    fake.push(
+      frame("task_notification", {
+        task_id: "sh-9",
+        status: "failed",
+        output_file: "/x",
+        summary: "make failed",
+      }),
+    );
+    await settle();
+    expect(h.named("background_tasks_snapshot")).toMatchObject([
+      { running: [{ task_id: "sh-9" }] },
+    ]);
+    expect(h.named("background_task_ended")).toMatchObject([
+      { task_id: "sh-9", status: "failed" },
+    ]);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+  });
+
+  it("stops a background task through the SDK", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(frame("task_started", { task_id: "sh-1", task_type: "monitor" }));
+    await settle();
+    await h.send({
+      id: "one",
+      cmd: "stop_task",
+      generation: 1,
+      task_id: "sh-1",
+    });
+    expect(fake.stopped).toEqual(["sh-1"]);
+    expect(h.named("stop_task_result")).toMatchObject([
+      { id: "one", task_id: "sh-1", outcome: "asked" },
+    ]);
+  });
+
+  it("reads a task's output tail through get_task_output", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.requestReply = {
+      output: "tail\n",
+      total_bytes: 9000,
+      truncated: true,
+    };
+    await h.send({
+      id: "o1",
+      cmd: "task_output",
+      generation: 1,
+      task_id: "sh-1",
+    });
+    expect(fake.requests).toEqual([
+      { subtype: "get_task_output", task_id: "sh-1" },
+    ]);
+    expect(h.named("task_output_result")).toMatchObject([
+      {
+        id: "o1",
+        generation: 1,
+        task_id: "sh-1",
+        outcome: "ok",
+        output: "tail\n",
+        total_bytes: 9000,
+        truncated: true,
+        message: null,
+      },
+    ]);
+  });
+
+  it("refuses a task output the SDK would not give", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.requestReply = new Error("no such task");
+    await h.send({
+      id: "o1",
+      cmd: "task_output",
+      generation: 1,
+      task_id: "nope",
+    });
+    delete (fake as { request?: unknown }).request;
+    await h.send({
+      id: "o2",
+      cmd: "task_output",
+      generation: 1,
+      task_id: "nope",
+    });
+    expect(h.named("task_output_result")).toMatchObject([
+      {
+        id: "o1",
+        outcome: "refused",
+        output: "",
+        total_bytes: 0,
+        truncated: false,
+        message: "no such task",
+      },
+      { id: "o2", outcome: "refused" },
+    ]);
   });
 });

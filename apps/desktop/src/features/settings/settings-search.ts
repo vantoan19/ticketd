@@ -70,6 +70,35 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "attention",
   },
   {
+    title: "Show icon in menu bar",
+    description:
+      "Left-click opens Quick Capture. Right-click opens the ticketd menu.",
+    keywords: "tray icon menu bar quick capture status bar",
+    section: "quick-capture",
+  },
+  {
+    title: "Keep running in tray when closing the window",
+    description:
+      "Closing the main window hides it instead of quitting. Active background work still stays in the tray even when this is off.",
+    keywords: "tray background close window hide quit",
+    section: "quick-capture",
+  },
+  {
+    title: "Open Quick Capture",
+    description:
+      "Works from any application. Also listed under Help › Keyboard shortcuts.",
+    keywords: "global shortcut hotkey keybinding quick capture ticket document",
+    section: "quick-capture",
+  },
+  {
+    title: "Screen Recording permission",
+    description:
+      "Needed on macOS to capture regions or windows from other apps into Quick Capture.",
+    keywords:
+      "screenshot screen capture permission privacy macos system settings",
+    section: "quick-capture",
+  },
+  {
     title: "Location",
     description:
       "The app and the ticketd command both read and write this file.",

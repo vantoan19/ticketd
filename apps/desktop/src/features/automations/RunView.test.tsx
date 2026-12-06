@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -18,6 +19,7 @@ import type {
 import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 window.ResizeObserver = class {
@@ -124,7 +126,12 @@ const reached = (
 
 /** The fake Workspace's runs, newest first, changed by the commands the page sends. */
 let runs: AutomationRunDetail[] = [];
+let runReadFailure: string | undefined;
+let nextRunRead: Promise<AutomationRunDetail> | undefined;
 beforeEach(() => {
+  runReadFailure = undefined;
+  nextRunRead = undefined;
+  vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const { id } = (args ?? {}) as { id?: string };
     const found = runs.find((item) => item.id === id);
@@ -138,8 +145,12 @@ beforeEach(() => {
         return [VERIFIER];
       case "automation_run_list":
         return runs;
-      case "automation_run_get":
-        return found;
+      case "automation_run_get": {
+        if (runReadFailure) throw new Error(runReadFailure);
+        const delayed = nextRunRead;
+        nextRunRead = undefined;
+        return delayed ?? found;
+      }
       case "automation_run_stop":
         runs = runs.map((item) =>
           item.id === id
@@ -164,7 +175,11 @@ beforeEach(() => {
     }
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const chat = createMockChatClient({
   chats: [
@@ -214,6 +229,21 @@ const cards = () =>
         .getAttribute("aria-label")
         ?.replace(/^(Notify me|Change ticket): [^,]*, /, "$1, "),
     );
+
+test("a successful running poll clears the earlier Workspace read error", async () => {
+  runs = [run({ steps: [reached("verify", "running")] })];
+  const view = await openRun();
+
+  const message = "Could not read the Workspace.";
+  runReadFailure = message;
+  view.rerender(page(1));
+  const error = await screen.findByText(`That did not work. ${message}`);
+
+  runReadFailure = undefined;
+  await waitFor(() => expect(document.body.contains(error)).toBe(false), {
+    timeout: 3_000,
+  });
+});
 
 test("a run that needs attention opens on the canvas with each step's status and why it failed, and can be run again", async () => {
   runs = [
@@ -346,6 +376,84 @@ test("a run in progress follows the Workspace as it goes, and Stop ends it needi
   await screen.findByRole("button", { name: "Run again" });
   expect(screen.getByRole("status").textContent).toBe("Needs attention");
   expect(invoke).toHaveBeenCalledWith("automation_run_stop", { id: "run-1" });
+});
+
+test("a running Automation shows that its Chat history is waiting to save", async () => {
+  runs = [
+    run({
+      status: "running",
+      steps: [reached("verify", "running")],
+      chat_save: { kind: "waiting" },
+    }),
+  ];
+  await openRun();
+  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+
+  runs = [run({ status: "running", steps: [reached("verify", "running")] })];
+  await waitFor(
+    () => expect(screen.queryByText("Saving Chat history")).toBeNull(),
+    { timeout: 2_500 },
+  );
+});
+
+test("a delayed Workspace read cannot put a finished run back in progress", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const working = run({ steps: [reached("verify", "running")] });
+  runs = [working];
+  const view = await openRun();
+
+  const delayed = deferred<AutomationRunDetail>();
+  nextRunRead = delayed.promise;
+  view.rerender(page(1));
+  expect(nextRunRead).toBeUndefined();
+
+  runs = [
+    run({ status: "completed", steps: [reached("verify", "completed")] }),
+  ];
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.getByRole("status").textContent).toBe("Completed");
+
+  await act(async () => delayed.resolve(working));
+  expect(screen.getByRole("status").textContent).toBe("Completed");
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
+test("run reads pause while minimized and catch up once when shown", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  runs = [
+    run({
+      steps: [reached("verify", "running")],
+      chat_save: { kind: "waiting" },
+    }),
+  ];
+  const view = await openRun();
+  const reads = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "automation_run_get")
+      .length;
+  const before = reads();
+
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  view.rerender(page(1));
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(reads()).toBe(before);
+  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+
+  runs = [run({ steps: [reached("verify", "running")] })];
+  visibility.mockReturnValue("visible");
+  await act(
+    async () => void document.dispatchEvent(new Event("visibilitychange")),
+  );
+  expect(reads()).toBe(before + 1);
+  expect(screen.getByRole("status").textContent).toBe("Running");
+
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  expect(reads()).toBe(before + 2);
 });
 
 test("a running step says once, where a screen reader hears it, that it finished or failed", async () => {

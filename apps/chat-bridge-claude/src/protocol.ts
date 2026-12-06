@@ -144,6 +144,14 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     generation,
     task_id: z.string().min(1),
   }),
+  // Reads the tail of a running or ended shell or Monitor task's output (the SDK's
+  // `get_task_output` control request). Read-only; the answer is `task_output_result`.
+  z.strictObject({
+    id,
+    cmd: z.literal("task_output"),
+    generation,
+    task_id: z.string().min(1),
+  }),
   // Applies from Claude Code's next request; the host sends it between turns.
   z.strictObject({
     id,
@@ -208,6 +216,8 @@ export type ToolOutcome =
       /** Counted from the patch Claude Code reported, or a new file's content. */
       added_lines: number | null;
       removed_lines: number | null;
+      /** A complete unified patch when it fits the Step's storage budget. */
+      patch?: string;
     }
   | { kind: "task_created"; task_id: string; subject: string }
   | { kind: "task_updated"; task_id: string; success: boolean }
@@ -399,8 +409,22 @@ type EventBody =
       id: string;
       generation: number;
       task_id: string;
-      /** `asked`: the SDK took the request; the task's end follows as `sub_agent_ended`. */
+      /** `asked`: the SDK took the request; the task's end follows as `sub_agent_ended` or `background_task_ended`. */
       outcome: "asked" | "refused";
+      message: string | null;
+    }
+  | {
+      event: "task_output_result";
+      id: string;
+      generation: number;
+      task_id: string;
+      outcome: "ok" | "refused";
+      /** The end of the output (at most the SDK's last 8 KiB); empty when refused. */
+      output: string;
+      /** Size of the whole output in bytes; 0 when refused. */
+      total_bytes: number;
+      /** `output` holds only the end of a longer output. */
+      truncated: boolean;
       message: string | null;
     }
   | {
@@ -471,6 +495,7 @@ type EventBody =
       /** Set when the task moved to (or out of) the background. */
       background: boolean | null;
       error: string | null;
+      usage: { total_tokens: number } | null;
     }
   | {
       /** A sub-agent run ended, as the SDK's task notification says. */
@@ -483,6 +508,66 @@ type EventBody =
       /** Set when it did not end in an ordinary way: `worker_restart`. */
       reason: string | null;
       summary: string;
+      usage: { total_tokens: number } | null;
+    }
+  | {
+      /** A non-agent background task began (shell, monitor, MCP task, workflow...). */
+      event: "background_task_started";
+      generation: number;
+      task_id: string;
+      run_id: string | null;
+      /** The SDK's `task_type`, as sent. */
+      task_type: string | null;
+      kind: BackgroundTaskKind;
+      /** The sub-agent task that launched it; null for the main agent's. */
+      parent_task_id: string | null;
+      tool_use_id: string | null;
+      description: string | null;
+      command: string | null;
+    }
+  | {
+      /** A `task_updated` patch or a `task_progress` frame for a background task. */
+      event: "background_task_updated";
+      generation: number;
+      task_id: string;
+      run_id: string | null;
+      description: string | null;
+      summary: string | null;
+      tool_use_id: string | null;
+      background: boolean | null;
+      usage: {
+        total_tokens: number;
+        tool_uses: number | null;
+        duration_ms: number | null;
+      } | null;
+    }
+  | {
+      /** A background task ended, as the SDK's task notification says. */
+      event: "background_task_ended";
+      generation: number;
+      task_id: string;
+      run_id: string | null;
+      tool_use_id: string | null;
+      status: "completed" | "failed" | "stopped";
+      reason: string | null;
+      summary: string | null;
+      /** Only the end names the file the task's output was recorded in. */
+      output_file: string | null;
+      exit_code: number | null;
+    }
+  | {
+      /** Every live non-ambient background task (the SDK's `background_tasks_changed`): replace, don't merge. */
+      event: "background_tasks_snapshot";
+      generation: number;
+      running: {
+        task_id: string;
+        run_id: string | null;
+        kind: BackgroundTaskKind;
+        parent_task_id: string | null;
+        tool_use_id: string | null;
+        description: string | null;
+        command: string | null;
+      }[];
     }
   | {
       event: "sdk_message_unmapped";
@@ -505,6 +590,9 @@ type EventBody =
       error: ErrorInfo | null;
       unresolved_inputs: { submission_id: string; evidence: InputEvidence }[];
     };
+
+export type BackgroundTaskKind =
+  "command" | "monitor" | "mcp_task" | "workflow" | "daemon" | "other";
 
 /** A sub-agent task's status, as the SDK's `task_updated` patch names it. */
 export type SubAgentTaskStatus =

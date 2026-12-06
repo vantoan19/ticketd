@@ -51,6 +51,11 @@ string_id!(
     NativeRequestId
 );
 string_id!(
+    /// A background task as the harness identifies it, unique within the Chat (Claude's
+    /// task ID, Codex's process ID, Antigravity's tool call ID).
+    NativeBackgroundTaskId
+);
+string_id!(
     /// A sub-agent as the harness identifies it, unique within the Chat (Claude's task
     /// ID, Codex's child thread ID, Antigravity's child conversation ID).
     NativeSubAgentId
@@ -275,11 +280,15 @@ impl AutomationPromptAdmission {
 
     /// Rechecks independently ended runs immediately before attempting the write.
     pub fn check(&self) -> Result<(), Refusal> {
-        if self.lifecycle.serving().is_err() {
+        if !self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+        {
             return Err(Refusal::RuntimeClosed);
         }
-        let workspace =
-            (self.open_workspace)().map_err(|_| Refusal::AutomationPromptOwnershipUnavailable)?;
+        let workspace = (self.open_workspace)();
+        // A checkout can itself refuse once a replacement begins. Check the
+        // generation again before interpreting its error as failed storage.
         // The lease pins the file until this check is finished. Admission also
         // owns the input pipe, which restore must quiesce before swapping files.
         if !self
@@ -288,6 +297,7 @@ impl AutomationPromptAdmission {
         {
             return Err(Refusal::RuntimeClosed);
         }
+        let workspace = workspace.map_err(|_| Refusal::AutomationPromptOwnershipUnavailable)?;
         match workspace.automation_chat_owned_by_run(&self.chat_id, &self.run_id) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refusal::AutomationPromptNotAllowed),
@@ -374,6 +384,28 @@ pub struct StopSubAgentRequest {
     pub sub_agent: NativeSubAgentId,
 }
 
+/// Asks the harness to stop one background task, leaving the turn, the sub-agents and
+/// every other task running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopBackgroundTaskRequest {
+    pub generation: RuntimeGeneration,
+    pub task: NativeBackgroundTaskId,
+    /// The sub-agent that owns the task; `None` for the main agent. Codex needs the
+    /// thread the process runs on.
+    pub owner: Option<NativeSubAgentId>,
+}
+
+/// Sends text to one known sub-agent in this runtime. The adapter checks that the same
+/// run is still active for a steer, or that no run has begun for a new message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendSubAgentRequest {
+    pub generation: RuntimeGeneration,
+    pub sub_agent: NativeSubAgentId,
+    pub submission: SubmissionId,
+    pub kind: SubmissionKind,
+    pub text: String,
+}
+
 // ---------------------------------------------------------------------------
 // Command outcomes
 // ---------------------------------------------------------------------------
@@ -391,6 +423,8 @@ pub enum Refusal {
     UnknownRequest,
     /// No sub-agent with this identity runs now.
     UnknownSubAgent,
+    /// No background task with this identity runs now.
+    UnknownBackgroundTask,
     /// The effective capabilities do not include this operation.
     Unsupported,
     /// The active harness or model explicitly excludes image input.
@@ -416,6 +450,7 @@ impl Refusal {
             Self::StartUnconfirmed => "the harness has not confirmed the previous message",
             Self::UnknownRequest => "the request was no longer open",
             Self::UnknownSubAgent => "the sub-agent was no longer running",
+            Self::UnknownBackgroundTask => "the background task was no longer running",
             Self::Unsupported => "the harness can't do that here",
             Self::ImageInputUnsupported => "image input is unavailable for this Chat",
             Self::ImageInputTooLarge => "an attached image is too large for the harness",
@@ -470,6 +505,22 @@ pub enum InterruptOutcome {
     Acknowledged,
     NotSent(Refusal),
     /// Written without an acknowledgment: timeout or loss of contact.
+    Unconfirmed,
+}
+
+/// What the harness did with a [`StopBackgroundTaskRequest`]. The task's own end is
+/// reported as [`EventKind::BackgroundTaskEnded`], stopped by the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopBackgroundTaskOutcome {
+    /// The harness was asked and took the request.
+    Asked,
+    /// The harness does not run it now.
+    NotRunning,
+    /// Not sent: `Refusal::Unsupported` when the harness cannot stop one task alone.
+    NotSent(Refusal),
+    /// The harness refused, or answered with a failure.
+    Refused { reason: String },
+    /// Written without an answer in time, or contact was lost.
     Unconfirmed,
 }
 
@@ -569,6 +620,41 @@ pub enum EventKind {
     /// recorded in the turn that is active, if one is. A sub-agent seen again with the
     /// same `run` changes nothing; one with another `run` is a resume.
     SubAgentStarted(SubAgentStart),
+    /// A known thread loaded again and can report fresh input availability.
+    SubAgentDirectInputRefreshNeeded(NativeSubAgentId),
+    /// The loaded sub-agent's current ability to receive a person's input.
+    SubAgentDirectInput {
+        sub_agent: NativeSubAgentId,
+        available: bool,
+    },
+    /// A thread unloaded before the adapter confirmed this start. This releases
+    /// the reservation while late delivery evidence can still arrive.
+    SubAgentStartInvalidated {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+    },
+    /// Native acknowledgment or a correlated echo of a person-sent sub-agent message.
+    SubAgentInputAccepted {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        run: NativeTurnId,
+        /// The adapter has processed the native start reply or seen the echoed run's lifecycle.
+        launch_confirmed: bool,
+    },
+    /// An accepted start's run was seen only after ending. No live run or
+    /// owned interaction changes as a result.
+    SubAgentInputEnded {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        run: NativeTurnId,
+        outcome: SubAgentOutcome,
+        detail: Option<String>,
+    },
+    /// A reply refusing a direct message after the caller stopped waiting.
+    SubAgentInputRejected {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+    },
     /// More is known of a sub-agent: its words, or that it moved to the background.
     SubAgentUpdated {
         sub_agent: NativeSubAgentId,
@@ -620,6 +706,24 @@ pub enum EventKind {
         run: Option<String>,
         files: Vec<FileChange>,
     },
+    /// A background task began, or was seen for the first time. A task seen again with
+    /// the same `run` changes nothing; one with a newer `run` replaces the older run.
+    /// It opens no turn. Ambient and housekeeping tasks are never reported.
+    BackgroundTaskStarted(BackgroundTaskStart),
+    /// More is known of a running task: its title, summary or tool. Only the fields set
+    /// are applied. A frame whose `run` is older than the task's newest is dropped.
+    BackgroundTaskUpdated(BackgroundTaskUpdate),
+    /// A running task's progress: a summary line and token usage.
+    BackgroundTaskProgress(BackgroundTaskProgress),
+    /// New output of a running task, appended in order.
+    BackgroundTaskOutputDelta(BackgroundTaskOutputDelta),
+    /// A task ended. It never ends a turn.
+    BackgroundTaskEnded(BackgroundTaskEnd),
+    /// Every task the harness says is running now, for one owner scope or the whole Chat
+    /// (level-triggered reconciliation). A live task absent from `running` and not
+    /// recently ended is stale; the supervisor settles it only after a grace window, so a
+    /// trailing `BackgroundTaskEnded` still carries its real outcome.
+    BackgroundTasksSnapshot(BackgroundTasksSnapshot),
     InteractionRequested(InteractionRequest),
     /// The live request is gone; later answers to it are refused.
     InteractionResolved {
@@ -720,6 +824,8 @@ pub struct SubAgentStart {
     /// The tool item (a Step) that started it.
     pub tool: Option<NativeItemId>,
     pub background: bool,
+    /// A direct message started this run, independently of any Main Chat turn.
+    pub started_by_person: bool,
     /// What the harness said about it, as one JSON object (`description`,
     /// `subagent_type`, `prompt`, `model`): stored as given and read when a view is built.
     pub native: Value,
@@ -738,6 +844,102 @@ pub enum SubAgentOutcome {
 pub enum SubAgentStopper {
     Person,
     MainAgent,
+}
+
+/// What kind of work a background task is, as the adapter classified it.
+pub use ticketd_core::BackgroundTaskKind;
+
+/// A background task beginning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskStart {
+    pub task: NativeBackgroundTaskId,
+    /// The harness's ID for this run of the task, when it names runs; orders frames.
+    pub run: Option<String>,
+    pub kind: BackgroundTaskKind,
+    /// The sub-agent that owns it; `None` when the main agent started it.
+    pub owner: Option<NativeSubAgentId>,
+    /// The tool item (a Step) that started it.
+    pub tool: Option<NativeItemId>,
+    /// What the harness calls it (a description); the supervisor falls back to `command`.
+    pub title: Option<String>,
+    pub command: Option<String>,
+    pub output_file: Option<String>,
+}
+
+/// A change to a running task. Every field but `task` is optional: only what is set
+/// is applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskUpdate {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub tool: Option<NativeItemId>,
+    pub output_file: Option<String>,
+    /// The task moved into (or out of) the owner's foreground.
+    pub background: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskProgress {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub summary: Option<String>,
+    pub usage: Option<BackgroundTaskUsage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BackgroundTaskUsage {
+    pub total_tokens: u64,
+    pub tool_uses: Option<u64>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskOutputDelta {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    /// The text appended; the supervisor bounds what it keeps.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskEnd {
+    pub task: NativeBackgroundTaskId,
+    pub run: Option<String>,
+    pub outcome: BackgroundTaskOutcome,
+    pub summary: Option<String>,
+    /// Exit code, when the harness reported one.
+    pub exit_code: Option<i32>,
+    /// What the harness said went wrong, for a task that failed.
+    pub detail: Option<String>,
+    pub output_file: Option<String>,
+}
+
+/// How a background task ended, as the harness said. The supervisor sets `Stopped` by
+/// the person when ticketd asked for the stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskOutcome {
+    Completed,
+    Failed,
+    /// Stopped, and by whom as far as the harness can tell.
+    Stopped(BackgroundTaskStopper),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskStopper {
+    Person,
+    MainAgent,
+    /// The harness ended it by itself (a restart, a timeout).
+    Harness,
+}
+
+/// The running tasks of the whole Chat, whoever owns them: a snapshot is never scoped to one
+/// sub-agent, so a task missing from it is stale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTasksSnapshot {
+    /// The tasks the harness lists as running, in any order.
+    pub running: Vec<BackgroundTaskStart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1355,6 +1557,27 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
     async fn stop_sub_agent(&self, request: StopSubAgentRequest) -> StopSubAgentOutcome {
         let _ = request;
         StopSubAgentOutcome::Unsupported
+    }
+
+    /// Stops one background task, whether or not a turn is active. The harness reports
+    /// its end as [`EventKind::BackgroundTaskEnded`]; ticketd asked, so it is the
+    /// person's stop. A harness that cannot stop one alone says so.
+    async fn stop_background_task(
+        &self,
+        request: StopBackgroundTaskRequest,
+    ) -> StopBackgroundTaskOutcome {
+        let _ = request;
+        StopBackgroundTaskOutcome::NotSent(Refusal::Unsupported)
+    }
+
+    /// Refreshes input availability for a known live sub-agent. The adapter reports
+    /// the result in its ordered event stream alongside the thread's other lifetime events.
+    async fn refresh_sub_agent_direct_input(&self, _sub_agent: NativeSubAgentId) {}
+
+    /// Sends a direct message or steer to a sub-agent whose harness confirms support.
+    async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+        let _ = request;
+        DispatchOutcome::NotSent(Refusal::Unsupported)
     }
 
     /// Changes a session setting. The supervisor calls it only between turns, so each

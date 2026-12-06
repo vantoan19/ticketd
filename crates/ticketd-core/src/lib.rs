@@ -10,6 +10,9 @@ mod backup;
 mod backup_archive;
 mod restore;
 pub use backup::BackupRecord;
+pub use restore::RestoreOutcome;
+#[cfg(feature = "test-restore-sync")]
+pub use restore::{fail_final_restore_sync_for_test, fail_restore_sync_through_reopen_for_test};
 mod backup_review;
 mod restore_points;
 pub use backup_review::{
@@ -78,6 +81,10 @@ pub use location::{
 };
 
 mod plan_activity;
+mod plan_records;
+pub use plan_records::{
+    PlanEvent, PlanEventChange, PlanFeedEntry, PlanRecord, PlanUpdate, UpdateDetails,
+};
 mod plan_work;
 mod plans;
 pub use plan_activity::{PlanActivity, PlanActivityChange};
@@ -137,8 +144,8 @@ pub use ticket_tag_moves::{
 };
 mod write_scope;
 pub use plans::{
-    Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
-    PlanContextTicket, PlanCounts, PlanView,
+    Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
+    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
 };
 
 use std::{
@@ -147,7 +154,7 @@ use std::{
 };
 
 use directories::ProjectDirs;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
 mod counts;
@@ -231,23 +238,31 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::journal::{
+    ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
+};
 pub use chats::{
-    AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
-    CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment, ChatAttachmentContent,
-    ChatCatchUp, ChatChange, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision,
-    ChatGuidePreview, ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding,
-    ChatInstructionProject, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
-    ChatLink, ChatLinkKind, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
-    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatOwner, ChatPlannedWrite,
-    ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatRecord, ChatRole, ChatSession,
-    ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun,
-    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
-    ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
-    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
-    ChatWorkflowGuideView, ChatWriteCredit, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
-    ReviewHandoffUnavailable, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt,
-    TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    AGENT_CHANGES_RECORD_NAME, BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT,
+    BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, CHAT_AGENT_CHANGES_LIMIT,
+    CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT,
+    CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
+    ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatCatchUp, ChatChange,
+    ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
+    ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatGuidePreview,
+    ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInstructionProject,
+    ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
+    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
+    ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
+    ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
+    ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
+    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
+    CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
+    ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent,
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -337,8 +352,37 @@ pub enum Error {
     WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
+    #[error("{0}")]
+    ChatJournal(String),
+    #[error(
+        "Cannot use the local Chat journal. Check available disk space and the Workspace folder permissions, then retry. {source}"
+    )]
+    ChatJournalUnavailable {
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "Cannot recover the local Chat journal for the backup. Open ticketd to finish saving Chat history, then retry. {source}"
+    )]
+    ChatJournalBackupRecovery {
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("{0}")]
+    InvalidChatLinkTarget(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
+    /// The copy saved before a format migration could not be made, so nothing was migrated.
+    /// Shared (`Arc`) so a session can keep the failure for callers queued behind it.
+    #[error(
+        "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
+        workspace.display()
+    )]
+    PreMigrationBackup {
+        workspace: std::path::PathBuf,
+        #[source]
+        source: std::sync::Arc<Error>,
+    },
     #[error(
         "cannot save a complete safety copy of the current workspace: {source}. The current workspace is unchanged. Repair missing current files, or restore the complete backup separately with `ticketd restore-workspace <backup> --target <new-database-path>`; this does not switch the desktop workspace"
     )]
@@ -356,6 +400,23 @@ pub enum Error {
     #[error("backup or restore failed: restore failed: {source}; safety backup: {}", safety.display())]
     Restore {
         safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
+    RestoreInstalled {
+        safety: std::path::PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "The replacement Workspace was installed. Accessing it failed ({source}). Safety backup at {}.{}",
+        safety.display(),
+        .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
+    )]
+    InstalledWorkspaceUnavailable {
+        safety: std::path::PathBuf,
+        sync_warning: Option<String>,
         #[source]
         source: Box<Error>,
     },
@@ -771,6 +832,24 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     Ok(())
 }
 
+/// Where opening an old Workspace stands. A failed upgrade is the error `open` returns:
+/// [`Error::Migration`] carries the backup path, [`Error::PreMigrationBackup`] the cause. Opening a
+/// current-format Workspace reports nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeState {
+    /// The format is older than this version's, so a backup and an upgrade will run.
+    NeedsUpgrade,
+    /// Saving the backup made before the upgrade; `percent` is whole numbers, 0 to 100.
+    BackingUp {
+        percent: u8,
+    },
+    Upgrading,
+    /// Another process holds the migration lock; its progress is not visible from here.
+    Waiting,
+    /// The Workspace is open and current.
+    Done,
+}
+
 pub struct Workspace {
     connection: Connection,
     _lock: std::fs::File,
@@ -781,20 +860,45 @@ impl Workspace {
         Self::open(default_path()?)
     }
 
+    /// [`Workspace::open_default`] telling `observer` how an upgrade goes.
+    pub fn open_default_observed(observer: &dyn Fn(UpgradeState)) -> Result<Self, Error> {
+        Self::open_observed(default_path()?, observer)
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, true)
+        Self::open_within(
+            path.as_ref(),
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+        )
+    }
+
+    /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
+    pub fn open_observed(
+        path: impl AsRef<Path>,
+        observer: &dyn Fn(UpgradeState),
+    ) -> Result<Self, Error> {
+        Self::open_within(
+            path.as_ref(),
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            Some(observer),
+        )
     }
 
     /// Opens an initialized workspace without creating a missing database.
     /// Existing workspaces still receive the same migration and restore recovery.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false).map_err(|source| {
-            Error::WorkspaceUnavailable {
+        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false, None).map_err(
+            |source| Error::WorkspaceUnavailable {
                 path: path.to_path_buf(),
                 source: Box::new(source),
-            }
-        })
+            },
+        )
     }
 
     /// [`Workspace::open`] with other bounds on its two waits, so a test of
@@ -805,7 +909,7 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), open_workspaces, migration, true)
+        Self::open_within(path.as_ref(), open_workspaces, migration, true, None)
     }
 
     fn open_within(
@@ -813,7 +917,18 @@ impl Workspace {
         open_workspaces_wait: Duration,
         migration_wait: Duration,
         create: bool,
+        observer: Option<&dyn Fn(UpgradeState)>,
     ) -> Result<Self, Error> {
+        // The observer hears each change once, and is told when the open is done if it heard anything.
+        let last = std::cell::Cell::new(None);
+        let tell = |state| {
+            if let Some(observer) = observer
+                && last.get() != Some(state)
+            {
+                last.set(Some(state));
+                observer(state);
+            }
+        };
         let mut flags = OpenFlags::default();
         if !create {
             flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
@@ -840,6 +955,7 @@ impl Workspace {
                 }
                 // Only a migration or a restore holds the lock exclusively.
                 open_elsewhere = None;
+                tell(UpgradeState::Waiting);
                 wait_for_migration_lock(migrating)?;
                 continue;
             }
@@ -889,8 +1005,14 @@ impl Workspace {
             if version > FORMAT_VERSION {
                 return Err(Error::NewerSchema(version));
             }
+            if version > 0 && version < FORMAT_VERSION {
+                tell(UpgradeState::NeedsUpgrade);
+            }
             if version == FORMAT_VERSION {
                 connection.pragma_update(None, "foreign_keys", "ON")?;
+                if last.get().is_some() {
+                    tell(UpgradeState::Done);
+                }
                 return Ok(Self {
                     connection,
                     _lock: lock,
@@ -926,14 +1048,31 @@ impl Workspace {
             if version > FORMAT_VERSION {
                 return Err(Error::NewerSchema(version));
             }
-            if version < FORMAT_VERSION {
+            if version == 0 && format::is_empty_database(&connection)? {
+                drop(connection);
+                session::remove_wal_files(path)?;
+                format::clone_empty_workspace(path, flags)?;
+            } else if version < FORMAT_VERSION {
                 let backup = if version > 0 {
-                    Some(Self::migration_backup(&connection, path).map_err(|source| {
-                        Error::Backup(format!("cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry", path.display()))
-                    })?)
+                    Some(
+                        Self::migration_backup(&connection, path, &|percent| {
+                            tell(UpgradeState::BackingUp { percent });
+                        })
+                        .map_err(|source| Error::PreMigrationBackup {
+                            workspace: path.to_path_buf(),
+                            source: std::sync::Arc::new(match source {
+                                // Its own text already says "backup or restore failed".
+                                Error::Backup(reason) => Error::Path(reason),
+                                other => other,
+                            }),
+                        })?,
+                    )
                 } else {
                     None
                 };
+                if version > 0 {
+                    tell(UpgradeState::Upgrading);
+                }
                 let result = format::migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {
@@ -1005,32 +1144,15 @@ impl Workspace {
             let ticket = tx.editable(reference)?;
             let activity = activities::add(tx, &ticket, brief, agent)?;
             let document_id = if let Some(body) = details {
-                let id = uuid::Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
-                    [&id],
-                )?;
-                let created_at = tx.query_row(
-                    "INSERT INTO documents (id, body, originating_activity_id)
-                     VALUES (?1, ?2, ?3) RETURNING created_at",
-                    rusqlite::params![id, body, activity.id],
-                    |row| row.get(0),
-                )?;
-                let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
-                provenance::save(tx, provenance::Kind::Document, &id, None, &origin, None)?;
-                document_links::index_body(tx, &id, body)?;
-                Some(id)
+                Some(activities::create_details_document(
+                    tx,
+                    activities::RecordOwner::Ticket,
+                    &activity.id,
+                    body,
+                    agent,
+                )?)
             } else if let Some(id) = existing_document_id {
-                let trashed: Option<bool> = tx
-                    .query_row("SELECT trashed FROM documents WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                match trashed {
-                    None => return Err(Error::DocumentNotFound(id.to_owned())),
-                    Some(true) => return Err(Error::DocumentTrashed(id.to_owned())),
-                    Some(false) => {}
-                }
+                activities::linkable_document(tx, id)?;
                 Some(id.to_owned())
             } else {
                 None
@@ -1040,6 +1162,13 @@ impl Workspace {
                 rusqlite::params![document_id, activity.id],
             )?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
+            chats::auto_link::record_ticket_write(
+                tx,
+                &ticket,
+                chats::auto_link::AutoWriteOp::Activity,
+                false,
+                None,
+            )?;
             activities::get(tx, &ticket, &activity.id)
         })
     }
@@ -1051,7 +1180,17 @@ impl Workspace {
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
             let id_ticket = scope.editable(reference)?;
-            activities::edit(scope, &id_ticket, id, patch)
+            let (activity, brief_changed) = activities::edit(scope, &id_ticket, id, patch)?;
+            if brief_changed {
+                chats::auto_link::record_ticket_write(
+                    scope,
+                    &id_ticket,
+                    chats::auto_link::AutoWriteOp::Activity,
+                    false,
+                    None,
+                )?;
+            }
+            Ok(activity)
         })
     }
     pub fn delete_activity(&mut self, reference: &str, id: &str) -> Result<(), Error> {

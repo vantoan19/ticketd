@@ -16,6 +16,8 @@ import {
 } from "@/features/chats/composer-attachments";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
+import { discardSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 
 type Action = "send" | "queue";
 export type SaveResult = void | "keep_draft";
@@ -381,6 +383,8 @@ const drafts = new WeakMap<ChatClient, Map<string, ComposerDraft>>();
 export function discardChatDrafts(client: ChatClient) {
   for (const draft of drafts.get(client)?.values() ?? []) draft.discard();
   drafts.delete(client);
+  discardSubAgentDrafts(client);
+  discardSubAgentLinkWrites(client);
   arrivals.clear();
   clearQuoteDrafts();
 }

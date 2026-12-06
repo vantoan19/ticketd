@@ -12,6 +12,7 @@ import type {
   TicketdCall,
   TranscriptItem,
   ItemOf,
+  ViewResponse,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { scopeIsPath } from "@/features/chats/files";
@@ -194,6 +195,8 @@ export type ViewStep = Step & {
   explored?: { files: StepTarget[]; searches: StepTarget[] };
   /** Identities of the stored steps contributing to this transcript row. */
   sourceKeys?: string[];
+  /** The stored tool item that owns this Step’s captured diff. */
+  toolId?: string;
 };
 
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
@@ -599,7 +602,7 @@ export type Turn = {
    */
   blocks: TurnBlock[];
   /** The turn's last response, when no step follows it. */
-  final?: ItemOf<"response">;
+  final?: ViewResponse;
   /** Why the turn stopped: stopped, quit or failed. */
   marker?: ItemOf<"marker">;
   /** A plan the turn ended with unfinished: a card above the final response. */
@@ -672,7 +675,7 @@ const TURN_WORDS = {
 export const SUB_AGENT_WORDS = {
   lost: ["Contact lost after", "Contact lost"],
 } as const;
-/** The same, for a harness that never says when a sub-agent finishes (Antigravity). */
+/** The same, for a harness that never says when a sub-agent finishes. */
 export const SUB_AGENT_ENDS_WITH_TURN = {
   lost: SUB_AGENT_WORDS.lost,
   ended: ["Ended with the turn after", "Ended with the turn"],
@@ -729,12 +732,12 @@ export function receiptLine(request: ItemOf<"request">) {
 type DraftResponse = {
   kind: "response";
   key: string;
-  item: ItemOf<"response">;
+  item: ViewResponse;
   kept?: false;
 };
 
 /** Joins two response fragments with a paragraph break when they do not already have one. */
-function joinResponseText(first: string, next: string): string {
+export function joinResponseText(first: string, next: string): string {
   if (!first) return next;
   if (!next) return first;
   const trailing = first.endsWith("\n\n") ? 2 : first.endsWith("\n") ? 1 : 0;
@@ -745,10 +748,7 @@ function joinResponseText(first: string, next: string): string {
 }
 
 /** Merges consecutive response items with no steps between them into one response. */
-function mergeResponses(
-  first: ItemOf<"response">,
-  next: ItemOf<"response">,
-): ItemOf<"response"> {
+function mergeResponses(first: ViewResponse, next: ViewResponse): ViewResponse {
   const state =
     first.state === "streaming" || next.state === "streaming"
       ? "streaming"
@@ -759,6 +759,10 @@ function mergeResponses(
     ...first,
     text: joinResponseText(first.text, next.text),
     state,
+    sourceIds: [
+      ...(first.sourceIds ?? [first.id]),
+      ...(next.sourceIds ?? [next.id]),
+    ],
   };
 }
 
@@ -767,13 +771,19 @@ function mergeResponses(
  * items they arrived in. `running` is what a step still running reads as: running,
  * or Not finished once its turn ended, or Not confirmed after an unconfirmed stop.
  */
-function rowsOf(members: TranscriptItem[], running: Step["state"]) {
+function rowsOf(
+  members: TranscriptItem[],
+  running: Step["state"],
+  launched: ReadonlySet<string> = new Set(),
+) {
   const rows: (TurnRow | DraftResponse)[] = [];
   const all: Step[] = [];
   // What the turn's records row says: the host's net list, from the turn's last
   // records item (it holds the whole turn's).
   let net: RecordChange[] | undefined;
   let steps: ViewStep[] = [];
+  // The last step pushed started a background task.
+  let sealed = false;
   // One line for every warning, where the first one came.
   let warnings: Extract<TurnRow, { kind: "warnings" }> | undefined;
   const flush = () => {
@@ -793,7 +803,12 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
             : original;
         all.push(step);
         const key = `${item.id}:${index}`;
-        const view = { ...step, sourceKeys: [key] };
+        const view = { ...step, sourceKeys: [key], toolId: item.id };
+        // The step that started a background task keeps its own row, and its badge.
+        // ... and nothing merges into it afterwards.
+        const launching = index === 0 && launched.has(item.id);
+        if (launching || sealed) flush();
+        sealed = launching;
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
@@ -900,10 +915,13 @@ export function workedFor(
 export function turns(
   items: TranscriptItem[],
   chat: Pick<ChatState, "activity" | "problem"> &
-    Partial<Pick<ChatState, "turn_running">>,
+    Partial<Pick<ChatState, "turn_running" | "background_tasks">>,
   now = Date.now(),
   agent?: SubAgentWords,
 ): TranscriptPart[] {
+  const launched = new Set<string>();
+  for (const task of chat.background_tasks ?? [])
+    if (task.tool_id) launched.add(task.tool_id);
   const timings = new Map<string, ItemOf<"turn">>();
   for (const item of items)
     if (item.kind === "turn") timings.set(item.turn_id, item);
@@ -987,6 +1005,7 @@ export function turns(
       // Only an unconfirmed stop is measured against now.
       now: unconfirmed ? now : undefined,
       agent,
+      launched,
     };
     // A turn the person did not start has a line where the message would be.
     const origin = !part.steer ? timing?.origin : undefined;
@@ -1006,6 +1025,7 @@ export function turns(
     const { rows, steps, net } = rowsOf(
       part.members,
       !active ? "not_finished" : unconfirmedStop ? "unknown" : "running",
+      launched,
     );
     const marker = lastOf(
       part.members,
@@ -1117,6 +1137,7 @@ type TurnInputs = {
   until: string | undefined;
   now: number | undefined;
   agent: SubAgentWords | undefined;
+  launched: ReadonlySet<string>;
 };
 
 const sameInputs = (a: TurnInputs, b: TurnInputs) =>
@@ -1128,6 +1149,8 @@ const sameInputs = (a: TurnInputs, b: TurnInputs) =>
   a.until === b.until &&
   a.now === b.now &&
   a.agent === b.agent &&
+  a.launched.size === b.launched.size &&
+  [...a.launched].every((id) => b.launched.has(id)) &&
   a.members.length === b.members.length &&
   a.members.every((item, index) => item === b.members[index]);
 
@@ -1271,15 +1294,35 @@ export const runningAgents = (chat: Pick<ChatState, "sub_agents">) =>
 
 /**
  * What Stop in the composer says it stops: "Stop 2 sub-agents" while only they
- * run, "Stop the turn and 2 sub-agents" while both do, else "Stop".
+ * run, "Stop the turn and 2 sub-agents" while both do, else "Stop". Running
+ * background tasks join the list; where the harness cannot stop one alone
+ * (Antigravity) a Stop with no turn running says it ends the harness too.
  */
 export function stopWords(
-  chat: Pick<ChatState, "activity" | "turn_running" | "sub_agents">,
+  chat: Pick<ChatState, "activity" | "turn_running" | "sub_agents"> &
+    Partial<Pick<ChatState, "background_tasks">> & {
+      harness?: Pick<ChatState["harness"], "name">;
+    },
 ) {
-  const n = runningAgents(chat);
-  if (n === 0) return "Stop";
-  const agents = `${n} ${n === 1 ? "sub-agent" : "sub-agents"}`;
-  return turnRuns(chat) ? `Stop the turn and ${agents}` : `Stop ${agents}`;
+  const agents = runningAgents(chat);
+  const tasks = (chat.background_tasks ?? []).filter(
+    (task) => task.state === "running",
+  );
+  if (agents === 0 && tasks.length === 0) return "Stop";
+  const list = [
+    ...(agents > 0
+      ? [`${agents} ${agents === 1 ? "sub-agent" : "sub-agents"}`]
+      : []),
+    ...(tasks.length > 0
+      ? [`${tasks.length} background ${tasks.length === 1 ? "task" : "tasks"}`]
+      : []),
+  ].join(" and ");
+  if (turnRuns(chat)) return `Stop the turn and ${list}`;
+  return tasks.length > 0 &&
+    !tasks.some((task) => task.stoppable) &&
+    chat.harness
+    ? `Stop ${chat.harness.name} and its ${list}`
+    : `Stop ${list}`;
 }
 
 /**
@@ -1426,6 +1469,16 @@ export function askerOf(
 ): SubAgent | undefined {
   return request.owner
     ? agents.find((agent) => agent.id === request.owner)
+    : undefined;
+}
+
+/** The owner can be known before the sub-agent's named record is saved. */
+export function requestAskerTitle(
+  request: PendingRequest,
+  agents: readonly SubAgent[],
+): string | undefined {
+  return request.owner
+    ? (askerOf(request, agents)?.title ?? "Sub-agent")
     : undefined;
 }
 
@@ -1628,7 +1681,7 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "stop_unconfirmed":
-      // Stop stays enabled as the retry, so the notice offers nothing else.
+      // A retry, when available, is the composer's Stop.
       return {
         tone: "attention",
         title: problem.title,

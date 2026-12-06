@@ -16,6 +16,7 @@ export const failureCodes = [
   "workspace_read_only",
   "workspace_unreadable",
   "workspace_locked",
+  "installed_workspace_unavailable",
   "disk_full",
   "not_found",
   "cycle",
@@ -104,6 +105,8 @@ export class BridgeFailure extends Error {
     }[] = [],
     /** For `batch_operation`, the kind of the rejected operation's failure. */
     readonly causeCode: FailureCode | null = null,
+    /** For an installed replacement that could not be loaded. */
+    readonly safetyBackup?: string,
   ) {
     super(message);
   }
@@ -126,6 +129,7 @@ const failureSchema = lazySchema(() =>
     code: z.enum(failureCodes).catch("failed"),
     index: z.number().nullish(),
     cause: z.enum(failureCodes).nullish().catch(null),
+    safety_backup: z.string().optional(),
     message: z.string(),
     fields: z
       .array(z.object({ field: z.string().nullish(), message: z.string() }))
@@ -144,6 +148,7 @@ export function toFailure(reason: unknown): BridgeFailure {
       parsed.data.index ?? null,
       parsed.data.fields ?? [],
       parsed.data.cause ?? null,
+      parsed.data.safety_backup,
     );
   return new BridgeFailure(
     "failed",

@@ -47,7 +47,7 @@ const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
     CASE WHEN d.role IS NULL THEN (SELECT p.id FROM tickets t JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id) ORDER BY p.name, p.id LIMIT 1) END AS ticket_plan,
     CASE WHEN d.role IS NULL THEN EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id)) ELSE 0 END AS open_ticket,
     CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id))) ELSE 1 END AS linked
-    FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR d.originating_activity_id IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
+    FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
 
 fn classified() -> String {
     CLASSIFIED
@@ -305,7 +305,7 @@ impl Workspace {
         let columns = summary_columns();
         let heading = crate::documents::HEADING;
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1){tags} ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?

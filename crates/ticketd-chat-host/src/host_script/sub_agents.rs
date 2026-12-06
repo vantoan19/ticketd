@@ -717,11 +717,14 @@ mod background {
         assert!(!h.core().chat(h.chat_id()).expect("the Chat").queue_paused);
     }
 
-    /// A command or a monitor the main agent started in the background is a Step, not a
-    /// sub-agent: when the turn ends the Chat is Done, and what the command and the monitor
-    /// do after that neither holds the Chat working nor opens a turn nor says anything.
+    /// A command or a monitor the main agent started in the background is a background
+    /// task. A finite one (the command) holds the Chat in Monitoring after the turn ended
+    /// and delays Done until it settles, without holding the Chat working; a monitor never
+    /// holds Done, it is only counted quietly.
+    ///
+    /// The same rules are covered with a fake harness in `supervisor/tests/background.rs`.
     #[tokio::test(start_paused = true)]
-    async fn a_background_command_or_monitor_does_not_hold_done() {
+    async fn a_finite_background_command_holds_monitoring_and_a_monitor_does_not() {
         let mut h = HostScript::claude()
             .process([
                 fixture!("claude", "handshake"),
@@ -734,31 +737,29 @@ mod background {
         h.play_to("the turn ended with a command and a monitor in the background")
             .await;
 
-        let done = h.attention().await;
-        assert_eq!((done.rank, done.word.as_str()), (Rank::Done, "Done"));
-        let live = h.live().await;
-        assert_eq!(live.sub_agents, 0);
-        assert_eq!(live.activity, crate::Activity::Idle);
-        assert!(h.sub_agents().is_empty());
-        let transcript = h.transcript();
-        assert!(
-            transcript.contains(&"tool Bash completed".to_owned())
-                && transcript.contains(&"tool Monitor completed".to_owned()),
-            "{transcript:?}"
+        let monitoring = h.attention().await;
+        assert_eq!(
+            (monitoring.rank, monitoring.word.as_str()),
+            (Rank::Monitoring, "Monitoring")
         );
+        assert_eq!(monitoring.detail.as_deref(), Some("1 background task"));
+        assert_eq!(monitoring.quiet_tasks, 1);
+        // Not working: Send is never held back.
+        let live = h.live().await;
+        assert_eq!(live.activity, crate::Activity::Idle);
+        assert_eq!((live.sub_agents, live.background_tasks), (0, 2));
+        assert!(h.sub_agents().is_empty());
         assert_eq!(h.turns().len(), 1);
 
-        // They go on after the turn: nothing changes, Done is still Done.
         h.play_to("the command and the monitor work after the turn ended")
             .await;
         h.play_to("the command and the monitor ended").await;
         h.finish().await;
-        assert_eq!(h.attention().await, done);
-        assert_eq!(h.live().await.sub_agents, 0);
-        assert!(h.sub_agents().is_empty());
+        let done = h.attention().await;
+        assert_eq!((done.rank, done.word.as_str()), (Rank::Done, "Done"));
+        assert_eq!(h.live().await.background_tasks, 0);
         assert_eq!(h.turns().len(), 1);
         assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
-        assert_eq!(h.transcript(), transcript);
         assert!(h.notices().is_empty(), "{:?}", h.notices());
     }
 
@@ -898,6 +899,26 @@ pub(super) mod background_stored {
         );
     }
 
+    /// As [`pinned`], for the background tasks of `claude/background_command.jsonl`.
+    pub(in crate::host_script) fn pinned_tasks(h: &HostScript, name: &str) {
+        let snapshot = h.snapshot_for_fixture();
+        let stored = made_stable(&serde_json::to_string_pretty(&snapshot).expect("it serializes"));
+        let file = format!(
+            "{}/tests/fixtures/claude/background_command_{name}.stored.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
+            std::fs::write(&file, format!("{stored}\n")).expect("the file is written");
+        }
+        let kept = std::fs::read_to_string(&file).expect(
+            "the stored history; regenerate it with TICKETD_UPDATE_VIEW_FIXTURES=1 cargo test -p ticketd-chat-host --lib host_script",
+        );
+        assert!(
+            kept.trim_end() == stored,
+            "the stored history changed; if that is intended, regenerate {file} with TICKETD_UPDATE_VIEW_FIXTURES=1"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_stored_history_of_background_sub_agents_is_what_the_desktop_builds_its_views_from()
     {
@@ -919,6 +940,27 @@ pub(super) mod background_stored {
         h.play_to("Claude resumed by itself and the turn ended")
             .await;
         pinned(&h, "done");
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_stored_history_of_background_tasks_is_pinned_for_the_desktop() {
+        let mut h = HostScript::claude()
+            .process([
+                fixture!("claude", "handshake"),
+                fixture!("claude", "background_command"),
+            ])
+            .start();
+        h.send("Run the limiter tests in the background and watch their log")
+            .await;
+        h.play_to("the SDK took the input").await;
+        h.play_to("the turn ended with a command and a monitor in the background")
+            .await;
+        pinned_tasks(&h, "running");
+        h.play_to("the command and the monitor work after the turn ended")
+            .await;
+        h.play_to("the command and the monitor ended").await;
+        pinned_tasks(&h, "ended");
         h.finish().await;
     }
 

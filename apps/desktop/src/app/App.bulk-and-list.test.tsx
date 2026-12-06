@@ -1,0 +1,1903 @@
+// @vitest-environment jsdom
+import { vi } from "vitest";
+
+vi.mock(
+  "@/lib/feature-availability",
+  async () => (await import("./app-test-mocks")).graphAvailability,
+);
+vi.mock(
+  "@tauri-apps/api/core",
+  async () => (await import("./app-test-mocks")).tauriCoreMock,
+);
+vi.mock("@/lib/sync-api", async (original) => ({
+  ...(await original<typeof import("@/lib/sync-api")>()),
+  onSyncStatus: (await import("./app-test-mocks")).onSyncStatusMock,
+}));
+vi.mock("@/features/tickets/DependencyGraph", () => ({ default: () => null }));
+vi.mock(
+  "@/components/layout/launch",
+  async () => (await import("./app-test-mocks")).launchMock,
+);
+vi.mock(
+  "@uiw/react-codemirror",
+  async () => (await import("./app-test-mocks")).codeMirrorMock,
+);
+
+import { githubSource } from "@/test/source-fixtures";
+import { DraftRecoveryProvider } from "@/lib/draft-recovery";
+import type { SourceHealth } from "@/lib/api/sources";
+import { chooseFilter } from "@/test/filters";
+import { setPreference } from "@/lib/preferences";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  screen,
+  within,
+} from "@testing-library/react";
+import { expect, test } from "vitest";
+import { App } from "@/app/App";
+import { launch } from "@/components/layout/launch";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
+import {
+  bridge,
+  bulkTicket,
+  counted,
+  graphAvailability,
+  openMenu,
+  renderBulk,
+  setupAppTestLifecycle,
+  viewportState,
+} from "./app-test-harness";
+
+setupAppTestLifecycle();
+
+async function openManageMenu(label: string, item: string) {
+  fireEvent.keyDown(screen.getByRole("button", { name: label }), {
+    key: "Enter",
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+}
+
+/** Collapse the sidebar and let the groups finish folding into their icons. */
+async function foldSidebar() {
+  fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+}
+
+// Like renderBulk, but a command with no handler gets the shared default.
+async function renderReplaceable(handlers: Record<string, unknown>) {
+  vi.useFakeTimers();
+  bridge.invoke.mockImplementation(async (command: string, args?: never) => {
+    if (!(command in handlers)) return bridgeDefault(command, args);
+    const handler = handlers[command];
+    return typeof handler === "function" ? handler(args) : handler;
+  });
+  render(<App />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+const driveOptions = {
+  local: { tickets: 2, documents: 0, attachments: 0 },
+  existing: [
+    {
+      folder_id: "folder-1",
+      folder_name: "ticketd · other",
+      last_synced_by: "Studio",
+      last_synced_at: "2026-11-01T00:00:00Z",
+      counts: { tickets: 2, documents: 0, attachments: 0 },
+    },
+  ],
+  reconnect: null,
+};
+
+/** T-KQ1 to T-KQ51, all Todo unless `overrides` says otherwise for an index. */
+const matchingTickets = (overrides: (index: number) => object = () => ({})) =>
+  Array.from({ length: 51 }, (_, index) => ({
+    ...bulkTicket(1, overrides(index)),
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+  }));
+
+/**
+ * Lists the first 50 of `all` (51 tickets) and selects every one through
+ * "Select all 51 matching". A read by reference answers from `all` as it is.
+ */
+async function selectAllMatching(
+  all: ReturnType<typeof matchingTickets>,
+  handlers: Record<string, unknown> = {},
+) {
+  await renderBulk({
+    find_tickets: (args: {
+      filter: { offset: number };
+      references?: string[];
+    }) =>
+      args.references
+        ? all
+        : all.slice(args.filter.offset, args.filter.offset + 50),
+    count_tickets: () => counted({ todo: 51 }),
+    ...handlers,
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 50" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Select all 51 matching" }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+test("a failed refresh keeps saved tickets and shows its actionable cause until recovery", async () => {
+  let missing = false;
+  const cause =
+    "cannot reopen workspace at /data/ticketd/workspace.sqlite3: unable to open database file. Restore the workspace file or make its folder available, then retry";
+  await renderBulk({
+    find_tickets: () => {
+      if (missing) throw new Error(cause);
+      return [bulkTicket(1)];
+    },
+  });
+  const row = screen.getByRole("button", { name: /First/ });
+  missing = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/Can’t refresh/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /First/ })).toBe(row);
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  // The line keeps its place; the cause waits under Details.
+  expect(screen.getByText(/Can’t refresh/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(cause)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /First/ })).toBe(row);
+
+  missing = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/Can’t refresh/)).toBeNull();
+  expect(screen.getByRole("button", { name: /First/ })).toBe(row);
+});
+
+test("shows the bulk bar only while tickets are selected and applies one status change", async () => {
+  let tickets = [bulkTicket(1), bulkTicket(2)];
+  await renderBulk({
+    find_tickets: () => tickets,
+    show_ticket: () => tickets[0],
+    bulk_status: (args: { references: string[]; status: string }) => {
+      tickets = tickets.map((ticket) =>
+        args.references.includes(ticket.reference)
+          ? { ...ticket, status: args.status }
+          : ticket,
+      );
+      return tickets;
+    },
+  });
+  expect(screen.queryByRole("region", { name: "Bulk edit" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 2" }));
+  expect(screen.getByText("2 selected")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Select all 2" })).toBeNull();
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await act(async () => {});
+  expect(
+    screen.getByRole("button", { name: /First/ }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(screen.getByRole("heading", { name: "Done" })).toBeTruthy();
+  expect(screen.queryByText("2 selected")).toBeNull();
+  // The outcome is the pane's status line, where the bar was (P6).
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((line) => line.textContent?.includes("Set 2 tickets to Done")),
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+  expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+});
+
+test("keeps the selection and retries a failed bulk change with the same request ID", async () => {
+  const requests: string[] = [];
+  let fail = true;
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2)],
+    bulk_status: (args: { requestId: string }) => {
+      requests.push(args.requestId);
+      if (fail) throw { code: "unavailable", message: "RAW-DIAGNOSTIC-0xdead" };
+      return [];
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await act(async () => {});
+  const alert = screen.getByRole("alert").textContent;
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Retry" }),
+  );
+  expect(alert).toContain("The selection is kept");
+  expect(alert).not.toContain("RAW-DIAGNOSTIC-0xdead");
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText("RAW-DIAGNOSTIC-0xdead")).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.getByText("2 selected")).toBeTruthy();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => {});
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBe(requests[0]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("2 selected")).toBeNull();
+  // The menu that started the change is gone; focus goes back to the list.
+  expect(document.activeElement?.classList.contains("ticket-row")).toBe(true);
+});
+
+test("names the ticket the core rejected and offers no Retry that cannot succeed", async () => {
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2)],
+    bulk_status: () => {
+      throw {
+        code: "batch_operation",
+        index: 1,
+        message: "invalid batch: T-KQ2 is trashed",
+      };
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await act(async () => {});
+  const alert = screen.getByRole("alert");
+  expect(
+    within(screen.getByRole("region", { name: "Bulk edit" })).getByRole(
+      "alert",
+    ),
+  ).toBe(alert);
+  expect(alert.contains(document.activeElement)).toBe(true);
+  expect(alert.textContent).toContain("T-KQ2");
+  expect(alert.textContent).not.toContain("is trashed");
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText("invalid batch: T-KQ2 is trashed")).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(alert.textContent).toContain("Nothing changed.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.getByText("2 selected")).toBeTruthy();
+});
+
+test("moves selected tickets to a project from the direct Project control", async () => {
+  const changes: unknown[] = [];
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1)],
+    list_projects: () => [
+      { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
+    ],
+    bulk_change: (args: { references: string[]; change: unknown }) => {
+      expect(args.references).toEqual(["T-KQ1"]);
+      changes.push(args.change);
+      return [];
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Project of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Project one" }));
+  await act(async () => {});
+  expect(changes).toEqual([{ project_id: "p1" }]);
+});
+
+test("a bulk change reloads the list once: its write report already moves the shared version", async () => {
+  let lists = 0;
+  await renderBulk({
+    // The selection's own read names its tickets; only list reads count here.
+    find_tickets: (args?: { references?: string[] }) => {
+      if (!args?.references) lists += 1;
+      return [bulkTicket(1)];
+    },
+    list_projects: () => [
+      { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
+    ],
+    bulk_change: () => [],
+  });
+  const before = lists;
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Project of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Project one" }));
+  for (let turn = 0; turn < 5; turn += 1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  expect(lists - before).toBe(1);
+});
+
+test("a Drive download that replaces the Workspace drops the old selection and a failed bulk change", async () => {
+  const sent: string[] = [];
+  let downloaded = false;
+  await renderReplaceable({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2)],
+    sync_status: syncStatus({
+      connection: "choosing",
+      folder: null,
+      state: "saved_locally",
+      last_synced_at: null,
+    }),
+    sync_settings: syncSettings(),
+    sync_setup_options: driveOptions,
+    sync_download_workspace: () => {
+      downloaded = true;
+      return { ...syncStatus(), safety_backup: "/ticketd/safety.sqlite3" };
+    },
+    bulk_status: (args: { requestId: string }) => {
+      sent.push(args.requestId);
+      throw { code: "unavailable", message: "lost reply" };
+    },
+  });
+  const turn = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await turn();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await turn();
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "Settings sections" }),
+    ).getByRole("button", { name: "Workspace sync" }),
+  );
+  for (let i = 0; i < 3; i += 1) await turn();
+  fireEvent.click(
+    screen.getByRole("radio", { name: /Join “ticketd · other”/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Join…" }));
+  await turn();
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Replace this Workspace?" }),
+    ).getByRole("button", { name: "Replace Workspace" }),
+  );
+  for (let i = 0; i < 4; i += 1) await turn();
+  expect(downloaded).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
+  for (let i = 0; i < 2; i += 1) await turn();
+
+  // The old selection and the batch it sent belong to the replaced Workspace.
+  expect(screen.queryByText("2 selected")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(sent).toHaveLength(1);
+});
+
+test("a restore reads the list once, during the restore", async () => {
+  const backup = "/tmp/restore-once.ticketd-backup";
+  const summary = {
+    last_change: null,
+    tickets: 1,
+    documents: 0,
+    activities: 0,
+    evidence: 0,
+    projects: 0,
+    plans: 0,
+  };
+  let lists = 0;
+  await renderReplaceable({
+    find_tickets: () => {
+      lists += 1;
+      return [bulkTicket(1)];
+    },
+    restore_points: {
+      points: [
+        {
+          path: backup,
+          kind: "safety",
+          saved_at: "2026-11-01T00:00:00Z",
+          size_bytes: 1024,
+          summary: null,
+          problem: null,
+        },
+      ],
+      total_bytes: 1024,
+    },
+    inspect_backup: {
+      path: backup,
+      current: summary,
+      check: { status: "valid", format_version: 19, summary },
+    },
+    restore_workspace: { safety_path: "/tmp/safety.sqlite3" },
+    draft_retentions: [],
+    draft_cutover_pending: false,
+  });
+  const turn = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "Settings sections" }),
+    ).getByRole("button", { name: "Backups & export" }),
+  );
+  for (let i = 0; i < 3; i += 1) await turn();
+  fireEvent.click(screen.getByRole("button", { name: /^Restore…/ }));
+  for (let i = 0; i < 3; i += 1) await turn();
+  const before = lists;
+  fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  for (let i = 0; i < 6; i += 1) await turn();
+  expect(screen.getByText("Workspace restored")).toBeTruthy();
+  expect(lists - before).toBe(1);
+});
+
+test("a restore plays the launch cascade once, after the new Workspace's change token is read and the old reads are dropped", async () => {
+  const backup = "/tmp/restore-launch.ticketd-backup";
+  const summary = {
+    last_change: null,
+    tickets: 1,
+    documents: 0,
+    activities: 0,
+    evidence: 0,
+    projects: 0,
+    plans: 0,
+  };
+  const order: string[] = [];
+  vi.mocked(launch).mockReset();
+  vi.mocked(launch).mockImplementation(() => void order.push("launch"));
+  const nextToken = bridge.token.next;
+  bridge.token.next = () => {
+    order.push("token");
+    return nextToken();
+  };
+  await renderReplaceable({
+    find_tickets: () => [bulkTicket(1)],
+    restore_points: {
+      points: [
+        {
+          path: backup,
+          kind: "safety",
+          saved_at: "2026-11-01T00:00:00Z",
+          size_bytes: 1024,
+          summary: null,
+          problem: null,
+        },
+      ],
+      total_bytes: 1024,
+    },
+    inspect_backup: {
+      path: backup,
+      current: summary,
+      check: { status: "valid", format_version: 19, summary },
+    },
+    restore_workspace: { safety_path: "/tmp/safety.sqlite3" },
+    draft_retentions: [],
+    draft_cutover_pending: false,
+  });
+  const turn = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  // The window opening played it once.
+  expect(order.filter((step) => step === "launch")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "Settings sections" }),
+    ).getByRole("button", { name: "Backups & export" }),
+  );
+  for (let i = 0; i < 3; i += 1) await turn();
+  fireEvent.click(screen.getByRole("button", { name: /^Restore…/ }));
+  for (let i = 0; i < 3; i += 1) await turn();
+  const before = order.length;
+  fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  for (let i = 0; i < 6; i += 1) await turn();
+  for (let i = 0; i < 6; i += 1) await turn();
+  bridge.token.next = nextToken;
+  expect(screen.getByText("Workspace restored")).toBeTruthy();
+  // One launch, after the new Workspace's token was read (the first step of
+  // dropping the old reads), never before it.
+  const after = order.slice(before);
+  expect(after.filter((step) => step === "launch")).toHaveLength(1);
+  expect(after.indexOf("token")).toBeGreaterThanOrEqual(0);
+  expect(after.indexOf("launch")).toBeGreaterThan(after.lastIndexOf("token"));
+});
+
+test("a completed Workspace restore clears Chat drafts even when recovery cannot refresh", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { chatState, createMockChatClient } =
+    await import("@/features/chats/mock-client");
+  const { draftOf } = await import("@/features/chats/drafts");
+  const { addQuote } = await import("@/features/chats/quotes");
+  const chatId = "restored-common";
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: chatId, title: "Common Chat" }), items: [] },
+    ],
+  });
+  vi.spyOn(client, "captureAttachment").mockResolvedValue({
+    name: "old.txt",
+    dataUrl: "data:text/plain;base64,b2xk",
+  });
+  let finish!: (value: Awaited<ReturnType<typeof client.createChat>>) => void;
+  const creating = new Promise<Awaited<ReturnType<typeof client.createChat>>>(
+    (resolve) => {
+      finish = resolve;
+    },
+  );
+  const create = vi.spyOn(client, "createChat").mockReturnValueOnce(creating);
+  const backup = "/tmp/chat-restore.ticketd-backup";
+  const summary = {
+    last_change: null,
+    tickets: 0,
+    documents: 0,
+    activities: 0,
+    evidence: 0,
+    projects: 0,
+    plans: 0,
+  };
+  let replaced = false;
+  let refreshStarted = false;
+  let failRefresh!: (reason: Error) => void;
+  const refreshing = new Promise<never>((_, reject) => {
+    failRefresh = reject;
+  });
+  const handlers: Record<string, unknown> = {
+    restore_points: {
+      points: [
+        {
+          path: backup,
+          kind: "safety",
+          saved_at: "2026-11-01T00:00:00Z",
+          size_bytes: 1024,
+          summary: null,
+          problem: null,
+        },
+      ],
+      total_bytes: 1024,
+    },
+    inspect_backup: {
+      path: backup,
+      current: summary,
+      check: { status: "valid", format_version: 19, summary },
+    },
+    restore_workspace: () => {
+      replaced = true;
+      return { safety_path: "/tmp/safety.sqlite3" };
+    },
+    draft_retentions: () => {
+      if (replaced) {
+        refreshStarted = true;
+        return refreshing;
+      }
+      return [];
+    },
+    draft_cutover_pending: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: never) => {
+    if (!(command in handlers)) return bridgeDefault(command, args);
+    const handler = handlers[command];
+    return typeof handler === "function" ? handler(args) : handler;
+  });
+  render(
+    <DraftRecoveryProvider>
+      <ChatClientContext value={client}>
+        <App />
+      </ChatClientContext>
+    </DraftRecoveryProvider>,
+  );
+  const chat = () => screen.findByRole("button", { name: /^Common Chat,/ });
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(await chat());
+  const message = () => screen.findByRole("textbox", { name: /Message/ });
+  fireEvent.change(await message(), { target: { value: "Old Chat draft" } });
+  await act(async () => {
+    addQuote(chatId, {
+      source: "Old workspace",
+      text: "Old quoted words",
+      record: null,
+    });
+    fireEvent.change(screen.getByLabelText("Choose files to attach"), {
+      target: { files: [new File(["old"], "old.txt", { type: "text/plain" })] },
+    });
+  });
+  expect(screen.getByRole("button", { name: "Remove old.txt" })).toBeTruthy();
+  const oldDraft = draftOf(client, chatId);
+
+  fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+  fireEvent.change(
+    await screen.findByRole("textbox", {
+      name: "Describe a task or ask a question",
+    }),
+    {
+      target: { value: "Earlier pending create" },
+    },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(create).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("navigation", { name: "Settings sections" }),
+    ).getByRole("button", { name: "Backups & export" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Restore…/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Replace Workspace" }),
+  );
+  await waitFor(() => expect(refreshStarted).toBe(true));
+  expect(draftOf(client, chatId)).not.toBe(oldDraft);
+  await act(async () => finish({ chat_id: chatId, send_error: "Too late" }));
+  expect(draftOf(client, chatId).snapshot().text).toBe("");
+  await act(async () => failRefresh(new Error("Recovery refresh failed")));
+  expect(
+    await screen.findByText(
+      "The restore finished. Restart ticketd to see the restored data.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Back to Chats/i }),
+  );
+  expect(
+    await screen.findByRole("textbox", {
+      name: "Describe a task or ask a question",
+    }),
+  ).toHaveProperty("value", "");
+  fireEvent.click(await chat());
+  expect(await message()).toHaveProperty("value", "");
+  expect(screen.queryByRole("button", { name: "Remove old.txt" })).toBeNull();
+  expect(screen.queryByText("Old quoted words")).toBeNull();
+  expect(screen.queryByText(/Too late/)).toBeNull();
+});
+
+test("sets an Plan in one request and shows how many selected tickets already have each", async () => {
+  const changes: unknown[] = [];
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1, { plan_id: "e1" }),
+      bulkTicket(2),
+      bulkTicket(3),
+    ],
+    list_plans: () => [
+      { id: "e1", name: "Launch", archived: false },
+      { id: "e2", name: "Polish", archived: false },
+      { id: "e3", name: "Old", archived: true },
+    ],
+    bulk_change: (args: { change: unknown }) => {
+      changes.push(args.change);
+      return [];
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 3" }));
+  openMenu("Plan of selected tickets");
+  expect(screen.getByRole("menuitem", { name: "Launch 1 of 3" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "Polish 0 of 3" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /Old/ })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Polish 0 of 3" }));
+  await act(async () => {});
+  expect(changes).toEqual([{ plan_id: "e2" }]);
+});
+
+test("removes a Plan and removes a tag from the direct controls", async () => {
+  const changes: unknown[] = [];
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1, { plan_id: "e1", tags: ["old"] })],
+    bulk_change: (args: { change: unknown }) => {
+      changes.push(args.change);
+      return [];
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Plan of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from Plan" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Tags of selected tickets");
+  expect(screen.queryByRole("menuitem", { name: /Add or remove/ })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove tag…" }));
+  await act(async () => {});
+  const dialog = screen.getByRole("dialog", { name: "Remove tag" });
+  expect(within(dialog).queryByRole("button", { name: "Add tag" })).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText("Search tags"), {
+    target: { value: "old" },
+  });
+  fireEvent.click(within(dialog).getByRole("option", { name: "old" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove tag" }));
+  await act(async () => {});
+  expect(changes).toEqual([{ plan_id: null }, { remove_tags: ["old"] }]);
+});
+
+test("Tags has a separate Add tag action", async () => {
+  const changes: unknown[] = [];
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1)],
+    search_tags: ["needs-review", "ui"],
+    bulk_change: (args: { change: unknown }) => {
+      changes.push(args.change);
+      return [];
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Tags of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Add tag…" }));
+  await act(async () => {});
+  const dialog = screen.getByRole("dialog", { name: "Add tag" });
+  expect(
+    within(dialog).getByRole("option", { name: "needs-review" }),
+  ).toBeTruthy();
+  expect(within(dialog).queryByText("No tags yet")).toBeNull();
+  expect(
+    within(dialog).queryByRole("button", { name: "Remove tag" }),
+  ).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText("Search tags"), {
+    target: { value: "new" },
+  });
+  fireEvent.click(within(dialog).getByRole("option", { name: "Create “new”" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
+  await act(async () => {});
+  expect(changes).toEqual([{ add_tags: ["new"] }]);
+});
+
+test("the status menu counts tickets per status and checks the one all share", async () => {
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1),
+      bulkTicket(2),
+      bulkTicket(3, { status: "Done" }),
+    ],
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  expect(screen.getByText("Set status for 2 tickets")).toBeTruthy();
+  const todo = screen.getByRole("menuitem", { name: /^Todo/ });
+  // Every selected ticket is Todo: a check, and no "both" or "all" word.
+  expect(todo.textContent).toBe("Todo");
+  expect(todo.querySelector("svg.bulk-status-check")).not.toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Done" })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ3" }));
+  openMenu("Status of selected tickets");
+  const mixed = screen.getByRole("menuitem", { name: /^Todo/ });
+  expect(mixed.textContent).toContain("2 of 3");
+  expect(mixed.querySelector("svg.bulk-status-check")).toBeNull();
+});
+
+test("Escape clears the selection and the bar shows the shortcut", async () => {
+  await renderBulk({ find_tickets: () => [bulkTicket(1)] });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(
+    screen
+      .getByRole("button", { name: "Clear selection" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe("Escape");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByText("1 selected")).toBeNull();
+});
+
+test("a selection ends when the filters change, and the bar can be skipped to", async () => {
+  await renderBulk({ find_tickets: () => [bulkTicket(1), bulkTicket(2)] });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  const skip = screen.getByRole("link", { name: "Skip to selection actions" });
+  fireEvent.click(skip);
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Bulk edit" }),
+  );
+  await chooseFilter("Status", "Todo");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  expect(screen.queryByText("1 selected")).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: "Skip to selection actions" }),
+  ).toBeNull();
+});
+
+test("the list header stays outside the scroller that holds the rows", async () => {
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2)],
+    count_tickets: counted({ todo: 120 }),
+  });
+  const scroller = document.querySelector(".ticket-scroll");
+  expect(scroller).toBeTruthy();
+  // Title, toolbar and source tabs stay fixed; rows and paging scroll under them.
+  expect(
+    scroller?.contains(screen.getByRole("heading", { name: "All tickets" })),
+  ).toBe(false);
+  expect(scroller?.contains(document.querySelector(".ticket-rows"))).toBe(true);
+  expect(
+    scroller?.contains(
+      screen.getByRole("button", { name: "Show 50 more tickets" }),
+    ),
+  ).toBe(true);
+});
+
+test("totals and group counts describe the whole result, not the loaded page", async () => {
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1, { status: "In progress", availability: null }),
+      bulkTicket(2),
+    ],
+    count_tickets: counted({ in_progress: 1, todo: 119 }),
+  });
+  expect(screen.getByRole("heading", { name: "All tickets" })).toBeTruthy();
+  expect(
+    screen.getByText("120", {
+      selector: '.ui-pane-header [data-slot="count"] span',
+    }),
+  ).toBeTruthy();
+  // The Todo header counts all 119 in the result, not the one shown.
+  expect(screen.getByText("119")).toBeTruthy();
+  // One paging pattern: "Show 50 more" under the rows (P17).
+  expect(
+    screen.getByRole("button", { name: "Show 50 more tickets" }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Showing 1–2/)).toBeNull();
+  // The list is requested in workflow order and counted with the same filter.
+  const asked = bridge.invoke.mock.calls
+    .filter(([command]) => command === "find_tickets")
+    .map(([, args]) => args.filter.order);
+  expect(new Set(asked)).toEqual(new Set(["Workflow"]));
+  const countCall = bridge.invoke.mock.calls.find(
+    // The Projects page counts tickets without a project; skip that one.
+    ([command, args]) =>
+      command === "count_tickets" && args.filter.unlinked === false,
+  );
+  expect(countCall?.[1].filter.order).toBe("Workflow");
+});
+
+test("empty ticket scopes follow one header rule without redundant captions", async () => {
+  await renderBulk({});
+  for (const label of [/^All tickets/, /^Ready/, /^In progress/]) {
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const header = document
+      .getElementById("tickets-heading")!
+      .closest<HTMLElement>('[data-slot="pane-header"]')!;
+    expect(
+      within(header).queryByRole("button", { name: "Filters" }),
+    ).toBeNull();
+    expect(
+      within(header).queryByRole("button", { name: "Display" }),
+    ).toBeNull();
+  }
+});
+
+test("the source filter narrows list and counts together without a header Refresh", async () => {
+  const github = bulkTicket(1, {
+    source: {
+      provider: "github",
+      provider_name: "GitHub",
+      place: "acme/api",
+      place_label: "acme / api",
+      number: "#98",
+      status_choices: ["Todo", "In progress", "In review"],
+      id: "9",
+      locator: "acme/api#98",
+      display: "acme/api#98",
+      url: "https://github.com/acme/api/issues/98",
+      origin: "imported",
+      ownership: "external",
+      state: { category: "open", name: "Open" },
+      closure_unrecognized: false,
+      last_refreshed_at: null,
+      last_attempt_at: null,
+      last_error: null,
+      content_locked: true,
+      status_locked: false,
+      duplicate_target: null,
+    },
+  });
+  await renderBulk({
+    find_tickets: () => [github],
+    count_tickets: counted({ todo: 1 }),
+    count_by_source: { all: 3, local: 2, providers: { github: 1 } },
+    list_sources: [
+      {
+        connector: {
+          provider: "github",
+          name: "GitHub",
+          contract_version: 1,
+          capabilities: ["discover", "fetch"],
+          schema: { fields: [] },
+        },
+        saved: {
+          provider: "github",
+          config: {},
+          account: "octo",
+          saved_at: "2026-02-01T00:00:00Z",
+        },
+      },
+    ],
+    refresh_sources: {
+      imported: ["T-KQ1"],
+      updated: [],
+      unchanged: 0,
+      failures: [],
+      refreshed_at: "2026-02-01T00:00:00Z",
+    },
+  });
+  const filter = screen.getByRole("radiogroup", { name: "Ticket source" });
+  expect(
+    within(filter)
+      .getAllByRole("radio")
+      .map((radio) => radio.textContent),
+  ).toEqual(["All 3", "GitHub 1", "Local 2"]);
+  expect(screen.getByText("#98")).toBeTruthy();
+  fireEvent.click(within(filter).getByRole("radio", { name: /GitHub/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const sourceOf = (command: string) =>
+    bridge.invoke.mock.calls
+      .filter(([name]) => name === command)
+      .map(([, args]) => args.filter.source)
+      .at(-1);
+  expect(sourceOf("find_tickets")).toEqual({ Provider: "github" });
+  expect(sourceOf("count_tickets")).toEqual({ Provider: "github" });
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+});
+
+test("the sidebar popup follows persisted source health and keeps the list", async () => {
+  let health: SourceHealth = {
+    refreshing: false,
+    sources: [
+      {
+        provider: "github",
+        connection_id: "github-2",
+        last_attempt_at: "2026-02-01T00:10:00Z",
+        last_refreshed_at: "2026-02-01T00:00:00Z",
+        error: { code: "unavailable", message: "Network is down." },
+        failing_since: "2026-02-01T00:10:00Z",
+        retry_after: null,
+        unavailable_tickets: 1,
+        health: "unavailable",
+        partial_message: null,
+      },
+    ],
+  };
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1)],
+    count_tickets: counted({ todo: 1 }),
+    list_sources: [
+      {
+        ...githubSource,
+        saved: {
+          provider: "github",
+          id: "github-2",
+          config: { repositories: ["o/r"] },
+          account: "octo",
+          saved_at: "2026-02-01T00:00:00Z",
+        },
+      },
+    ],
+    source_health: () => health,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  const sources = screen.getByRole("region", { name: "Ticket sources" });
+  expect(
+    within(sources).getByRole("button", {
+      name: "GitHub",
+      description: "Unavailable",
+    }),
+  ).toBeTruthy();
+  // The failure keeps the saved ticket list visible.
+  expect(screen.getByText("First")).toBeTruthy();
+  health = {
+    refreshing: false,
+    sources: [
+      {
+        provider: "github",
+        connection_id: "github-2",
+        last_attempt_at: "2026-02-01T00:20:00Z",
+        last_refreshed_at: "2026-02-01T00:20:00Z",
+        error: null,
+        failing_since: null,
+        retry_after: null,
+        unavailable_tickets: 0,
+        health: "synced",
+        partial_message: null,
+      },
+    ],
+  };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2100);
+  });
+  expect(
+    within(sources).getByRole("button", { name: "GitHub", description: /ago/ }),
+  ).toBeTruthy();
+});
+
+test("the header counts within a status while J and K walk the whole list", async () => {
+  const tickets = [
+    bulkTicket(2, { status: "In progress", availability: null }),
+    bulkTicket(1),
+    bulkTicket(3),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    show_ticket: (args: { reference: string }) =>
+      tickets.find((item) => item.reference === args.reference),
+    count_tickets: counted({ in_progress: 1, todo: 2 }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  expect(screen.getByText("1 of 2 todo")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ1" }), {
+    key: "j",
+  });
+  await act(async () => {});
+  expect(screen.getByText("2 of 2 todo")).toBeTruthy();
+  expect(
+    (screen.getByRole("button", { name: "Next ticket" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ3" }), {
+    key: "k",
+  });
+  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ1" }), {
+    key: "k",
+  });
+  await act(async () => {});
+  expect(screen.getByText("1 of 1 in progress")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Second/ }).getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
+test("a status move between groups keeps the selected ticket, its draft, and focus", async () => {
+  let tickets: (Omit<ReturnType<typeof bulkTicket>, "availability"> & {
+    availability: string | null;
+  })[] = [bulkTicket(1)];
+  await renderBulk({
+    find_tickets: () => tickets,
+    show_ticket: () => tickets[0],
+    count_tickets: () =>
+      counted({ [tickets[0]?.status === "Done" ? "done" : "todo"]: 1 }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  const title = screen.getByRole("textbox", { name: "Title" });
+  title.focus();
+  fireEvent.change(title, { target: { value: "My unsaved title" } });
+  tickets = [{ ...bulkTicket(1), status: "Done", availability: null }];
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByRole("heading", { name: "Todo" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Done" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /First/ }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Title" }),
+  );
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    "My unsaved title",
+  );
+});
+
+test("a group's Add action starts a ticket in that status", async () => {
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1, { status: "In review", availability: null }),
+    ],
+    count_tickets: counted({ in_review: 1 }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add In review ticket" }));
+  await act(async () => {});
+  const dialog = screen.getByRole("dialog", { name: "New ticket" });
+  expect(
+    within(dialog).getByRole("button", { name: "Status: In review" }),
+  ).toBeTruthy();
+});
+
+test("the Duplicate group's Add action chooses a ticket and then reviews its canonical ticket", async () => {
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1, { status: "Duplicate", availability: null }),
+    ],
+    count_tickets: counted({ duplicate: 1 }),
+    search_tickets: () => [bulkTicket(2)],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Mark a ticket as duplicate…" }),
+  );
+  await act(async () => {});
+  const dialog = screen.getByRole("dialog", {
+    name: "Mark a ticket as duplicate",
+  });
+  fireEvent.change(
+    within(dialog).getByLabelText("Search tickets by title or reference"),
+    { target: { value: "second" } },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  fireEvent.click(within(dialog).getByRole("option", { name: /Second/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+  await act(async () => {});
+  const review = screen.getByRole("dialog", {
+    name: "Mark T-KQ2 as a duplicate",
+  });
+  expect(
+    within(review).getByText(/T-KQ2 keeps its description and history/),
+  ).toBeTruthy();
+  // The cursor is where the next answer goes, not on the dialog's frame.
+  expect(document.activeElement).toBe(
+    within(review).getByLabelText("Canonical ticket reference"),
+  );
+  // One flow: Cancel, and a primary that waits for the canonical ticket.
+  expect(within(review).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(
+    (
+      within(review).getByRole("button", {
+        name: "Mark duplicate",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  // Nothing is marked until the review names a canonical ticket.
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "change_ticket",
+    expect.anything(),
+  );
+});
+
+test("an exact reference leads the matches in the mark-duplicate search", async () => {
+  await renderBulk({
+    find_tickets: () => [
+      bulkTicket(1, { status: "Duplicate", availability: null }),
+    ],
+    count_tickets: counted({ duplicate: 1 }),
+    search_tickets: () => [bulkTicket(2)],
+    show_ticket: () => bulkTicket(3),
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Mark a ticket as duplicate…" }),
+  );
+  await act(async () => {});
+  const dialog = screen.getByRole("dialog", {
+    name: "Mark a ticket as duplicate",
+  });
+  fireEvent.change(
+    within(dialog).getByLabelText("Search tickets by title or reference"),
+    { target: { value: "T-KQ3" } },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(within(dialog).getAllByRole("option")[0]?.textContent).toContain(
+    "T-KQ3",
+  );
+});
+
+test("Next at the end of a page opens the first ticket of the next page", async () => {
+  const page = (offset: number, size: number) =>
+    Array.from({ length: size }, (_, index) => ({
+      ...bulkTicket(1),
+      id: String(offset + index + 1),
+      reference: `T-KQ${offset + index + 1}`,
+      title: `Ticket ${offset + index + 1}`,
+    }));
+  const rows = (offset: number) => page(offset, offset === 0 ? 50 : 10);
+  let offset = 0;
+  await renderBulk({
+    find_tickets: (args: { filter: { offset: number } }) => {
+      offset = args.filter.offset;
+      return rows(offset);
+    },
+    show_ticket: (args: { reference: string }) => ({
+      ...bulkTicket(1),
+      id: args.reference,
+      reference: args.reference,
+      title: args.reference,
+    }),
+    count_tickets: counted({ todo: 60 }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Ticket 50/ }));
+  await act(async () => {});
+  expect(screen.getByText("50 of 60 todo")).toBeTruthy();
+  const nextTicket = screen.getByRole("button", { name: "Next ticket" });
+  nextTicket.focus();
+  fireEvent.click(nextTicket);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(offset).toBe(50);
+  expect(screen.getByText("51 of 60 todo")).toBeTruthy();
+  // Keyboard focus stays on the control across the page edge.
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Next ticket" }),
+  );
+  expect(
+    screen
+      .getByRole("button", { name: /Ticket 51/ })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
+test("Show more adds the next page under the rows and keeps the selection", async () => {
+  const all = Array.from({ length: 51 }, (_, index) => ({
+    ...bulkTicket(1),
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Ticket ${index + 1}`,
+  }));
+  await renderBulk({
+    find_tickets: (args: { filter: { offset: number } }) =>
+      all.slice(args.filter.offset, args.filter.offset + 50),
+    show_ticket: () => all[0],
+    count_tickets: () => counted({ todo: 51 }),
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  const more = screen.getByRole("button", { name: "Show 1 more tickets" });
+  more.focus();
+  fireEvent.click(more);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.getByRole("button", { name: /Ticket 51/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
+  // Focus moves to the first new row, never to the document root (BD-09).
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /Ticket 51/ }),
+  );
+  // Showing more is not a new view: the selection stays.
+  expect(screen.getByText("1 selected")).toBeTruthy();
+});
+
+test("Select all reaches every matching ticket, beyond the listed page (list B-02)", async () => {
+  await selectAllMatching(matchingTickets());
+  expect(screen.getByText("51 selected")).toBeTruthy();
+});
+
+test.each(["checked tickets", "all matching tickets"])(
+  "classifies %s from the bulk Tags menu in one request",
+  async (mode) => {
+    const checked = mode === "checked tickets";
+    const changes: { references: string[]; change: unknown }[] = [];
+    const handlers = {
+      ticket_tag_vocabulary: {
+        groups: [{ id: "type", name: "Type" }],
+        tags: [
+          { id: "bug", name: "bug", group_id: "type" },
+          { id: "design", name: "design", group_id: "type" },
+        ],
+        read_only: false,
+      },
+      bulk_change: (args: (typeof changes)[number]) => {
+        changes.push(args);
+        return [];
+      },
+    };
+    if (checked) {
+      await renderBulk({
+        ...handlers,
+        find_tickets: [bulkTicket(1, { tags: ["bug"] }), bulkTicket(2)],
+      });
+      for (const reference of ["T-KQ1", "T-KQ2"]) {
+        fireEvent.click(
+          screen.getByRole("checkbox", { name: `Select ${reference}` }),
+        );
+      }
+    } else {
+      await selectAllMatching(matchingTickets(), handlers);
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    openMenu("Tags of selected tickets");
+    const group = screen.getByRole("menuitem", { name: "Type" });
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    const choice = screen.getByRole("menuitem", {
+      name: checked ? "design" : "No type",
+    });
+    choice.focus();
+    fireEvent.keyDown(choice, { key: "Enter" });
+    await act(async () => {});
+    expect(changes).toEqual([
+      expect.objectContaining({
+        references: checked
+          ? ["T-KQ1", "T-KQ2"]
+          : matchingTickets().map((ticket) => ticket.reference),
+        change: {
+          set_tag_group: {
+            group_id: "type",
+            tag_id: checked ? "design" : null,
+          },
+        },
+      }),
+    ]);
+    expect(
+      screen.getByText(
+        checked
+          ? "Set Type to design on 2 tickets"
+          : "Cleared Type on 51 tickets",
+      ),
+    ).toBeTruthy();
+  },
+);
+
+test("after Select all matching, the Status and Plan menus count every selected ticket, listed or not", async () => {
+  // T-KQ51, beyond the listed page, is the one Done ticket; it and T-KQ1 are in Launch.
+  const all = matchingTickets((index) => ({
+    ...(index === 50 && { status: "Done" }),
+    ...((index === 0 || index === 50) && { plan_id: "e1" }),
+  }));
+  await selectAllMatching(all, {
+    list_plans: () => [{ id: "e1", name: "Launch", archived: false }],
+  });
+  openMenu("Status of selected tickets");
+  expect(
+    screen.getByRole("menuitem", { name: /^Todo\s*50 of 51$/ }),
+  ).toBeTruthy();
+  const done = screen.getByRole("menuitem", { name: /^Done\s*1 of 51$/ });
+  fireEvent.keyDown(done, { key: "Escape" });
+  openMenu("Plan of selected tickets");
+  expect(screen.getByRole("menuitem", { name: "Launch 2 of 51" })).toBeTruthy();
+});
+
+test("the bulk counts follow a change made elsewhere and outlast a visit to the Inbox", async () => {
+  const all = matchingTickets();
+  await selectAllMatching(all);
+  openMenu("Status of selected tickets");
+  // Every selected ticket is Todo: a check, and no count.
+  const todo = screen.getByRole("menuitem", { name: "Todo" });
+  expect(todo.querySelector(".bulk-status-check")).toBeTruthy();
+  fireEvent.keyDown(todo, { key: "Escape" });
+  // An agent finishes T-KQ51, beyond the listed page; the next poll sees it.
+  all[50] = { ...all[50]!, status: "Done" };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  const expectCounts = () => {
+    openMenu("Status of selected tickets");
+    expect(
+      screen.getByRole("menuitem", { name: /^Todo\s*50 of 51$/ }),
+    ).toBeTruthy();
+    const done = screen.getByRole("menuitem", { name: /^Done\s*1 of 51$/ });
+    fireEvent.keyDown(done, { key: "Escape" });
+  };
+  expectCounts();
+  // The Inbox takes the list's place; the selection and its counts outlast it.
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("51 selected")).toBeTruthy();
+  expectCounts();
+});
+
+test("Shift-click selects the range from the last ticket toggled", async () => {
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2), bulkTicket(3)],
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ3" }), {
+    shiftKey: true,
+  });
+  expect(screen.getByText("3 selected")).toBeTruthy();
+});
+
+test("Board Retry restores its header total and each well through one shared refresh", async () => {
+  const tickets = [
+    bulkTicket(1),
+    bulkTicket(2),
+    bulkTicket(3, { status: "In progress" }),
+  ];
+  let fail = true;
+  act(() => setPreference("ticketLayout", "board"));
+  await renderBulk({
+    find_tickets: ({ filter }: { filter: { status: string | null } }) => {
+      if (fail) throw new Error("Initial Board read unavailable");
+      return tickets.filter(
+        (ticket) => !filter.status || ticket.status === filter.status,
+      );
+    },
+    count_tickets: ({ filter }: { filter: { status: string | null } }) => {
+      if (fail) throw new Error("Initial counts unavailable");
+      return filter.status === "Todo"
+        ? counted({ todo: 2 })
+        : filter.status === "In progress"
+          ? counted({ in_progress: 1 })
+          : filter.status
+            ? counted({})
+            : counted({ todo: 2, in_progress: 1 });
+    },
+  });
+  const header = screen
+    .getByRole("heading", { name: "All tickets" })
+    .closest("header")!;
+  expect(within(header).queryByText("3", { exact: true })).toBeNull();
+  const retry = screen.getAllByRole("button", { name: "Retry" })[0]!;
+  fail = false;
+  bridge.invoke.mockClear();
+  fireEvent.click(retry);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(within(header).getByText("3", { exact: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /T-KQ1.*First/ })).toBeTruthy();
+  const wellReads = bridge.invoke.mock.calls.filter(
+    ([command, args]) =>
+      command === "find_tickets" &&
+      (args as { filter?: { status?: string } })?.filter?.status,
+  );
+  expect(wellReads).toHaveLength(6);
+});
+
+test("a failed Board status stays on its card with anchored Details and the same Retry intent", async () => {
+  let tickets = [bulkTicket(1), bulkTicket(2)];
+  let rejectSave: (reason: Error) => void = () => {};
+  let fail = true;
+  act(() => setPreference("ticketLayout", "board"));
+  await renderBulk({
+    find_tickets: ({ filter }: { filter: { status: string | null } }) =>
+      tickets.filter(
+        (ticket) => !filter.status || ticket.status === filter.status,
+      ),
+    count_tickets: ({ filter }: { filter: { status: string | null } }) =>
+      counted({
+        todo:
+          filter.status && filter.status !== "Todo"
+            ? 0
+            : tickets.filter((ticket) => ticket.status === "Todo").length,
+        in_progress:
+          filter.status && filter.status !== "In progress"
+            ? 0
+            : tickets.filter((ticket) => ticket.status === "In progress")
+                .length,
+      }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+    change_ticket: ({
+      reference,
+      patch,
+    }: {
+      reference: string;
+      patch: { status: string };
+    }) => {
+      if (fail)
+        return new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        });
+      tickets = tickets.map((ticket) =>
+        ticket.reference === reference ? { ...ticket, ...patch } : ticket,
+      );
+      return tickets.find((ticket) => ticket.reference === reference);
+    },
+  });
+  const next = screen.getByRole("button", { name: /T-KQ2.*Second/ });
+  openMenu("Change status of T-KQ1, current status: Todo");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "In progress" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    rejectSave(new Error("SYNTHETIC_BOARD_SAVE_CAUSE"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const failure = screen.getByRole("alert");
+  expect(failure.textContent).toContain("Not saved");
+  expect(failure.textContent).not.toContain("SYNTHETIC_BOARD_SAVE_CAUSE");
+  expect(screen.getByRole("button", { name: /T-KQ2.*Second/ })).toBe(next);
+  fireEvent.click(within(failure).getByRole("button", { name: "Details" }));
+  const details = screen.getByRole("dialog", { name: "Failure details" });
+  expect(within(details).getByText(/SYNTHETIC_BOARD_SAVE_CAUSE/)).toBeTruthy();
+  fireEvent.keyDown(details, { key: "Escape" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fail = false;
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const writes = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "change_ticket",
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[1]?.[1]).toEqual(writes[0]?.[1]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("switching to the board drops a selection the board cannot act on (list B-08)", async () => {
+  await renderBulk({ find_tickets: () => [bulkTicket(1)] });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  act(() => {
+    setPreference("ticketLayout", "board");
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  act(() => {
+    setPreference("ticketLayout", "list");
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByText("1 selected")).toBeNull();
+});
+
+test.each(["ticket", "document", "plan"] as const)(
+  "returns to workspace graph filters after opening a %s",
+  async (kind) => {
+    graphAvailability.workspaceGraphEnabled = true;
+    const ticket = bulkTicket(1);
+    await renderBulk({
+      find_tickets: () => [ticket],
+      show_ticket: () => ticket,
+      workspace_graph: () => ({
+        node_tags: {},
+        total: 1,
+        nodes: [
+          {
+            id: "1",
+            kind,
+            label: "T-KQ1 · First",
+            ticket_reference: kind === "ticket" ? "T-KQ1" : null,
+            state: "Todo",
+            trashed: false,
+            activity_detail: false,
+          },
+        ],
+        edges: [],
+        next_cursor: null,
+        omitted: false,
+        omitted_groups: [],
+      }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.change(screen.getByLabelText("Search"), {
+      target: { value: "First" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "T-KQ1 · First" }).at(-1)!,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Open (T-KQ1|Document|Plan)$/ }),
+    );
+    const back = screen.getByRole("button", {
+      name: "Back to workspace graph",
+    });
+    // Shell SH-14: a ReturnCrumb in the leading slot, not a strip over both panes.
+    expect(
+      back.closest('[data-slot="pane-header"], .shell-row'),
+    ).not.toBeNull();
+    fireEvent.click(back);
+    if (!screen.queryByLabelText("Search"))
+      fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect((screen.getByLabelText("Search") as HTMLInputElement).value).toBe(
+      "First",
+    );
+  },
+);
+
+test("a sidebar view leaves an open workspace graph", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  const ticket = bulkTicket(1);
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    workspace_graph: () => ({
+      node_tags: {},
+      total: 0,
+      nodes: [],
+      edges: [],
+      next_cursor: null,
+      omitted: false,
+      omitted_groups: [],
+    }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole("region", { name: "Workspace graph" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+  expect(screen.queryByRole("region", { name: "Workspace graph" })).toBeNull();
+  expect(screen.queryByText("Back to workspace graph")).toBeNull();
+});
+
+test("the sidebar collapses to named icons, expands again, and remembers the choice", async () => {
+  const ticket = bulkTicket(1);
+  const handlers = { find_tickets: () => [ticket], show_ticket: () => ticket };
+  await renderBulk(handlers);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+  for (const name of ["Documents", "Trash", "Settings"])
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Workspace graph" })).toBeNull();
+  expect(screen.getByRole("button", { name: "New ticket" })).toBeTruthy();
+  cleanup();
+  render(<App />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+});
+
+test("Ctrl+B belongs to the editors and never toggles the sidebar", async () => {
+  const ticket = bulkTicket(1);
+  await renderBulk({ find_tickets: () => [ticket], show_ticket: () => ticket });
+  fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "b", metaKey: true });
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+});
+
+test("a failed save of the sidebar state says so and leaves the sidebar as it was", async () => {
+  const ticket = bulkTicket(1);
+  await renderBulk({ find_tickets: () => [ticket], show_ticket: () => ticket });
+  const setItem = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("quota");
+    });
+  fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  setItem.mockRestore();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Couldn't save the sidebar state",
+  );
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+});
+
+test("a narrow window keeps the sheet and offers no collapse button", async () => {
+  viewportState.narrowViewport = true;
+  await renderBulk({});
+  expect(screen.queryByRole("button", { name: "Collapse sidebar" })).toBeNull();
+});
+
+test("opening the workspace graph from Plans does not stack the Plans list", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  const ticket = bulkTicket(1);
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    workspace_graph: () => ({
+      node_tags: {},
+      total: 0,
+      nodes: [],
+      edges: [],
+      next_cursor: null,
+      omitted: false,
+      omitted_groups: [],
+    }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Plans" }));
+  expect(screen.getByRole("heading", { name: "Plans" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole("region", { name: "Workspace graph" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Plans" })).toBeNull();
+});
+
+test("returns to local graph state after opening an item", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  const ticket = bulkTicket(1);
+  const node = {
+    id: "1",
+    kind: "ticket",
+    label: "T-KQ1 · First",
+    ticket_reference: "T-KQ1",
+    state: "Todo",
+    trashed: false,
+    activity_detail: false,
+  };
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    workspace_graph: () => ({
+      node_tags: {},
+      total: 1,
+      nodes: [node],
+      edges: [],
+      connection_counts: { "1": 1 },
+      next_cursor: null,
+      omitted: false,
+      omitted_groups: [],
+    }),
+    context_graph_expanded: () => ({
+      center: "1",
+      nodes: [node],
+      edges: [],
+      omitted: false,
+      omitted_groups: [],
+      continuations: [],
+      hidden_details: false,
+      max_nodes: 100,
+      max_edges: 300,
+      max_work: 1000,
+    }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "T-KQ1 · First" }).at(-1)!,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Focus on this item" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Include update details" }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open T-KQ1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to graph" }));
+  expect(
+    screen
+      .getByRole("switch", { name: "Include update details" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("opens Capture from anywhere with the global shortcut", async () => {
+  bridge.invoke.mockImplementation(async (command: string) =>
+    bridgeDefault(command),
+  );
+  render(<App />);
+  fireEvent.keyDown(window, { key: "N", shiftKey: true, ctrlKey: true });
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+});
+
+test("the ticket detail bounds one document scroller and keeps properties in the document", async () => {
+  vi.useFakeTimers();
+  const ticket = {
+    id: "1",
+    reference: "T-KQ1",
+    title: "First",
+    body: "",
+    status: "Todo",
+    trashed: false,
+    tags: [],
+    project_id: null,
+    plan_id: null,
+    availability: "Ready",
+    prerequisites: [],
+    parent: null,
+    children: [],
+  };
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return command === "count_tickets" ? bridgeDefault(command) : [];
+  });
+  const { container } = render(<App />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  const panel =
+    container.querySelector<HTMLElement>(".ticket-detail")!.parentElement!;
+  // The panel clips; if it scrolled, its child would have no bounded height.
+  expect(panel.style.overflow).toBe("hidden");
+  expect(panel.style.display).toBe("flex");
+  const detail = panel.querySelector<HTMLElement>(".ticket-detail")!;
+  const bounded = detail.querySelectorAll(".detail-scroll");
+  expect(bounded).toHaveLength(1);
+  expect(bounded[0]!.parentElement).toBe(detail);
+  // The context line shares the document's scroller.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const content = bounded[0]!.querySelector<HTMLElement>(".detail-content")!;
+  const reading = content.querySelector<HTMLElement>(
+    ":scope > .detail-document",
+  )!;
+  expect(reading).toBeTruthy();
+  expect(content.querySelector(":scope > .ticket-properties")).toBeNull();
+  expect(
+    within(reading).getByRole("group", { name: "Ticket properties" }),
+  ).toBeTruthy();
+});
+
+test("the folded sidebar opens Projects and Plans as one menu each", async () => {
+  const ticket = bulkTicket(1);
+  await renderBulk({ find_tickets: () => [ticket], show_ticket: () => ticket });
+  await foldSidebar();
+  // The rail holds one entry per group, not a row per project or Plan.
+  expect(screen.queryByRole("button", { name: "All projects" })).toBeNull();
+  await openManageMenu("Projects", "All projects");
+  expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
+  await openManageMenu("Plans", "All Plans");
+  expect(screen.getByRole("heading", { name: "Plans" })).toBeTruthy();
+});
+
+test("every icon on the folded rail names itself in a tooltip", async () => {
+  const ticket = bulkTicket(1);
+  await renderBulk({ find_tickets: () => [ticket], show_ticket: () => ticket });
+  await foldSidebar();
+  const rail = document.querySelector<HTMLElement>(".sidebar")!;
+  const unnamed = within(rail)
+    .getAllByRole("button")
+    .filter((button) => {
+      // Shell SH-07: Files had no tooltip on the folded rail.
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => button.focus());
+      const shown = screen
+        .queryAllByRole("tooltip")
+        .some((tip) => tip.textContent?.trim());
+      act(() => button.blur());
+      return !shown;
+    })
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  expect(unnamed).toEqual([]);
+  const files = within(rail).getByRole("button", { name: "Files" });
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => files.focus());
+  expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
+});

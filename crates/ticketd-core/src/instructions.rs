@@ -1,4 +1,5 @@
 use crate::documents::{summary_columns, summary_from_row};
+use crate::format::add_column_if_missing;
 use crate::{Document, DocumentPatch, DocumentSummary, Error, Workspace};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -415,14 +416,43 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     crate::change_token::track(connection, "workspace_instructions")
 }
 
-/// Format version 123: per-Project Workflow guide choices and Project-scoped topic instructions.
+/// Format version 130: per-Project Workflow guide choices and Project-scoped topic instructions.
 pub(crate) fn migrate_project_instructions(connection: &Connection) -> Result<(), Error> {
+    // Every step is idempotent so a database reset to an earlier version (as some tests do)
+    // can climb the ladder again.
+    add_column_if_missing(
+        connection,
+        "projects",
+        "workflow_guide_mode",
+        "TEXT NOT NULL DEFAULT 'inherit' CHECK (workflow_guide_mode IN ('inherit', 'guide', 'none'))",
+    )?;
+    add_column_if_missing(
+        connection,
+        "projects",
+        "workflow_guide_id",
+        "TEXT REFERENCES documents(id)",
+    )?;
+    add_column_if_missing(
+        connection,
+        "projects",
+        "trashed_workflow_guide_id",
+        "TEXT REFERENCES documents(id)",
+    )?;
+    add_column_if_missing(
+        connection,
+        "documents",
+        "project_id",
+        "TEXT REFERENCES projects(id)",
+    )?;
+    add_column_if_missing(
+        connection,
+        "documents",
+        "instruction_mode",
+        "TEXT CHECK (instruction_mode IN ('append', 'replace'))",
+    )?;
     connection.execute_batch(
-        "ALTER TABLE projects ADD COLUMN workflow_guide_mode TEXT NOT NULL DEFAULT 'inherit'
-            CHECK (workflow_guide_mode IN ('inherit', 'guide', 'none'));
-         ALTER TABLE projects ADD COLUMN workflow_guide_id TEXT REFERENCES documents(id);
-         ALTER TABLE projects ADD COLUMN trashed_workflow_guide_id TEXT REFERENCES documents(id);
-         CREATE TRIGGER projects_workflow_guide_valid_insert BEFORE INSERT ON projects
+        "
+         CREATE TRIGGER IF NOT EXISTS projects_workflow_guide_valid_insert BEFORE INSERT ON projects
          WHEN (NEW.workflow_guide_mode = 'guide' AND (
                  NEW.workflow_guide_id IS NULL
                  OR NEW.trashed_workflow_guide_id IS NOT NULL
@@ -436,7 +466,7 @@ pub(crate) fn migrate_project_instructions(connection: &Connection) -> Result<()
                ))
            OR (NEW.workflow_guide_mode = 'none' AND NEW.workflow_guide_id IS NOT NULL)
          BEGIN SELECT RAISE(ABORT, 'invalid project workflow guide selection'); END;
-         CREATE TRIGGER projects_workflow_guide_valid_update
+         CREATE TRIGGER IF NOT EXISTS projects_workflow_guide_valid_update
          BEFORE UPDATE OF workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id ON projects
          WHEN (NEW.workflow_guide_mode = 'guide' AND (
                  NEW.workflow_guide_id IS NULL
@@ -451,10 +481,7 @@ pub(crate) fn migrate_project_instructions(connection: &Connection) -> Result<()
                ))
            OR (NEW.workflow_guide_mode = 'none' AND NEW.workflow_guide_id IS NOT NULL)
          BEGIN SELECT RAISE(ABORT, 'invalid project workflow guide selection'); END;
-         ALTER TABLE documents ADD COLUMN project_id TEXT REFERENCES projects(id);
-         ALTER TABLE documents ADD COLUMN instruction_mode TEXT
-            CHECK (instruction_mode IN ('append', 'replace'));
-         CREATE TRIGGER documents_project_instructions_valid_insert BEFORE INSERT ON documents
+         CREATE TRIGGER IF NOT EXISTS documents_project_instructions_valid_insert BEFORE INSERT ON documents
          WHEN (NEW.project_id IS NULL AND NEW.instruction_mode IS NOT NULL)
            OR (NEW.project_id IS NOT NULL AND (
                  NEW.instruction_mode IS NULL
@@ -462,7 +489,7 @@ pub(crate) fn migrate_project_instructions(connection: &Connection) -> Result<()
                  OR NEW.role = 'workflow_guide'
                ))
          BEGIN SELECT RAISE(ABORT, 'invalid project topic instruction columns'); END;
-         CREATE TRIGGER documents_project_instructions_valid_update
+         CREATE TRIGGER IF NOT EXISTS documents_project_instructions_valid_update
          BEFORE UPDATE OF role, project_id, instruction_mode ON documents
          WHEN (NEW.project_id IS NULL AND NEW.instruction_mode IS NOT NULL)
            OR (NEW.project_id IS NOT NULL AND (
@@ -471,12 +498,12 @@ pub(crate) fn migrate_project_instructions(connection: &Connection) -> Result<()
                  OR NEW.role = 'workflow_guide'
                ))
          BEGIN SELECT RAISE(ABORT, 'invalid project topic instruction columns'); END;
-         DROP INDEX documents_one_per_topic;
-         CREATE UNIQUE INDEX documents_one_per_topic ON documents(role)
+         DROP INDEX IF EXISTS documents_one_per_topic;
+         CREATE UNIQUE INDEX IF NOT EXISTS documents_one_per_topic ON documents(role)
             WHERE role IS NOT NULL AND role <> 'workflow_guide' AND project_id IS NULL;
-         CREATE UNIQUE INDEX documents_one_per_project_topic ON documents(project_id, role)
+         CREATE UNIQUE INDEX IF NOT EXISTS documents_one_per_project_topic ON documents(project_id, role)
             WHERE role IS NOT NULL AND role <> 'workflow_guide' AND project_id IS NOT NULL;
-         CREATE TRIGGER documents_clear_unavailable_project_guide
+         CREATE TRIGGER IF NOT EXISTS documents_clear_unavailable_project_guide
          AFTER UPDATE OF trashed, role ON documents
          WHEN OLD.trashed <> NEW.trashed OR OLD.role IS NOT NEW.role
          BEGIN

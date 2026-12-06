@@ -11,6 +11,14 @@ running, and a ticket a sub-agent updated could not say who updated it.
 This decision gives a Chat a sub-agent lane beside its Turns. ticketd shows
 the sub-agents the harness starts; it does not start them.
 
+[ADR 0041](0041-allow-direct-input-when-codex-confirms-it.md) supersedes the
+read-only rule in decision 8 for supported Codex sub-agents.
+[ADR 0044](0044-track-background-tasks-in-a-lane-of-their-own.md) refines
+decisions 2 and 10 for background commands and monitors.
+
+[ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) supersedes
+parts of decisions 15, 16, and 17 for autonomous linking in Workspace format 126.
+
 ## Decision
 
 ### Scope
@@ -21,6 +29,8 @@ the sub-agents the harness starts; it does not start them.
   v1 and v2), or an Antigravity child conversation. Claude background shells
   and monitors stay Steps. Ambient and transcript-less Claude tasks are
   excluded. Claude workflows, remote agents and agent teams are out of scope.
+  _Refined by ADR 0044: background shells and monitors are background tasks,
+  tracked in their own lane._
 
 ### Words
 
@@ -70,6 +80,8 @@ the sub-agents the harness starts; it does not start them.
   Done once, when it goes quiet (no Turn and no running sub-agent).
   Background commands and monitors do not hold Done back, and a sub-agent
   finishing does not notify by itself.
+  _Refined by ADR 0044: finite background tasks hold Monitoring and delay Done;
+  monitors and long-running processes still do not._
 
 ### Control
 
@@ -112,28 +124,39 @@ the sub-agents the harness starts; it does not start them.
   Commands are never modified. Status changes and Activities are credited;
   evidence and Documents are not yet. Chats are not synced, so a sub-agent's
   name on a credited record is local to the device.
+  _(Partially superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for autonomous-linking observation boundaries, planned-write coverage, and ambiguity restraint.)_
 - (16) A sub-agent is linked to a ticket only through its credited writes. There
   is no "mentioned" link.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) for expanded autonomous sub-agent Ticket writes, explicit `ticketd chat link`/`unlink` commands, and per-sub-agent suppression; the ban on `"mentioned"` links remains.)_
 - (17) **Ticket label.** The ticket's agent strip reads "{model} is working on
   this ticket" for any main agent or sub-agent with a credited write on the
   ticket while it runs, and collapses to "and N others". Each name opens that
   agent's view. The label goes when the work ends. The model is the
   sub-agent's own `message.model` for Claude, `subAgentActivity.model` for
   Codex, and otherwise the harness name.
+  _(Superseded in format 126 by [ADR 0042](0042-autonomous-linking-for-chats-and-sub-agents.md) to include running linked sub-agents immediately and list linked sub-agents in the Ticket's **Chats** menu.)_
 
 ### Harnesses and Automations
 
-- (18) **Antigravity** shows sub-agent rows and groups their tool calls by the
-  `<childId>:` prefix, with exact credit. It shows no sub-agent text or
-  reasoning, counts a sub-agent as ended when the main agent's prompt ends,
-  and has no Stop one. ticketd says so in the sub-agent's view. It reads no
-  Antigravity files and does not use `session/load` of a child.
+- (18) **Antigravity** shows sub-agents and `/swarm` runs via bounded,
+  dormant-until-triggered read-only observation of local `brain/` artifacts
+  paired with ACP `<childId>:` grouping and exact `ANTIGRAVITY_SOURCE_METADATA`
+  write credit. Permissioned ACP calls stay authoritative and deduplicate
+  matching `transcript.jsonl` entries; non-permissioned Steps, messages,
+  reasoning, models, recursive launches, and completion/stop outcomes stream
+  from `brain/` (with a synchronous drain before `TurnEnded`). Background
+  `/swarm` sub-agents persist across Turn boundaries until idle or killed. When
+  `brain/` files are absent or unreadable, ticketd falls back cleanly to pure
+  ACP and keeps unclaimed `invoke_subagent` Steps readable; when `initialize`
+  advertises native ACP sub-agent capabilities, `brain/` observation yields
+  automatically. Per-child Stop remains unsupported and `session/load` is still
+  never used.
 - (19) **Descriptors** (ADR 0022) declare sub-agent support, Stop one, sub-agent
   text, reasoning, model availability and the per-call credit variable, each as
   its own flag, and a Chat's sub-agent view offers exactly what they declare.
-  Codex reports a child's messages and model but not its reasoning; Antigravity
-  reports neither text nor reasoning and no model of its own (the sub-agent
-  runs with the Chat's).
+  Codex reports a sub-agent's messages and model but not its reasoning;
+  Antigravity reports brief, text, reasoning, model, and end states (`stop`,
+  `resume`, and `wake` remain false).
 - (20) **Automations** get no Sub-agents switch for now. A run ends at its first
   Turn end, which would cut off background sub-agents, so the switch needs
   its own design. Meanwhile an unattended agent cannot start sub-agents:
@@ -149,8 +172,12 @@ the sub-agents the harness starts; it does not start them.
 - **Match the IDs a write prints.** `change` prints no history number, read
   commands print the same IDs, and agents pipe, discard or truncate output.
   Commit order is exact for every write kind and needs no output contract.
-- **Read the harness's transcript files**, as T3 Code does for Antigravity.
-  ticketd reads no harness files on disk.
+- **Read arbitrary harness session or credential files.** Narrowed strictly for
+  Antigravity's read-only, dormant-until-triggered `brain/` sub-agent and
+  `/swarm` observation (`agy acp` 1.5.20 omits sub-agent transcripts and emits
+  zero sub-agent tool frames under Full access); auto-yields once ACP supports
+  sub-agents natively. Private credentials, settings, and general session
+  history remain off-limits.
 - **Attach to an Antigravity child with `session/load`.** It is undocumented
   and its tool updates arrive twice.
 - **A "mentioned" link** between a sub-agent and a ticket named in its prompt.
@@ -179,10 +206,16 @@ the sub-agents the harness starts; it does not start them.
     is rejected.
   - `features.multi_agent=false` does not stop v2 sub-agents. `agents.enabled=false`
     does, unless `features.multi_agent_v2=true` overrides it.
-  - Antigravity children get their own `ANTIGRAVITY_CONVERSATION_ID`, and
-    `ANTIGRAVITY_SOURCE_METADATA` carries the tool call ID. Its `invoke_subagent`
-    completes at launch and carries no child ID, which first appears on the
-    child's first tool call.
+  - Antigravity sub-agents (`agy 1.5.17` / `1.5.20`) receive their own
+    `ANTIGRAVITY_CONVERSATION_ID`, and `ANTIGRAVITY_SOURCE_METADATA` carries the
+    tool call ID. Its `invoke_subagent` call completes at launch without
+    returning a sub-agent ID, `session/list` hides sub-agent sessions, and
+    `clientCapabilities.subagents` is ignored. Under Full access (where
+    permission prompts are skipped), ACP emits no `<childId>:` tool updates at
+    all; only local `brain/` artifacts (`transcript.jsonl`,
+    `subagents/<id>.json`, and `swarm/members.json`) contain sub-agent
+    messages, reasoning, Steps, models, and `/swarm` states—the bounded
+    observation pattern also used alongside ACP deduplication in Orca.
   - Claude sub-agents get no per-sub-agent environment variable, and Claude
     resumes the main agent by itself when a background sub-agent finishes.
 - **Today's host**, read from a live Chat: a background sub-agent's commands

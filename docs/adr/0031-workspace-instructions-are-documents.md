@@ -1,6 +1,6 @@
 # Workspace instructions are Documents
 
-[ADR 0039](0039-scope-instructions-to-projects.md) extends this decision to
+[ADR 0047](0047-scope-instructions-to-projects.md) extends this decision to
 Project guide choices and scoped topic Documents.
 
 ## Decision

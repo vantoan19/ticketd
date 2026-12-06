@@ -11,9 +11,79 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Error, FORMAT_VERSION, Workspace, backup, backup_archive, backup_review,
-    chats::QUEUED_CHAT_INPUT, default_path, session,
+    ChatJournalCutoff, Error, FORMAT_VERSION, SettledChatJournalCutoff, Workspace, backup,
+    backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
+
+/// The installed Workspace's safety copy and any warning about the final directory sync.
+pub struct RestoreOutcome {
+    pub safety_backup: PathBuf,
+    pub(crate) sync_error: Option<Box<Error>>,
+}
+
+impl RestoreOutcome {
+    /// Convert the restore result for callers that can report a successful install
+    /// together with its warning.
+    pub fn from_installation(installation: Result<PathBuf, Error>) -> Result<Self, Error> {
+        let (safety_backup, sync_error) = match installation {
+            Ok(safety) => (safety, None),
+            Err(Error::RestoreInstalled { safety, source }) => (safety, Some(source)),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            safety_backup,
+            sync_error,
+        })
+    }
+
+    /// Keep the install outcome if the next open or read fails.
+    pub fn read_installed<T>(
+        self,
+        read: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<(T, Self), Error> {
+        match read() {
+            Ok(value) => Ok((value, self)),
+            Err(source) => Err(Error::InstalledWorkspaceUnavailable {
+                sync_warning: self.sync_warning(),
+                safety: self.safety_backup,
+                source: Box::new(source),
+            }),
+        }
+    }
+
+    pub fn sync_warning(&self) -> Option<String> {
+        self.sync_error
+            .as_ref()
+            .map(|source| format!("The final Workspace directory sync failed ({source})."))
+    }
+}
+
+#[cfg(feature = "test-restore-sync")]
+thread_local! {
+    static FAIL_FINAL_SYNC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static FAIL_RECOVERY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Inject one failure after the next restore installs its database on this thread.
+#[cfg(feature = "test-restore-sync")]
+pub fn fail_final_restore_sync_for_test() {
+    FAIL_FINAL_SYNC.set(Some(false));
+}
+
+/// Also fail the directory sync when the next open tries to recover the installed restore.
+#[cfg(feature = "test-restore-sync")]
+pub fn fail_restore_sync_through_reopen_for_test() {
+    FAIL_FINAL_SYNC.set(Some(true));
+}
+
+fn sync_after_install(parent: &Path) -> Result<(), Error> {
+    #[cfg(feature = "test-restore-sync")]
+    if let Some(fail_recovery) = FAIL_FINAL_SYNC.take() {
+        FAIL_RECOVERY_SYNC.set(fail_recovery);
+        return Err(std::io::Error::other("injected final restore sync failure").into());
+    }
+    backup_archive::sync_directory(parent)
+}
 
 #[derive(Serialize, Deserialize)]
 struct RestoreJournal {
@@ -48,15 +118,30 @@ pub(crate) fn pending(workspace: &Path) -> bool {
     sibling(workspace, ".restore.json").exists()
 }
 
+// Restore can stage a backup before migration. Keep the predicate for formats
+// where every user message belonged to Main Chat.
+const LEGACY_QUEUED_CHAT_INPUT: &str = "m.role = 'user'
+    AND NOT EXISTS (
+        SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
+        AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
+             OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
+    )";
+
 fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     if !backup::table_exists(staged, "chats")? {
         return Ok(());
     }
-    let has_held_edits: bool = staged.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'editing')",
+    let (has_held_edits, has_sub_agent_input): (bool, bool) = staged.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'editing'),
+                EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'sub_agent_id')",
         [],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let queued = if has_sub_agent_input {
+        QUEUED_CHAT_INPUT
+    } else {
+        LEGACY_QUEUED_CHAT_INPUT
+    };
     let unheld = if has_held_edits {
         "AND m.editing = 0"
     } else {
@@ -66,7 +151,7 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
         &format!(
             "UPDATE chats SET queue_paused = 1 WHERE queue_paused = 0 AND EXISTS (
                 SELECT 1 FROM chat_messages m
-                WHERE m.chat_id = chats.id AND {QUEUED_CHAT_INPUT} {unheld}
+                WHERE m.chat_id = chats.id AND {queued} {unheld}
             )"
         ),
         [],
@@ -106,6 +191,10 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    #[cfg(feature = "test-restore-sync")]
+    if FAIL_RECOVERY_SYNC.replace(false) {
+        return Err(std::io::Error::other("injected restore recovery sync failure").into());
+    }
     backup_archive::sync_directory(parent)?;
     fs::remove_file(marker)?;
     Ok(())
@@ -129,7 +218,17 @@ impl Workspace {
         workspace: impl AsRef<Path>,
         backup: impl AsRef<Path>,
     ) -> Result<PathBuf, Error> {
-        Self::restore_from(workspace.as_ref(), backup.as_ref(), false)
+        Self::restore_from(workspace.as_ref(), backup.as_ref(), false, None)
+    }
+
+    /// Restores a backup using the safety-copy cutoff settled before an enclosing session
+    /// was closed for replacement.
+    pub fn restore_at_cutoff(
+        workspace: impl AsRef<Path>,
+        backup: impl AsRef<Path>,
+        cutoff: &SettledChatJournalCutoff,
+    ) -> Result<PathBuf, Error> {
+        Self::restore_from(workspace.as_ref(), backup.as_ref(), false, Some(cutoff))
     }
 
     /// [`Workspace::restore`], optionally keeping the backup's sync folder: for
@@ -138,6 +237,7 @@ impl Workspace {
         workspace: &Path,
         backup: &Path,
         keep_sync_folder: bool,
+        cutoff: Option<&SettledChatJournalCutoff>,
     ) -> Result<PathBuf, Error> {
         backup_review::require_backup_file(backup)?;
         let folder = workspace
@@ -151,16 +251,27 @@ impl Workspace {
                 .unwrap_or_else(|| std::io::ErrorKind::NotADirectory.into());
             return Err(crate::path_error("target folder", folder, missing));
         }
+        let captured;
+        let cutoff = match cutoff {
+            Some(cutoff) => cutoff,
+            None => {
+                captured = ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+                &captured
+            }
+        };
         let lock = backup::resolve(workspace)
             .ok()
             .map(|r| backup::lock_path(&r));
         let lock_existed = lock.as_ref().is_some_and(|lock| lock.exists());
-        let result = Self::restore_checked(workspace, backup, keep_sync_folder);
+        let result = Self::restore_checked(workspace, backup, keep_sync_folder, cutoff);
         // A restore that fails before it replaces anything leaves no new lock file behind.
         // Another process holding the lock is not ours to remove.
         if let (Err(error), Some(lock)) = (&result, lock)
             && !lock_existed
-            && !matches!(error, Error::RestoreLock { .. })
+            && !matches!(
+                error,
+                Error::RestoreLock { .. } | Error::RestoreInstalled { .. }
+            )
         {
             let _ = fs::remove_file(lock);
         }
@@ -171,9 +282,11 @@ impl Workspace {
         workspace: &Path,
         backup: &Path,
         keep_sync_folder: bool,
+        cutoff: &SettledChatJournalCutoff,
     ) -> Result<PathBuf, Error> {
         // Warm sessions elsewhere are asked to let go first (ADR 0016).
         let _lock = session::lock_exclusive(workspace, session::RELEASE_WAIT)?;
+        cutoff.verify_path(workspace)?;
         let reported_workspace = if workspace
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_symlink())
@@ -290,6 +403,7 @@ impl Workspace {
         // A failed pause leaves the live Workspace alone, and an installed copy is
         // safe even if the desktop is interrupted before reconciling its Chats.
         pause_restored_chat_queues(&restored)?;
+        crate::chats::journal::renew_generation(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);
@@ -333,7 +447,6 @@ impl Workspace {
             staged
                 .persist(&workspace)
                 .map_err(|e| Error::Directory(e.error))?;
-            backup_archive::sync_directory(parent)?;
             Ok::<_, Error>(())
         })();
         if let Err(error) = result {
@@ -346,6 +459,14 @@ impl Workspace {
             return Err(Error::Restore {
                 safety,
                 source: Box::new(error),
+            });
+        }
+        // The database is installed. Retain the marker for recovery on the next
+        // open if the directory sync fails, and report the installed state.
+        if let Err(source) = sync_after_install(parent) {
+            return Err(Error::RestoreInstalled {
+                safety,
+                source: Box::new(source),
             });
         }
         // A cleanup failure leaves a valid journal for the next exclusive open.

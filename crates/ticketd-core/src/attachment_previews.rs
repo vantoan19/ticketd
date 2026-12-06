@@ -43,6 +43,7 @@ const TEXT_LINE_START_WINDOW: usize = 64 * 1024;
 const PDF_MARKER_WINDOW: usize = 1024;
 /// The length of `%PDF-1.7`.
 const PDF_HEADER_BYTES: usize = 8;
+pub(crate) const PDF_PROBE_BYTES: usize = PDF_MARKER_WINDOW + PDF_HEADER_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -383,7 +384,7 @@ impl Workspace {
         };
         let mut head = Vec::new();
         if file
-            .take((PDF_MARKER_WINDOW + PDF_HEADER_BYTES) as u64)
+            .take(PDF_PROBE_BYTES as u64)
             .read_to_end(&mut head)
             .is_err()
         {
@@ -634,7 +635,7 @@ fn text_excerpt_of(file: &File) -> Result<Option<TextExcerpt>, Error> {
 
 /// A PDF version header (`%PDF-1.7`) within the first kilobyte, which is where readers look
 /// for it. The bare token is not enough: a log that quotes `%PDF-` is still text.
-fn has_pdf_marker(bytes: &[u8]) -> bool {
+pub(crate) fn has_pdf_marker(bytes: &[u8]) -> bool {
     // Stored ZIP entries can include a PDF marker near the start of the archive.
     if matches!(
         bytes.get(..4),
@@ -642,13 +643,13 @@ fn has_pdf_marker(bytes: &[u8]) -> bool {
     ) {
         return false;
     }
-    let window = &bytes[..bytes.len().min(PDF_MARKER_WINDOW + PDF_HEADER_BYTES)];
+    let window = &bytes[..bytes.len().min(PDF_PROBE_BYTES)];
     window.windows(PDF_HEADER_BYTES).any(|w| {
         w.starts_with(b"%PDF-") && w[5].is_ascii_digit() && w[6] == b'.' && w[7].is_ascii_digit()
     })
 }
 
-fn is_html_name(name: &str) -> bool {
+pub(crate) fn is_html_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
     })
@@ -665,7 +666,7 @@ fn is_zip_name(name: &str) -> bool {
 /// a truncated excerpt may split one character; that partial character is dropped.
 /// Terminal escape sequences (a coloured log) are not control characters here: they
 /// are removed.
-fn text_of(bytes: &[u8], truncated: bool) -> Option<String> {
+pub(crate) fn text_of(bytes: &[u8], truncated: bool) -> Option<String> {
     let bytes = match std::str::from_utf8(bytes) {
         Err(error) if truncated && error.error_len().is_none() => &bytes[..error.valid_up_to()],
         _ => bytes,
@@ -708,15 +709,19 @@ fn read_text_window(mut file: File, whole: u64, tail: u64) -> Result<String, Err
         Some((before, rest)) if start > 0 => 1 + window_skip(*before, rest),
         _ => 0,
     };
-    let text = String::from_utf8_lossy(&bytes[from..]);
+    Ok(display_text(&bytes[from..]))
+}
+
+pub(crate) fn display_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
     let text = strip_terminal_escapes(&text);
-    Ok(if text.chars().any(is_stray_control) {
+    if text.chars().any(is_stray_control) {
         text.chars()
             .map(|c| if is_stray_control(c) { '\u{fffd}' } else { c })
             .collect()
     } else {
         text
-    })
+    }
 }
 
 /// The longest a string sequence (OSC, DCS and the like) may run without its terminator

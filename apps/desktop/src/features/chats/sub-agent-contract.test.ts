@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   chatSnapshotSchema,
   chatStateSchema,
+  subAgentCapabilitiesSchema,
   transcriptItemSchema,
 } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
@@ -61,8 +62,31 @@ describe("the sub-agent view-model contract", () => {
     });
     expect(chat.sub_agents[0]).toMatchObject({
       runs: 1,
-      capabilities: { brief: true, text: true, end: true, stop: false },
+      capabilities: {
+        brief: true,
+        text: true,
+        end: true,
+        stop: false,
+        direct_message: false,
+      },
     });
+  });
+
+  it("retains a live direct-input grant and child ownership on person-sent messages", () => {
+    expect(
+      subAgentCapabilitiesSchema.parse({ direct_message: true }).direct_message,
+    ).toBe(true);
+    expect(
+      transcriptItemSchema.parse({
+        id: "message-1",
+        at: "2026-11-27T10:00:00Z",
+        kind: "user",
+        text: "Check again",
+        owner: "sa-1",
+        turn_id: "sa-1:run-2",
+        delivery: "delivered",
+      }),
+    ).toMatchObject({ owner: "sa-1", turn_id: "sa-1:run-2" });
   });
 
   it("every fixture state is valid contract data and opens in the mock client", async () => {
@@ -129,5 +153,83 @@ describe("the sub-agent view-model contract", () => {
     expect(finished.chat.activity).toBe("idle");
     const client = createMockChatClient({ chats: [replied] });
     expect((await client.overview()).working).toBe(1);
+  });
+
+  it("parses linked_tickets on sub-agents and unlinks/re-links via setSubAgentTicketLink", async () => {
+    const base = subAgentFixtures().running;
+    const chat = chatStateSchema.parse({
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB470",
+                  title: "Old trashed ticket",
+                  status: "Todo",
+                  trashed: true,
+                },
+              ],
+            }
+          : agent,
+      ),
+    });
+    expect(chat.sub_agents[0]?.linked_tickets).toEqual([
+      {
+        id: "t-1",
+        reference: "T-UB471",
+        title: "Add OAuth PKCE callback",
+        status: "In progress",
+        trashed: false,
+      },
+      {
+        id: "t-2",
+        reference: "T-UB470",
+        title: "Old trashed ticket",
+        status: "Todo",
+        trashed: true,
+      },
+    ]);
+
+    const client = createMockChatClient({
+      chats: [{ chat, items: base.items ?? [] }],
+    });
+    const first = chat.sub_agents[0]!;
+    await client.setSubAgentTicketLink(
+      chat.id,
+      first.native_id ?? first.id,
+      "t-1",
+      false,
+    );
+    const afterUnlink = await client.openChat(chat.id);
+    expect(afterUnlink.chat.sub_agents[0]?.linked_tickets).toEqual([
+      {
+        id: "t-2",
+        reference: "T-UB470",
+        title: "Old trashed ticket",
+        status: "Todo",
+        trashed: true,
+      },
+    ]);
+
+    await client.setSubAgentTicketLink(
+      chat.id,
+      first.native_id ?? first.id,
+      "t-1",
+      true,
+    );
+    const afterUndo = await client.openChat(chat.id);
+    expect(
+      afterUndo.chat.sub_agents[0]?.linked_tickets?.map((t) => t.id),
+    ).toEqual(["t-2", "t-1"]);
   });
 });

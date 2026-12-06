@@ -10,7 +10,8 @@ license.workspace = true
 
 [lib]
 name = "ticketd_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only app; staticlib and cdylib are only needed for Tauri mobile targets.
+crate-type = ["rlib"]
 
 [lints]
 workspace = true
@@ -25,7 +26,9 @@ tauri-plugin-dialog.workspace = true
 tauri-plugin-notification.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-autostart.workspace = true
+tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-updater.workspace = true
+base64 = "0.22"
 ticketd-chat-host.workspace = true
 ticketd-automation-runner.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
@@ -41,6 +44,11 @@ tracing.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(unix)'.dependencies]
+# The bounded log reader opens a task's output file with O_NOFOLLOW.
+libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
@@ -50,7 +58,7 @@ webkit2gtk = "2"
 [dev-dependencies]
 zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
-ticketd-core = { workspace = true, features = ["fake-remote"] }
+ticketd-core = { workspace = true, features = ["fake-remote", "test-template-db"] }
 tempfile = "3"
 # The runtime trace holds the write lock as another process would.
 rusqlite = { version = "0.37", features = ["bundled"] }

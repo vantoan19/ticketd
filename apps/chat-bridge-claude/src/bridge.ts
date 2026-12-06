@@ -27,6 +27,7 @@ import {
   type ModelOption,
   type PermissionMode,
   type RejectionCode,
+  type BackgroundTaskKind,
   type SubAgentTaskStatus,
   type ToolOutcome,
   type UsageReport,
@@ -54,6 +55,14 @@ export interface SdkQuery extends AsyncIterable<unknown> {
   close(): void;
   /** Stops one running task; a `task_notification` with status `stopped` follows. */
   stopTask?(taskId: string): Promise<void>;
+  /**
+   * The SDK's control-request sender. It is not in the SDK's typings (`stopTask` and the
+   * other `Query` methods call it), but `get_task_output` has no public method, so the
+   * bridge calls it for that one request. Absent on a handle that lacks it.
+   */
+  request?(inner: { subtype: "get_task_output"; task_id: string }): Promise<{
+    response?: unknown;
+  }>;
   // Settings and context, from SDK 0.3.322's `Query`.
   setModel?(model?: string): Promise<void>;
   setPermissionMode?(mode: PermissionMode): Promise<void>;
@@ -112,6 +121,20 @@ interface SessionState {
    * `task_notification` do not say what kind of task they are about.
    */
   subAgents: Set<string>;
+  /**
+   * Non-agent background tasks forwarded as `background_task_started`, by task id, with the
+   * run the bridge last saw for each (null when the frames name none).
+   */
+  backgroundTasks: Map<string, string | null>;
+  /** Ambient or transcript-less tasks: their later frames are dropped too. */
+  excludedTasks: Set<string>;
+  /**
+   * Tasks that started in the foreground (`is_backgrounded: false`) by task id, with their
+   * start frame. They are not background tasks until a `task_updated` moves them.
+   */
+  foregroundTasks: Map<string, Json>;
+  /** The tool name of every tool_use block seen, by tool_use id (to tell Monitor apart). */
+  toolNames: Map<string, string>;
   ended: boolean;
 }
 
@@ -248,6 +271,52 @@ function patchCounts(hunks: unknown) {
   return { added, removed };
 }
 
+/** Keep a complete small patch. Larger edits can use the worktree diff. */
+function filePatch(hunks: unknown, created: string | null): string | undefined {
+  const maxBytes = 10 * 1024;
+  if (created !== null) {
+    if (created.length === 0 || created.length > maxBytes) return undefined;
+    const lines = created.replace(/\n$/, "").split("\n");
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+      ? patch
+      : undefined;
+  }
+  if (!Array.isArray(hunks) || hunks.length === 0) return undefined;
+  let patch = "";
+  for (const hunk of hunks) {
+    if (!isObject(hunk) || !Array.isArray(hunk.lines)) return undefined;
+    const coordinates = [
+      hunk.oldStart,
+      hunk.oldLines,
+      hunk.newStart,
+      hunk.newLines,
+    ];
+    if (
+      !coordinates.every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          value >= 0,
+      )
+    )
+      return undefined;
+    patch += `@@ -${String(hunk.oldStart)},${String(hunk.oldLines)} +${String(hunk.newStart)},${String(hunk.newLines)} @@\n`;
+    for (const line of hunk.lines) {
+      if (
+        typeof line !== "string" ||
+        line.includes("\n") ||
+        patch.length + line.length > maxBytes
+      )
+        return undefined;
+      patch += `${line}\n`;
+    }
+  }
+  return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
+    ? patch
+    : undefined;
+}
+
 /**
  * The part of a tool's structured result the host shows, recognized by shape:
  * Edit/Write/MultiEdit report `filePath` and `structuredPatch`; the task tools
@@ -263,12 +332,17 @@ export function toolOutcome(result: Json): ToolOutcome | null {
       change === "create" && content !== null
         ? { added: lineCount(content), removed: 0 }
         : patchCounts(result.structuredPatch);
+    const patch = filePatch(
+      result.structuredPatch,
+      change === "create" ? content : null,
+    );
     return {
       kind: "file",
       path,
       change,
       added_lines: counts?.added ?? null,
       removed_lines: counts?.removed ?? null,
+      ...(patch === undefined ? {} : { patch }),
     };
   }
   const task = isObject(result.task) ? result.task : null;
@@ -381,6 +455,8 @@ export function createBridge(deps: BridgeDeps) {
             return interrupt(current, command);
           case "stop_task":
             return void stopTask(current, command);
+          case "task_output":
+            return void taskOutput(current, command);
           case "set_setting":
             return void setSetting(current, command);
           case "close":
@@ -562,6 +638,10 @@ export function createBridge(deps: BridgeDeps) {
       requests: new Map(),
       thinking: new Set(),
       subAgents: new Set(),
+      backgroundTasks: new Map(),
+      excludedTasks: new Set(),
+      foregroundTasks: new Map(),
+      toolNames: new Map(),
       ended: false,
     };
     const managed = command.managed_process_markers
@@ -975,6 +1055,53 @@ export function createBridge(deps: BridgeDeps) {
     }
   }
 
+  async function taskOutput(
+    current: Session,
+    command: Extract<Command, { cmd: "task_output" }>,
+  ) {
+    const { query } = current;
+    const answer = (
+      result: {
+        output: string;
+        total_bytes: number;
+        truncated: boolean;
+      } | null,
+      message: string | null,
+    ) =>
+      emit({
+        event: "task_output_result",
+        id: command.id,
+        generation: current.generation,
+        task_id: command.task_id,
+        outcome: result ? "ok" : "refused",
+        output: result?.output ?? "",
+        total_bytes: result?.total_bytes ?? 0,
+        truncated: result?.truncated ?? false,
+        message,
+      });
+    if (!query.request) {
+      return answer(null, "this Claude Agent SDK cannot read a task's output");
+    }
+    try {
+      const { response } = await query.request({
+        subtype: "get_task_output",
+        task_id: command.task_id,
+      });
+      const body = isObject(response) ? response : {};
+      const output = text(body.output);
+      const total = number(body.total_bytes);
+      if (output === null || total === null) {
+        return answer(null, "Claude Code sent no output for this task");
+      }
+      answer(
+        { output, total_bytes: total, truncated: body.truncated === true },
+        null,
+      );
+    } catch (error) {
+      answer(null, errorInfo(error).message);
+    }
+  }
+
   async function setSetting(
     current: Session,
     command: Extract<Command, { cmd: "set_setting" }>,
@@ -1109,11 +1236,16 @@ export function createBridge(deps: BridgeDeps) {
           return reportContextUsage(current);
         }
         if (message.subtype === "task_started")
-          return subAgentStarted(current, message);
-        if (message.subtype === "task_updated")
-          return subAgentUpdated(current, message);
+          return taskStarted(current, message);
+        if (
+          message.subtype === "task_updated" ||
+          message.subtype === "task_progress"
+        )
+          return taskUpdated(current, message);
         if (message.subtype === "task_notification")
-          return subAgentEnded(current, message);
+          return taskEnded(current, message);
+        if (message.subtype === "background_tasks_changed")
+          return backgroundTasksSnapshot(current, message);
         if (message.subtype !== "init") return unmapped(current, message);
         return emit({
           event: "session_info",
@@ -1185,6 +1317,12 @@ export function createBridge(deps: BridgeDeps) {
       case "assistant": {
         noteProcessing(current, message);
         const inner = isObject(message.message) ? message.message : {};
+        for (const block of blocks(inner.content)) {
+          const id = text(block.id);
+          const name = text(block.name);
+          if (block.type === "tool_use" && id !== null && name !== null)
+            current.toolNames.set(id, name);
+        }
         return emit({
           event: "assistant_content",
           generation,
@@ -1236,25 +1374,242 @@ export function createBridge(deps: BridgeDeps) {
 
   /**
    * A task is a sub-agent when it is an agent-kind task a person would read: not a
-   * shell or monitor (they stay Steps), and not an ambient or transcript-less task.
-   * A frame with no task type is taken for one only when it names a sub-agent type or
-   * carries the prompt it was given, which a shell or monitor never does.
+   * shell or monitor, and not an ambient or transcript-less task. A frame with no task
+   * type is taken for one only when it names a sub-agent type or carries the prompt it
+   * was given, which a shell or monitor never does. Every other non-ambient task is a
+   * background task; ambient and transcript-less ones stay unmapped, as do their
+   * later frames.
    */
-  function subAgentStarted(current: Session, message: Json) {
+  function taskStarted(current: Session, message: Json) {
     const taskId = text(message.task_id);
+    if (taskId === null) return unmapped(current, message);
+    if (message.ambient === true || message.skip_transcript === true) {
+      current.excludedTasks.add(taskId);
+      return unmapped(current, message);
+    }
     const kind = text(message.task_type);
-    const type = text(message.subagent_type);
     const agent =
       kind === "local_agent" ||
-      (kind === null && (type !== null || text(message.prompt) !== null));
+      (kind === null &&
+        (text(message.subagent_type) !== null ||
+          text(message.prompt) !== null));
+    if (agent) return subAgentStarted(current, message, taskId);
+    if (kind === "local_bash" && message.is_backgrounded === false) {
+      current.foregroundTasks.set(taskId, message);
+      return unmapped(current, message);
+    }
+    return backgroundTaskStarted(current, message, taskId, kind);
+  }
+
+  function taskUpdated(current: Session, message: Json) {
+    const taskId = text(message.task_id);
+    if (taskId !== null && current.subAgents.has(taskId))
+      return subAgentUpdated(current, message);
+    if (taskId !== null && current.foregroundTasks.has(taskId)) {
+      const patch = isObject(message.patch) ? message.patch : {};
+      if (patch.is_backgrounded !== true) return unmapped(current, message);
+      // The task just moved to the background: it starts being one now.
+      const start = current.foregroundTasks.get(taskId) ?? message;
+      current.foregroundTasks.delete(taskId);
+      backgroundTaskStarted(current, start, taskId, text(start.task_type));
+    }
+    if (taskId !== null && current.backgroundTasks.has(taskId))
+      return backgroundTaskUpdated(current, message, taskId);
+    return unmapped(current, message);
+  }
+
+  function taskEnded(current: Session, message: Json) {
+    const taskId = text(message.task_id);
+    if (taskId !== null && current.subAgents.has(taskId))
+      return subAgentEnded(current, message);
+    const status = text(message.status);
+    if (taskId !== null && current.foregroundTasks.delete(taskId))
+      return unmapped(current, message);
     if (
       taskId === null ||
-      !agent ||
+      !current.backgroundTasks.has(taskId) ||
       message.ambient === true ||
-      message.skip_transcript === true
+      message.skip_transcript === true ||
+      (status !== "completed" && status !== "failed" && status !== "stopped")
     ) {
       return unmapped(current, message);
     }
+    // A run that sorts before the one being followed is late: its end must not remove the
+    // task, or the current run's end would drop as unknown. Run ids sort in opening order.
+    const ending = text(message.run_id);
+    const following = current.backgroundTasks.get(taskId) ?? null;
+    if (ending !== null && following !== null && ending < following)
+      return unmapped(current, message);
+    current.backgroundTasks.delete(taskId);
+    return emit({
+      event: "background_task_ended",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      tool_use_id: text(message.tool_use_id),
+      status,
+      reason: text(message.reason),
+      summary: text(message.summary),
+      output_file: text(message.output_file),
+      // The SDK's typings carry no exit code; read one if a Claude Code version adds it.
+      exit_code: number(message.exit_code),
+    });
+  }
+
+  /**
+   * The kind of a background task, from the SDK's `task_type` (a free string):
+   *
+   * | `task_type`                              | kind       |
+   * | ---------------------------------------- | ---------- |
+   * | `local_bash`, or contains `bash`/`shell` | `command`  |
+   * | contains `monitor`                       | `monitor`  |
+   * | `mcp_task`, or contains `mcp`            | `mcp_task` |
+   * | `local_workflow`, contains `workflow`    | `workflow` |
+   * | contains `daemon`                        | `daemon`   |
+   * | anything else, or no type                | `other`    |
+   *
+   * `monitor` is tested before `mcp` so a Monitor over an MCP server stays a monitor.
+   */
+  function classifyTask(
+    taskType: string | null,
+    toolName: string | null = null,
+  ): BackgroundTaskKind {
+    // Claude Code runs a Monitor as a shell-typed task; only its tool_use says what it is.
+    if (toolName === "Monitor") return "monitor";
+    const type = taskType?.toLowerCase() ?? "";
+    if (type.includes("monitor")) return "monitor";
+    if (type.includes("bash") || type.includes("shell")) return "command";
+    if (type.includes("mcp")) return "mcp_task";
+    if (type.includes("workflow")) return "workflow";
+    if (type.includes("daemon")) return "daemon";
+    return "other";
+  }
+
+  /** Follow the newest run named for a task; a frame without a run changes nothing. */
+  function rememberRun(current: Session, taskId: string, run: string | null) {
+    const known = current.backgroundTasks.get(taskId) ?? null;
+    if (
+      !current.backgroundTasks.has(taskId) ||
+      (run !== null && (known === null || run > known))
+    )
+      current.backgroundTasks.set(taskId, run ?? known);
+  }
+
+  const toolNameOf = (current: Session, toolUseId: unknown) => {
+    const id = text(toolUseId);
+    return id === null ? null : (current.toolNames.get(id) ?? null);
+  };
+
+  function backgroundTaskStarted(
+    current: Session,
+    message: Json,
+    taskId: string,
+    taskType: string | null,
+  ) {
+    rememberRun(current, taskId, text(message.run_id));
+    return emit({
+      event: "background_task_started",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      task_type: taskType,
+      kind: classifyTask(taskType, toolNameOf(current, message.tool_use_id)),
+      parent_task_id: text(message.parent_task_id),
+      tool_use_id: text(message.tool_use_id),
+      description: text(message.description),
+      command: text(message.command),
+    });
+  }
+
+  function backgroundTaskUpdated(
+    current: Session,
+    message: Json,
+    taskId: string,
+  ) {
+    const patch = isObject(message.patch) ? message.patch : {};
+    const usage = isObject(message.usage) ? message.usage : null;
+    const total = usage ? number(usage.total_tokens) : null;
+    return emit({
+      event: "background_task_updated",
+      generation: current.generation,
+      task_id: taskId,
+      run_id: text(message.run_id),
+      description: text(patch.description) ?? text(message.description),
+      summary: text(message.summary),
+      tool_use_id: text(message.tool_use_id),
+      background:
+        typeof patch.is_backgrounded === "boolean"
+          ? patch.is_backgrounded
+          : null,
+      usage:
+        total !== null && usage
+          ? {
+              total_tokens: total,
+              tool_uses: number(usage.tool_uses),
+              duration_ms: number(usage.duration_ms),
+            }
+          : null,
+    });
+  }
+
+  /** The level signal: agents and ambient tasks never appear in `running`. */
+  function backgroundTasksSnapshot(current: Session, message: Json) {
+    const entries = Array.isArray(message.tasks)
+      ? message.tasks.filter(isObject)
+      : [];
+    const event = emit({
+      event: "background_tasks_snapshot",
+      generation: current.generation,
+      running: entries.flatMap((entry) => {
+        const taskId = text(entry.task_id);
+        const taskType = text(entry.task_type);
+        if (
+          taskId === null ||
+          entry.ambient === true ||
+          entry.skip_transcript === true ||
+          taskType === "local_agent" ||
+          current.subAgents.has(taskId) ||
+          current.excludedTasks.has(taskId)
+        ) {
+          return [];
+        }
+        // The SDK lists only live background tasks and its entries carry no
+        // `is_backgrounded`: membership is what says a known foreground shell moved.
+        const foreground = current.foregroundTasks.get(taskId);
+        if (foreground !== undefined) {
+          if (entry.is_backgrounded === false) return [];
+          current.foregroundTasks.delete(taskId);
+        } else if (
+          taskType === "local_bash" &&
+          entry.is_backgrounded === false
+        ) {
+          return [];
+        }
+        const toolUseId =
+          text(entry.tool_use_id) ?? text(foreground?.tool_use_id);
+        // A task first seen here is still ours to follow: later updates and its end
+        // must map, not drop as unknown. A Monitor is a shell until its start names its
+        // tool, so this may say `command`; that start corrects the kind downstream.
+        rememberRun(current, taskId, text(entry.run_id));
+        return [
+          {
+            task_id: taskId,
+            run_id: text(entry.run_id),
+            kind: classifyTask(taskType, toolNameOf(current, toolUseId)),
+            parent_task_id: text(entry.parent_task_id),
+            tool_use_id: toolUseId,
+            description:
+              text(entry.description) ?? text(foreground?.description),
+            command: text(entry.command) ?? text(foreground?.command),
+          },
+        ];
+      }),
+    });
+    return event;
+  }
+
+  function subAgentStarted(current: Session, message: Json, taskId: string) {
+    const type = text(message.subagent_type);
     current.subAgents.add(taskId);
     const prompt = text(message.prompt);
     return emit({
@@ -1272,6 +1627,13 @@ export function createBridge(deps: BridgeDeps) {
       prompt_truncated: (prompt?.length ?? 0) > MAX_SUB_AGENT_PROMPT_CHARS,
       spawn_depth: number(message.spawn_depth),
     });
+  }
+
+  function subAgentUsage(value: unknown) {
+    const total = isObject(value) ? number(value.total_tokens) : null;
+    return total !== null && Number.isSafeInteger(total) && total >= 0
+      ? { total_tokens: total }
+      : null;
   }
 
   function subAgentUpdated(current: Session, message: Json) {
@@ -1293,6 +1655,7 @@ export function createBridge(deps: BridgeDeps) {
           ? patch.is_backgrounded
           : null,
       error: text(patch.error),
+      usage: subAgentUsage(message.usage),
     });
   }
 
@@ -1315,6 +1678,7 @@ export function createBridge(deps: BridgeDeps) {
       status,
       reason: text(message.reason),
       summary: text(message.summary) ?? "",
+      usage: subAgentUsage(message.usage),
     });
   }
 

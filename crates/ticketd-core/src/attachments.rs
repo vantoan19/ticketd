@@ -661,33 +661,7 @@ impl Workspace {
     /// Local-only compatibility seam; external content uses attachment_open_target.
     pub fn attachment_open_path(&self, id: &str) -> Result<PathBuf, Error> {
         let attachment = self.attachment(id)?;
-        let extension = Path::new(&attachment.original_filename)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        // Never launch executables/scripts or active HTML. Other formats can be exported.
-        if !matches!(
-            extension.as_str(),
-            "txt"
-                | "log"
-                | "md"
-                | "csv"
-                | "json"
-                | "pdf"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "gif"
-                | "webp"
-                | "bmp"
-                | "mp3"
-                | "wav"
-                | "ogg"
-                | "mp4"
-                | "webm"
-                | "mov"
-        ) {
+        if !natively_openable(&attachment.original_filename) {
             return Err(Error::Attachment("native open is unavailable for this file type; export it and choose an application explicitly".into()));
         }
         self.validate_attachment_bytes(&attachment)
@@ -922,6 +896,38 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), Error> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// Whether ticketd hands this file's managed bytes to an external application: never
+/// executables, scripts or active HTML (those can be exported). An application may save in
+/// place, so a backup must not share storage with such a file.
+pub(crate) fn natively_openable(filename: &str) -> bool {
+    let extension = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        extension.as_str(),
+        "txt"
+            | "log"
+            | "md"
+            | "csv"
+            | "json"
+            | "pdf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "mp4"
+            | "webm"
+            | "mov"
+    )
 }
 
 pub(crate) fn validate_attachment_bytes(

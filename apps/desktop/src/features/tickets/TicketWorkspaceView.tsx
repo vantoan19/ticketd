@@ -60,6 +60,8 @@ const DETAIL_PANEL_STYLE = {
 } as const;
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;
+/** The Plan Overview keeps its two columns down to a 1080px window's panel (a 326px rail leaves the record 480px). */
+const PLAN_SPLIT_MIN_WIDTH = 800;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
 /** The list pane's starting width in px, by split; a Plan's holds its folded header (DESIGN.md section 10). */
 const LIST_WIDTH = { inbox: 392, plan: 400, list: 360, board: 360 } as const;
@@ -131,6 +133,7 @@ export function TicketWorkspaceView({
   const workspaceRef = useRef<HTMLDivElement>(null);
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
+  const overviewNarrow = useNarrowPane(workspaceRef, PLAN_SPLIT_MIN_WIDTH);
   // Overview and Flow are scoped to one visit. List and Board use the layout
   // the Plan was given, else the shared preference.
   const planScope = workspace.trash ? "" : workspace.navigation.plan;
@@ -633,6 +636,7 @@ export function TicketWorkspaceView({
         <BesideTicket.Provider value={chatBeside ? selected : null}>
           <div className="inbox-chat-detail" data-inbox-chat>
             <ChatDetail
+              key={triage.chatId}
               id={triage.chatId}
               visible={!hidden}
               expanded={expanded}
@@ -790,6 +794,7 @@ export function TicketWorkspaceView({
                     activityVisible={!expanded && !(narrow && narrowDetail)}
                     onActivitySeen={reportPlanActivity}
                     header={besideList ? planHeader : null}
+                    narrow={overviewNarrow}
                     onScroll={workspace.rememberOverview}
                     selected={selected}
                     onOpen={(reference, trigger) => {

@@ -557,6 +557,7 @@ function RecoveredDocumentEditor({
   );
   const id = useRef(recovered?.id ?? initial?.id ?? null);
   const pending = useRef<Pending | null>(recovered?.pending ?? null);
+  const failedSave = useRef<Pending | null>(null);
   const saving = useRef(false);
   // `updated_at` of the stored Document as last loaded or saved here.
   const revision = useRef<string | null>(
@@ -782,6 +783,7 @@ function RecoveredDocumentEditor({
       revision: revision.current,
     };
     pending.current = request;
+    failedSave.current = null;
     saving.current = true;
     setStatus("Saving…");
     setFailed(false);
@@ -844,6 +846,8 @@ function RecoveredDocumentEditor({
       else if (deferredAction.current) finish();
     } catch (error) {
       window.clearTimeout(slow);
+      // The debounce may fire before React commits the failure notice.
+      failedSave.current = request;
       saving.current = false;
       const action = deferredAction.current;
       deferredAction.current = null;
@@ -876,15 +880,14 @@ function RecoveredDocumentEditor({
   useEffect(() => {
     saveRef.current = save;
   });
-  const failedRef = useRef(false);
-  useEffect(() => {
-    failedRef.current = failed;
-  }, [failed]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       // A failed save is retried by Retry, or by the next change; autosave
       // never repeats the very same request on its own.
-      if (failedRef.current && pending.current?.snapshot === draft.current)
+      if (
+        failedSave.current === pending.current &&
+        failedSave.current?.snapshot === draft.current
+      )
         return;
       void saveRef.current();
     }, 400);

@@ -1,15 +1,21 @@
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
-    TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
+    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
 mod instructions;
 mod output;
+mod retry;
 mod skills;
 mod source_refresh;
 
@@ -46,6 +52,61 @@ enum ChatCommand {
         /// A non-empty, single-line title of at most 1000 characters
         title: String,
     },
+    /// Link a Ticket, Plan, Document, or Project to the current Chat
+    Link {
+        #[command(flatten)]
+        target: ChatLinkTargetArgs,
+    },
+    /// Unlink a Ticket, Plan, Document, or Project from the current Chat
+    Unlink {
+        #[command(flatten)]
+        target: ChatLinkTargetArgs,
+    },
+    /// List active links for the current Chat
+    Links,
+}
+
+#[derive(Args)]
+#[command(group(
+    clap::ArgGroup::new("target")
+        .required(true)
+        .multiple(false)
+        .args(["ticket", "plan", "document", "project"])
+))]
+struct ChatLinkTargetArgs {
+    /// Ticket reference (e.g. T-KQ12) or Ticket ID
+    #[arg(value_name = "TICKET_REF", value_parser = non_blank_target)]
+    ticket: Option<String>,
+    /// Plan ID (see `plan list`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    plan: Option<String>,
+    /// Document ID (see `document recent` or `document search`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    document: Option<String>,
+    /// Project ID (see `project list`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    project: Option<String>,
+}
+
+impl ChatLinkTargetArgs {
+    fn into_target(self) -> ticketd_core::ChatLinkTarget {
+        match (self.ticket, self.plan, self.document, self.project) {
+            (Some(id), None, None, None) => ticketd_core::ChatLinkTarget::Ticket(id),
+            (None, Some(id), None, None) => ticketd_core::ChatLinkTarget::Plan(id),
+            (None, None, Some(id), None) => ticketd_core::ChatLinkTarget::Document(id),
+            (None, None, None, Some(id)) => ticketd_core::ChatLinkTarget::Project(id),
+            _ => unreachable!("clap ArgGroup enforces exactly one target"),
+        }
+    }
+}
+
+fn non_blank_target(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Err("target identifier must not be empty".to_owned())
+    } else {
+        Ok(trimmed.to_owned())
+    }
 }
 
 #[derive(Subcommand)]
@@ -151,8 +212,11 @@ enum AttachmentCommand {
     Add {
         /// The file to upload
         path: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "plan")]
         ticket: Option<String>,
+        /// Attach the file to this Plan itself (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// Display name for the file (default: its file name)
         #[arg(long)]
         name: Option<String>,
@@ -164,8 +228,11 @@ enum AttachmentCommand {
     },
     /// List direct ticket attachments, or all workspace uploads including unused files
     List {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "plan")]
         ticket: Option<String>,
+        /// List this Plan's own files (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// Return at most this many results (0-1000)
         #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=1000))]
         limit: u32,
@@ -256,10 +323,24 @@ enum AttachmentCommand {
     },
     /// Print the workspace-scoped URI to use in canonical Markdown links
     Uri { id: String },
-    /// Reuse an existing attachment on another ticket
-    Link { id: String, ticket: String },
-    /// Remove only this ticket's association, retaining the snapshot and all other uses
-    Detach { id: String, ticket: String },
+    /// Reuse an existing attachment on another ticket, or on a Plan with --plan
+    Link {
+        id: String,
+        #[arg(required_unless_present = "plan")]
+        ticket: Option<String>,
+        /// Attach to this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "ticket")]
+        plan: Option<String>,
+    },
+    /// Remove only this ticket's (or Plan's) association, retaining the snapshot and all other uses
+    Detach {
+        id: String,
+        #[arg(required_unless_present = "plan")]
+        ticket: Option<String>,
+        /// Detach from this Plan instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "ticket")]
+        plan: Option<String>,
+    },
     /// Copy stored bytes to a new file without overwriting an existing destination
     Export {
         id: String,
@@ -608,7 +689,7 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// Preview dependencies before marking a duplicate; apply your decisions with `ticketd write` and a mark_duplicate_reviewed request (docs/cli.md#duplicates)
+    /// Preview dependencies before marking a duplicate; apply your decisions with `ticketd write` and a mark_duplicate_reviewed request (https://ticketd.dev/docs/reference/cli#duplicates)
     PreviewDuplicate {
         /// The duplicate ticket that would be closed, for example T-KQ12
         source: String,
@@ -669,6 +750,9 @@ enum Command {
         agent: Option<String>,
     },
     /// Manage Plans
+    #[command(
+        after_help = "Record run-level progress on the Plan itself, never on a master ticket: ticketd activity add --plan <ID> (Plan updates), ticketd evidence add --plan <ID> (Implementation evidence), ticketd attachment add <PATH> --plan <ID> or ticketd attachment link <FILE_ID> --plan <ID> (files)."
+    )]
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
@@ -1226,7 +1310,7 @@ impl FindArgs {
 
 #[derive(Subcommand)]
 enum PlanCommand {
-    /// Show a Plan's spec and supporting Documents (add --bodies for their text)
+    /// Show a Plan's spec, supporting Documents, latest Plan update, Plan evidence and Plan files (add --bodies for Document text)
     Context {
         id: String,
         #[arg(long)]
@@ -1393,24 +1477,45 @@ impl From<EvidenceFields> for EvidenceInput {
 }
 #[derive(Subcommand)]
 enum EvidenceCommand {
-    /// Record evidence (PR, commit, branch, worktree or verification) on a ticket
+    /// Record evidence (PR, commit, branch, worktree or verification) on a ticket, or on a Plan with --plan
     Add {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Record on this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
-    /// Replace an evidence item's fields
+    /// Replace an evidence item's fields (with --plan, give only the evidence ID)
     Edit {
-        reference: String,
-        id: String,
+        #[arg(help = "The ticket reference, or with --plan the evidence ID")]
+        reference: Option<String>,
+        /// The evidence ID, after the ticket reference
+        id: Option<String>,
+        /// Edit evidence on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
-    /// Delete an evidence item
-    Delete { reference: String, id: String },
-    /// List a ticket's evidence
+    /// Delete an evidence item (with --plan, give only the evidence ID)
+    Delete {
+        #[arg(help = "The ticket reference, or with --plan the evidence ID")]
+        reference: Option<String>,
+        /// The evidence ID, after the ticket reference
+        id: Option<String>,
+        /// Delete evidence on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// List a ticket's evidence, or a Plan's with --plan
     List {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// List this Plan's evidence instead of a ticket's (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         /// Return at most this many results (1-100)
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: u32,
@@ -1459,7 +1564,11 @@ enum WorkCommand {
 enum ActivityCommand {
     /// Append an activity, reading --file - from stdin
     Add {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Post a Plan update on this Plan itself instead of a ticket (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
         /// The brief: a short update that reads on its own. It is Markdown, so write \* and \_ (or wrap in backticks) to keep a literal * or _
         #[arg(long, conflicts_with = "file", allow_hyphen_values = true)]
         brief: Option<String>,
@@ -1481,8 +1590,13 @@ enum ActivityCommand {
     },
     /// Edit supplied fields of an activity
     Edit {
-        reference: String,
-        id: String,
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Edit a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
         /// The new brief text; it replaces the stored brief. It is Markdown, so write \* and \_ (or wrap in backticks) to keep a literal * or _
         #[arg(long, conflicts_with = "file", allow_hyphen_values = true)]
         brief: Option<String>,
@@ -1496,13 +1610,39 @@ enum ActivityCommand {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Delete an activity
-    Delete { reference: String, id: String },
-    /// Read an exact authored activity
-    Show { reference: String, id: String },
-    /// Read the activity feed, newest first
+    /// Delete an activity (with --plan, give only the update ID)
+    Delete {
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Delete a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// Read an exact authored activity (with --plan, give only the update ID)
+    Show {
+        #[arg(help = "The ticket reference, or with --plan the update ID")]
+        reference: Option<String>,
+        /// The activity ID, after the ticket reference
+        id: Option<String>,
+        /// Read a Plan update on this Plan instead of a ticket (see `plan list`)
+        #[arg(long)]
+        plan: Option<String>,
+    },
+    /// Read the activity feed, newest first; with --plan, the Plan's own updates and events
     List {
-        reference: String,
+        #[arg(required_unless_present = "plan")]
+        reference: Option<String>,
+        /// Read this Plan's feed instead of a ticket's (see `plan list`)
+        #[arg(long, conflicts_with = "reference")]
+        plan: Option<String>,
+        /// Include automatic events as well as updates (the default)
+        #[arg(long, conflicts_with = "updates")]
+        all: bool,
+        /// Only authored updates, no automatic events
+        #[arg(long)]
+        updates: bool,
         /// Return at most this many results (1-100)
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: u32,
@@ -1738,27 +1878,47 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
         .ok_or_else(|| "give a check and a nonempty reason as CHECK=REASON".into())
 }
 
+impl Command {
+    fn replayable_request_id(&self) -> Option<&str> {
+        match self {
+            Self::Write { request_id, .. }
+            | Self::Activity {
+                command:
+                    ActivityCommand::Add { request_id, .. } | ActivityCommand::Edit { request_id, .. },
+            }
+            | Self::Document {
+                command:
+                    DocumentCommand::Create { request_id, .. }
+                    | DocumentCommand::Change { request_id, .. }
+                    | DocumentCommand::LinkTicket { request_id, .. }
+                    | DocumentCommand::UnlinkTicket { request_id, .. },
+            }
+            | Self::Attachment {
+                command:
+                    AttachmentCommand::RemoveFromTicketd { request_id, .. }
+                    | AttachmentCommand::Quarantine { request_id, .. }
+                    | AttachmentCommand::Restore { request_id, .. }
+                    | AttachmentCommand::Rename { request_id, .. },
+            } => request_id.as_deref(),
+            Self::Work {
+                command:
+                    WorkCommand::Start { ticket, .. }
+                    | WorkCommand::Progress { ticket, .. }
+                    | WorkCommand::Finish { ticket, .. },
+            } => ticket.request_id.as_deref(),
+            // Uploads and external publication have their own recovery protocols.
+            _ => None,
+        }
+    }
+}
+
 fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::error::Error>> {
     use clap::{CommandFactory, FromArgMatches};
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
         .unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
-        CliCommand::Chat {
-            command: ChatCommand::Rename { title },
-        } => {
-            let id = origin
-                .chat_id
-                .as_deref()
-                .ok_or("run `ticketd chat rename` from a ticketd Chat")?;
-            let chat = open_workspace()?.set_chat_title(id, Some(&title))?;
-            writeln!(
-                output,
-                "{}",
-                serde_json::json!({"id": chat.id, "title": chat.title})
-            )?;
-            return Ok(());
-        }
+        CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
@@ -1825,28 +1985,29 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         }
         _ => None,
     };
+    if let Command::Backup { path } = &command {
+        match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+            Some(workspace) => Workspace::backup_file(workspace, path)?,
+            None => Workspace::backup_default(path)?,
+        };
+        writeln!(
+            output,
+            "{}",
+            serde_json::to_string(&output::BackupSaved { path: path.clone() })?
+        )?;
+        return Ok(());
+    }
     if let Command::RestoreWorkspace { path, target } = &command {
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("TICKETD_TEST_WORKSPACE").map(std::path::PathBuf::from));
-        let restored = match &destination {
-            Some(workspace) => ticketd_core::workspace_file(workspace)?,
-            None => ticketd_core::default_workspace_file()?,
-        };
-        let safety = match destination {
-            Some(workspace) => Workspace::restore(workspace, path)?,
-            None => Workspace::restore_default(path)?,
-        };
-        writeln!(
+        return restore_workspace(
+            destination.as_deref(),
+            Path::new(path),
             output,
-            "{}",
-            serde_json::to_string(&output::Restored {
-                restored: restored.path,
-                safety_backup: safety,
-            })?
-        )?;
-        return Ok(());
+            &mut std::io::stderr(),
+        );
     }
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
@@ -1866,17 +2027,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
-    let mut workspace = open_workspace()?;
+    let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
+        let mut workspace = open_workspace()?;
+        workspace.act_from_command_line()?;
+        // Each attempt preserves the original Chat and Automation attribution.
+        if let Some(chat) = &origin.chat_id {
+            workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+        }
+        if origin.automation_run_id.is_some() {
+            workspace.act_for_automation()?;
+        }
+        Ok(workspace)
+    })?;
     tracing::debug!("workspace opened");
-    workspace.act_from_command_line()?;
-    // Run by a Chat's harness: what this command writes is credited to that Chat.
-    if let Some(chat) = &origin.chat_id {
-        workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
-    }
-    // Run inside an Automation run: what this command writes cannot trigger Automations.
-    if origin.automation_run_id.is_some() {
-        workspace.act_for_automation()?;
-    }
     if let Command::Source {
         command:
             SourceCommand::Github {
@@ -1920,7 +2083,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -1932,7 +2096,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -1966,7 +2131,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         summary.as_deref(),
                         &body,
                     )?)?,
-                    Some(id) => bare(workspace.write(
+                    Some(id) => bare(retry::write(
+                        &mut workspace,
                         Some(&id),
                         WriteRequest::CreateDocument {
                             title,
@@ -2081,7 +2247,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                bare(workspace.write_from_cli(
+                bare(retry::write(
+                    &mut workspace,
                     request_id.as_deref(),
                     WriteRequest::ChangeDocument { id, patch },
                 )?)?
@@ -2107,10 +2274,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             workspace.deliver_due_reminders()?;
             serde_json::to_string(&workspace.inbox(limit, offset)?)?
         }
-        Command::Backup { path } => {
-            workspace.backup(&path)?;
-            serde_json::to_string(&output::BackupSaved { path })?
-        }
+        Command::Backup { .. } => return Err("backup was not performed".into()),
         Command::InspectBackup { path } => {
             let inspection = workspace.inspect_backup(path)?;
             let text = serde_json::to_string(&inspection)?;
@@ -2170,7 +2334,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
+            serde_json::to_string(&retry::write(
+                &mut workspace,
+                request_id.as_deref(),
+                request,
+            )?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -2356,25 +2524,59 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             )?)?
         }
         Command::Evidence { command } => match command {
-            EvidenceCommand::Add { reference, fields } => {
-                serde_json::to_string(&workspace.add_evidence(&reference, fields.into())?)?
-            }
+            EvidenceCommand::Add {
+                reference,
+                plan,
+                fields,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.add_plan_evidence(&plan, fields.into())?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.add_evidence(&reference, fields.into())?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
             EvidenceCommand::Edit {
                 reference,
                 id,
+                plan,
                 fields,
+            } => match record_target(reference, id, plan) {
+                RecordTarget::Plan { plan, id } => {
+                    serde_json::to_string(&workspace.edit_plan_evidence(&plan, &id, fields.into())?)?
+                }
+                RecordTarget::Ticket { reference, id } => {
+                    serde_json::to_string(&workspace.edit_evidence(&reference, &id, fields.into())?)?
+                }
+            },
+            EvidenceCommand::Delete {
+                reference,
+                id,
+                plan,
             } => {
-                serde_json::to_string(&workspace.edit_evidence(&reference, &id, fields.into())?)?
-            }
-            EvidenceCommand::Delete { reference, id } => {
-                workspace.delete_evidence(&reference, &id)?;
+                match record_target(reference, id, plan) {
+                    RecordTarget::Plan { plan, id } => workspace.delete_plan_evidence(&plan, &id)?,
+                    RecordTarget::Ticket { reference, id } => {
+                        workspace.delete_evidence(&reference, &id)?
+                    }
+                }
                 ok()
             }
             EvidenceCommand::List {
                 reference,
+                plan,
                 limit,
                 offset,
-            } => serde_json::to_string(&workspace.evidence(&reference, limit, offset)?)?,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.plan_evidence(&plan, limit, offset)?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.evidence(&reference, limit, offset)?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
         },
         Command::Work { command } => {
             let (ticket, action, text) = match command {
@@ -2382,24 +2584,24 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
                 WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
             };
-            // The harness can launch the command before its Step reaches the host.
-            // A short grace period lets the exact per-call receipt win over a Chat-only link.
-            for _ in 0..10 {
-                if workspace.ticket_work_call_observed()? {
-                    break;
+            let request_id = ticket.request_id.as_deref();
+            let receipt = retry::on_workspace_lock(request_id, "record work", || {
+                // The harness can launch the command before its Step reaches the host.
+                // A short grace period lets the exact per-call receipt win over a Chat-only link.
+                for _ in 0..10 {
+                    if workspace.ticket_work_call_observed()? {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            serde_json::to_string(&workspace.record_ticket_work(
-                &ticket.reference,
-                action,
-                &text,
-                ticket.request_id.as_deref(),
-            )?)?
+                workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+            })?;
+            serde_json::to_string(&receipt)?
         }
         Command::Activity { command } => match command {
             ActivityCommand::Add {
                 reference,
+                plan,
                 brief,
                 file,
                 agent,
@@ -2412,35 +2614,66 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 }
                 let brief = read_brief(brief, file)?.ok_or("provide --brief or --file")?;
                 let details = read_content(None, details_file)?;
-                if request_id.is_some() {
-                    bare(workspace.write(
-                        request_id.as_deref(),
-                        WriteRequest::AddActivityWithDetails {
-                            reference,
-                            brief,
-                            agent,
-                            details,
-                            existing_document_id: document,
-                        },
-                    )?)?
-                } else {
-                    serde_json::to_string(&workspace.add_activity_with_details(
-                        &reference,
-                        &brief,
-                        agent.as_deref(),
-                        details.as_deref(),
-                        document.as_deref(),
-                    )?)?
+                match (reference, plan) {
+                    (_, Some(plan)) => {
+                        if request_id.is_some() {
+                            bare(retry::write(
+&mut workspace,
+                                request_id.as_deref(),
+                                WriteRequest::AddPlanUpdate {
+                                    plan_id: plan,
+                                    brief,
+                                    agent,
+                                    details,
+                                    existing_document_id: document,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.add_plan_update(
+                                &plan,
+                                &brief,
+                                agent.as_deref(),
+                                details.as_deref(),
+                                document.as_deref(),
+                            )?)?
+                        }
+                    }
+                    (Some(reference), None) => {
+                        if request_id.is_some() {
+                            bare(retry::write(
+&mut workspace,
+                                request_id.as_deref(),
+                                WriteRequest::AddActivityWithDetails {
+                                    reference,
+                                    brief,
+                                    agent,
+                                    details,
+                                    existing_document_id: document,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.add_activity_with_details(
+                                &reference,
+                                &brief,
+                                agent.as_deref(),
+                                details.as_deref(),
+                                document.as_deref(),
+                            )?)?
+                        }
+                    }
+                    (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
                 }
             }
             ActivityCommand::Edit {
                 reference,
                 id,
+                plan,
                 brief,
                 file,
                 agent,
                 request_id,
             } => {
+                let target = record_target(reference, id, plan);
                 let patch = ActivityPatch {
                     brief: read_brief(brief, file)?,
                     editing_agent: agent,
@@ -2448,31 +2681,83 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 if patch.brief.is_none() && patch.editing_agent.is_none() {
                     return Err("provide --brief or --file (or --agent) to change".into());
                 }
-                if request_id.is_some() {
-                    bare(workspace.write(
-                        request_id.as_deref(),
-                        WriteRequest::EditActivity {
-                            reference,
-                            id,
-                            patch,
-                        },
-                    )?)?
-                } else {
-                    serde_json::to_string(&workspace.edit_activity(&reference, &id, patch)?)?
+                match target {
+                    RecordTarget::Plan { plan, id } => {
+                        if request_id.is_some() {
+                            bare(retry::write(
+&mut workspace,
+                                request_id.as_deref(),
+                                WriteRequest::EditPlanUpdate {
+                                    plan_id: plan,
+                                    id,
+                                    patch,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.edit_plan_update(&plan, &id, patch)?)?
+                        }
+                    }
+                    RecordTarget::Ticket { reference, id } => {
+                        if request_id.is_some() {
+                            bare(retry::write(
+&mut workspace,
+                                request_id.as_deref(),
+                                WriteRequest::EditActivity {
+                                    reference,
+                                    id,
+                                    patch,
+                                },
+                            )?)?
+                        } else {
+                            serde_json::to_string(&workspace.edit_activity(&reference, &id, patch)?)?
+                        }
+                    }
                 }
             }
-            ActivityCommand::Delete { reference, id } => {
-                workspace.delete_activity(&reference, &id)?;
+            ActivityCommand::Delete {
+                reference,
+                id,
+                plan,
+            } => {
+                match record_target(reference, id, plan) {
+                    RecordTarget::Plan { plan, id } => workspace.delete_plan_update(&plan, &id)?,
+                    RecordTarget::Ticket { reference, id } => {
+                        workspace.delete_activity(&reference, &id)?
+                    }
+                }
                 ok()
             }
-            ActivityCommand::Show { reference, id } => {
-                serde_json::to_string(&workspace.activity(&reference, &id)?)?
-            }
+            ActivityCommand::Show {
+                reference,
+                id,
+                plan,
+            } => match record_target(reference, id, plan) {
+                RecordTarget::Plan { plan, id } => {
+                    serde_json::to_string(&workspace.plan_update(&plan, &id)?)?
+                }
+                RecordTarget::Ticket { reference, id } => {
+                    serde_json::to_string(&workspace.activity(&reference, &id)?)?
+                }
+            },
             ActivityCommand::List {
                 reference,
+                plan,
+                all: _,
+                updates,
                 limit,
                 offset,
-            } => serde_json::to_string(&workspace.activity_feed(&reference, limit, offset)?)?,
+            } => match (reference, plan) {
+                (_, Some(plan)) => {
+                    serde_json::to_string(&workspace.plan_record_feed(&plan, limit, offset, updates)?)?
+                }
+                (Some(reference), None) if updates => {
+                    serde_json::to_string(&workspace.activity_updates(&reference, limit, offset)?)?
+                }
+                (Some(reference), None) => {
+                    serde_json::to_string(&workspace.activity_feed(&reference, limit, offset)?)?
+                }
+                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+            },
         },
         Command::TrashList => serde_json::to_string(&workspace.list_trash()?)?,
         Command::Trash { reference, agent } => {
@@ -2506,7 +2791,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .mark_duplicate(&source, &canonical, agent.as_deref())
                 .map_err(|error| match error {
                     ticketd_core::Error::DuplicateDependencies => format!(
-                        "{error}; run `ticketd preview-duplicate {source} {canonical}`, then apply the reviewed decisions with `ticketd write` (mark_duplicate_reviewed, see docs/cli.md#duplicates)"
+                        "{error}; run `ticketd preview-duplicate {source} {canonical}`, then apply the reviewed decisions with `ticketd write` (mark_duplicate_reviewed, see https://ticketd.dev/docs/reference/cli#duplicates)"
                     ),
                     other => other.to_string(),
                 })?,
@@ -3279,6 +3564,92 @@ fn source_settings(
     Ok(values)
 }
 
+fn restore_workspace(
+    destination: Option<&Path>,
+    backup: &Path,
+    output: &mut impl Write,
+    warnings: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let restored = match destination {
+        Some(workspace) => ticketd_core::workspace_file(workspace)?,
+        None => ticketd_core::default_workspace_file()?,
+    };
+    let installation = match destination {
+        Some(workspace) => Workspace::restore(workspace, backup),
+        None => Workspace::restore_default(backup),
+    };
+    let outcome = RestoreOutcome::from_installation(installation)?;
+    let sync_warning = outcome.sync_warning();
+    let safety_backup = outcome.safety_backup;
+    if let Some(warning) = &sync_warning {
+        let _ = writeln!(
+            warnings,
+            "warning: The Workspace was restored to {}. {warning} Safety backup at {}.",
+            restored.path.display(),
+            safety_backup.display(),
+        );
+    }
+    writeln!(
+        output,
+        "{}",
+        serde_json::to_string(&output::Restored {
+            restored: restored.path,
+            safety_backup,
+            sync_warning,
+        })?
+    )?;
+    Ok(())
+}
+
+fn require_chat_id<'a>(origin: &'a Origin, subcommand: &str) -> Result<&'a str, String> {
+    origin
+        .chat_id
+        .as_deref()
+        .ok_or_else(|| format!("run `ticketd chat {subcommand}` from a ticketd Chat"))
+}
+
+fn chat_command(
+    output: &mut impl Write,
+    origin: &Origin,
+    command: ChatCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match command {
+        ChatCommand::Rename { title } => {
+            let id = require_chat_id(origin, "rename")?;
+            let chat = open_workspace()?.set_chat_title(id, Some(&title))?;
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({"id": chat.id, "title": chat.title})
+            )?;
+        }
+        ChatCommand::Link { target } => {
+            let id = require_chat_id(origin, "link")?;
+            let result = open_workspace()?.cli_chat_link(
+                id,
+                origin.call_id.as_deref(),
+                target.into_target(),
+            )?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+        ChatCommand::Unlink { target } => {
+            let id = require_chat_id(origin, "unlink")?;
+            let result = open_workspace()?.cli_chat_unlink(
+                id,
+                origin.call_id.as_deref(),
+                target.into_target(),
+            )?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+        ChatCommand::Links => {
+            let id = require_chat_id(origin, "links")?;
+            let result = open_workspace()?.cli_chat_links(id, origin.call_id.as_deref())?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+    }
+    Ok(())
+}
+
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
     // Integration tests run the real executable against a private database on every OS.
     // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
@@ -3317,10 +3688,51 @@ fn main() {
         eprintln!("error: {message}");
         let exit_code = if matches!(source, Some(SourceError::RefreshCanceled)) {
             130
+        } else if matches!(
+            error.downcast_ref::<ticketd_core::Error>(),
+            Some(ticketd_core::Error::InvalidChatLinkTarget(_))
+        ) {
+            2
         } else {
             1
         };
         std::process::exit(exit_code);
+    }
+}
+
+const MISSING_TARGET: &str = "give <TICKET> or --plan <ID>";
+const BOTH_TARGETS: &str = "give either <TICKET> or --plan <ID>, not both";
+
+/// Exit with clap's usage-error status (2) and message.
+fn usage_error(kind: ErrorKind, message: &str) -> ! {
+    use clap::CommandFactory;
+    Arguments::command().error(kind, message).exit()
+}
+
+/// The record an `activity` or `evidence` command with two optional positionals names.
+enum RecordTarget {
+    Ticket { reference: String, id: String },
+    Plan { plan: String, id: String },
+}
+
+/// With `--plan`, the one positional is the record ID; without it, both a ticket
+/// reference and an ID are required. Anything else is a usage error (exit code 2).
+fn record_target(
+    first: Option<String>,
+    second: Option<String>,
+    plan: Option<String>,
+) -> RecordTarget {
+    match (first, second, plan) {
+        (Some(id), None, Some(plan)) => RecordTarget::Plan { plan, id },
+        (Some(_), Some(_), Some(_)) => usage_error(ErrorKind::ArgumentConflict, BOTH_TARGETS),
+        (None, _, Some(_)) => usage_error(
+            ErrorKind::MissingRequiredArgument,
+            "give the record ID after --plan <ID>",
+        ),
+        (Some(reference), Some(id), None) => RecordTarget::Ticket { reference, id },
+        (Some(_), None, None) | (None, _, None) => {
+            usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET)
+        }
     }
 }
 
@@ -3333,7 +3745,8 @@ fn attachment_command(
         AttachmentCommand::Purge { id, confirm: _ } => {
             serde_json::to_string(&workspace.purge_attachment(&id)?)?
         }
-        AttachmentCommand::RemoveFromTicketd { id, request_id } => match workspace.write(
+        AttachmentCommand::RemoveFromTicketd { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RemoveRemoteAttachment { id },
         )? {
@@ -3344,14 +3757,16 @@ fn attachment_command(
             Some(id) => serde_json::to_string(&workspace.attachment_cleanup_review(&id)?)?,
             None => serde_json::to_string(&workspace.attachment_cleanup_reviews(limit, offset)?)?,
         },
-        AttachmentCommand::Quarantine { id, request_id } => match workspace.write(
+        AttachmentCommand::Quarantine { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::QuarantineAttachment { id },
         )? {
             WriteResult::Attachment(file) => serde_json::to_string(&file)?,
             _ => return Err("unexpected quarantine result".into()),
         },
-        AttachmentCommand::Restore { id, request_id } => match workspace.write(
+        AttachmentCommand::Restore { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RestoreAttachment { id },
         )? {
@@ -3394,7 +3809,8 @@ fn attachment_command(
             id,
             display_name,
             request_id,
-        } => match workspace.write(
+        } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RenameAttachment { id, display_name },
         )? {
@@ -3441,6 +3857,7 @@ fn attachment_command(
         AttachmentCommand::Add {
             path,
             ticket,
+            plan,
             name,
             request_id,
             local,
@@ -3499,20 +3916,32 @@ fn attachment_command(
                     format!("attachment stored as {}; ticket association failed: {error}. Reuse it with `ticketd attachment link {} {ticket}`", file.id, file.id)
                 })?;
             }
+            if let Some(plan) = plan {
+                workspace.set_plan_attachment(&plan, &file.id, true).map_err(|error| {
+                    format!("attachment stored as {}; Plan association failed: {error}. Reuse it with `ticketd attachment link {} --plan {plan}`", file.id, file.id)
+                })?;
+            }
             serde_json::to_string(&file)?
         }
         AttachmentCommand::List {
             ticket,
+            plan,
             limit,
             offset,
-        } => serde_json::to_string(&match ticket {
-            Some(ticket) => workspace
+        } => serde_json::to_string(&match (ticket, plan) {
+            (Some(ticket), _) => workspace
                 .ticket_attachments(&ticket)?
                 .into_iter()
                 .skip(offset as usize)
                 .take(limit.min(1000) as usize)
                 .collect(),
-            None => workspace.attachments(limit, offset)?,
+            (None, Some(plan)) => workspace
+                .plan_attachments(&plan)?
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit.min(1000) as usize)
+                .collect(),
+            (None, None) => workspace.attachments(limit, offset)?,
         })?,
         AttachmentCommand::Inspect { id } => serde_json::to_string(&workspace.attachment(&id)?)?,
         AttachmentCommand::Tags { id } => serde_json::to_string(&workspace.attachment_tags(&id)?)?,
@@ -3662,12 +4091,24 @@ fn attachment_command(
             discard_recovery: _,
         } => serde_json::to_string(&workspace.release_draft(&owner, revision)?)?,
         AttachmentCommand::Uri { id } => serde_json::to_string(&workspace.attachment_uri(&id)?)?,
-        AttachmentCommand::Link { id, ticket } => {
-            serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, true)?)?
-        }
-        AttachmentCommand::Detach { id, ticket } => {
-            serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, false)?)?
-        }
+        AttachmentCommand::Link { id, ticket, plan } => match (ticket, plan) {
+            (Some(ticket), _) => {
+                serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, true)?)?
+            }
+            (None, Some(plan)) => {
+                serde_json::to_string(&workspace.set_plan_attachment(&plan, &id, true)?)?
+            }
+            (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+        },
+        AttachmentCommand::Detach { id, ticket, plan } => match (ticket, plan) {
+            (Some(ticket), _) => {
+                serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, false)?)?
+            }
+            (None, Some(plan)) => {
+                serde_json::to_string(&workspace.set_plan_attachment(&plan, &id, false)?)?
+            }
+            (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+        },
         AttachmentCommand::Export { id, path } => {
             workspace.export_attachment(&id, &path)?;
             serde_json::to_string(&output::ExportedAttachment {
@@ -3685,5 +4126,54 @@ fn parse_relationship_kind(
         "related" => Ok(ticketd_core::RelationshipKind::Related),
         "discovered" => Ok(ticketd_core::RelationshipKind::Discovered),
         _ => Err("relationship kind must be related or discovered".into()),
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    #![allow(clippy::unwrap_used)] // A failed restore fixture must fail the test.
+
+    use super::*;
+
+    #[test]
+    fn restore_reports_the_installed_workspace_and_safety_copy_when_final_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let mut current = Workspace::open(&workspace).unwrap();
+        let recovered = current.create_ticket("In the backup").unwrap();
+        current.backup(&backup).unwrap();
+        let original = current.create_ticket("In the safety copy").unwrap();
+        drop(current);
+
+        ticketd_core::fail_final_restore_sync_for_test();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
+
+        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        let restored = PathBuf::from(reported["restored"].as_str().unwrap());
+        let safety = PathBuf::from(reported["safety_backup"].as_str().unwrap());
+        let sync_warning = reported["sync_warning"].as_str().unwrap();
+        assert_eq!(restored, workspace.canonicalize().unwrap());
+        assert!(sync_warning.contains("The final Workspace directory sync failed"));
+        assert!(sync_warning.contains("injected final restore sync failure"));
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("The Workspace was restored"));
+        assert!(stderr.contains(sync_warning));
+        assert!(stderr.contains(&safety.display().to_string()));
+
+        assert!(dir.path().join("workspace.sqlite3.restore.json").is_file());
+        let installed = Workspace::open(restored).unwrap();
+        assert_eq!(installed.list_tickets().unwrap().len(), 1);
+        assert_eq!(
+            installed.show_ticket(&recovered.reference).unwrap().title,
+            recovered.title,
+        );
+        let saved = Workspace::open(safety).unwrap();
+        assert_eq!(
+            saved.show_ticket(&original.reference).unwrap().title,
+            original.title,
+        );
     }
 }

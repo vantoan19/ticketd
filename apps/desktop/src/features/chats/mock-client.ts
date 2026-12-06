@@ -6,12 +6,16 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  type BackgroundTask,
+  type BackgroundTaskKind,
+  rankSchema,
   type ChatChange,
   type ChatClient,
   type ChatOverview,
   type ChatState,
   type ChatStatus,
   type ChatSummary,
+  type DocumentSelection,
   type FolderFile,
   type HarnessInfo,
   type HarnessOptions,
@@ -27,10 +31,16 @@ import {
   type ProblemKind,
   type ProjectFolder,
   type ProjectRef,
+  type SubAgentLinkedTicket,
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { canSteer, changeLine } from "@/features/chats/model";
+import {
+  canSteer,
+  changeLine,
+  joinResponseText,
+  stepWords,
+} from "@/features/chats/model";
 import {
   ticketAgentsSchema,
   type TicketAgent,
@@ -41,6 +51,18 @@ import {
   captureChatAttachment,
   type ChatAttachmentInput,
 } from "@/features/chats/composer-attachments";
+
+/** The checklist the native host would copy into the Document. */
+function planChecklist(plan: Extract<DocumentSelection, { kind: "plan" }>) {
+  const explanation = plan.explanation == null ? "" : `${plan.explanation}\n\n`;
+  const steps = plan.steps
+    .map(
+      ({ text, status }) =>
+        `- [${status === "completed" ? "x" : " "}] ${text}\n`,
+    )
+    .join("");
+  return explanation + steps;
+}
 
 /** Words for a condition that holds now and is not a failure; as the host says them. */
 const CONDITION_WORDS: Partial<Record<string, string>> = {
@@ -201,6 +223,13 @@ function firstChange(items: TranscriptItem[]) {
   return (last?.net ?? turn.flatMap((item) => item.changes)).at(0);
 }
 
+/** The kinds of background task that hold a Chat in Monitoring while they run. */
+export const HOLDS_MONITORING: ReadonlySet<BackgroundTaskKind> = new Set([
+  "command",
+  "mcp_task",
+  "workflow",
+]);
+
 /**
  * The host's ranked status (spec 21.3), simplified for fixtures: the mock has no
  * turns, so a Failed or finished Chat is unseen until it is opened.
@@ -282,14 +311,30 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
       "Interrupted",
       `${chat.harness.name} stopped mid-turn`,
     );
+  // The turn ended cleanly while finite background work runs: calm, never blocks Send.
+  const holding = chat.background_tasks.filter(
+    (task) => task.state === "running" && HOLDS_MONITORING.has(task.kind),
+  ).length;
+  if (holding > 0)
+    return make(
+      "monitoring",
+      "Monitoring",
+      `${holding} background ${holding === 1 ? "task" : "tasks"}`,
+    );
   const condition = problem && !problem.past && CONDITION_WORDS[problem.kind];
   if (condition) return make("idle", condition);
   // Sub-agents that lost contact when ticketd quit, until the next message tells the agent.
   const lost = chat.restart_notice?.sub_agents.length ?? 0;
-  if (lost > 0)
+  const lostTasks = chat.restart_notice?.background_tasks.length ?? 0;
+  if (lost > 0 || lostTasks > 0)
     return make(
       "idle",
-      `${lost} ${lost === 1 ? "sub-agent" : "sub-agents"} lost contact`,
+      [
+        lost > 0 && `${lost} ${lost === 1 ? "sub-agent" : "sub-agents"}`,
+        lostTasks > 0 && `${lostTasks} ${lostTasks === 1 ? "task" : "tasks"}`,
+      ]
+        .filter(Boolean)
+        .join(" and ") + " lost contact",
     );
   // The list row says what the main agent did, not a sub-agent.
   const main = items.filter((item) => !item.owner);
@@ -393,6 +438,8 @@ export type MockChatClient = ChatClient & {
   setHarnesses(harnesses: HarnessInput[]): void;
   /** What each harness reports it offers; a harness without an entry reports none. */
   options: Map<string, HarnessOptions>;
+  /** Log text by `${chatId}/${taskId}`, what `backgroundTaskOutput` reads. */
+  taskOutputs: Map<string, string>;
   /** What each createChat was asked with, in order. */
   created: Parameters<ChatClient["createChat"]>[0][];
   requestQuit(): void;
@@ -558,6 +605,8 @@ export function createMockChatClient(
     outputs?: Record<string, string>;
     /** The agents at work on each ticket, by ticket id. */
     ticketAgents?: Record<string, TicketAgentInput[]>;
+    /** Ticket links held by specific sub-agents (without linking the parent Chat). */
+    subAgentLinks?: { chatId: string; subAgentId: string; ticketId: string }[];
   } = {},
 ): MockChatClient {
   const now = seed.now ?? "2026-11-10T10:00:00Z";
@@ -581,6 +630,8 @@ export function createMockChatClient(
   );
   /** Chats the person marked unread: as the host, they keep their seen words. */
   const marked = new Set<string>();
+  const suppressedSubAgentLinks = new Set<string>();
+  const knownSubAgentTickets = new Map<string, SubAgentLinkedTicket>();
   const store = (entry: MockChat) =>
     chats.set(entry.chat.id, {
       chat: entry.chat,
@@ -598,6 +649,72 @@ export function createMockChatClient(
       ),
     });
   seed.chats?.forEach(store);
+  const resolveSeededTicket = (ticketId: string): SubAgentLinkedTicket => {
+    const fromRecord = (seed.records ?? []).find(
+      (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+        record.kind === "ticket" && record.id === ticketId,
+    );
+    if (fromRecord) {
+      return {
+        id: fromRecord.id,
+        reference: fromRecord.reference,
+        title: fromRecord.title,
+        status: fromRecord.status,
+        trashed: false,
+      };
+    }
+    for (const entry of chats.values()) {
+      const fromLink = entry.chat.links.find(
+        (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+          record.kind === "ticket" && record.id === ticketId,
+      );
+      if (fromLink) {
+        return {
+          id: fromLink.id,
+          reference: fromLink.reference,
+          title: fromLink.title,
+          status: fromLink.status,
+          trashed: false,
+        };
+      }
+    }
+    return {
+      id: ticketId,
+      reference: ticketId,
+      title: ticketId,
+      status: "Todo",
+      trashed: false,
+    };
+  };
+  for (const entry of chats.values()) {
+    for (const agent of entry.chat.sub_agents) {
+      for (const ticket of agent.linked_tickets ?? []) {
+        knownSubAgentTickets.set(ticket.id, ticket);
+      }
+    }
+  }
+  for (const item of seed.subAgentLinks ?? []) {
+    const entry = chats.get(item.chatId);
+    if (!entry) continue;
+    const ticket = resolveSeededTicket(item.ticketId);
+    knownSubAgentTickets.set(ticket.id, ticket);
+    entry.chat = {
+      ...entry.chat,
+      sub_agents: entry.chat.sub_agents.map((agent) => {
+        if (
+          agent.id !== item.subAgentId &&
+          agent.native_id !== item.subAgentId
+        ) {
+          return agent;
+        }
+        const existing = agent.linked_tickets ?? [];
+        if (existing.some((linked) => linked.id === ticket.id)) {
+          return agent;
+        }
+        return { ...agent, linked_tickets: [...existing, ticket] };
+      }),
+    };
+  }
 
   const get = (id: string) => {
     const found = chats.get(id);
@@ -649,9 +766,28 @@ export function createMockChatClient(
         .at(-1);
     const marker = items.at(-1)?.kind === "marker" ? last("marker") : undefined;
     const ticket = chat.links.find((link) => link.kind === "ticket");
+    const active = last("turn");
+    const runningStep =
+      active?.outcome === "active"
+        ? items
+            .flatMap((item) =>
+              item.kind === "steps" &&
+              !item.owner &&
+              item.turn_id === active.turn_id
+                ? item.steps
+                : [],
+            )
+            .filter((step) => step.state === "running")
+            .at(-1)
+        : undefined;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
+    const quiet = chat.background_tasks.filter(
+      (task) =>
+        task.state === "running" &&
+        (task.kind === "monitor" || task.kind === "daemon"),
+    ).length;
     return chatSummarySchema.parse({
       id: chat.id,
       title: chat.title,
@@ -674,9 +810,13 @@ export function createMockChatClient(
       first_ticket: ticket?.kind === "ticket" ? ticket.reference : null,
       retention: chat.retention,
       activity: chat.activity,
+      ...(runningStep && { current_step: stepWords(runningStep).label }),
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
+      // Running monitors and long-running tasks: the row's quiet count.
+      ...(quiet > 0 && { quiet_tasks: quiet }),
       muted: chat.muted,
+      ...(chat.pinned && { pinned: true }),
       problem: chat.problem?.kind ?? null,
       interruption:
         marker?.reason === "stopped"
@@ -861,6 +1001,31 @@ export function createMockChatClient(
     get(id)
       .chat.sub_agents.filter((agent) => agent.status === "running")
       .map((agent) => agent.id);
+  /**
+   * Ends the Chat's running background tasks that `owns` picks. `ticketd` is the
+   * cascade of a Trash or Quit; otherwise the person stopped them.
+   */
+  const stopTasks = (
+    id: string,
+    owns: (task: BackgroundTask) => boolean,
+    by: { reason: string } | "person" = "person",
+  ) => {
+    const at = new Date().toISOString();
+    patch(id, {
+      background_tasks: get(id).chat.background_tasks.map((one) =>
+        one.state === "running" && owns(one)
+          ? {
+              ...one,
+              state: "stopped",
+              stopped_by: by === "person" ? "person" : "ticketd",
+              ...(by !== "person" && { stop_reason: by.reason }),
+              ended_at: at,
+              stoppable: false,
+            }
+          : one,
+      ),
+    });
+  };
   /** With nothing left running, the Chat is at rest. */
   const restIfQuiet = (id: string) => {
     const { chat } = get(id);
@@ -1111,6 +1276,7 @@ export function createMockChatClient(
     ),
     created: [],
     readThroughs: [],
+    taskOutputs: new Map(),
     folderProjects: new Map(),
     projectFolders: new Map(),
     projectCheckouts: [],
@@ -1142,7 +1308,12 @@ export function createMockChatClient(
     requestQuit() {
       const stopping = {
         chats: [...chats.values()].filter(
-          (entry) => entry.chat.retention !== "trashed" && live(entry.chat),
+          (entry) =>
+            entry.chat.retention !== "trashed" &&
+            (live(entry.chat) ||
+              entry.chat.background_tasks.some(
+                (one) => one.state === "running",
+              )),
         ).length,
         runs: client.runsGoing,
       };
@@ -1325,6 +1496,16 @@ export function createMockChatClient(
     send: (id, text, links = [], files, edit) =>
       saveDraft(send, id, text, links, files, edit),
     captureAttachment: (file) => captureChatAttachment(file, 100 * 1024 * 1024),
+    onDroppedFiles: () => () => {},
+    captureDroppedFile: () =>
+      Promise.reject(
+        new ChatError("failed", "A native file drop is unavailable."),
+      ),
+    attachmentPreview: async () => ({ kind: "unsupported" }),
+    readLocalImage: async () => {
+      throw new ChatError("gone", "The image could not be found.");
+    },
+    fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),
@@ -1336,8 +1517,8 @@ export function createMockChatClient(
           agents.filter((agent) => agent.work?.id !== id),
         );
     },
-    linkedTo: async (link) =>
-      [...chats.values()]
+    linkedTo: async (link) => {
+      const direct = [...chats.values()]
         .filter(
           (entry) =>
             entry.chat.retention !== "trashed" &&
@@ -1345,14 +1526,159 @@ export function createMockChatClient(
               (item) => item.kind === link.kind && item.id === link.id,
             ),
         )
-        .map(summary)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        .map(summary);
+      const subRows: ChatSummary[] = [];
+      if (link.kind === "ticket") {
+        const pushSubAgent = (
+          entry: Stored,
+          agent: ChatState["sub_agents"][number],
+        ) => {
+          const agentKey = agent.native_id ?? agent.id;
+          if (
+            suppressedSubAgentLinks.has(
+              `${entry.chat.id}:${agentKey}:${link.id}`,
+            )
+          )
+            return;
+          const parent = summary(entry);
+          const pending = entry.items.find(
+            (it): it is Extract<TranscriptItem, { kind: "request" }> =>
+              it.kind === "request" &&
+              it.state === "pending" &&
+              it.owner === agent.id,
+          );
+          const subStatus: ChatSummary["status"] =
+            agent.status === "running"
+              ? pending
+                ? {
+                    rank: pending.request,
+                    unseen: false,
+                    word:
+                      pending.request === "approval"
+                        ? "Approval needed"
+                        : "Question",
+                    label:
+                      pending.request === "approval"
+                        ? "Approval needed"
+                        : "Question",
+                  }
+                : {
+                    rank: "working",
+                    unseen: false,
+                    word: "Working",
+                    label: "Working",
+                  }
+              : {
+                  rank: "idle",
+                  unseen: false,
+                  word:
+                    agent.status === "completed"
+                      ? "Completed"
+                      : agent.status === "failed"
+                        ? "Failed"
+                        : agent.status === "stopped"
+                          ? "Stopped"
+                          : "Contact lost",
+                  label:
+                    agent.status === "completed"
+                      ? "Completed"
+                      : agent.status === "failed"
+                        ? "Failed"
+                        : agent.status === "stopped"
+                          ? "Stopped"
+                          : "Contact lost",
+                };
+          subRows.push(
+            chatSummarySchema.parse({
+              ...parent,
+              turn_running: false,
+              tracked_main_turn: false,
+              legacy_ticket_request: null,
+              interruption: null,
+              problem: null,
+              problem_past: false,
+              activity:
+                agent.status === "running"
+                  ? pending
+                    ? "waiting"
+                    : "working"
+                  : "idle",
+              needs_you: agent.status === "running" && Boolean(pending),
+              updated_at:
+                agent.ended_at ?? agent.started_at ?? parent.updated_at,
+              status: subStatus,
+              sub_agent: {
+                id: agent.id,
+                title: agent.title,
+                status: agent.status,
+              },
+            }),
+          );
+        };
+        for (const entry of chats.values()) {
+          if (entry.chat.retention === "trashed") continue;
+          for (const agent of entry.chat.sub_agents) {
+            if (agent.linked_tickets?.some((t) => t.id === link.id)) {
+              pushSubAgent(entry, agent);
+            }
+          }
+        }
+      }
+      const seen = new Set<string>();
+      const order = rankSchema.options;
+      const compareCodepoint = (a: string, b: string) =>
+        a < b ? -1 : a > b ? 1 : 0;
+      return [...direct, ...subRows]
+        .filter((row) => {
+          const key = `${row.id}\0${row.sub_agent?.id ?? ""}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            order.indexOf(a.status.rank) - order.indexOf(b.status.rank) ||
+            b.updated_at.localeCompare(a.updated_at) ||
+            compareCodepoint(a.id, b.id) ||
+            (a.sub_agent ? 1 : 0) - (b.sub_agent ? 1 : 0) ||
+            compareCodepoint(a.sub_agent?.id ?? "", b.sub_agent?.id ?? ""),
+        );
+    },
     folderFiles: async (_folder, query) =>
       (seed.files ?? []).filter((file) =>
         file.path.toLowerCase().includes(query.trim().toLowerCase()),
       ),
     async removeQueued(id, queuedId) {
       removeQueued(id, queuedId);
+    },
+    async reorderQueued(id, expectedOrder, order) {
+      const chat = get(id).chat;
+      const queue = new Map(chat.queue.map((message) => [message.id, message]));
+      const current = [...queue.keys()];
+      if (
+        current.length === order.length &&
+        current.every((key, index) => key === order[index])
+      )
+        return;
+      if (
+        chat.retention === "trashed" ||
+        current.length !== expectedOrder.length ||
+        current.some((key, index) => key !== expectedOrder[index])
+      )
+        throw new ChatError(
+          "stale",
+          "The Chat queue changed; refresh it before reordering.",
+        );
+      if (
+        order.length !== queue.size ||
+        new Set(order).size !== queue.size ||
+        order.some((key) => !queue.has(key))
+      )
+        throw new ChatError(
+          "failed",
+          "The new order must include each queued message once.",
+        );
+      patch(id, { queue: order.map((key) => queue.get(key)!) });
     },
     async editQueued(id, queuedId) {
       const entry = get(id);
@@ -1437,8 +1763,28 @@ export function createMockChatClient(
     },
     async stop(id) {
       const entry = get(id);
-      if (!live(entry.chat)) return;
+      // Stop ends every running background task with the turn, or alone at rest.
+      const endTasks = () =>
+        patch(id, {
+          background_tasks: entry.chat.background_tasks.map((one) =>
+            one.state === "running"
+              ? {
+                  ...one,
+                  state: "stopped",
+                  stopped_by: "person",
+                  ended_at: new Date().toISOString(),
+                  stoppable: false,
+                }
+              : one,
+          ),
+        });
+      if (!live(entry.chat)) {
+        if (entry.chat.background_tasks.some((one) => one.state === "running"))
+          commit(entry, endTasks);
+        return;
+      }
       commit(entry, () => {
+        endTasks();
         const agents = runningAgents(id);
         if (entry.chat.turn_running === false) {
           // Only sub-agents run: Stop all ends them and says so below the reply.
@@ -1464,8 +1810,56 @@ export function createMockChatClient(
         throw new ChatError("stale", "That sub-agent is no longer running.");
       commit(entry, () => {
         stopAgents(id, [subAgent]);
+        // Its own background tasks stop with it; the Main Chat's and others' go on.
+        stopTasks(id, (task) => task.owner === subAgent);
         restIfQuiet(id);
       });
+    },
+    async stopBackgroundTask(id, taskId) {
+      const entry = get(id);
+      const task = entry.chat.background_tasks.find((one) => one.id === taskId);
+      if (task?.state !== "running")
+        throw new ChatError("stale", "That task is no longer running.");
+      if (!task.stoppable)
+        throw new ChatError("failed", "This harness can't stop one task.");
+      const at = new Date().toISOString();
+      commit(entry, () => {
+        patch(id, {
+          background_tasks: entry.chat.background_tasks.map((one) =>
+            one.id === taskId
+              ? {
+                  ...one,
+                  state: "stopped",
+                  stopped_by: "person",
+                  ended_at: at,
+                  stoppable: false,
+                }
+              : one,
+          ),
+        });
+        restIfQuiet(id);
+      });
+    },
+    async backgroundTaskOutput(id, taskId, offset = 0) {
+      const task = get(id).chat.background_tasks.find(
+        (one) => one.id === taskId,
+      );
+      if (!task) throw new ChatError("stale", "That task no longer exists.");
+      const bytes = new TextEncoder().encode(
+        client.taskOutputs.get(`${id}/${taskId}`) ?? "",
+      );
+      const from = Math.min(Math.max(0, offset), bytes.length);
+      return {
+        text: new TextDecoder().decode(bytes.slice(from)),
+        offset: from,
+        next_offset: bytes.length,
+        size: bytes.length,
+        truncated: false,
+        complete: task.state !== "running",
+      };
+    },
+    async sendSubAgent() {
+      throw new ChatError("failed", "This sub-agent does not accept messages.");
     },
     async answer(id, requestId, answer) {
       const request = get(id).items.find((item) => item.id === requestId);
@@ -1562,6 +1956,8 @@ export function createMockChatClient(
     async trash(id) {
       const entry = get(id);
       commit(entry, () => {
+        // Trash stops running background tasks first, with the Chat idle or not.
+        stopTasks(id, () => true, { reason: "trashed" });
         if (live(entry.chat)) halt(id, "stopped");
         patch(id, { retention: "trashed" });
       });
@@ -1595,6 +1991,62 @@ export function createMockChatClient(
         links: get(id).chat.links.filter(
           (item) => !(item.kind === link.kind && item.id === link.id),
         ),
+      });
+    },
+    async setSubAgentTicketLink(chatId, subAgentId, ticketId, present) {
+      const entry = get(chatId);
+      const matchesAgent = (agent: ChatState["sub_agents"][number]) =>
+        (agent.native_id ?? agent.id) === subAgentId || agent.id === subAgentId;
+      const target = entry.chat.sub_agents.find(matchesAgent);
+      if (!target) {
+        throw new ChatError(
+          "failed",
+          `No sub-agent ${subAgentId} in Chat ${chatId}.`,
+        );
+      }
+      const agentKey = target.native_id ?? target.id;
+      const suppressionKey = `${chatId}:${agentKey}:${ticketId}`;
+      for (const ticket of target.linked_tickets ?? []) {
+        knownSubAgentTickets.set(ticket.id, ticket);
+      }
+      if (!present) {
+        suppressedSubAgentLinks.add(suppressionKey);
+        patch(chatId, {
+          sub_agents: entry.chat.sub_agents.map((agent) =>
+            matchesAgent(agent)
+              ? {
+                  ...agent,
+                  linked_tickets: (agent.linked_tickets ?? []).filter(
+                    (ticket) => ticket.id !== ticketId,
+                  ),
+                }
+              : agent,
+          ),
+        });
+        return;
+      }
+      suppressedSubAgentLinks.delete(suppressionKey);
+      const seededRecord = (seed.records ?? []).find(
+        (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+          record.kind === "ticket" && record.id === ticketId,
+      );
+      const ticket: SubAgentLinkedTicket | undefined =
+        knownSubAgentTickets.get(ticketId) ??
+        (seededRecord && {
+          id: seededRecord.id,
+          reference: seededRecord.reference,
+          title: seededRecord.title,
+          status: seededRecord.status,
+          trashed: false,
+        });
+      if (!ticket) return;
+      patch(chatId, {
+        sub_agents: entry.chat.sub_agents.map((agent) => {
+          if (!matchesAgent(agent)) return agent;
+          const existing = agent.linked_tickets ?? [];
+          if (existing.some((item) => item.id === ticketId)) return agent;
+          return { ...agent, linked_tickets: [...existing, ticket] };
+        }),
       });
     },
     async resume(id, history) {
@@ -1668,10 +2120,54 @@ export function createMockChatClient(
         );
       client.openedFiles.push(path);
     },
-    async saveAsDocument(id, responseId, title) {
-      const response = get(id).items.find((item) => item.id === responseId);
-      if (response?.kind !== "response" && response?.kind !== "plan")
-        throw new ChatError("failed", "That response no longer exists.");
+    async saveAsDocument(id, itemId, title, selection) {
+      const items = get(id).items;
+      if (selection.kind === "response") {
+        const ids =
+          selection.sourceIds && selection.sourceIds.length > 0
+            ? selection.sourceIds
+            : [itemId];
+        if (ids[0] !== itemId || new Set(ids).size !== ids.length)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+        let assembled = "";
+        let previousIndex = -1;
+        let previousTurn: string | null | undefined;
+        for (const sourceId of ids) {
+          const index = items.findIndex((item) => item.id === sourceId);
+          const item = index >= 0 ? items[index] : undefined;
+          if (
+            item?.kind !== "response" ||
+            item.state !== "complete" ||
+            index <= previousIndex ||
+            (previousTurn != null && item.turn_id !== previousTurn)
+          )
+            throw new ChatError(
+              "document_source_not_saved",
+              "Wait for Chat history to save.",
+            );
+          assembled = joinResponseText(assembled, item.text);
+          previousIndex = index;
+          previousTurn = item.turn_id;
+        }
+        if (assembled !== selection.text)
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      } else {
+        const item = items.find((item) => item.id === itemId);
+        if (
+          item?.kind !== "plan" ||
+          planChecklist(item) !== planChecklist(selection)
+        )
+          throw new ChatError(
+            "document_source_not_saved",
+            "Wait for Chat history to save.",
+          );
+      }
       client.savedDocuments.push(title);
       return `document-${client.savedDocuments.length}`;
     },
@@ -1697,6 +2193,7 @@ export function createMockChatClient(
       entry.chat = { ...entry.chat, read_through: itemId };
     },
     setMuted: async (id, muted) => patch(id, { muted }),
+    setPinned: async (id, pinned) => patch(id, { pinned }),
     async setNotify(enabled) {
       client.notify = enabled;
     },
@@ -1710,8 +2207,10 @@ export function createMockChatClient(
     },
     async answerQuit(quit) {
       if (!quit) return;
-      for (const entry of chats.values())
+      for (const entry of chats.values()) {
+        stopTasks(entry.chat.id, () => true, { reason: "quit" });
         if (live(entry.chat)) halt(entry.chat.id, "quit");
+      }
       client.quit = true;
     },
   };

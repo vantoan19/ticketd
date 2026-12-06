@@ -1,5 +1,5 @@
 //! The agents at work on a ticket, for the ticket's label "{model} is working on this
-//! ticket" (spec #609, decisions 16 and 17; `docs/architecture.md`).
+//! ticket" (spec #609, decisions 16 and 17; `docs/internals/chats-automations.md`).
 //!
 //! Who counts: the main agent of a Chat linked to the ticket while its turn runs (waiting
 //! for its sub-agents or for the person is still running), and any agent, main or
@@ -342,6 +342,9 @@ impl<'a> Reader<'a> {
         for agent in self.workspace.ticket_writing_agents(reference)? {
             wanted.push((agent.chat_id, agent.sub_agent));
         }
+        for linked_sub in self.workspace.ticket_linked_sub_agents(ticket_id)? {
+            wanted.push((linked_sub.chat_id, Some(linked_sub.sub_agent_id)));
+        }
         for chat_id in linked {
             let Some(chat) = self.chats.iter().find(|chat| chat.id == chat_id) else {
                 continue;
@@ -425,6 +428,9 @@ impl<'a> Reader<'a> {
             }
         }
         for (id, reference) in self.workspace.tickets_with_running_writers()? {
+            tickets.insert(id, reference);
+        }
+        for (id, reference) in self.workspace.tickets_with_running_linked_sub_agents()? {
             tickets.insert(id, reference);
         }
         for attempt in &self.work {
@@ -556,6 +562,7 @@ mod tests {
             read_through: None,
             marked_unread: false,
             muted: false,
+            pinned: false,
             restart_notice: Vec::new(),
             created_at: String::new(),
         }

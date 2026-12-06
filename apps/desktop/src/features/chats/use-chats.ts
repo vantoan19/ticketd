@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  unavailableChatClient,
   useChatClient,
   type ChatOverview,
   type ChatSnapshot,
@@ -21,6 +22,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import type { createChatFileTabs } from "./chat-file-tabs";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 
 export type ChatFeature = {
@@ -29,6 +31,7 @@ export type ChatFeature = {
   revision: number;
   /** Changes when the Workspace is replaced, invalidating saved Chat reads. */
   workspaceGeneration?: number;
+  fileTabs?: ReturnType<typeof createChatFileTabs>;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
   /** The last Chat asked for from another view; `n` rises with each request. */
@@ -102,8 +105,14 @@ export function useLinkedChats(link: LinkRef | null) {
     chats: ChatSummary[];
     error: FailureDescription | null;
   } | null>(null);
-  // The link's Chats, read when the link changes (`key`).
-  const linkedChats = useEffectEvent(() => link && client.linkedTo(link));
+  // A view mounted without a Chat client (such as an isolated Ticket surface) resolves empty like `inbox-attention.tsx`.
+  const linkedChats = useEffectEvent(() =>
+    link
+      ? client === unavailableChatClient
+        ? Promise.resolve<ChatSummary[]>([])
+        : client.linkedTo(link)
+      : null,
+  );
   useEffect(() => {
     const asked = linkedChats();
     if (!asked) return;

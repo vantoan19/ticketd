@@ -41,6 +41,7 @@ pub enum Written {
     Submit(Submission),
     Respond(InteractionResponse),
     Interrupt(InterruptRequest),
+    StopTask(crate::StopBackgroundTaskRequest),
     Setting(SettingChange),
     Close(RuntimeGeneration),
 }
@@ -69,6 +70,9 @@ struct State {
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
+    stop_task_outcomes: VecDeque<crate::StopBackgroundTaskOutcome>,
+    child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
+    stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
     close_holds: VecDeque<oneshot::Receiver<()>>,
     opens: Vec<OpenRequest>,
@@ -141,6 +145,9 @@ impl FakeAdapter {
                 submit_write_holds: VecDeque::new(),
                 prompt_refusal_holds: VecDeque::new(),
                 interrupt_outcomes: VecDeque::new(),
+                stop_task_outcomes: VecDeque::new(),
+                child_interrupt_holds: VecDeque::new(),
+                stop_task_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
                 close_holds: VecDeque::new(),
                 opens: Vec::new(),
@@ -295,6 +302,11 @@ impl FakeAdapter {
 
     /// Scripts the outcome of the next interrupt that reaches the harness. Unscripted
     /// interrupts are acknowledged. No `TurnEnded` is emitted automatically.
+    /// The next `stop_background_task` answers `outcome` (otherwise `Asked`).
+    pub fn script_stop_task(&self, outcome: crate::StopBackgroundTaskOutcome) {
+        self.state().stop_task_outcomes.push_back(outcome);
+    }
+
     pub fn script_interrupt(&self, outcome: InterruptOutcome) {
         self.state().interrupt_outcomes.push_back(outcome);
     }
@@ -307,6 +319,20 @@ impl FakeAdapter {
     pub fn hold_next_close(&self) -> oneshot::Sender<()> {
         let (sender, receiver) = oneshot::channel();
         self.state().close_holds.push_back(receiver);
+        sender
+    }
+
+    /// The next `stop_background_task` is written, then waits for the sender before it answers.
+    pub fn hold_next_stop_task(&self) -> oneshot::Sender<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.state().stop_task_holds.push_back(receiver);
+        sender
+    }
+
+    /// Holds the next batch of child interrupts until the sender releases it.
+    pub fn hold_next_child_interrupts(&self) -> oneshot::Sender<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.state().child_interrupt_holds.push_back(receiver);
         sender
     }
 
@@ -400,6 +426,15 @@ impl FakeAdapter {
             (live.generation, live.events.clone())
         };
         events.send(RuntimeEvent { generation, kind }).await.is_ok()
+    }
+
+    /// Delivers a delayed frame without changing the current runtime's state.
+    pub async fn emit_delayed(&self, event: RuntimeEvent) -> bool {
+        let events = self.state().live.as_ref().map(|live| live.events.clone());
+        match events {
+            Some(events) => events.send(event).await.is_ok(),
+            None => false,
+        }
     }
 
     /// Kills the live process: emits `RuntimeLost`, ends the stream and makes later
@@ -665,6 +700,48 @@ impl HarnessRuntime for FakeRuntime {
             .unwrap_or(InterruptOutcome::Acknowledged)
     }
 
+    async fn stop_sub_agent(
+        &self,
+        request: crate::StopSubAgentRequest,
+    ) -> crate::StopSubAgentOutcome {
+        let mut state = self.fake.state();
+        match state.live_for(self.generation, request.generation) {
+            Ok(_) => crate::StopSubAgentOutcome::Asked,
+            Err(_) => crate::StopSubAgentOutcome::NotRunning,
+        }
+    }
+
+    async fn stop_background_task(
+        &self,
+        request: crate::StopBackgroundTaskRequest,
+    ) -> crate::StopBackgroundTaskOutcome {
+        let (hold, outcome) = {
+            let mut state = self.fake.state();
+            if let Err(refusal) = state.live_for(self.generation, request.generation) {
+                return crate::StopBackgroundTaskOutcome::NotSent(refusal);
+            }
+            state.written.push(Written::StopTask(request));
+            (
+                state.stop_task_holds.pop_front(),
+                state
+                    .stop_task_outcomes
+                    .pop_front()
+                    .unwrap_or(crate::StopBackgroundTaskOutcome::Asked),
+            )
+        };
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
+        outcome
+    }
+
+    async fn interrupt_sub_agents(&self, _generation: RuntimeGeneration) {
+        let hold = self.fake.state().child_interrupt_holds.pop_front();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
+    }
+
     /// The fake harness accepts every setting change that reaches it.
     async fn change_setting(&self, change: SettingChange) -> SettingOutcome {
         let reply = {
@@ -704,4 +781,57 @@ impl HarnessRuntime for FakeRuntime {
         }
         outcome
     }
+}
+
+/// Starts the ordinary Chat host with a small in-memory budget for pending observations.
+pub fn chat_host_with_pending_bytes(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    max_bytes: usize,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_observation_store(
+        open,
+        adapters,
+        None,
+        Box::new(crate::persistence::MemoryStore::with_bytes(max_bytes)),
+    )
+}
+
+/// Starts ChatHost with an in-memory observation store for tests that model a restart
+/// with overlapping hosts in the same process.
+pub fn chat_host_with_memory(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_observation_store(
+        open,
+        adapters,
+        None,
+        Box::new(crate::persistence::MemoryStore::default()),
+    )
+}
+
+/// Exercises the production journal with a small budget for pending observations.
+pub fn chat_host_with_durable_pending_bytes(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    max_bytes: usize,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_durable_store(open, adapters, None, max_bytes, None)
+}
+
+/// Runs the normal durable path and visits the process-exit seam between the
+/// Workspace commit and removal of the accepted journal entry.
+pub fn chat_host_before_journal_cleanup(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    before_cleanup: impl Fn(&ticketd_core::ChatObservationBatch) + Send + 'static,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_durable_store(
+        open,
+        adapters,
+        None,
+        crate::persistence::MAX_PENDING_BYTES,
+        Some(Box::new(before_cleanup)),
+    )
 }

@@ -108,7 +108,7 @@ async function show(
   return client;
 }
 
-test("a failed attachment save names its file and stays with it while another download finishes", async () => {
+test("an attachment export failure pauses with its tab while another export finishes", async () => {
   const notes = { id: "notes", name: "notes.txt", media_type: "text/plain" };
   const summary = {
     id: "summary",
@@ -140,29 +140,19 @@ test("a failed attachment save names its file and stays with it while another do
       () => new Promise<void>((resolve) => (finishSummary = resolve)),
     );
   const list = within(screen.getByRole("list", { name: "Sent attachments" }));
-  const saveNotes = list.getByRole("button", { name: "Save notes.txt" });
-  const saveSummary = list.getByRole("button", { name: "Save summary.txt" });
-  const notesRow = saveNotes.closest("li");
-  if (!notesRow) throw new Error("Missing notes attachment row.");
-  const notesTile = within(notesRow);
-
-  fireEvent.click(saveNotes);
-  fireEvent.click(saveSummary);
+  fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
+  const save = () => screen.getByRole("button", { name: "Export…" });
+  fireEvent.click(save());
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Main Chat" }));
+  fireEvent.click(list.getByRole("button", { name: "summary.txt" }));
+  fireEvent.click(save());
   await act(async () => failNotes(new Error("Writing failed")));
-  const alert = notesTile.getByRole("alert");
-  expect(alert.textContent).toContain("Couldn't save “notes.txt”.");
-  expect(saveNotes.getAttribute("aria-describedby")).toBe(alert.id);
-  expect(saveSummary.hasAttribute("aria-describedby")).toBe(false);
-  expect(saveSummary).toHaveProperty("disabled", true);
-
+  expect(save()).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("alert")).toBeNull();
   await act(async () => finishSummary());
-  expect(saveSummary).toHaveProperty("disabled", false);
-  expect(notesTile.getByRole("alert")).toBe(alert);
-  await act(async () => fireEvent.click(saveSummary));
-  expect(notesTile.getByRole("alert")).toBe(alert);
-
-  await act(async () => fireEvent.click(saveNotes));
-  expect(notesTile.queryByRole("alert")).toBeNull();
+  expect(save()).toHaveProperty("disabled", false);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "notes.txt" }));
+  expect(screen.getByRole("alert").textContent).toContain("export “notes.txt”");
 });
 
 /** A turn still running, so its rows show unfolded. */
@@ -310,6 +300,12 @@ test("a step row is one 20px line inside its 28px", () => {
 test("a long work-line label stays on one line and ends in an ellipsis", () => {
   expect(css).toMatch(
     /\.chat-fold > span \{[^}]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap/,
+  );
+});
+
+test("the working spinner in a Chat status line never shrinks when detail text overflows", () => {
+  expect(css).toMatch(
+    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > svg \{[^}]*flex: none;/,
   );
 });
 
@@ -485,26 +481,27 @@ test("reads and searches in a row are one 'Explored' row that opens to what they
   expect(screen.getByText("limiter", { selector: "code" })).toBeTruthy();
 });
 
-test("a file name opens the file; one that is gone becomes plain text and says so", async () => {
+test("a Read step file opens externally; one that is gone becomes plain text and says so", async () => {
   const client = await show(
     [
       {
         chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
         items: steps(
           {
-            kind: "edit",
+            kind: "read",
             target: "src/auth/index.ts",
             targets: [
               { text: "src/auth/index.ts" },
               { text: "src/api/index.ts" },
             ],
           },
-          { kind: "create", target: "old.ts", targets: [{ text: "old.ts" }] },
+          { kind: "read", target: "old.ts", targets: [{ text: "old.ts" }] },
         ),
       },
     ],
     { goneFiles: ["old.ts"] },
   );
+  fireEvent.click(button("Read 3 files"));
   const first = button("Open src/auth/index.ts");
   // Its folder comes before the name, muted, so two files of one name stay apart.
   expect(first.textContent).toBe("src/auth/index.ts");
@@ -538,7 +535,7 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
     added_lines: 3,
     removed_lines: 0,
   }).map((item) => transcriptItemSchema.parse(item));
-  await show([
+  const client = await show([
     {
       chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
       items,
@@ -554,6 +551,13 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
     screen.getByText("Applied the patch.", { selector: "pre" }),
   ).toBeTruthy();
   expect(screen.getByText("+3")).toBeTruthy();
+  const diff = vi.spyOn(client, "fileDiff");
+  fireEvent.click(button("Open src/a.ts"));
+  expect(
+    screen.getByRole("tab", { name: "a.ts", selected: true }),
+  ).toBeTruthy();
+  expect(diff).toHaveBeenCalledWith("c1", "src/a.ts", "s1");
+  expect(client.openedFiles).toEqual([]);
 });
 
 test("an opened bounded patch shows its full failure output with the named paths", async () => {
@@ -635,7 +639,7 @@ test("an opened command shows its whole output; until then the view has only its
   );
 });
 
-test("your message offers Copy, and its images are tiles: three, then +N", async () => {
+test("your message offers Copy and opens each of its images in a file tab", async () => {
   const image = (id: string) => ({
     id,
     display_name: `${id}.png`,
@@ -660,15 +664,13 @@ test("your message offers Copy, and its images are tiles: three, then +N", async
     },
   ]);
   expect(button("Copy message")).toBeTruthy();
-  const tiles = within(document.querySelector<HTMLElement>(".chat-tiles")!);
+  for (const image of ["a", "b", "c", "d", "e"])
+    expect(button(`Open image ${image}.png`)).toBeTruthy();
+  fireEvent.click(button("Open image e.png"));
   expect(
-    tiles.getAllByRole("button").map((tile) => tile.getAttribute("aria-label")),
-  ).toEqual([
-    "Open image a.png",
-    "Open image b.png",
-    "Open image c.png",
-    "Open 2 more images",
-  ]);
+    screen.getByRole("tab", { name: "e.png", selected: true }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 const suggestions: Suggestion[] = [

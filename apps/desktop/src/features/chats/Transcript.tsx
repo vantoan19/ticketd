@@ -4,6 +4,7 @@ import {
   Fragment,
   createContext,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -42,11 +43,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
+import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
+import { BackgroundTasksContext, useStepTask } from "./background-task-context";
+import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
-import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { TranscriptMarkdown } from "./ChatMarkdown";
+import { ChatSentAttachment, ChatWorkspaceImage } from "./ChatTranscriptMedia";
+import type { OpenChatFile } from "./chat-file-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -63,6 +69,7 @@ import {
   type ItemOf,
   type LinkedRecord,
   type SubAgent,
+  type ViewResponse,
 } from "@/features/chats/client";
 import { NoteCaption } from "@/features/chats/SubAgentNotices";
 import {
@@ -124,11 +131,17 @@ import {
   useReading,
 } from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
+import {
+  ChatSearchContext,
+  useChatSearchMarks,
+} from "@/features/chats/use-chat-search";
+import type { ChatSearchMatch } from "@/features/chats/chat-transcript-tools";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
 import {
   InSubAgent,
   SubAgentsContext,
 } from "@/features/chats/sub-agent-context";
+import { agentBranches } from "@/features/chats/sub-agents";
 
 /**
  * Opens a sub-agent's view by id, from the part that names it. `opener` is that
@@ -138,7 +151,7 @@ export type ShowSubAgent = (agent: string, opener: string) => void;
 
 /** What transcript items can ask of the Chat that owns them. Keep the object stable. */
 export type TranscriptActions = {
-  saveAsDocument: (response: ItemOf<"response">) => void;
+  saveAsDocument: (response: ViewResponse) => void;
   /** Saves a plan its turn left unfinished, as a checklist. */
   savePlan: (plan: ItemOf<"plan">) => void;
   /** Opens a file the turn changed; rejects with the reason it could not. */
@@ -148,6 +161,7 @@ export type TranscriptActions = {
   /** Opens a sub-agent from a line that names it ("Started by ... · Title"). */
   showSubAgent?: ShowSubAgent;
   exportAttachment: (file: ChatAttachment) => Promise<void>;
+  openPreview?: OpenChatFile;
 };
 
 const DELIVERY_CAPTION = {
@@ -240,11 +254,13 @@ function SentText({ text }: { text: string }) {
   );
 }
 
-function SentAttachment({
+export function SentAttachment({
   file,
+  variant = "secondary",
   exportAttachment,
 }: {
   file: ChatAttachment;
+  variant?: "secondary" | "ghost";
   exportAttachment: TranscriptActions["exportAttachment"];
 }) {
   const [save, setSave] = useState<
@@ -254,7 +270,7 @@ function SentAttachment({
   return (
     <li className="flex max-w-full min-w-0 flex-col items-end">
       <Button
-        variant="secondary"
+        variant={variant}
         size="xs"
         aria-label={`Save ${file.name}`}
         aria-describedby={save?.status === "failed" ? errorId : undefined}
@@ -271,7 +287,7 @@ function SentAttachment({
           );
         }}
       >
-        <Download aria-hidden /> {file.name}
+        <Download aria-hidden /> <span className="truncate">{file.name}</span>
       </Button>
       {save?.status === "failed" && (
         <p id={errorId} role="alert" className="chat-caption wrap-anywhere">
@@ -295,6 +311,7 @@ function UserMessage({
   exportAttachment: TranscriptActions["exportAttachment"];
 }) {
   const { opening, waiting, harness } = useContext(UserMessageContext);
+  const { chatId, preview } = useContext(ChatFilesContext);
   const caption =
     opening && item.delivery === "sending"
       ? ""
@@ -304,6 +321,7 @@ function UserMessage({
   const text = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [more, setMore] = useState(false);
+  const found = useContext(ChatSearchContext)?.active?.anchor === item.id;
   // Measured again whenever the message's width changes: a pane narrowed after
   // the message was shown clamps it, and then it needs Show more. Decided by
   // rendered lines, not pixels: a mention chip overflows its line by 2px and
@@ -321,13 +339,29 @@ function UserMessage({
   return (
     <div className="chat-you-part">
       <Arrives id={item.id} className="flex flex-col items-end">
-        {item.images && item.images.length > 0 && (
-          <ImageTiles images={item.images} />
-        )}
+        {item.images &&
+          item.images.length > 0 &&
+          (preview ? (
+            <div className="flex max-w-full flex-col items-end gap-2">
+              {item.images.map((image) => (
+                <ChatWorkspaceImage
+                  key={image.id}
+                  image={image}
+                  onOpen={preview}
+                />
+              ))}
+            </div>
+          ) : (
+            <ImageTiles images={item.images} />
+          ))}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
-              <div ref={text} data-clamped={more ? undefined : ""}>
+              <div
+                ref={text}
+                data-chat-search={item.id}
+                data-clamped={more || found ? undefined : ""}
+              >
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
@@ -343,13 +377,22 @@ function UserMessage({
             className="flex max-w-full flex-wrap justify-end gap-1"
             aria-label="Sent attachments"
           >
-            {item.attachments.map((file) => (
-              <SentAttachment
-                key={file.id}
-                file={file}
-                exportAttachment={exportAttachment}
-              />
-            ))}
+            {item.attachments.map((file) =>
+              preview && chatId ? (
+                <ChatSentAttachment
+                  key={file.id}
+                  file={file}
+                  chatId={chatId}
+                  onOpen={preview}
+                />
+              ) : (
+                <SentAttachment
+                  key={file.id}
+                  file={file}
+                  exportAttachment={exportAttachment}
+                />
+              ),
+            )}
           </ul>
         )}
         {long && (
@@ -383,9 +426,9 @@ const Response = memo(function Response({
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <div className="chat-ai">
+        <div className="chat-ai" data-chat-search={item.id}>
           <span className="sr-only">{harness}: </span>
-          <MarkdownDocument source={item.text} chunkStarts={chunkStarts} />
+          <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </div>
         {item.state === "partial" && (
           <p className="chat-fine">
@@ -408,7 +451,7 @@ function ReplyActions({
   readOnly,
   actions,
 }: {
-  item: ItemOf<"response">;
+  item: ViewResponse;
   readOnly: boolean;
   actions: TranscriptActions;
 }) {
@@ -487,9 +530,10 @@ function StepDetail({
   const words = stepWords(step);
   // Opened, a command shows exactly what ran.
   const command = step.kind === "run" ? step.command : undefined;
-  const { folder, output: readOutput } = useContext(ChatFilesContext);
+  const { folder, output: readOutput, preview } = useContext(ChatFilesContext);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
+  const diff = step.kind === "edit" || step.kind === "create";
   // The targets of these are folders and files: the folder muted, the name in ink.
   const pathKind =
     (step.kind === "read" && step.variant === "list") || step.kind === "delete";
@@ -523,6 +567,20 @@ function StepDetail({
           id={id}
           command={command}
           output={output}
+          onOpen={
+            preview &&
+            ((content, opener) =>
+              preview(
+                {
+                  kind: "output",
+                  id: step.sourceKeys?.[0] ?? toolId ?? id,
+                  title: command.split("\n", 1)[0] || "Command output",
+                  output: content,
+                  ...(toolId && output === step.output && { toolId }),
+                },
+                opener,
+              ))
+          }
         />
       ) : (
         <>
@@ -531,7 +589,12 @@ function StepDetail({
               {step.explored.files.map((target, index) => (
                 <li key={`file-${index}`}>
                   {files ? (
-                    <FileName path={target.text} onFailed={setFailure} />
+                    <FileName
+                      path={target.text}
+                      onFailed={setFailure}
+                      diff={diff}
+                      toolId={step.toolId}
+                    />
                   ) : (
                     <PathCode path={target.text} />
                   )}
@@ -557,12 +620,18 @@ function StepDetail({
             </ul>
           ) : (
             (targets.length > 2 ||
-              (step.omitted_files && targets.length > 0)) && (
+              ((step.omitted_files || (preview && diff)) &&
+                targets.length > 0)) && (
               <ul>
                 {targets.map((target, index) => (
                   <li key={index}>
                     {files ? (
-                      <FileName path={target.text} onFailed={setFailure} />
+                      <FileName
+                        path={target.text}
+                        onFailed={setFailure}
+                        diff={diff}
+                        toolId={step.toolId}
+                      />
                     ) : pathKind ? (
                       <PathCode path={target.text} />
                     ) : (
@@ -674,23 +743,34 @@ export const StepRow = memo(function StepRow({
   const clock =
     running && now - started >= 1000 ? duration(now - started) : undefined;
   const [failure, setFailure] = useState("");
+  // The first step of the item that started a background task carries its badge.
+  const task = useStepTask(
+    step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
+  );
+  const { preview: openFile } = useContext(ChatFilesContext);
   const detail =
-    Boolean(step.explored) ||
-    (step.kind === "run" && Boolean(step.command)) ||
-    Boolean(step.output) ||
-    (step.targets?.length ?? 0) > 2 ||
-    Boolean(step.omitted_files && step.targets?.length) ||
-    Boolean(words.detail || step.result || step.truncated);
+    !task &&
+    (Boolean(step.explored) ||
+      (step.kind === "run" && Boolean(step.command)) ||
+      Boolean(step.output) ||
+      (step.targets?.length ?? 0) > 2 ||
+      Boolean(step.omitted_files && step.targets?.length) ||
+      Boolean(words.detail || step.result || step.truncated));
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
-  const Icon = call
-    ? TICKETD_ICONS[call.verb]
-    : STEP_ICONS[step.explored ? "read" : step.kind];
+  // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
+  const Icon = task
+    ? KIND_ICONS[task.kind]
+    : call
+      ? TICKETD_ICONS[call.verb]
+      : STEP_ICONS[step.explored ? "read" : step.kind];
   const anchor = anchorGroup("step", step.sourceKeys ?? []);
   const line = (
     <RowLine
       line={
+        // The badge sits one 6px gap after the words, as the design's flex row does.
+        Boolean(task && openFile) ||
         words.parts.some((part) => part.command) ||
         // A file or a pattern the step named: its row keeps to one line, and the
         // names give way before the verb and the outcome do.
@@ -728,7 +808,12 @@ export const StepRow = memo(function StepRow({
           <Fragment key={index}>
             {index > 0 && part.text !== "," && " "}
             {file >= 0 ? (
-              <FileName path={part.text} onFailed={setFailure} />
+              <FileName
+                path={part.text}
+                onFailed={setFailure}
+                diff={step.kind === "edit" || step.kind === "create"}
+                toolId={step.toolId}
+              />
             ) : part.path ? (
               <PathCode path={part.text} />
             ) : part.command ? (
@@ -744,7 +829,10 @@ export const StepRow = memo(function StepRow({
       {words.suffix ? (
         // The dot and the outcome stay together when a crowded row wraps.
         <span className="chat-step-suffix">
-          <span aria-hidden> · </span>
+          <span aria-hidden data-chat-search-text>
+            {" "}
+            ·{" "}
+          </span>
           <span
             data-outcome={words.suffix.outcome ? "" : undefined}
             className={words.suffix.diffstat ? "chat-file-counts" : undefined}
@@ -754,6 +842,21 @@ export const StepRow = memo(function StepRow({
         </span>
       ) : (
         clock && <span aria-hidden="true"> · {clock}</span>
+      )}
+      {task && openFile && (
+        <BackgroundTaskBadge
+          task={task}
+          onOpen={(opener) =>
+            openFile(
+              {
+                kind: "background-task",
+                taskId: task.id,
+                title: task.title || task.command || "Background task",
+              },
+              opener,
+            )
+          }
+        />
       )}
       {decision && (
         <span id={described} className="sr-only">
@@ -768,6 +871,7 @@ export const StepRow = memo(function StepRow({
       type="button"
       className="chat-steps"
       {...anchor}
+      data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
@@ -789,6 +893,7 @@ export const StepRow = memo(function StepRow({
     <div
       className="chat-steps"
       {...anchor}
+      data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
       tabIndex={decision ? 0 : undefined}
@@ -909,7 +1014,11 @@ function Receipt({ item }: { item: ItemOf<"request"> }) {
 /** What ticketd says, not the harness: a smaller muted line with a marker. */
 function Note({ item }: { item: ItemOf<"marker"> }) {
   return (
-    <p className="chat-line chat-note" data-anchor={`note:${item.id}`}>
+    <p
+      className="chat-line chat-note"
+      data-anchor={`note:${item.id}`}
+      data-chat-search={item.id}
+    >
       <Info size={14} aria-hidden />
       <span>
         <span className="sr-only">ticketd: </span>
@@ -1051,6 +1160,7 @@ function StretchView({
   live,
   open: always,
   revealed,
+  found,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1062,6 +1172,7 @@ function StretchView({
   open: boolean;
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
+  found?: boolean | undefined;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
@@ -1085,7 +1196,7 @@ function StretchView({
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
   const bare = always || (toggled === undefined && kept);
-  const open = bare || toggled === true;
+  const open = bare || toggled === true || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -1140,7 +1251,7 @@ function StretchView({
             role="group"
             aria-labelledby={rowId}
           >
-            {explored ? (
+            {explored && !found ? (
               <StepDetail
                 id={`${bodyId}-files`}
                 step={explored}
@@ -1156,8 +1267,8 @@ function StretchView({
 }
 
 /**
- * What a folded turn keeps visible under its work line, in order: receipts and
- * notes, and its sub-agents as one group, so delegated work is never hidden
+ * What a folded turn keeps visible under its work line, in order: receipts,
+ * notes and background task Steps, and its sub-agents as one group, so delegated work is never hidden
  * behind "Worked for 30s".
  */
 function KeptRows({
@@ -1167,10 +1278,18 @@ function KeptRows({
   rows: TurnRow[];
   children: (row: TurnRow) => ReactNode;
 }) {
+  // Sub-agents and background Steps are work, so they sit at the work's indent under
+  // the line; receipts and notes stay at the column's edge.
+  const indented = (row: TurnRow) =>
+    row.kind === "sub_agent" || row.kind === "step";
   const groups: TurnRow[][] = [];
   for (const row of rows) {
     const last = groups.at(-1);
-    if (last && (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent"))
+    if (
+      last &&
+      indented(last[0]!) === indented(row) &&
+      (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent")
+    )
       last.push(row);
     else groups.push([row]);
   }
@@ -1185,7 +1304,14 @@ function KeptRows({
         {group.map(children)}
       </div>
     ) : (
-      <div key={group[0]?.key} className="chat-turn-rows">
+      <div
+        key={group[0]?.key}
+        className={
+          indented(group[0]!)
+            ? "chat-turn-rows chat-subagent-kept"
+            : "chat-turn-rows"
+        }
+      >
         {group.map(children)}
       </div>
     ),
@@ -1216,6 +1342,7 @@ const TurnView = memo(function TurnView({
   readOnly,
   actions,
   live,
+  searched,
 }: {
   turn: Turn;
   chatId: string;
@@ -1223,6 +1350,7 @@ const TurnView = memo(function TurnView({
   readOnly: boolean;
   actions: TranscriptActions;
   live: boolean;
+  searched?: ChatSearchMatch | undefined;
 }) {
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
@@ -1242,9 +1370,19 @@ const TurnView = memo(function TurnView({
   );
   // A turn seen running here fades its fold row in when it ends; history doesn't.
   const [endsHere] = useState(turn.live);
+  // A background task's Step row stays under the folded work line like a
+  // sub-agent row (design decision 10).
+  const { tasks: backgroundTasks } = useContext(BackgroundTasksContext);
+  const keeps = (each: TurnRow) =>
+    each.kept === true ||
+    (each.kind === "step" &&
+      Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
+      backgroundTasks.some((task) => task.tool_id === each.step.toolId));
+  // Their Steps still count as work the line folds; they just stay visible beneath it.
   const folds = turn.rows.some((row) => row.kept !== true);
   const showRow = !turn.live && folds;
-  const open = !showRow || (toggled ?? (turn.unconfirmed || kept));
+  const open =
+    !showRow || Boolean(searched) || (toggled ?? (turn.unconfirmed || kept));
   const toggle = () => {
     const next = !open;
     toggles.set(key, next);
@@ -1276,8 +1414,10 @@ const TurnView = memo(function TurnView({
         readOnly={readOnly}
         actions={actions}
         live={rowLive}
-        open={turn.unconfirmed}
+        // A stretch of only background task Steps has nothing to summarise: they stay visible.
+        open={turn.unconfirmed || block.rows.every(keeps)}
         revealed={revealed}
+        found={searched?.stretch === block.key}
       />
     ) : (
       row(block)
@@ -1288,7 +1428,11 @@ const TurnView = memo(function TurnView({
   return (
     // One unit: its parts sit 12px apart, and 40px separates it from what
     // follows, where its reply actions show.
-    <div className="chat-turn-unit" data-seen={turn.ids.at(-1)}>
+    <div
+      className="chat-turn-unit"
+      data-chat-jump={turn.key}
+      data-seen={turn.ids.at(-1)}
+    >
       {work && (
         <div
           ref={part}
@@ -1334,10 +1478,8 @@ const TurnView = memo(function TurnView({
             </div>
           ) : (
             // Collapsed, receipts and notes sit under the turn row in order.
-            turn.rows.some((row) => row.kept === true) && (
-              <KeptRows rows={turn.rows.filter((each) => each.kept === true)}>
-                {row}
-              </KeptRows>
+            turn.rows.some(keeps) && (
+              <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
             )
           )}
         </div>
@@ -1382,6 +1524,7 @@ const TurnView = memo(function TurnView({
             item={turn.files}
             commandEdits={turn.commandEdits ?? false}
             onOpen={actions.openFile}
+            onPreview={actions.openPreview}
           />
         </div>
       )}
@@ -1496,6 +1639,7 @@ const Item = memo(function Item({
           item={item}
           commandEdits={false}
           onOpen={actions.openFile}
+          onPreview={actions.openPreview}
         />
       );
     case "user":
@@ -1554,7 +1698,12 @@ function StartedLine({
   onOpen: ShowSubAgent | undefined;
 }) {
   return (
-    <div className="chat-part" data-kind="started" data-anchor="">
+    <div
+      className="chat-part"
+      data-kind="started"
+      data-anchor=""
+      data-chat-jump={opener}
+    >
       <p className="chat-started">
         <span className="chat-row-icon" aria-hidden="true">
           <CornerDownRight size={16} />
@@ -1834,24 +1983,39 @@ export function Transcript({
   onPick?: (id: string, include: boolean) => void;
   newFrom?: string | undefined;
   markerRef?: Ref<HTMLDivElement>;
-  contentRef?: Ref<HTMLDivElement>;
+  contentRef?: (element: HTMLDivElement | null) => void;
 }) {
   const harness = chat.harness.name;
   const readOnly = readOnlyView || chat.retention === "trashed";
   const client = useChatClient();
+  const searchable = useRef<HTMLDivElement>(null);
+  const connectContent = useCallback(
+    (element: HTMLDivElement | null) => {
+      searchable.current = element;
+      contentRef?.(element);
+    },
+    [contentRef],
+  );
+  const { jump } = useReading();
+  const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
   const folder = chat.folder.name;
+  const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
+  const preview = actions.openPreview;
   const files = useMemo(
     () => ({
       folder,
+      chatId,
+      ...(!missing && { folderPath }),
+      ...(preview && { preview }),
       // With the folder missing there is nothing to open.
       ...(!missing && {
         open: (path: string) => client.openFile(chatId, path),
       }),
       output: (toolId: string) => client.stepOutput(chatId, toolId),
     }),
-    [client, chatId, folder, missing],
+    [client, chatId, folder, folderPath, missing, preview],
   );
   // Every chat change brings new arrays; the value moves only when the links
   // read differently, so the rows reading them are not drawn again.
@@ -1889,9 +2053,13 @@ export function Transcript({
     () => ({ opening, waiting, harness }),
     [opening, waiting, harness],
   );
+  const subAgentBranch = useMemo(
+    () => agentBranches(chat.sub_agents, []).branchOf,
+    [chat.sub_agents],
+  );
   if (picked)
     return (
-      <div className="chat-col" ref={contentRef}>
+      <div className="chat-col" ref={connectContent}>
         {lead}
         {items.map(
           (item) =>
@@ -1952,11 +2120,11 @@ export function Transcript({
   );
   return (
     <ArrivalsContext value={arrivals}>
-      <SubAgentsContext value={chat.sub_agents}>
+      <SubAgentsContext value={subAgentBranch}>
         <ChatFilesContext.Provider value={files}>
           <SentLinksContext.Provider value={sentLinks}>
             <UserMessageContext.Provider value={userMessages}>
-              <div className="chat-col" ref={contentRef}>
+              <div className="chat-col" ref={connectContent}>
                 {empty && !readOnly && (
                   <p className="chat-empty">Say what you want done.</p>
                 )}
@@ -2006,6 +2174,11 @@ export function Transcript({
                         readOnly={readOnly}
                         actions={actions}
                         live={live}
+                        searched={
+                          selectedMatch?.turn === part.turn.key
+                            ? selectedMatch
+                            : undefined
+                        }
                       />
                     </Fragment>
                   ) : (
@@ -2015,6 +2188,7 @@ export function Transcript({
                         className="chat-part"
                         data-kind={part.item.kind}
                         data-anchor={part.item.id}
+                        data-chat-jump={part.item.id}
                         data-seen={part.item.id}
                       >
                         <Item

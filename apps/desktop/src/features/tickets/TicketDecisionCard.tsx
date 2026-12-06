@@ -298,6 +298,7 @@ export function TicketDecisionCard({
       <DecisionPanel
         state={agentCardName(agentState)}
         stateKey={agentState.kind}
+        working={agentState.kind === "working"}
         cardRef={card}
       >
         {agentContent}
@@ -655,12 +656,14 @@ function ReviewHandoffNote({
 export function DecisionPanel({
   state,
   stateKey = state,
+  working = false,
   variant = "well",
   cardRef,
   children,
 }: {
   state: string;
   stateKey?: string;
+  working?: boolean;
   variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
@@ -669,6 +672,7 @@ export function DecisionPanel({
     <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
+        data-working={working ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
         aria-label={state}

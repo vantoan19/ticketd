@@ -1,0 +1,72 @@
+# Shared components and interaction contracts
+
+Shared primitives and slot compositions live in [`apps/desktop/src/components/ui/`](../../apps/desktop/src/components/ui/) (Levels 1–2); ticketd-aware recipes live in [`apps/desktop/src/features/`](../../apps/desktop/src/features/) (Level 3).
+
+## Rules that keep the system small
+
+- **Check the catalog first:** Extend an existing component with a named variant or size before creating a near-duplicate; never give two components the same name.
+- **Earn promotion:** Build new UI inside the feature that needs it; promote to Level 3 on a second real use with the same meaning, and into `components/ui/` only when it carries zero ticketd domain words.
+- **Variants vs. separate components:** Add a variant when anatomy and behavior stay identical and only function/tone differs; otherwise create a dedicated component or recipe.
+- **Narrow APIs:** Pass content via `children` or named slots; restrict props to design-decided enums (`variant`, `size`, leading icon).
+- **Radix and token discipline:** Copy Radix-backed shadcn/ui primitives and restyle solely with semantic tokens. Keep feature stylesheets to layout (`position`, `size`, `spacing`, `grid`); shared visual roles live in `components/ui/surface-roles`. Never use `!important` to override shared controls.
+
+## Shared component catalog
+
+- **Inline indicators & identity:** `Badge` (`tag`, `source`, `doc`, `record`, `filter`), `FilterChip`, `Reference` (13/20 mono), `Count` (tabular caption with crossfade), `Progress` (64px named bar, forced-colors safe), `StatusDot` + `StatusLabel`, `RecordLink` (`1px --interactive` underline; unresolvable references stay plain mono; `[[T-KQ8]]` renders without brackets), `Time` (focusable `<time>` with exact-time tooltip; formatting owned by `lib/format.ts`).
+- **Buttons, keys, & inputs:** `Button`, `ButtonKeyHint` (boxless inline 12px mono), `IconButton`, `CopyButton` (2s check + `"Copied"` tooltip), `Kbd` (`inverted` in tooltips; boxed in docs/footers), `KeyChords` (platform glyphs from `lib/shortcuts.ts`), `Input` (including `inline` in-place title/purpose edit), `SearchInput` (fixed width, inner icon, custom clear button), `Switch`, `SegmentedControl` (equal-width grid with gliding thumb, unique highlight id per instance), `ChoiceTiles` (Radix RadioGroup of 2–3 column tiles or 64px hairline rows).
+- **Structure & headers:** `PaneHeader` (48px non-wrapping header with `20px` leading / `10px` trailing inset, collapsing `PaneHeaderButton`s below `420px`, inline Search expansion, and `ReturnCrumb` slot), `PageHeader` & `ManagementPage` (960px column on 24px gutter), `SectionHeader` (heading + count + actions), `Card` & `CardFooter`, `Item` (36px section row), `IconTile` (40px recessed tile + 20px icon), `Steps` (numbered timeline or `settings` radius-12 list), `CommandBlock` (unselectable `$` prompt, `--syntax-keyword` placeholders, Copy).
+- **Lists, disclosures, & timelines:** `Timeline`, `CommentRow`, `EventRow` (connected 2px line for Activity and external conversations), `Disclosure` (replaces raw `<details>`, 16px chevron, one level), `Clamp` (line-measured ~8-line clamp), `PathText` (name + middle-elided folder + full-path tooltip), `Pager` (`"Show 50 more"`), `Skeleton` (still, 300ms delay, `--dur-sheen`), `FileCard`, `FileGrid`, and `ViewBar` (`features/attachments`, 40px floating viewer bar).
+- **Feedback & overlays:** `Alert` (`neutral`, `attention`, `error`; `compact` single row), `EmptyState` (`block` top-anchored 48px down, `inline`, `hint`; copy from `lib/empty-copy.ts`), `StatusLine` (one transient 40px pane-bottom bar), `FloatingPromptCard` (persistent bottom-right update card), `OverlayBoundary` (constrains menus/popovers inside the panel or pane), `ConfirmPopover` (300px `role="alertdialog"` anchored confirmation), `ChoiceList`, `Picker`, `TagPicker`, `TicketPicker`, `RecordPicker`, `DialogShell`, `DialogContent` (`viewer` only).
+
+## Control and state recipes
+
+| State          | Contract                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| Rest           | Clear label, semantic surface/foreground, stable geometry                                  |
+| Hover          | Subtle neutral fill/border change; zero scale or translation                               |
+| Keyboard focus | Outline-only ring independent of hover and selection                                       |
+| Pressed / open | `--accent` fill with semantic `aria-expanded` / `aria-pressed`                             |
+| Disabled       | Native disabled semantics, readable `--disabled-foreground` (no opacity fade), explain why |
+| Pending        | Preserve button width, show progress text/icon, prevent duplicate submit, retain draft     |
+| Invalid        | `FieldError` + `aria-invalid`; never rely on red outline alone                             |
+| Failure        | Actionable local error with Retry where viable; never fake saved state                     |
+| Success        | Updated value and quiet confirmation; never toast autosaves                                |
+
+- **Forms & layering:** Always provide persistent labels (placeholders are examples only) and align full-width inputs with trailing actions. Never mix unstyled native `<select>` elements with themed controls. Escape dismisses only the frontmost overlay without discarding drafts: caret-anchored slash/insert popovers consume Escape inside editors; Failure Details consumes Escape before its parent status line or dialog; one action never spawns stacked overlapping editors.
+
+## Paper & Dot and Edge-to-Edge Hairline footers
+
+All popovers, dialogs, sheets, floating prompts, and actionable/summary cards share one placement grammar:
+
+- **Paper & Dot:** Neutral surfaces (`default`, `outline`, `ghost`, `destructive`) with semantic meaning carried solely by `StatusDot` and `14px` colored icons (`--icon-positive`, `--icon-caution`, `--destructive`, `--link-foreground`). Pure dismissals (`Cancel`, `Close`, `Not now`, `Later`) are text-only.
+- **Edge-to-Edge Hairline footer (F2):** Full-bleed `inset 0 1px 0 var(--group-hairline)` over a transparent footer strip (`CardFooter`, `PopoverFooter`, `DialogShell`, floating prompts, editor sheets): `10px 16px` padding on compact surfaces, `11px 20px` on wide cards/dialogs/sheets. (`--footer-band` remains only for purpose-built Board cards.)
+- **Universal Bottom-Right Primary placement matrix:** Quiet utilities, escapes, links, switches, status notes, and isolated destructive escapes anchor **bottom-left (`leading`)**; secondary and single primary commit actions anchor **bottom-right (`trailing`)**:
+
+| Action count   | Narrow popover / floating prompt (≤ 340px)                              | Wide actionable card / notice                                         | Modal dialog / editor sheet                                   |
+| -------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **1 action**   | Optional link left · Primary right (`×` top-right if dismissible)       | Optional link left · Primary right                                    | Optional note/switch left · Primary right                     |
+| **2 actions**  | `[Cancel / Secondary] [Primary]` right (or escape left · Primary right) | Escape/utility left · Primary right, or `[Secondary] [Primary]` right | `[Cancel] [Primary]` right                                    |
+| **3 actions**  | Compact icon utilities left · Primary right (never 3 full text buttons) | Utility / `Deny` left · `[Secondary] [Primary]` right                 | Utility / switch / `Delete` left · `[Cancel] [Primary]` right |
+| **4+ actions** | Vertical action list (`DropdownMenu` / `ChoiceList`)                    | Max 3–4 visible (`1` utility left + `2–3` right) or fold into `⋯`     | In-body `ChoiceList` / `ChoiceTiles` + single footer commit   |
+
+## Menus, selects, popovers, and pickers
+
+- **Placement and surface:** Open `4px` below the trigger (flipping above only on collision, `16px` clearance, contained within `OverlayBoundary`; selects never cover their trigger) on `--popover` with `--radius-panel` and `--shadow-menu` (`--shadow-large` for form popovers). Widths: menus `220–280px`, pickers `280–320px`; scrollable lists cap at `320px` height.
+- **Rows and hierarchy:** Dropdown rows are ≥ `32px` (picker rows `36px`) with leading `14px` icon, label, and right-aligned monospace `DropdownMenuShortcut` or trailing `14px` check. Keyboard highlight glides on `--accent` (`RowHighlight`); pointer hover is immediate. Divide groups with full-bleed `1px --group-hairline`. Disabled rows show a `12/16` reason aligned with the label; destructive items live in the last group (`--destructive` text/icon, `--error-surface` highlight).
+- **Choice semantics:** Single-choice pickers highlight and check the current value on open (clear choice such as `"No project"` sits last after a separator). Multi-choice tag pickers stay open while toggling. Never build a one-item menu or a popover that is just a stack of buttons; destination-only popover footers use full-width `36px` `PopoverFooterRow` items (chevron for in-app, `↗` for external).
+- **Searchable pickers:** `36px` search header + hairline, `"No matches"` empty row, optional `"Create “x”"` footer action. `TicketPicker` checks exact reference first (`150ms` debounce) and shows six `36px` rows (three in compact Link dialog); `RecordPicker` groups `Linked`, `Recent`, and search results across tickets, Documents, Plans, and Projects.
+
+## Dialogs and confirmations
+
+- **Sizes and variants (`DialogShell`):** `sm` `480px` (confirms), `md` `640px` (forms/pickers), `lg` `920px` (review/compare); New ticket starts `560px` and expands to `760px`; Capture is `560px` non-modal or `760px` modal over `--scrim-soft` + `--scrim-blur` (8px); attachment/diagram previews use `DialogContent` size `viewer` (no footer). Multi-step flows keep one size and swap body content; tabs sit in the `tabs` slot under the header without jumping dialog height.
+- **Position, lifecycle, and focus:** Anchor at `max(48px, 12vh)` and grow downward (body scrolls internally; header/footer stay fixed; never re-center while typing or expanding). Closing surfaces stay inert in Radix Presence until `onExitComplete` finishes before releasing form state or media. Focus opens on the first input (or `Cancel` for destructive confirms / `ConfirmPopover`) and returns to the live opener (or its responsive equivalent) unless the user already moved focus elsewhere.
+- **Failure in dialogs:** Keep the dialog open and display a compact error `Alert` above the hairline footer; keep primary button labels stable and place counts/blockers in the footer note slot.
+
+## Recorded lint debt
+
+Pre-existing violations live in `apps/desktop/eslint-suppressions.json` (and raw CSS counts in `apps/desktop/src/test/design-tokens.test.ts`). Both may only shrink — prune entries in the same change (`npx eslint --prune-suppressions` inside `apps/desktop`). Remaining suppression categories:
+
+- **Feature `no-restyle` classes on shared components:** Replace with named variants/sizes on the shared component rather than hiding classes on wrappers.
+- **Composite overrides inside `components/ui`:** Promote spacing/type/color overrides to explicit variants on the wrapped primitive.
+- **Unscaled arbitrary values:** Keep until a deliberate token or utility is approved.
+- **Toggled ghost-button fill (`Activity.tsx`):** Needs a shared pressed ghost-button treatment before removing.

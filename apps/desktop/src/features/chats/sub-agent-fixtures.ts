@@ -29,6 +29,7 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
     end: true,
     stop: true,
     resume: true,
+    direct_message: false,
   },
   codex: {
     brief: false,
@@ -38,15 +39,17 @@ const CAPABILITIES: Record<FixtureHarness, SubAgent["capabilities"]> = {
     end: true,
     stop: true,
     resume: false,
+    direct_message: false,
   },
   antigravity: {
     brief: true,
-    text: false,
-    reasoning: false,
+    text: true,
+    reasoning: true,
     model: true,
-    end: false,
+    end: true,
     stop: false,
     resume: false,
+    direct_message: false,
   },
 };
 
@@ -72,7 +75,15 @@ type Item = TranscriptItem;
 
 /** One sub-agent of a fixture Chat. */
 export type AgentSpec = {
-  record: Omit<SubAgent, "status" | "started_at" | "runs" | "capabilities"> & {
+  record: Omit<
+    SubAgent,
+    | "status"
+    | "started_at"
+    | "runs"
+    | "capabilities"
+    | "steps_count"
+    | "files_changed"
+  > & {
     capabilities?: Partial<SubAgent["capabilities"]>;
   };
   /** One entry per run, oldest first. */
@@ -367,6 +378,8 @@ export function chatWith(options: {
       started_at: ago(now, last.startedAgo),
       ended_at: last.endedAgo === undefined ? null : ago(now, last.endedAgo),
       runs: spec.runs.length,
+      steps_count: 0,
+      files_changed: 0,
       capabilities: { ...capabilitiesOf, ...spec.record.capabilities },
     });
     spec.runs.forEach((run, index) => {
@@ -905,7 +918,7 @@ export function codexChat(now = Date.now()): MockChat {
   });
 }
 
-/** Antigravity: a sub-agent that ends with the turn, with steps only. */
+/** Antigravity: a sub-agent with brief, steps, and its own final reply. */
 export function antigravityChat(now = Date.now()): MockChat {
   return chatWith({
     id: "c-auth",
@@ -951,6 +964,11 @@ export function antigravityChat(now = Date.now()): MockChat {
                   },
                 ],
                 ago(now, 8 * MIN),
+              ),
+              text(
+                "sa-routes-r",
+                "Checked both sign-in and role-change handlers in `src/auth`: the session id is regenerated after sign-in (`src/auth/routes.ts:44`) and after a privilege change (`src/auth/session.ts:89`).",
+                ago(now, 7 * MIN),
               ),
             ],
           },

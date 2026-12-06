@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use ticketd_chat_host::attention::{self, Asking, Facts, Status};
+use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
@@ -13,15 +13,18 @@ use ticketd_chat_host::{
     SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
     WebAction, read_tool_steps,
 };
+pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
-    Chat, ChatAgentChange, ChatAttachment, ChatDelivery, ChatInputStanding, ChatInteraction,
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner,
-    ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState,
-    ChatSubAgentStopper, ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnStarter, ChatTurnState, SuggestedTicket,
+    BackgroundTaskState, BackgroundTaskStopper, Chat, ChatAgentChange, ChatAttachment,
+    ChatBackgroundTask, ChatDelivery, ChatInputStanding, ChatInteraction, ChatInteractionKind,
+    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
+    ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
+    ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
+    ChatTurnState, SuggestedTicket,
 };
 
+use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
@@ -258,8 +261,10 @@ pub enum Item {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<ChatAttachment>,
         delivery: &'static str,
-        /// The turn that took this message, once one did.
+        /// The turn or sub-agent run that took this message.
         turn_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
         /// Sent to steer a turn in progress: what follows is a new segment of it.
         steer: bool,
         /// What ticketd added for the harness, when it did.
@@ -552,6 +557,9 @@ pub struct ChatState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
     pub problem: Option<Problem>,
+    /// A storage failure when another problem already has the main notice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage_problem: Option<Problem>,
     pub doing: Option<Doing>,
     /// Working while the harness session opens: "resume" or "start".
     pub opening: Option<&'static str>,
@@ -560,6 +568,11 @@ pub struct ChatState {
     /// Stop was asked for and the harness has not ended the turn; Stop waits. Not set
     /// once the wait ran out unconfirmed, so Stop can be asked for again.
     pub stopping: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saving_history: bool,
+    /// Stop can retry cleanup after the Chat goes idle.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_retry_stop: bool,
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
@@ -574,6 +587,8 @@ pub struct ChatState {
     /// The last turn ended after the person last saw the Chat, or they marked it unread.
     pub unseen: bool,
     pub muted: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// There is something to type into: the Chat is not in trash, and neither its
     /// folder nor its session is gone.
     pub has_composer: bool,
@@ -586,6 +601,57 @@ pub struct ChatState {
     /// Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
     /// model, brief and latest status live. Rows and items name one by its `id`.
     pub sub_agents: Vec<SubAgentView>,
+    /// Every background task of the Chat, oldest first; absent while there is none.
+    /// Rows name their owner by `SubAgentView::id` (`None`: the main agent).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<BackgroundTaskView>,
+}
+
+/// One background task of a Chat (shell command, monitor, MCP task, workflow, long-running
+/// process), as the screens read it. Contract: `bg-tasks/contract.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackgroundTaskView {
+    /// Stable within the Chat; what a Step badge and the log tab name.
+    pub id: String,
+    pub native_id: String,
+    /// `command`, `monitor`, `mcp_task`, `workflow`, `daemon` or `other`.
+    pub kind: &'static str,
+    /// `running`, `completed`, `failed`, `stopped` or `lost`.
+    pub state: &'static str,
+    /// `SubAgentView::id` of the owning sub-agent; absent for the main agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// The Step that started it (`Item::Step` id), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<String>,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// Milliseconds the task ran (live: until the view was built).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    /// One Stop button is offered: running and the harness can stop one task.
+    pub stoppable: bool,
+    /// The log tab has output to show.
+    pub output_available: bool,
+    /// `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
+    pub output_source: &'static str,
+    /// Claude's recorded log path: shown in the log footer, never read through this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_file: Option<String>,
+    /// The exit code the harness reported, when it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// The sub-agents that lost contact when ticketd quit, until the person's next message
@@ -593,6 +659,9 @@ pub struct ChatState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
+    /// `BackgroundTaskView::id`s that lost contact; absent when none did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background_tasks: Vec<String>,
     pub resume: bool,
 }
 
@@ -609,7 +678,8 @@ pub struct SubAgentView {
     pub title: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -621,8 +691,21 @@ pub struct SubAgentView {
     pub ended_at: Option<String>,
     pub runs: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
+    pub steps_count: usize,
+    pub files_changed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SubAgentUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
     pub capabilities: SubAgentCapabilities,
+    #[serde(default)]
+    pub linked_tickets: Vec<SubAgentLinkedTicket>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+pub struct SubAgentUsage {
+    pub total_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -641,9 +724,11 @@ pub struct SubAgentCapabilities {
     pub text: bool,
     pub reasoning: bool,
     pub model: bool,
+    pub usage: bool,
     pub end: bool,
     pub stop: bool,
     pub resume: bool,
+    pub direct_message: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -651,6 +736,13 @@ pub struct CommandView {
     /// Without its slash: "review".
     pub name: String,
     pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkedSubAgentView {
+    pub id: String,
+    pub title: String,
+    pub status: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -684,7 +776,21 @@ pub struct Summary {
     pub updated_at: String,
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
+    /// The current Main Chat Step, when the harness reports one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
     pub muted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_agent: Option<LinkedSubAgentView>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub quiet_tasks: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The history a fresh session was started with. It is known only for the run of
@@ -717,6 +823,11 @@ pub struct Surroundings {
     pub checked_turn: Option<String>,
     /// Ids of linked records now in the trash.
     pub trashed_links: Vec<String>,
+    /// Ids of the background tasks that lost contact when ticketd quit and that no message
+    /// has told the harness about yet.
+    pub background_restart_notice: Vec<String>,
+    /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
+    pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
 }
 
 /// What a view has to remember from the history it has seen, because a change names
@@ -762,9 +873,13 @@ pub struct Tracker {
     /// Every sub-agent of the Chat with its runs, oldest first. A run row names its
     /// sub-agent here, and a Step finds the run it ran in by where it was recorded.
     sub_agents: Vec<ChatSubAgent>,
+    /// Every background task of the Chat, oldest first.
+    background_tasks: Vec<ChatBackgroundTask>,
     /// The Steps sub-agents ran, by tool id: they are kept apart from the main agent's
     /// turn, and read again when their run ends.
     sub_agent_tools: HashMap<String, ChatTool>,
+    /// Earlier Step evidence contributes to counts without reopening transcript rows.
+    pub(crate) older_sub_agent_tools: Vec<ChatTool>,
 }
 
 /// What one ticketd call changed, and the segment of its turn it ran in.
@@ -823,6 +938,32 @@ impl Tracker {
         tracker
     }
 
+    /// Starts from every background task of the Chat.
+    pub fn with_background_tasks(mut self, tasks: &[ChatBackgroundTask]) -> Self {
+        self.background_tasks = tasks.to_vec();
+        self
+    }
+
+    /// A background task's record changed.
+    pub fn note_background_task(&mut self, record: &ChatBackgroundTask) {
+        match self
+            .background_tasks
+            .iter_mut()
+            .find(|kept| kept.id == record.id)
+        {
+            Some(kept) => *kept = record.clone(),
+            None => {
+                self.background_tasks.push(record.clone());
+                self.background_tasks.sort_by_key(|task| task.position);
+            }
+        }
+    }
+
+    /// The Chat's background tasks as the screens read them.
+    pub fn background_task_views(&self, chat: &Chat) -> Vec<BackgroundTaskView> {
+        background_task_views(&self.background_tasks, chat, chrono::Utc::now())
+    }
+
     /// A sub-agent's record changed.
     pub fn note_sub_agent(&mut self, record: &ChatSubAgent) {
         match self
@@ -842,13 +983,16 @@ impl Tracker {
     }
 
     /// The run of `native_id` that a record at `position` of the Chat's history belongs
-    /// to: the latest run that began before it, or the first.
+    /// to: the latest run followed live that began before it, or the first.
     fn run_at(&self, native_id: &str, position: i64) -> Option<&ChatSubAgentRun> {
-        let runs = &self.sub_agent(native_id)?.runs;
-        runs.iter()
-            .rev()
-            .find(|run| run.position <= position)
-            .or_else(|| runs.first())
+        let mut runs = self
+            .sub_agent(native_id)?
+            .runs
+            .iter()
+            .filter(|run| !run.terminal_only);
+        runs.clone()
+            .rfind(|run| run.position <= position)
+            .or_else(|| runs.next())
     }
 
     /// Whether `tool` is the call that started a sub-agent, whose row tells it. A launch
@@ -911,11 +1055,122 @@ impl Tracker {
     }
 
     /// The Chat's sub-agents as the screens read them.
+    #[cfg(test)]
     pub fn sub_agent_views(&self, chat: &Chat, live: &ChatLive) -> Vec<SubAgentView> {
+        self.sub_agent_views_with_links(chat, live, &HashMap::new())
+    }
+
+    /// The Chat's sub-agents with their linked Tickets populated in link insertion order.
+    pub fn sub_agent_views_with_links(
+        &self,
+        chat: &Chat,
+        live: &ChatLive,
+        linked_tickets: &HashMap<String, Vec<SubAgentLinkedTicket>>,
+    ) -> Vec<SubAgentView> {
+        let mut tools_by_owner: HashMap<&str, Vec<&ChatTool>> = HashMap::new();
+        for tool in self.sub_agent_tools.values().chain(
+            self.older_sub_agent_tools
+                .iter()
+                .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id)),
+        ) {
+            if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                tools_by_owner.entry(native_id).or_default().push(tool);
+            }
+        }
         self.sub_agents
             .iter()
-            .filter_map(|record| sub_agent_view(record, chat, live))
+            .filter_map(|record| {
+                let tickets = linked_tickets
+                    .get(&record.native_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let mut view = sub_agent_view(record, chat, live, tickets)?;
+                if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
+                    self.note_sub_agent_telemetry(chat, record, tools, &mut view);
+                }
+                Some(view)
+            })
             .collect()
+    }
+
+    fn note_sub_agent_telemetry(
+        &self,
+        chat: &Chat,
+        record: &ChatSubAgent,
+        tools: &[&ChatTool],
+        view: &mut SubAgentView,
+    ) {
+        use ticketd_chat_host::records::{self, FilesRecord};
+
+        let folder = &chat.execution_folder;
+        let normalized = |file: &str| {
+            std::path::Path::new(&shown_path(file, folder, None))
+                .components()
+                .filter(|component| *component != std::path::Component::CurDir)
+                .collect::<std::path::PathBuf>()
+        };
+        let mut files = HashSet::new();
+        let mut current: Option<&ChatTool> = None;
+        let active = record
+            .latest()
+            .filter(|run| run.state == ChatSubAgentState::Running);
+        for &tool in tools {
+            if let Some(report) =
+                records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
+            {
+                files.extend(
+                    report
+                        .files
+                        .iter()
+                        .filter(|file| file.confirmed)
+                        .map(|file| normalized(&file.path)),
+                );
+                continue;
+            }
+            if self.starts_sub_agent(tool, &chat.harness)
+                || tool.name == records::REASONING_RECORD_NAME
+                || tool.name == AGENT_CHANGES_RECORD_NAME
+            {
+                continue;
+            }
+            let actions = read_tool_steps(
+                &chat.harness,
+                ToolEvidence {
+                    name: &tool.name,
+                    input: &tool.input,
+                    output: None,
+                    state: tool.state,
+                    working_directory: folder,
+                },
+            );
+            view.steps_count += actions.len();
+            if tool.state == ChatToolState::Completed {
+                for action in actions {
+                    match action.action {
+                        StepAction::Edit {
+                            targets: FileTargets::Paths(paths),
+                            ..
+                        }
+                        | StepAction::Create {
+                            targets: FileTargets::Paths(paths),
+                            ..
+                        }
+                        | StepAction::Delete { paths, .. } => {
+                            files.extend(paths.iter().map(|path| normalized(path)));
+                        }
+                        _ => {}
+                    }
+                }
+            } else if tool.state == ChatToolState::Running
+                && active.is_some_and(|run| tool.position >= run.position)
+                && current.is_none_or(|last| last.position < tool.position)
+                && !self.awaits(&tool.id)
+            {
+                current = Some(tool);
+            }
+        }
+        view.current_step = current.and_then(|tool| running_words(tool, chat));
+        view.files_changed = files.len();
     }
 
     pub fn note(&mut self, item: &ChatItem) {
@@ -931,7 +1186,9 @@ impl Tracker {
                 self.touch(Some(turn.started_at.as_str()));
                 self.touch(turn.ended_at.as_deref());
             }
-            ChatItem::Message(message) if message.role == ChatRole::User => {
+            ChatItem::Message(message)
+                if message.role == ChatRole::User && message.owner == ChatOwner::Main =>
+            {
                 if message.awaits_decision() {
                     self.uncertain = Some((message.id.clone(), refused_resend(message)));
                     self.uncertain_text = Some(message.text.clone());
@@ -966,14 +1223,24 @@ impl Tracker {
                 self.touch(Some(message.created_at.as_str()));
                 if message.complete {
                     self.open.remove(&message.id);
+                    self.last_response = Some(message.text.clone());
                 } else {
-                    self.open.insert(message.id.clone(), message.clone());
+                    let mut checkpoint = message.clone();
+                    if let Some(streamed) = self.open.get(&message.id)
+                        && streamed.turn_id == message.turn_id
+                        && !message.text.starts_with(&streamed.text)
+                    {
+                        // A committed checkpoint can arrive after a newer live delta.
+                        // Take its record metadata and keep the text already shown.
+                        checkpoint.text.clone_from(&streamed.text);
+                    }
+                    self.last_response = Some(checkpoint.text.clone());
+                    self.open.insert(message.id.clone(), checkpoint);
                 }
                 // A change from an earlier turn is not what the Chat last did.
                 if message.turn_id != self.changes_turn {
                     self.changes.clear();
                 }
-                self.last_response = Some(message.text.clone());
             }
             ChatItem::Interaction(interaction) => {
                 self.touch(interaction.asked_at.as_deref());
@@ -1171,20 +1438,34 @@ impl Tracker {
         self.updated_at.as_deref()
     }
 
-    /// Streamed text arrived for a message that has no record yet. Returns whether the
-    /// view has not been shown this message before.
-    pub fn streaming(&mut self, message_id: &str, turn_id: &str) -> bool {
-        if self.open.contains_key(message_id) {
+    /// Note the record and forward the same response text the tracker will project later.
+    pub fn note_for_feed(&mut self, item: &mut ChatItem) {
+        self.note(item);
+        if let ChatItem::Message(message) = item
+            && !message.complete
+            && let Some(kept) = self.open.get(&message.id)
+            && message.text != kept.text
+        {
+            message.text.clone_from(&kept.text);
+        }
+    }
+
+    /// Keep the text the view has seen so a live state change can project it again.
+    /// Returns whether the view has not been shown this message before.
+    pub fn stream_text(&mut self, message_id: &str, turn_id: &str, delta: &str) -> bool {
+        if let Some(message) = self.open.get_mut(message_id) {
+            message.text.push_str(delta);
             return false;
         }
         let message = ChatMessage {
             id: message_id.to_owned(),
             position: 0,
             role: ChatRole::Assistant,
-            text: String::new(),
+            text: delta.to_owned(),
             attachments: Vec::new(),
             complete: false,
             turn_id: Some(turn_id.to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -1823,24 +2104,51 @@ pub fn item(
             }
         }
         ChatItem::Message(message) if message.editing && message.queued => return None,
-        ChatItem::Message(message) if message.role == ChatRole::User => Item::User {
-            id: message.id.clone(),
-            at: message.created_at.clone(),
-            text: message.text.clone(),
-            attachments: message.attachments.clone(),
-            delivery: delivery(message, live)?,
-            turn_id: message
-                .attempts
-                .iter()
-                .rev()
-                .find_map(|attempt| attempt.turn_id.clone())
-                .or(message.turn_id.clone()),
-            steer: message
-                .attempts
-                .last()
-                .is_some_and(|attempt| attempt.intent == ChatSubmissionIntent::Steer),
-            note: message.note.clone(),
-        },
+        ChatItem::Message(message) if message.role == ChatRole::User => {
+            let (owner, turn_id, delivery) = match &message.owner {
+                ChatOwner::Main => (
+                    None,
+                    message
+                        .attempts
+                        .iter()
+                        .rev()
+                        .find_map(|attempt| attempt.turn_id.clone())
+                        .or(message.turn_id.clone()),
+                    delivery(message, live)?,
+                ),
+                ChatOwner::SubAgent { native_id } => {
+                    // Refused messages stay with the compose draft. Only native evidence
+                    // makes a message part of this transcript.
+                    let accepted = message.native_sub_agent_run_id.as_ref()?;
+                    let run = tracker
+                        .sub_agent(native_id)?
+                        .runs
+                        .iter()
+                        .find(|run| run.native_run_id.as_ref() == Some(accepted));
+                    // Older Workspaces may have acknowledged a run without recording
+                    // its outcome. Keep that input visible under its native run ID.
+                    let turn_id = run.map_or_else(
+                        || format!("{native_id}:native-run:{accepted}"),
+                        |run| run_id(native_id, Some(run)),
+                    );
+                    (Some(native_id.clone()), Some(turn_id), "delivered")
+                }
+            };
+            Item::User {
+                id: message.id.clone(),
+                at: message.created_at.clone(),
+                text: message.text.clone(),
+                attachments: message.attachments.clone(),
+                delivery,
+                turn_id,
+                owner,
+                steer: message
+                    .attempts
+                    .last()
+                    .is_some_and(|attempt| attempt.intent == ChatSubmissionIntent::Steer),
+                note: message.note.clone(),
+            }
+        }
         // A sub-agent's message is one of its run's, and complete when it was said.
         ChatItem::Message(message) if let ChatOwner::SubAgent { native_id } = &message.owner => {
             Item::Response {
@@ -1989,20 +2297,11 @@ pub fn item(
                 .and_then(|id| tracker.tool(id))
                 .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
                 .unwrap_or_default();
-            // A sub-agent the Chat has no record of has no name to show: its request reads
-            // as the harness's, and nothing owns it in the interface.
-            let asker = match &interaction.owner {
-                ChatOwner::SubAgent { native_id } if tracker.sub_agent(native_id).is_some() => {
-                    Some(native_id.as_str())
-                }
-                _ => None,
-            };
-            let mut shown = interaction.clone();
-            if asker.is_none() {
-                shown.owner = ChatOwner::Main;
-            }
-            let mut item = request(&shown, live, harness, &rows);
-            if let (Some(native_id), Item::Request { turn_id, .. }) = (asker, &mut item) {
+            // An accepted request can reach the view before the sub-agent record.
+            let mut item = request(interaction, live, harness, &rows);
+            if let (ChatOwner::SubAgent { native_id }, Item::Request { turn_id, .. }) =
+                (&interaction.owner, &mut item)
+            {
                 let run = tracker.run_at(native_id, interaction.position);
                 *turn_id = Some(run_id(native_id, run));
             }
@@ -2166,20 +2465,21 @@ fn stopper_word(stopper: ChatSubAgentStopper) -> &'static str {
 fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) -> Vec<Item> {
     let native = run.sub_agent.as_str();
     let this_run = run_id(native, Some(run));
-    // The row sits where the agent that started it works: a nested sub-agent's in its
-    // parent's run, a direct one's in the main agent's turn.
-    let parent = tracker
-        .sub_agent(native)
-        .and_then(|record| record.parent.as_deref());
-    let (owner, row_turn) = match parent {
-        Some(parent) => (
-            Some(parent.to_owned()),
-            Some(run_id(parent, tracker.run_at(parent, run.position))),
-        ),
-        None => (None, run.turn_id.clone()),
-    };
-    let mut items = vec![
-        Item::SubAgent {
+    let mut items = Vec::new();
+    if !run.terminal_only {
+        // The row sits where the agent that started it works: a nested sub-agent's in its
+        // parent's run, a direct one's in the main agent's turn.
+        let parent = tracker
+            .sub_agent(native)
+            .and_then(|record| record.parent.as_deref());
+        let (owner, row_turn) = match parent {
+            Some(parent) => (
+                Some(parent.to_owned()),
+                Some(run_id(parent, tracker.run_at(parent, run.position))),
+            ),
+            None => (None, run.turn_id.clone()),
+        };
+        items.push(Item::SubAgent {
             id: format!("{native}:row-{}", run.run),
             at: run.started_at.clone(),
             turn_id: row_turn,
@@ -2191,24 +2491,24 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             stop_reason: run.stop_reason.clone(),
             started_at: run.started_at.clone(),
             ended_at: run.ended_at.clone(),
+        });
+    }
+    items.push(Item::Turn {
+        id: format!("turn:{this_run}"),
+        at: run.started_at.clone(),
+        turn_id: this_run.clone(),
+        started_at: run.started_at.clone(),
+        ended_at: run.ended_at.clone(),
+        outcome: match run.state {
+            ChatSubAgentState::Running => "active",
+            ChatSubAgentState::Completed => "completed",
+            ChatSubAgentState::Failed => "failed",
+            ChatSubAgentState::Stopped => "stopped",
+            ChatSubAgentState::Lost => "lost",
         },
-        Item::Turn {
-            id: format!("turn:{this_run}"),
-            at: run.started_at.clone(),
-            turn_id: this_run.clone(),
-            started_at: run.started_at.clone(),
-            ended_at: run.ended_at.clone(),
-            outcome: match run.state {
-                ChatSubAgentState::Running => "active",
-                ChatSubAgentState::Completed => "completed",
-                ChatSubAgentState::Failed => "failed",
-                ChatSubAgentState::Stopped => "stopped",
-                ChatSubAgentState::Lost => "lost",
-            },
-            owner: Some(native.to_owned()),
-            origin: None,
-        },
-    ];
+        owner: Some(native.to_owned()),
+        origin: None,
+    });
     if run.state == ChatSubAgentState::Failed {
         let harness = harness_name(&chat.harness);
         items.push(Item::Marker {
@@ -2228,18 +2528,6 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
         });
     }
     items
-}
-
-/// How the model an agent reported reads, everywhere a model is named (the ticket's label,
-/// a sub-agent's brief and tooltip): the harness's own name for it, else the id as
-/// reported, else the harness.
-fn model_name(
-    reported: Option<&str>,
-    name: Option<&str>,
-    live: &ChatLive,
-    harness: &str,
-) -> String {
-    model_label(reported, name, live).unwrap_or_else(|| harness.to_owned())
 }
 
 /// The name the harness gives the model: the live session's list of models, else the
@@ -2312,9 +2600,13 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 }
 
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
-fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option<SubAgentView> {
+fn sub_agent_view(
+    record: &ChatSubAgent,
+    chat: &Chat,
+    live: &ChatLive,
+    linked_tickets: &[SubAgentLinkedTicket],
+) -> Option<SubAgentView> {
     let latest = record.latest()?;
-    let harness = harness_name(&chat.harness);
     let support = descriptor(&chat.harness).map(|descriptor| descriptor.sub_agents);
     let capabilities = support.map_or(
         SubAgentCapabilities {
@@ -2322,15 +2614,18 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             text: true,
             reasoning: true,
             model: true,
+            usage: false,
             end: true,
             stop: false,
             resume: false,
+            direct_message: false,
         },
         |support| SubAgentCapabilities {
             brief: support.supported && support.brief,
             text: support.supported && support.text,
             reasoning: support.supported && support.reasoning,
             model: support.supported && support.model,
+            usage: support.supported && support.usage,
             end: support.supported && support.end,
             // Only while it runs: in the background, in a session that is live.
             stop: support.supported
@@ -2339,6 +2634,10 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
                 && record.background
                 && live.sub_agents > 0,
             resume: support.supported && support.resume,
+            direct_message: support.supported
+                && support.direct_message
+                && live.running
+                && live.sub_agent_direct_input.contains(&record.native_id),
         },
     );
     let said = |key: &str| record.said(key).filter(|said| !said.trim().is_empty());
@@ -2350,18 +2649,21 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
         parent: record.parent.clone(),
         title,
         kind: said("subagent_type"),
-        model: model_name(
-            said("model").filter(|_| capabilities.model).as_deref(),
-            said("model_name").as_deref(),
-            live,
-            harness,
-        ),
+        model: sub_agent_model(record, &chat.harness, live),
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
         started_at: latest.started_at.clone(),
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
+        current_step: None,
+        steps_count: 0,
+        files_changed: 0,
+        usage: capabilities
+            .usage
+            .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
+            .flatten()
+            .and_then(|payload| serde_json::from_value(payload.get("usage")?.clone()).ok()),
         brief: Some(BriefView {
             text: prompt.filter(|_| capabilities.brief),
             source: if record.parent.is_some() {
@@ -2371,6 +2673,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             },
         }),
         capabilities,
+        linked_tickets: linked_tickets.to_vec(),
     })
 }
 
@@ -2480,6 +2783,16 @@ fn problem(
         .map(|problem| problem.worded(harness_name(&chat.harness)))
 }
 
+fn storage_problem(detail: &str) -> Problem {
+    Problem {
+        kind: ChatProblemKind::Failed,
+        message: Some(format!(
+            "Chat storage failed, so no new work is accepted: {detail}"
+        )),
+        ..Problem::default()
+    }
+}
+
 fn found_problem(
     chat: &Chat,
     live: &ChatLive,
@@ -2544,9 +2857,7 @@ fn found_problem(
         Some(ChatProblem::DispatchRefused { detail }) => Some(failed(format!(
             "The harness did not accept the message, so it is back in the queue: {detail}"
         ))),
-        Some(ChatProblem::StorageFailed { detail }) => Some(failed(format!(
-            "Chat storage failed, so no new work is accepted: {detail}"
-        ))),
+        Some(ChatProblem::StorageFailed { detail }) => Some(storage_problem(detail)),
         Some(ChatProblem::CleanupUnconfirmed { reason }) => Some(unconfirmed(Some(reason.clone()))),
         None if live.stop == Some(StopState::Unconfirmed) => Some(unconfirmed(None)),
         // Nothing is live: why the last turn stopped is what there is to say. It is
@@ -2741,6 +3052,17 @@ pub fn chat_state(
     let activity = activity(live, tracker);
     let opening = opening(activity, live.opening);
     let problem = problem(chat, live, tracker, around);
+    let storage_problem = match (&live.problem, &problem) {
+        (Some(ChatProblem::StorageFailed { detail }), Some(primary))
+            if matches!(
+                primary.kind,
+                ChatProblemKind::FolderMissing | ChatProblemKind::UncertainDelivery
+            ) =>
+        {
+            Some(storage_problem(detail).worded(name))
+        }
+        _ => None,
+    };
     let has_composer = !chat.trashed
         && !problem
             .as_ref()
@@ -2764,21 +3086,25 @@ pub fn chat_state(
         },
         retention: retention(chat),
         activity,
-        // Only sub-agents run (or the main agent is about to resume): no turn does. One
-        // of them may be waiting for the person's approval.
+        // Sub-agents may be starting, running, or waiting for approval. The main agent
+        // may also be about to resume. None of these is a Main Chat turn.
         turn_running: (matches!(activity, "working" | "waiting")
             && chat.active_turn.is_none()
             && opening.is_none()
             && !live.delivery_unconfirmed
             && live.sending.is_empty()
-            && (live.sub_agents > 0 || live.waking))
+            && (live.sub_agents > 0 || live.sub_agent_starting || live.waking))
             .then_some(false),
-        restart_notice: (!chat.restart_notice.is_empty()).then(|| RestartNotice {
+        restart_notice: (!chat.restart_notice.is_empty()
+            || !around.background_restart_notice.is_empty())
+        .then(|| RestartNotice {
             sub_agents: chat.restart_notice.clone(),
+            background_tasks: around.background_restart_notice.clone(),
             resume: descriptor(&chat.harness)
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
+        storage_problem,
         doing: chat
             .active_turn
             .as_ref()
@@ -2805,6 +3131,9 @@ pub fn chat_state(
             live.stop,
             Some(StopState::Requested | StopState::Acknowledged)
         ),
+        saving_history: live.saving
+            && !matches!(live.problem, Some(ChatProblem::StorageFailed { .. })),
+        can_retry_stop: live.can_retry_stop,
         links: around.links.clone(),
         queue: around.queue.clone(),
         queue_paused: chat.queue_paused
@@ -2823,6 +3152,7 @@ pub fn chat_state(
                 .as_ref()
                 .is_some_and(|turn| chat.unseen(turn)),
         muted: chat.muted,
+        pinned: chat.pinned,
         has_composer,
         read_through: chat.read_through.clone(),
         trashed_links: around.trashed_links.clone(),
@@ -2834,8 +3164,78 @@ pub fn chat_state(
                 description: command.description.clone(),
             })
             .collect(),
-        sub_agents: tracker.sub_agent_views(chat, live),
+        sub_agents: tracker.sub_agent_views_with_links(chat, live, &around.sub_agent_links),
+        background_tasks: tracker.background_task_views(chat),
     }
+}
+
+fn background_stopper_word(stopper: BackgroundTaskStopper) -> &'static str {
+    match stopper {
+        BackgroundTaskStopper::Person => "person",
+        BackgroundTaskStopper::Ticketd => "ticketd",
+        BackgroundTaskStopper::MainAgent => "main_agent",
+        BackgroundTaskStopper::Harness => "harness",
+    }
+}
+
+/// Whether the harness can stop one task alone and this one still runs.
+pub fn background_task_stoppable(task: &ChatBackgroundTask, harness: &str) -> bool {
+    task.state == BackgroundTaskState::Running
+        && descriptor(harness).is_some_and(|descriptor| {
+            descriptor.background_tasks.supported && descriptor.background_tasks.stop
+        })
+}
+
+/// A Chat's background tasks, oldest first, as the screens read them at `now`.
+fn background_task_views(
+    tasks: &[ChatBackgroundTask],
+    chat: &Chat,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<BackgroundTaskView> {
+    let moment = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .ok()
+            .map(|at| at.with_timezone(&chrono::Utc))
+    };
+    tasks
+        .iter()
+        .map(|task| {
+            let running = task.state == BackgroundTaskState::Running;
+            let (source, available) = background_task_output::source(task, &chat.harness);
+            let elapsed = moment(&task.started_at).and_then(|started| {
+                let until = if running {
+                    Some(now)
+                } else {
+                    task.ended_at.as_deref().and_then(moment)
+                }?;
+                u64::try_from((until - started).num_milliseconds()).ok()
+            });
+            BackgroundTaskView {
+                id: task.id.clone(),
+                native_id: task.native_id.clone(),
+                kind: task.kind.as_str(),
+                state: task.state.as_str(),
+                owner: task.owner.clone(),
+                tool_id: task.tool_id.clone(),
+                title: task.title.clone().unwrap_or_default(),
+                command: task.command.clone(),
+                summary: task.summary.clone(),
+                stopped_by: task
+                    .stopped_by
+                    .filter(|_| task.state == BackgroundTaskState::Stopped)
+                    .map(background_stopper_word),
+                stop_reason: task.stop_reason.clone(),
+                started_at: task.started_at.clone(),
+                ended_at: task.ended_at.clone(),
+                elapsed_ms: elapsed,
+                stoppable: background_task_stoppable(task, &chat.harness),
+                output_available: available,
+                output_source: source.word(),
+                output_file: task.output_file.clone(),
+                exit_code: task.exit_code,
+            }
+        })
+        .collect()
 }
 
 /// Work the host reports as waiting on a session that has not started a turn yet is
@@ -2861,7 +3261,6 @@ fn cut_title(title: &str) -> String {
 /// The requests a sub-agent asked that wait for the person, with who asked and the card's
 /// title: what the Chats list and a notification say.
 fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec<Asking> {
-    let agents = tracker.sub_agent_views(chat, live);
     live.interactions
         .iter()
         .filter_map(|waiting| {
@@ -2869,7 +3268,10 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             let ChatOwner::SubAgent { native_id } = &request.owner else {
                 return None;
             };
-            let agent = agents.iter().find(|agent| &agent.id == native_id)?;
+            // The owner can be known before the sub-agent's named record is saved.
+            let agent = tracker
+                .sub_agent(native_id)
+                .filter(|agent| agent.latest().is_some());
             let rows = request
                 .tool_id
                 .as_deref()
@@ -2880,7 +3282,8 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
             else {
                 return None;
             };
-            let asker = cut_title(&agent.title);
+            let asker =
+                agent.map_or_else(|| "Sub-agent".to_owned(), |agent| cut_title(&agent.title()));
             let card = [
                 Some(asker.as_str()),
                 Some(title.as_str()),
@@ -2923,6 +3326,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         files_changed: tracker.files_changed(),
         last_response: tracker.last_response.as_deref(),
         stopped_sub_agents: tracker.stopped_sub_agents(),
+        background_tasks: &tracker.background_tasks,
     });
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
         _ if activity != "interrupted" => None,
@@ -2931,6 +3335,18 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         Some(TurnEnding::StoppedByTicketd(_)) => Some("quit"),
         _ => None,
     };
+    let current_step = chat.active_turn.as_ref().and_then(|turn| {
+        tracker
+            .turn_tools
+            .values()
+            .filter(|tool| {
+                tool.state == ChatToolState::Running
+                    && tool.turn_id.as_deref() == Some(turn.id.as_str())
+                    && !tracker.starts_sub_agent(tool, &chat.harness)
+            })
+            .max_by_key(|tool| tool.position)
+            .and_then(|tool| running_words(tool, chat))
+    });
     Summary {
         id: chat.id.clone(),
         title: display_title(chat, around),
@@ -2982,21 +3398,120 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .clone()
             .unwrap_or(chat.created_at.clone()),
         status,
+        current_step,
         muted: chat.muted,
+        sub_agent: None,
+        pinned: chat.pinned,
+        quiet_tasks: attention::quiet_tasks(&tracker.background_tasks),
     }
+}
+
+/// Builds a Ticket-detail `Summary` row for one sub-agent linked to that Ticket,
+/// carrying its parent Chat's metadata while reflecting the sub-agent's own state.
+pub fn sub_agent_summary<'a>(
+    parent: &Summary,
+    live: &ChatLive,
+    sub_agent: &ChatSubAgent,
+    items: impl IntoIterator<Item = &'a ChatItem>,
+) -> Option<Summary> {
+    let latest = sub_agent.latest()?;
+    let mut row = parent.clone();
+    row.sub_agent = Some(LinkedSubAgentView {
+        id: sub_agent.native_id.clone(),
+        title: sub_agent.title(),
+        status: status_word(latest.state),
+    });
+    row.turn_running = false;
+    row.tracked_main_turn = false;
+    row.legacy_ticket_request = None;
+    row.interruption = None;
+    row.problem = None;
+    row.problem_past = false;
+    row.status.unseen = false;
+    row.status.detail = None;
+
+    if latest.state == ChatSubAgentState::Running {
+        let pending_kind = items.into_iter().find_map(|item| match item {
+            ChatItem::Interaction(interaction)
+                if interaction.state == ChatInteractionState::Pending
+                    && matches!(
+                        &interaction.owner,
+                        ChatOwner::SubAgent { native_id } if native_id == &sub_agent.native_id
+                    )
+                    && live
+                        .interactions
+                        .iter()
+                        .any(|asked| asked.interaction_id == interaction.id) =>
+            {
+                Some(interaction.kind)
+            }
+            _ => None,
+        });
+        match pending_kind {
+            Some(ChatInteractionKind::Approval) => {
+                row.status.rank = Rank::Approval;
+                row.status.word = "Approval needed".to_owned();
+                row.status.label = "Approval needed".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            Some(ChatInteractionKind::Question) => {
+                row.status.rank = Rank::Question;
+                row.status.word = "Question".to_owned();
+                row.status.label = "Question".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            None => {
+                row.status.rank = Rank::Working;
+                row.status.word = "Working".to_owned();
+                row.status.label = "Working".to_owned();
+                row.needs_you = false;
+                row.activity = "working";
+            }
+        }
+        if !latest.started_at.is_empty() && row.updated_at < latest.started_at {
+            row.updated_at = latest.started_at.clone();
+        }
+    } else {
+        let word = match latest.state {
+            ChatSubAgentState::Completed => "Completed",
+            ChatSubAgentState::Failed => "Failed",
+            ChatSubAgentState::Stopped => "Stopped",
+            ChatSubAgentState::Lost => "Contact lost",
+            ChatSubAgentState::Running => unreachable!(),
+        };
+        row.status.rank = Rank::Idle;
+        row.status.word = word.to_owned();
+        row.status.label = word.to_owned();
+        row.needs_you = false;
+        row.activity = "idle";
+        let at = latest
+            .ended_at
+            .as_deref()
+            .filter(|at| !at.is_empty())
+            .unwrap_or(latest.started_at.as_str());
+        if !at.is_empty() {
+            row.updated_at = at.to_owned();
+        }
+    }
+    Some(row)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Chat, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatLive, ChatTool,
-        ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings, Tracker,
-        chat_state, items, opening, request, steps,
+        BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
+        ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem, ChatProblemKind,
+        ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings,
+        Tracker, background_task_stoppable, background_task_views, chat_state, items, opening,
+        request, steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
+    use ticketd_chat_host::attention;
     use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
-    use ticketd_core::ChatSessionOrigin;
+    use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
     /// U16, U21: work before the session's first turn runs is the session opening.
@@ -3014,6 +3529,29 @@ mod tests {
         );
         assert_eq!(opening("working", None), None);
         assert_eq!(opening("waiting", resume), None);
+    }
+
+    #[test]
+    fn storage_failure_remains_visible_beside_uncertain_delivery() {
+        let tracker = Tracker {
+            uncertain: Some(("input".into(), None)),
+            ..Tracker::default()
+        };
+        let live = ChatLive {
+            saving: true,
+            problem: Some(ChatProblem::StorageFailed {
+                detail: "Could not write history".into(),
+            }),
+            ..ChatLive::idle()
+        };
+        let state = chat_state(&chat(None), &live, &tracker, &Surroundings::default());
+        assert!(!state.saving_history);
+        let delivery = state.problem.unwrap();
+        assert_eq!(delivery.kind, ChatProblemKind::UncertainDelivery);
+        assert_eq!(delivery.message_id.as_deref(), Some("input"));
+        let storage = state.storage_problem.unwrap();
+        assert_eq!(storage.kind, ChatProblemKind::Failed);
+        assert!(storage.message.unwrap().contains("Could not write history"));
     }
 
     fn chat(active_turn: Option<&str>) -> Chat {
@@ -3047,6 +3585,7 @@ mod tests {
             read_through: None,
             marked_unread: false,
             muted: false,
+            pinned: false,
             restart_notice: Vec::new(),
             created_at: String::new(),
         }
@@ -4588,6 +5127,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("t1".to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -4674,6 +5214,52 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_checkpoint_keeps_the_streamed_response_in_the_feed() {
+        use ticketd_core::{ChatMessage, ChatRole};
+
+        let mut tracker = Tracker::default();
+        assert!(tracker.stream_text("m", "turn", "Read the handler"));
+        let chat = chat(Some("turn"));
+        let show = |tracker: &mut Tracker, text: &str, complete| {
+            let mut record = ChatItem::Message(ChatMessage {
+                id: "m".to_owned(),
+                position: 2,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                owner: ChatOwner::Main,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-25T09:30:00.000Z".to_owned(),
+                native_sub_agent_run_id: None,
+            });
+            tracker.note_for_feed(&mut record);
+            view_of(&record, tracker, &chat)
+        };
+
+        let checkpoint = show(&mut tracker, "Read the", false);
+        assert_eq!(checkpoint[0]["text"], "Read the handler");
+        assert_eq!(checkpoint[0]["at"], "2026-11-25T09:30:00.000Z");
+
+        assert!(!tracker.stream_text("m", "turn", " and tests"));
+        let response = view_of(&tracker.dependents()[0], &tracker, &chat);
+        assert_eq!(response[0]["text"], "Read the handler and tests");
+
+        let advanced = show(&mut tracker, "Read the handler and tests.", false);
+        assert_eq!(advanced[0]["text"], "Read the handler and tests.");
+
+        let final_response = show(&mut tracker, "Done.", true);
+        assert_eq!(final_response[0]["text"], "Done.");
+        assert_eq!(final_response[0]["state"], "complete");
+        assert!(tracker.dependents().is_empty());
+    }
+
+    #[test]
     fn a_chat_summary_keeps_creation_time_alongside_its_newest_activity() {
         use ticketd_core::{ChatMessage, ChatRole};
         let turn = ChatTurn {
@@ -4697,6 +5283,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("turn".to_owned()),
+            native_sub_agent_run_id: None,
             owner: ChatOwner::Main,
             queued: false,
             editing: false,
@@ -4777,6 +5364,7 @@ mod tests {
             sub_agent: native.to_owned(),
             run,
             native_run_id: Some(format!("r{run}")),
+            terminal_only: false,
             turn_id: Some("turn".to_owned()),
             tool_id: None,
             state,
@@ -4904,6 +5492,180 @@ mod tests {
         assert_eq!(tracker.stopped_sub_agents(), None);
     }
 
+    fn bg_task(
+        id: &str,
+        kind: BackgroundTaskKind,
+        state: BackgroundTaskState,
+        edit: impl FnOnce(&mut ChatBackgroundTask),
+    ) -> ChatBackgroundTask {
+        let mut task = ChatBackgroundTask {
+            id: format!("bt-{id}"),
+            native_id: format!("toolu_{id}"),
+            run_id: None,
+            kind,
+            owner: None,
+            tool_id: None,
+            turn_id: None,
+            state,
+            stopped_by: None,
+            stop_reason: None,
+            title: Some(format!("Task {id}")),
+            command: None,
+            summary: None,
+            output_file: None,
+            output_preview: String::new(),
+            detail: None,
+            exit_code: None,
+            payload: "{}".to_owned(),
+            position: 1,
+            started_at: "2026-12-05T10:00:00Z".to_owned(),
+            ended_at: None,
+            updated_at: "2026-12-05T10:00:00Z".to_owned(),
+        };
+        edit(&mut task);
+        task
+    }
+
+    /// The pinned shape of `ChatState.background_tasks`; the frontend test parses the same file.
+    #[test]
+    fn background_task_views_match_the_pinned_fixture_the_frontend_parses() {
+        use BackgroundTaskKind::*;
+        use BackgroundTaskState::*;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-05T10:05:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let claude = claude_chat(None);
+        let claude_tasks = vec![
+            bg_task("run", Command, Running, |task| {
+                task.owner = Some("sa-tests".into());
+                task.tool_id = Some("tool-bt-run".into());
+                task.command = Some("npm test".into());
+                task.summary = Some("12 of 40 tests".into());
+                task.output_preview = "ok\n".into();
+            }),
+            bg_task("watch", Monitor, Running, |task| task.position = 2),
+            bg_task("done", Command, Completed, |task| {
+                task.position = 3;
+                task.ended_at = Some("2026-12-05T10:02:00Z".into());
+                task.output_file = Some("/tmp/claude/tasks/done.output".into());
+            }),
+            bg_task("stop", Command, Stopped, |task| {
+                task.position = 4;
+                task.stopped_by = Some(BackgroundTaskStopper::Person);
+                task.stop_reason = Some("turned_off".into());
+                task.ended_at = Some("2026-12-05T10:01:00Z".into());
+                task.output_file = Some("/tmp/claude/tasks/stop.output".into());
+            }),
+            bg_task("lost", Workflow, Lost, |task| {
+                task.position = 5;
+                task.ended_at = Some("2026-12-05T10:03:00Z".into());
+            }),
+        ];
+        let codex = chat(None);
+        let codex_tasks = vec![
+            bg_task("failed", Command, Failed, |task| {
+                task.command = Some("cargo build".into());
+                task.exit_code = Some(1);
+                task.ended_at = Some("2026-12-05T10:01:30Z".into());
+                task.output_preview = "error[E0425]\n".into();
+                task.payload = "{\"output_bytes\":13}".into();
+            }),
+            bg_task("serve", Daemon, Running, |task| task.position = 2),
+        ];
+        let sent = json!({
+            "claude-code": background_task_views(&claude_tasks, &claude, now),
+            "codex": background_task_views(&codex_tasks, &codex, now),
+        });
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../src/features/chats/background-tasks-view.fixture.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            sent,
+            expected,
+            "the view now sends:\n{}",
+            serde_json::to_string_pretty(&sent).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_task_is_stoppable_only_while_it_runs_and_its_harness_can_stop_one() {
+        use BackgroundTaskKind::Command;
+        let running = bg_task("a", Command, BackgroundTaskState::Running, |_| {});
+        let ended = bg_task("b", Command, BackgroundTaskState::Completed, |_| {});
+        assert!(background_task_stoppable(&running, "claude-code"));
+        assert!(background_task_stoppable(&running, "codex"));
+        assert!(!background_task_stoppable(&running, "antigravity"));
+        assert!(!background_task_stoppable(&ended, "claude-code"));
+        assert!(!background_task_stoppable(&running, "unknown"));
+    }
+
+    #[test]
+    fn a_chat_state_has_no_tasks_key_until_one_exists_and_names_lost_ones_in_the_notice() {
+        let chat = claude_chat(None);
+        let live = ChatLive::idle();
+        let around = Surroundings::default();
+        let none =
+            serde_json::to_value(chat_state(&chat, &live, &Tracker::default(), &around)).unwrap();
+        assert!(none.get("background_tasks").is_none());
+        assert!(none.get("restart_notice").is_none());
+
+        let task = bg_task(
+            "x",
+            BackgroundTaskKind::Command,
+            BackgroundTaskState::Lost,
+            |_| {},
+        );
+        let tracker = Tracker::default().with_background_tasks(std::slice::from_ref(&task));
+        let around = Surroundings {
+            background_restart_notice: vec!["bt-x".to_owned()],
+            ..Surroundings::default()
+        };
+        let state = serde_json::to_value(chat_state(&chat, &live, &tracker, &around)).unwrap();
+        assert_eq!(state["background_tasks"][0]["state"], "lost");
+        assert_eq!(
+            state["restart_notice"],
+            json!({"sub_agents": [], "background_tasks": ["bt-x"], "resume": true})
+        );
+    }
+
+    #[test]
+    fn a_noted_task_replaces_its_record_and_the_quiet_count_is_running_monitors_and_daemons() {
+        use BackgroundTaskKind::*;
+        let mut tracker = Tracker::default().with_background_tasks(&[
+            bg_task("m", Monitor, BackgroundTaskState::Running, |_| {}),
+            bg_task("c", Command, BackgroundTaskState::Running, |task| {
+                task.position = 2
+            }),
+        ]);
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 1);
+        tracker.note_background_task(&bg_task(
+            "d",
+            Daemon,
+            BackgroundTaskState::Running,
+            |task| {
+                task.position = 3;
+            },
+        ));
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 2);
+        tracker.note_background_task(&bg_task("m", Monitor, BackgroundTaskState::Stopped, |_| {}));
+        assert_eq!(attention::quiet_tasks(&tracker.background_tasks), 1);
+        let ids: Vec<_> = tracker
+            .background_task_views(&claude_chat(None))
+            .into_iter()
+            .map(|view| view.id)
+            .collect();
+        assert_eq!(ids, ["bt-m", "bt-c", "bt-d"]);
+    }
+
+    #[test]
+    fn the_monitoring_rank_serialises_in_snake_case() {
+        assert_eq!(
+            serde_json::to_value(attention::Rank::Monitoring).unwrap(),
+            json!("monitoring")
+        );
+    }
+
     #[test]
     fn a_restart_notice_names_the_lost_sub_agents_and_whether_the_harness_can_resume_them() {
         let tracker = Tracker::default();
@@ -4937,6 +5699,7 @@ mod tests {
         let note = ticketd_core::ChatMessageNote {
             kind: ticketd_core::ChatMessageNoteKind::LostSubAgents,
             sub_agents: vec!["task_a".to_owned()],
+            background_tasks: Vec::new(),
             text: "From ticketd: this sub-agent was running when ticketd quit and is not running now: Find limiter bypasses. You can resume it.".to_owned(),
         };
         let mut message = ticketd_core::ChatMessage {
@@ -4947,6 +5710,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: None,
+            native_sub_agent_run_id: None,
             owner: ticketd_core::ChatOwner::Main,
             queued: false,
             editing: false,
@@ -4995,6 +5759,15 @@ mod tests {
             ("working", Some(false))
         );
         assert!(state.doing.is_none(), "no working line without a turn");
+        let starting = ChatLive {
+            activity: Activity::Working,
+            sub_agent_starting: true,
+            ..ChatLive::idle()
+        };
+        assert_eq!(
+            chat_state(&chat, &starting, &tracker, &around).turn_running,
+            Some(false)
+        );
         // The main agent about to resume counts as the same.
         let waking = ChatLive {
             activity: Activity::Working,
@@ -5278,7 +6051,7 @@ mod tests {
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
         assert_eq!(view.title, "Find limiter bypasses");
         assert_eq!(view.kind.as_deref(), Some("Explore"));
-        assert_eq!(view.model, "claude-haiku-5-5-20260301");
+        assert_eq!(view.model.as_deref(), Some("claude-haiku-5-5-20260301"));
         assert_eq!(
             view.brief.as_ref().and_then(|brief| brief.text.as_deref()),
             Some("Find every way past the limiter.")
@@ -5310,8 +6083,8 @@ mod tests {
             changes: Vec::new(),
         }));
         assert_eq!(
-            tracker.sub_agent_views(&chat, &live)[0].model,
-            "Claude Haiku 5.5"
+            tracker.sub_agent_views(&chat, &live)[0].model.as_deref(),
+            Some("Claude Haiku 5.5")
         );
 
         // Claude Code lists a model by its alias ("haiku") and says which model that runs;
@@ -5347,8 +6120,8 @@ mod tests {
             changes: Vec::new(),
         }));
         assert_eq!(
-            tracker.sub_agent_views(&chat, &live)[0].model,
-            "Haiku 5.5",
+            tracker.sub_agent_views(&chat, &live)[0].model.as_deref(),
+            Some("Haiku 5.5"),
             "the model's id, with the date its listing leaves off, reads as the listed name"
         );
         // The main agent reads the same way, from the model in effect.
@@ -5364,7 +6137,7 @@ mod tests {
         );
         let after_restart = Tracker::from_snapshot(&[], &[named]);
         let view = &after_restart.sub_agent_views(&chat, &ChatLive::idle())[0];
-        assert_eq!(view.model, "Haiku 5.5");
+        assert_eq!(view.model.as_deref(), Some("Haiku 5.5"));
         assert_eq!(
             super::sub_agent_model(
                 &sub_agent_record(
@@ -5381,7 +6154,7 @@ mod tests {
             "the ticket's label says it too"
         );
 
-        // Nothing reported: the harness.
+        // Nothing reported: there is no model telemetry to show.
         let bare = sub_agent_record(
             "b",
             None,
@@ -5390,11 +6163,12 @@ mod tests {
         );
         let tracker = Tracker::from_snapshot(&[], &[bare]);
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
-        assert_eq!(
-            (view.title.as_str(), view.model.as_str()),
-            ("Sub-agent", "Claude Code")
-        );
+        assert_eq!(view.title, "Sub-agent");
+        assert_eq!(view.model, None);
         assert_eq!(view.kind, None);
+        let wire = serde_json::to_value(view).unwrap();
+        assert!(wire.get("model").is_none());
+        assert!(wire.get("usage").is_none());
     }
 
     fn said_by(native: &str, id: &str, position: i64, text: &str) -> ticketd_core::ChatMessage {
@@ -5406,6 +6180,7 @@ mod tests {
             attachments: Vec::new(),
             complete: true,
             turn_id: Some("turn".to_owned()),
+            native_sub_agent_run_id: None,
             owner: super::owner_of(native),
             queued: false,
             editing: false,
@@ -5416,12 +6191,274 @@ mod tests {
         }
     }
 
+    #[test]
+    fn direct_input_projects_to_its_own_run_even_when_the_message_was_saved_before_it() {
+        let mut chat = claude_chat(Some("turn"));
+        chat.harness = "codex".to_owned();
+        let mut direct_run = sub_agent_run("a", 2, 30, ChatSubAgentState::Running);
+        direct_run.native_run_id = Some("native-direct".to_owned());
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![
+                sub_agent_run("a", 1, 10, ChatSubAgentState::Completed),
+                direct_run,
+            ],
+        );
+        let input = ticketd_core::ChatMessage {
+            role: ticketd_core::ChatRole::User,
+            turn_id: None,
+            native_sub_agent_run_id: Some("native-direct".to_owned()),
+            ..said_by("a", "msg", 29, "Check again.")
+        };
+        let item = ChatItem::Message(input);
+        let tracker = Tracker::from_snapshot(std::slice::from_ref(&item), &[record]);
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["kind"], "user");
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["owner"], "a");
+        assert_eq!(view_of(&item, &tracker, &chat)[0]["turn_id"], "a:run-2");
+        assert_eq!(tracker.uncertain, None);
+        assert!(
+            !tracker.sub_agent_views(&chat, &ChatLive::idle())[0]
+                .capabilities
+                .direct_message
+        );
+
+        let live = ChatLive {
+            running: true,
+            sub_agent_direct_input: ["a".to_owned()].into(),
+            ..ChatLive::idle()
+        };
+        assert!(
+            tracker.sub_agent_views(&chat, &live)[0]
+                .capabilities
+                .direct_message
+        );
+        chat.harness = "antigravity".to_owned();
+        assert!(
+            !tracker.sub_agent_views(&chat, &live)[0]
+                .capabilities
+                .direct_message
+        );
+    }
+
+    #[test]
+    fn direct_input_history_shows_the_persisted_outcome_beside_the_live_run() {
+        use ticketd_core::{
+            ChatObservation, ChatSubAgentInputOutcome, ChatSubmissionIntent, NewChat, Workspace,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: "/work/chat".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let owner = super::owner_of("child");
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "child".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: Some("parent-run".into()),
+                    background: true,
+                    payload: "{}".into(),
+                }],
+            )
+            .unwrap();
+        for (attempt, run, text) in [
+            ("legacy", "legacy-run", "A message saved before the update"),
+            ("direct", "person-run", "Check again"),
+        ] {
+            workspace
+                .begin_chat_sub_agent_input(
+                    &chat.id,
+                    "child",
+                    attempt,
+                    text,
+                    ChatSubmissionIntent::NewTurn,
+                )
+                .unwrap();
+            workspace
+                .settle_chat_sub_agent_input(
+                    &chat.id,
+                    "child",
+                    attempt,
+                    ChatSubAgentInputOutcome::Accepted {
+                        native_run_id: run.into(),
+                    },
+                )
+                .unwrap();
+        }
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::InteractionRequested {
+                    interaction_id: "approve".into(),
+                    turn_id: None,
+                    owner: owner.clone(),
+                    kind: ChatInteractionKind::Approval,
+                    native_request_id: Some("90".into()),
+                    prompt: "ls".into(),
+                    reason: None,
+                    tool_id: Some("check".into()),
+                }],
+            )
+            .unwrap();
+        workspace
+            .settle_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "direct",
+                ChatSubAgentInputOutcome::AcceptedEnded {
+                    native_run_id: "person-run".into(),
+                    state: ChatSubAgentState::Failed,
+                    stopped_by: None,
+                    detail: Some("The check failed".into()),
+                },
+            )
+            .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::Tool {
+                    tool_id: "check".into(),
+                    turn_id: None,
+                    owner,
+                    name: "ls".into(),
+                    input: r#"{"type":"commandExecution","command":"ls","status":"inProgress"}"#
+                        .into(),
+                    state: ChatToolState::Running,
+                    output: None,
+                }],
+            )
+            .unwrap();
+        drop(workspace);
+        let stored = Workspace::open(&path)
+            .unwrap()
+            .chat_snapshot(&chat.id, 100)
+            .unwrap();
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let live = ChatLive {
+            activity: Activity::WaitingForYou,
+            running: true,
+            sub_agents: 1,
+            interactions: vec![ticketd_chat_host::LiveInteraction {
+                interaction_id: "approve".into(),
+                kind: ticketd_chat_host::InteractionKind::Approval {
+                    description: "ls".into(),
+                    reason: None,
+                    decisions: vec![ApprovalDecision::Allow],
+                },
+            }],
+            ..ChatLive::idle()
+        };
+        assert_eq!(
+            tracker.sub_agent_views(&stored.chat, &live)[0].status,
+            "running"
+        );
+        let rows: Vec<_> = stored
+            .items
+            .iter()
+            .flat_map(|record| items(record, &stored.chat, &live, None, &tracker))
+            .map(|row| serde_json::to_value(row).unwrap())
+            .collect();
+        assert!(rows.iter().any(|row| row["kind"] == "user"
+            && row["text"] == "Check again"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-2"));
+        assert!(rows.iter().any(|row| row["kind"] == "turn"
+            && row["turn_id"] == "child:run-2"
+            && row["outcome"] == "failed"));
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row["kind"] == "sub_agent" && row["run"] == 2)
+        );
+        assert!(rows.iter().any(|row| row["kind"] == "user"
+            && row["text"] == "A message saved before the update"
+            && row["turn_id"] == "child:native-run:legacy-run"));
+        assert!(rows.iter().any(|row| row["kind"] == "request"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-1"
+            && row["state"] == "pending"));
+        assert!(rows.iter().any(|row| row["kind"] == "steps"
+            && row["owner"] == "child"
+            && row["turn_id"] == "child:run-1"
+            && row["steps"][0]["awaiting"] == true));
+    }
+
     fn report_by(native: &str, id: &str, position: i64, name: &str, input: &str) -> ChatTool {
         ChatTool {
             name: name.to_owned(),
             input: input.to_owned(),
             ..owned_by(native, id, position, ChatToolState::Completed)
         }
+    }
+
+    #[test]
+    fn a_sub_agents_telemetry_counts_its_steps_and_distinct_files_and_uses_reported_tokens() {
+        let chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({"usage": {"total_tokens": 731}}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let first = report_by(
+            "a",
+            "e1",
+            11,
+            "Edit",
+            r#"{"file_path":"/work/limiter/note.txt"}"#,
+        );
+        let second = report_by("a", "e2", 12, "Edit", r#"{"file_path":"note.txt"}"#);
+        let third = report_by("a", "e3", 13, "Edit", r#"{"file_path":"./note.txt"}"#);
+        let current = ChatTool {
+            state: ChatToolState::Running,
+            ..report_by("a", "r1", 14, "Read", r#"{"file_path":"src/limit.rs"}"#)
+        };
+        let pending_file = report_by(
+            "a",
+            "pending",
+            15,
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            r#"{"files":[{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
+        );
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(second),
+                ChatItem::Tool(third),
+                ChatItem::Tool(current),
+                ChatItem::Tool(pending_file),
+            ],
+            &[record],
+        );
+        tracker.older_sub_agent_tools = vec![first];
+        let live = ChatLive {
+            sub_agents: 1,
+            ..ChatLive::idle()
+        };
+        let agent = &tracker.sub_agent_views(&chat, &live)[0];
+        assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
+        assert_eq!(agent.steps_count, 4);
+        assert_eq!(agent.files_changed, 1);
+        assert_eq!(
+            serde_json::to_value(agent.usage.as_ref()).unwrap(),
+            json!({"total_tokens": 731})
+        );
     }
 
     #[test]
@@ -5560,11 +6597,16 @@ mod tests {
             )
         };
         // Claude Code reports all three; Codex reports a child's messages and model but not
-        // its reasoning; Antigravity reports no text and no reasoning, and the model its
-        // sub-agent runs with is the Chat's, which ticketd records.
-        assert_eq!(seen("claude-code"), (true, true, true, "model-a".into()));
-        assert_eq!(seen("codex"), (true, false, true, "model-a".into()));
-        assert_eq!(seen("antigravity"), (false, false, true, "model-a".into()));
+        // its reasoning; Antigravity reports all three.
+        assert_eq!(
+            seen("claude-code"),
+            (true, true, true, Some("model-a".into()))
+        );
+        assert_eq!(seen("codex"), (true, false, true, Some("model-a".into())));
+        assert_eq!(
+            seen("antigravity"),
+            (true, true, true, Some("model-a".into()))
+        );
     }
 
     #[test]
@@ -5588,7 +6630,7 @@ mod tests {
         let view = &tracker.sub_agent_views(&chat, &ChatLive::idle())[0];
         assert_eq!(view.title, "Refund calls");
         assert_eq!(view.kind, None);
-        assert_eq!(view.model, "gpt-test");
+        assert_eq!(view.model.as_deref(), Some("gpt-test"));
         assert!(!view.capabilities.brief && view.capabilities.text && view.capabilities.end);
         assert!(!view.capabilities.resume);
         let brief = view.brief.as_ref().expect("a brief entry for its source");
@@ -5814,6 +6856,45 @@ mod tests {
         }
     }
 
+    /// The background tasks of a Claude Chat as the host stores them (`background_command_*.stored.json`,
+    /// written by the host's tests: a finite command and a monitor the main agent started and left
+    /// running), read into the views the interface parses.
+    #[test]
+    fn the_views_of_claude_background_tasks_are_built_from_the_hosts_stored_history() {
+        for (name, state) in [("running", "running"), ("ended", "")] {
+            let stored_file = format!(
+                "{}/../../../crates/ticketd-chat-host/tests/fixtures/claude/background_command_{name}.stored.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let stored: ticketd_core::ChatSnapshot =
+                serde_json::from_str(&std::fs::read_to_string(&stored_file).expect("stored"))
+                    .expect("the stored history reads");
+            let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents)
+                .with_background_tasks(&stored.background_tasks);
+            let views = tracker.background_task_views(&stored.chat);
+            let kinds: Vec<_> = views
+                .iter()
+                .map(|view| (view.native_id.as_str(), view.kind))
+                .collect();
+            assert_eq!(kinds, [("bg-1", "command"), ("mon-1", "monitor")], "{name}");
+            for view in &views {
+                assert_eq!(view.owner, None);
+                assert!(
+                    view.stoppable == (view.state == "running"),
+                    "{name} {view:?}"
+                );
+            }
+            if name == "running" {
+                assert!(views.iter().all(|view| view.state == state));
+            } else {
+                let states: Vec<_> = views.iter().map(|view| view.state).collect();
+                assert_eq!(states, ["completed", "stopped"]);
+                assert_eq!(views[0].output_file.as_deref(), Some("/work/chat-1/.out"));
+                assert_eq!(views[0].output_source, "file");
+            }
+        }
+    }
+
     /// What the host sends of a Claude Chat after ticketd restarted with background
     /// sub-agents running, and after the person's next message: the host's stored history
     /// of each (`sub_agent_restart*.stored.json`, written by the host's tests) and the live
@@ -5955,6 +7036,67 @@ mod tests {
         let summary = super::summary(&stored.chat, &live, &tracker, &Surroundings::default());
         assert_eq!(summary.status.line(), "Working · 1 sub-agent");
         assert_eq!(state.turn_running, Some(false));
+    }
+
+    /// What the host sends of a Codex Chat whose main command still runs after its turn: the
+    /// host's stored history (`background_main.stored.json`, written by its test) and the live
+    /// state it has then. The file is what `codex-background-task-view.test.ts` parses. The
+    /// task's elapsed time is read at a fixed moment. Regenerated only with
+    /// `TICKETD_UPDATE_VIEW_FIXTURES=1`.
+    #[test]
+    fn the_view_of_a_codex_task_is_the_contract_the_interface_parses() {
+        let stored_file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../crates/ticketd-chat-host/tests/fixtures/codex/background_main.stored.json"
+        );
+        let view_file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/features/chats/codex-background-task-view.json"
+        );
+        let stored: ticketd_core::ChatSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(stored_file).expect("stored"))
+                .expect("the stored history reads");
+        assert_eq!(stored.background_tasks.len(), 1);
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents)
+            .with_background_tasks(&stored.background_tasks);
+        let live = ChatLive {
+            background_tasks: 1,
+            ..ChatLive::idle()
+        };
+        let state = super::chat_state(&stored.chat, &live, &tracker, &Surroundings::default());
+        let rows: Vec<Item> = stored
+            .items
+            .iter()
+            .flat_map(|record| items(record, &stored.chat, &live, None, &tracker))
+            .collect();
+        let mut built = json!({"chat": state, "items": rows, "cursor": 0});
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-27T10:01:30Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        built["chat"]["background_tasks"] = serde_json::to_value(background_task_views(
+            &stored.background_tasks,
+            &stored.chat,
+            at,
+        ))
+        .unwrap();
+        let view = serde_json::to_string_pretty(&built).unwrap();
+        if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
+            std::fs::write(view_file, format!("{view}\n")).expect("the view is written");
+        }
+        let kept = std::fs::read_to_string(view_file).expect(
+            "the view; regenerate it with TICKETD_UPDATE_VIEW_FIXTURES=1 cargo test -p ticketd-desktop --lib chat_view",
+        );
+        assert!(
+            kept.trim_end() == view,
+            "the view changed; if that is intended, regenerate {view_file} with TICKETD_UPDATE_VIEW_FIXTURES=1"
+        );
+        // A Codex task's output is read over the harness's own connection, and Codex can stop
+        // one task alone.
+        let task = &built["chat"]["background_tasks"][0];
+        assert_eq!(task["output_source"], "rpc");
+        assert_eq!(task["stoppable"], true);
+        assert_eq!(task["state"], "running");
+        assert!(task["owner"].is_null());
     }
 
     #[test]
@@ -6118,6 +7260,29 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_agents_telemetry_reports_a_running_step_only_after_approval() {
+        let (stored, mut live, mut request) = pending_approval("codex");
+        let mut tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let current_step = |tracker: &Tracker, live: &ChatLive| {
+            tracker
+                .sub_agent_views(&stored.chat, live)
+                .into_iter()
+                .find(|agent| agent.id == "thr_a")
+                .expect("the sub-agent that requested approval")
+                .current_step
+        };
+        assert_eq!(current_step(&tracker, &live), None);
+
+        request.state = ChatInteractionState::Answered;
+        tracker.note(&ChatItem::Interaction(request));
+        live.interactions.clear();
+        assert_eq!(
+            current_step(&tracker, &live).as_deref(),
+            Some("Running touch notes.txt"),
+        );
+    }
+
+    #[test]
     fn a_sub_agents_approval_names_the_sub_agent_and_waits_with_no_turn_running() {
         for (harness, asker, run, subject) in [
             (
@@ -6199,11 +7364,9 @@ mod tests {
         }
     }
 
-    /// A request whose asker the Chat has no record of reads as the main agent's, with the
-    /// harness's own name: the interface has no sub-agent to name.
     #[test]
-    fn an_approval_from_a_sub_agent_nobody_announced_reads_as_the_main_agents() {
-        let (mut stored, live, _) = pending_approval("claude");
+    fn a_pending_approval_keeps_its_sub_agent_owner_before_the_agent_record_commits() {
+        let (mut stored, live, request) = pending_approval("claude");
         stored.sub_agents.clear();
         let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
         let rows: Vec<serde_json::Value> = stored
@@ -6216,8 +7379,11 @@ mod tests {
             .iter()
             .find(|row| row["kind"] == "request")
             .expect("the request is shown");
-        assert!(shown.get("owner").is_none());
-        assert_eq!(shown["title"], "Claude Code wants to run");
+        assert_eq!(shown["owner"], request_owner(&request));
+        assert_eq!(shown["state"], "pending");
+        assert_eq!(shown["title"], "wants to run");
+        let summary = super::summary(&stored.chat, &live, &tracker, &Surroundings::default());
+        assert_eq!(summary.status.line(), "Approval needed · Sub-agent");
     }
 
     #[test]
@@ -6250,15 +7416,15 @@ mod tests {
             "the view changed; if that is intended, regenerate {AGY_VIEW} with TICKETD_UPDATE_VIEW_FIXTURES=1"
         );
 
-        // Antigravity reports a sub-agent's brief but neither its words nor its end, and
-        // cannot stop it alone: the record says so, and a finished run is "completed".
+        // Antigravity reports a sub-agent's brief, words, and end state via brain/
+        // observation, and cannot stop it alone: a finished run is "completed".
         let [agent] = state.sub_agents.as_slice() else {
             panic!("one sub-agent: {:?}", state.sub_agents);
         };
         assert_eq!(agent.title, "Session Auditor");
         assert_eq!(agent.status, "completed");
         // The name Antigravity gave the model when the sub-agent started, kept with it.
-        assert_eq!(agent.model, "Gemini 3.1 Pro");
+        assert_eq!(agent.model.as_deref(), Some("Gemini 3.1 Pro"));
         let capabilities = &agent.capabilities;
         assert_eq!(
             (
@@ -6268,7 +7434,7 @@ mod tests {
                 capabilities.stop,
                 capabilities.resume
             ),
-            (true, false, false, false, false)
+            (true, true, true, false, false)
         );
         assert!(
             agent

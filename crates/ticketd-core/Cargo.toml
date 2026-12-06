@@ -52,11 +52,16 @@ test-lock-waits = []
 # Adds `create_workspace_at_format_version`: a Workspace file at an older format version,
 # built by the real migration ladder. For tests only; changes no default.
 test-schema = []
+# Injects a post-install directory sync failure on demand for restore tests.
+test-restore-sync = []
+# Reads and populates the cross-process empty Workspace template from TICKETD_TEST_TEMPLATE_DB.
+# For tests only; never enabled in production builds.
+test-template-db = []
 
 [dev-dependencies]
 # Turns the fixed device code and the fake storage on for this crate's own tests.
-ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema"] }
-rusqlite = { version = "0.37", features = ["hooks"] }
+ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db"] }
+rusqlite = { version = "0.37", features = ["hooks", "trace"] }
 serde_json = "1"
 tempfile = "3"
 

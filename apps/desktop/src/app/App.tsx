@@ -42,6 +42,7 @@ import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
+import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
 import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
 import {
@@ -69,7 +70,6 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { WindowBar } from "@/components/layout/WindowBar";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { UpdatePrompt } from "@/features/updates/UpdatePrompt";
 import {
@@ -877,6 +877,27 @@ function AppContent() {
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
+  useQuickCaptureBridge({
+    activeProjectId:
+      scopedProject && !scopedProject.archived ? scopedProject.id : null,
+    onOpenTicket: (ref) => {
+      void reportChange();
+      openExternal(ref);
+      nav.openRecord("tickets", { key: ticketsKey, record: ref });
+    },
+    onOpenDocument: (id) => {
+      void reportChange();
+      setDocumentTarget({ id, key: ++documentTargetKey.current });
+      nav.openRecord("documents", { record: id });
+    },
+    onOpenChats: () => {
+      openView("chats");
+    },
+    onOpenSettings: (section) => {
+      openView("settings");
+      setSettingsSection(resolveSettingsPage(section));
+    },
+  });
   const sourceProject = projects.find(
     (item) => item.id === projectSource?.projectId,
   );
@@ -1155,7 +1176,6 @@ function AppContent() {
                         >
                           Skip to content
                         </a>
-                        <WindowBar />
                         <StatusLineRegion host={{ current: contentPanel }}>
                           <UpdatePrompt
                             // About already shows the update inline.

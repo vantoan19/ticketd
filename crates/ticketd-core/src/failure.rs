@@ -16,6 +16,8 @@ pub enum FailureKind {
     WorkspaceUnreadable,
     /// Another ticketd operation holds the workspace.
     WorkspaceLocked,
+    /// Opening or reading the installed replacement failed.
+    InstalledWorkspaceUnavailable,
     /// The disk holding the workspace or a remote storage is full.
     DiskFull,
     /// The named record or file does not exist.
@@ -45,6 +47,7 @@ impl FailureKind {
             Self::WorkspaceReadOnly => "workspace_read_only",
             Self::WorkspaceUnreadable => "workspace_unreadable",
             Self::WorkspaceLocked => "workspace_locked",
+            Self::InstalledWorkspaceUnavailable => "installed_workspace_unavailable",
             Self::DiskFull => "disk_full",
             Self::NotFound => "not_found",
             Self::Cycle => "cycle",
@@ -80,12 +83,23 @@ impl Error {
             },
             Self::BatchOperation { source, .. }
             | Self::BatchNamed { source, .. }
-            | Self::SafetyCopy { source } => source.kind(),
-            Self::Restore { source, .. } | Self::Migration { source, .. } => match source.kind() {
+            | Self::SafetyCopy { source }
+            | Self::ChatJournalUnavailable { source }
+            | Self::ChatJournalBackupRecovery { source } => source.kind(),
+            Self::PreMigrationBackup { source, .. } => match source.kind() {
+                kind if kind.is_workspace() => kind,
+                _ => FailureKind::Failed,
+            },
+            Self::Restore { source, .. }
+            | Self::RestoreInstalled { source, .. }
+            | Self::Migration { source, .. } => match source.kind() {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
             },
             Self::RestoreLock { .. } => FailureKind::WorkspaceLocked,
+            Self::InstalledWorkspaceUnavailable { .. } => {
+                FailureKind::InstalledWorkspaceUnavailable
+            }
             Self::Database(error) => database_kind(error),
             Self::Directory(error) => io_kind(error),
             Self::Drive(error) => match error.kind {
@@ -167,6 +181,7 @@ impl Error {
             | Self::ChatTrashed(_)
             | Self::ChatSubmissionUnresolved(_)
             | Self::Chat(_)
+            | Self::InvalidChatLinkTarget(_)
             | Self::Worktree(_)
             | Self::Backup(_)
             | Self::LegacyEffortWorkspace
@@ -234,7 +249,8 @@ impl Error {
             | Self::SyncFile(_)
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
-            | Self::NewerSchema(_) => FailureKind::Failed,
+            | Self::NewerSchema(_)
+            | Self::ChatJournal(_) => FailureKind::Failed,
         }
     }
 }
@@ -278,6 +294,30 @@ mod tests {
             rusqlite::ffi::Error::new(code),
             Some("raw".into()),
         ))
+    }
+
+    #[test]
+    fn a_pre_migration_backup_failure_reports_the_kind_of_its_cause() {
+        let failed = |source: Error| Error::PreMigrationBackup {
+            workspace: "w.db".into(),
+            source: std::sync::Arc::new(source),
+        };
+        let full = failed(Error::Directory(std::io::ErrorKind::StorageFull.into()));
+        assert_eq!(full.kind().code(), "disk_full");
+        assert!(
+            full.to_string()
+                .contains("cannot create a pre-migration backup for w.db")
+        );
+        assert_eq!(
+            failed(sqlite(rusqlite::ffi::SQLITE_FULL)).kind(),
+            FailureKind::DiskFull
+        );
+        assert_eq!(failed(Error::Path("x".into())).kind(), FailureKind::Failed);
+        // Waiting for another process's migration is not a failed backup.
+        assert_eq!(
+            Error::Backup("timed out".into()).kind(),
+            FailureKind::Failed
+        );
     }
 
     #[test]

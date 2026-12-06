@@ -4,18 +4,22 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 
 use crate::runtime::RuntimeState;
 use crate::{
-    ApprovalDecision, DeliveryEvidence, EventKind, HarnessCommand, InteractionAnswer,
-    InteractionKind, InteractionRequest, InteractionResolution, NativeItemId, NativeRequestId,
-    NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem, ProblemKind,
-    ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart, SubAgentStopper,
-    SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter, reset_time,
+    ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand,
+    InteractionAnswer, InteractionKind, InteractionRequest, InteractionResolution, NativeItemId,
+    NativeRequestId, NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem,
+    ProblemKind, ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart,
+    SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
+    reset_time,
 };
 
+use super::background::{Polls, Tasks};
 use super::report::{PLAN_TOOLS, Reports};
 
 /// Where the Chat's record keeps the permission mode a reopened session asks with
@@ -55,6 +59,8 @@ pub(super) struct Session {
     reports: Reports,
     /// The sub-agents of this session, by task ID, and the tool uses frames name them by.
     sub_agents: SubAgents,
+    /// The background tasks of this session (shells, monitors, ...), by task ID.
+    background: Tasks,
     /// Inputs of the person's written to the harness whose processing was not shown yet.
     /// Output can come before the harness says it is processing them, and a turn they
     /// start is not one the harness started by itself.
@@ -142,7 +148,7 @@ struct Agent {
     last_text: Option<String>,
 }
 
-fn text<'a>(event: &'a Value, field: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(event: &'a Value, field: &str) -> Option<&'a str> {
     event.get(field).and_then(Value::as_str)
 }
 
@@ -207,6 +213,11 @@ pub(super) fn tool_output(text: &str, truncated: bool) -> String {
     }
 }
 
+fn sub_agent_usage(event: &Value) -> Option<Value> {
+    let total = event.pointer("/usage/total_tokens")?.as_u64()?;
+    Some(json!({"total_tokens": total}))
+}
+
 impl Session {
     pub fn active_turn(&self) -> Option<&NativeTurnId> {
         self.runtime.active_turn_id()
@@ -244,6 +255,7 @@ impl Session {
         self.declined.clear();
         self.streams.clear();
         self.sub_agents = SubAgents::default();
+        self.background = Tasks::default();
     }
 
     /// The open turn, opening one when Claude Code shows activity outside a turn.
@@ -323,6 +335,26 @@ impl Session {
             "sub_agent_started" => self.sub_agent_started(event, &mut events),
             "sub_agent_updated" => self.sub_agent_updated(event, &mut events),
             "sub_agent_ended" => self.sub_agent_ended(event, &mut events),
+            "background_task_started" => {
+                let agents = &self.sub_agents.known;
+                events.extend(
+                    self.background
+                        .started(event, &|id| agents.contains_key(id)),
+                );
+            }
+            "background_task_updated" => events.extend(self.background.updated(event)),
+            "background_task_ended" => {
+                let stopper = self.task_stopper();
+                events.extend(self.background.ended(event, stopper));
+            }
+            "background_tasks_snapshot" => {
+                let agents = &self.sub_agents.known;
+                events.extend(
+                    self.background
+                        .snapshot(event, &|id| agents.contains_key(id)),
+                );
+            }
+            "task_output_result" => events.extend(self.background.output(event)),
             "context_usage" => events.extend(Reports::context(event)),
             "compacted" => events.push(EventKind::Compacted),
             "assistant_content" => self.assistant_content(event, &mut events),
@@ -702,6 +734,42 @@ impl Session {
         }
     }
 
+    /// Who a task's stop is credited to when ticketd did not ask for it: the person when
+    /// they interrupted the turn, otherwise the main agent.
+    fn task_stopper(&self) -> BackgroundTaskStopper {
+        if self
+            .active_turn()
+            .is_some_and(|turn| self.runtime.interrupted(turn))
+        {
+            BackgroundTaskStopper::Person
+        } else {
+            BackgroundTaskStopper::MainAgent
+        }
+    }
+
+    /// ticketd is about to ask Claude Code to stop one background task.
+    pub fn task_stop_asked(&mut self, task: &str) -> Result<(), Refusal> {
+        self.background.stop_asked(task)
+    }
+
+    pub fn task_stop_not_asked(&mut self, task: &str) {
+        self.background.stop_not_asked(task);
+    }
+
+    /// The tasks whose output is asked for now.
+    /// Each with the number naming the question, which its answer carries back as `poll`.
+    pub(super) fn output_polls(&mut self, now: Instant, deadline: Duration) -> Polls {
+        self.background.start_polls(now, deadline)
+    }
+
+    pub(super) fn output_poll_written(&mut self, task: &str, epoch: u64, now: Instant) {
+        self.background.poll_written(task, epoch, now);
+    }
+
+    pub fn output_poll_failed(&mut self, task: &str, epoch: u64) {
+        self.background.output_unavailable(task, Some(epoch));
+    }
+
     fn sub_agent_started(&mut self, event: &Value, events: &mut Vec<EventKind>) {
         let Some(task) = text(event, "task_id") else {
             events.push(unknown(
@@ -739,6 +807,7 @@ impl Session {
             parent: text(event, "parent_task_id").map(NativeSubAgentId::new),
             tool: tool_use.map(NativeItemId::new),
             background,
+            started_by_person: false,
             native: json!({
                 "description": event.get("description"),
                 "subagent_type": event.get("subagent_type"),
@@ -790,6 +859,7 @@ impl Session {
         }
         let background = event["background"].as_bool();
         let described = text(event, "description");
+        let usage = sub_agent_usage(event);
         let outcome = match text(event, "status") {
             Some("completed") => Some(SubAgentOutcome::Completed),
             Some("failed") => Some(SubAgentOutcome::Failed),
@@ -803,12 +873,13 @@ impl Session {
         if let Some(background) = background {
             agent.background = background;
         }
-        if background.is_some() || described.is_some() {
+        if background.is_some() || described.is_some() || usage.is_some() {
             events.push(EventKind::SubAgentUpdated {
                 sub_agent: NativeSubAgentId::new(task),
                 run: text(event, "run_id").map(str::to_owned),
                 background,
-                native: described.map(|description| json!({ "description": description })),
+                native: (described.is_some() || usage.is_some())
+                    .then(|| json!({"description": described, "usage": usage})),
             });
         }
         if let Some(outcome) = outcome
@@ -849,6 +920,14 @@ impl Session {
         };
         let current = run.is_none() || agent.run.is_none() || agent.run == run;
         if current {
+            if let Some(usage) = sub_agent_usage(event) {
+                events.push(EventKind::SubAgentUpdated {
+                    sub_agent: NativeSubAgentId::new(task),
+                    run: run.clone(),
+                    background: None,
+                    native: Some(json!({"usage": usage})),
+                });
+            }
             // The last to finish while no turn runs is the one the turn Claude Code starts
             // by itself follows.
             let finished_at_rest = agent.running
@@ -1403,8 +1482,8 @@ pub(super) fn denials(event: &Value) -> Vec<String> {
     said
 }
 
-/// The tool's input with the lines its result said it added and removed, kept as
-/// `ticketd_lines` so the step row can show them; unchanged when it said none.
+/// The tool's input with the lines its result said it added and removed, and the
+/// complete patch when small enough to retain.
 fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> ProviderDetail {
     let count = |key: &str| outcome[key].as_u64();
     let (Some("file"), Some(added), Some(removed)) = (
@@ -1421,6 +1500,12 @@ fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> Pr
         "ticketd_lines".to_owned(),
         json!({ "added": added, "removed": removed }),
     );
+    if let (Some(path), Some(patch)) = (text(outcome, "path"), text(outcome, "patch")) {
+        input.insert(
+            "ticketd_patch".to_owned(),
+            json!({"path": path, "diff": patch}),
+        );
+    }
     tool_detail(title, detail.kind(), &Value::Object(input))
 }
 
@@ -1441,9 +1526,12 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         "Read" => &["file_path", "offset", "limit"],
         "LS" => &["path"],
         "Grep" | "Glob" => &["pattern", "path", "glob"],
-        "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => {
-            &["ticketd_lines", "file_path", "notebook_path"]
-        }
+        "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => &[
+            "ticketd_lines",
+            "file_path",
+            "notebook_path",
+            "ticketd_patch",
+        ],
         "WebSearch" => &["query"],
         "WebFetch" => &["url"],
         _ => &[],

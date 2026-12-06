@@ -1,0 +1,13 @@
+//! Consolidated integration test binary for this crate.
+//!
+//! Keeping integration tests in one binary avoids linking hundreds of near-identical
+//! test executables on every build while keeping each suite in its own module.
+
+#[cfg(unix)]
+mod antigravity;
+mod context;
+mod fake_adapter;
+mod supervisor;
+#[path = "../support/mod.rs"]
+mod support;
+mod usage;

@@ -2,6 +2,7 @@ import {
   useId,
   useMemo,
   type CSSProperties,
+  type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
@@ -38,7 +39,7 @@ export function FileCard({
   /** The tile's word: the extension, or "DOC". */
   label: string;
   still?: ReactNode;
-  onOpen: () => void;
+  onOpen: MouseEventHandler<HTMLButtonElement>;
   /** A reserved corner action, revealed on hover and focus. */
   action?: ReactNode;
   ref?: Ref<HTMLDivElement>;

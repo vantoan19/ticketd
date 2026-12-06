@@ -7,7 +7,7 @@
 //! Live tests are opt-in: without `TICKETD_S3_TEST_ENDPOINT` they return at once, so the
 //! ordinary suite stays offline. Name every one `live_…` so the CI job, which runs
 //! `cargo test -- live_`, picks it up without a change. `scripts/minio-test-server` starts a
-//! pinned server and prints the variables; see `docs/development.md`.
+//! pinned server and prints the variables; see `docs/operations/development.md`.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Shared opt-in fixture.
 use std::sync::Once;
 use std::time::Duration;

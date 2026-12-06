@@ -1,7 +1,7 @@
 //! The Chat service over the bridge: commands for the Chat screens, the events they
 //! listen to, and what closing the window and quitting do while Chats are working.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -9,8 +9,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 use ticketd_chat_host::{
@@ -23,12 +21,14 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, FolderFile, HarnessStatus,
-    HistorySelection, LinkRef, NewChatInput, Opened, Overview, QueueEditSave, QueueEditStatus,
-    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
-    tray_tooltip,
+    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
+    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
+    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    UncertainDecision, close_action, quit_action,
 };
+use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
+use crate::tray::{self, CloseDecision};
 use ticketd_chat_host::attention::{Alert, Notifier, Row, badge_text};
 
 /// Fired when a Chat row, count or ticket's agents may have changed.
@@ -37,7 +37,6 @@ const OVERVIEW_EVENT: &str = "chat-overview";
 const QUIT_EVENT: &str = "chat-quit-requested";
 /// Fired when the person clicked a Chat's system notification. Payload: `OpenRequest`.
 const OPEN_EVENT: &str = "chat-open-requested";
-const TRAY_ID: &str = "chats";
 /// Lists refetch on every overview event, so a streaming Chat must not fire one per text update.
 const OVERVIEW_INTERVAL: Duration = Duration::from_secs(1);
 /// Quit waits this long for harnesses to stop; each Chat's own cleanup is bounded below it.
@@ -228,9 +227,10 @@ pub fn watch_overview(app: &AppHandle) {
             let _ = tokio::time::timeout(crate::wake::IDLE, workspace_changed.changed()).await;
         };
         let (mut seen, mut shown) = (None, None);
-        // The ticket labels as last announced: a label appears, changes and goes with
-        // the overview event, which lists and labels fetch again on.
+        // The ticket labels and sub-agent links as last announced: a change appears and goes
+        // with the overview event, which lists, labels, and linked Chats fetch again on.
         let mut labels = LabelWatch::new(None);
+        let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
         let mut project_retry = chats
             .refresh_projects()
@@ -238,16 +238,22 @@ pub fn watch_overview(app: &AppHandle) {
             .map(|_| Instant::now() + OVERVIEW_INTERVAL);
         // The first reading sets what is already there; nothing in it is announced.
         let current = read_labels(&chats);
+        let current_sub_links = chats.sub_agent_link_digest().ok();
         let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
             set_badge(&app, overview.app_icon);
+            tray::update_chat_overview(&app, &overview);
             Some(emit_overview(&app, overview, current.as_ref()))
         } else {
             None
         };
         labels.after_overview(current, sent);
         let mut label_retry = labels
+            .retry_due()
+            .then(|| Instant::now() + OVERVIEW_INTERVAL);
+        sub_agent_links.after_overview(current_sub_links, sent);
+        let mut sub_link_retry = sub_agent_links
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
@@ -263,6 +269,7 @@ pub fn watch_overview(app: &AppHandle) {
                 Ok(()) = workspace_changed.changed() => true,
                 () = sleep_until(project_retry) => true,
                 () = sleep_until(label_retry) => true,
+                () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
             };
             let projects_changed = refresh_projects
@@ -278,13 +285,22 @@ pub fn watch_overview(app: &AppHandle) {
                 };
             if refresh_projects && !projects_changed {
                 // A credited write on a ticket can bring an agent onto its label with no
-                // Chat record changing.
-                labels.announce(
-                    read_labels(&chats),
+                // Chat record changing, and a sub-agent link change can happen without
+                // changing parent Chat summaries.
+                let current = read_labels(&chats);
+                let current_sub_links = chats.sub_agent_link_digest().ok();
+                announce_refresh(
+                    &mut labels,
+                    &mut sub_agent_links,
+                    current,
+                    current_sub_links,
                     || chats.overview().ok(),
-                    |counts, current| emit_overview(&app, counts, Some(current)),
+                    |counts, current_labels| emit_overview(&app, counts, current_labels),
                 );
                 label_retry = labels
+                    .retry_due()
+                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                sub_link_retry = sub_agent_links
                     .retry_due()
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
@@ -302,23 +318,28 @@ pub fn watch_overview(app: &AppHandle) {
             }
             seen = written;
             let Ok((overview, rows, trashed)) = chats.overview_digest() else {
-                // A label change waits for the overview too: try again soon.
+                // A label or sub-agent link change waits for the overview too: try again soon.
                 labels.failed();
                 label_retry = labels
+                    .retry_due()
+                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                sub_agent_links.failed();
+                sub_link_retry = sub_agent_links
                     .retry_due()
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
             };
             notify(&app, &chats, &mut notifier, &rows);
             let current = read_labels(&chats);
-            let announced = labels.changed(&current);
+            let current_sub_links = chats.sub_agent_link_digest().ok();
+            let announced = labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
             let digest = (rows, trashed);
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
             let mut sent = None;
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                update_tray(&app, &overview);
+                tray::update_chat_overview(&app, &overview);
                 set_badge(&app, overview.app_icon);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
@@ -326,11 +347,18 @@ pub fn watch_overview(app: &AppHandle) {
             label_retry = labels
                 .retry_due()
                 .then(|| Instant::now() + OVERVIEW_INTERVAL);
+            sub_agent_links.after_overview(current_sub_links, sent);
+            sub_link_retry = sub_agent_links
+                .retry_due()
+                .then(|| Instant::now() + OVERVIEW_INTERVAL);
         }
     });
 }
 
 type LabelDigest = Vec<(String, Vec<TicketAgentView>)>;
+type SubAgentLinkDigest = Vec<(String, String, String)>;
+type LabelWatch = DigestWatch<LabelDigest>;
+type SubAgentLinkWatch = DigestWatch<SubAgentLinkDigest>;
 
 /// Counts and the local ticket agents, with one digest shared by the renderer.
 #[derive(Clone, Serialize)]
@@ -351,6 +379,48 @@ fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&Label
     .is_ok()
 }
 
+/// Announce label and sub-agent link changes on a workspace refresh without double-emitting
+/// or advancing `sub_agent_links` unless emission actually succeeded.
+fn announce_refresh<O>(
+    labels: &mut LabelWatch,
+    sub_agent_links: &mut SubAgentLinkWatch,
+    current_labels: Option<LabelDigest>,
+    current_sub_links: Option<SubAgentLinkDigest>,
+    mut overview: impl FnMut() -> Option<O>,
+    mut emit: impl FnMut(O, Option<&LabelDigest>) -> bool,
+) {
+    let mut emitted = false;
+    let mut emit_attempted = false;
+    let mut overview_failed = false;
+    {
+        let mut read_overview = || {
+            let result = overview();
+            if result.is_none() {
+                overview_failed = true;
+            }
+            result
+        };
+        labels.announce(
+            current_labels.clone(),
+            &mut read_overview,
+            |counts, current| {
+                emit_attempted = true;
+                emitted = emit(counts, Some(current));
+                emitted
+            },
+        );
+    }
+    if emitted {
+        sub_agent_links.after_overview(current_sub_links, Some(true));
+    } else if emit_attempted || overview_failed {
+        sub_agent_links.after_overview(current_sub_links, Some(false));
+    } else {
+        sub_agent_links.announce(current_sub_links, overview, |counts, _| {
+            emit(counts, current_labels.as_ref())
+        });
+    }
+}
+
 /// What one look at the ticket labels came to.
 #[derive(Debug, PartialEq, Eq)]
 enum Announced {
@@ -363,19 +433,19 @@ enum Announced {
     Retry,
 }
 
-/// The ticket labels as last announced. A change counts as announced only once its
+/// A digest as last announced. A change counts as announced only once its
 /// overview event is out; until then it stays pending, found again on the next wake and
 /// retried a bounded number of times after a failure.
-struct LabelWatch {
-    announced: Option<LabelDigest>,
+struct DigestWatch<T> {
+    announced: Option<T>,
     failures: u32,
 }
 
-impl LabelWatch {
+impl<T: PartialEq> DigestWatch<T> {
     /// Tries at one change, the first included.
     const ATTEMPTS: u32 = 5;
 
-    fn new(announced: Option<LabelDigest>) -> Self {
+    fn new(announced: Option<T>) -> Self {
         Self {
             announced,
             failures: 0,
@@ -383,7 +453,7 @@ impl LabelWatch {
     }
 
     /// Whether `current` differs from the last announced; nothing is recorded.
-    fn changed(&self, current: &Option<LabelDigest>) -> bool {
+    fn changed(&self, current: &Option<T>) -> bool {
         current.is_some() && *current != self.announced
     }
 
@@ -393,7 +463,7 @@ impl LabelWatch {
     }
 
     /// The change in `current` went out with an overview event.
-    fn sent(&mut self, current: Option<LabelDigest>) {
+    fn sent(&mut self, current: Option<T>) {
         if current.is_some() {
             self.announced = current;
         }
@@ -405,10 +475,10 @@ impl LabelWatch {
         self.failures = 0;
     }
 
-    /// What the labels `current` came to after an overview pass: `sent` is whether that
-    /// pass's event went out (`None`: it sent none). A label read that failed is a failure
+    /// What `current` came to after an overview pass: `sent` is whether that
+    /// pass's event went out (`None`: it sent none). A read that failed is a failure
     /// whether or not rows changed too.
-    fn after_overview(&mut self, current: Option<LabelDigest>, sent: Option<bool>) {
+    fn after_overview(&mut self, current: Option<T>, sent: Option<bool>) {
         match (self.changed(&current), sent) {
             _ if current.is_none() => self.failed(),
             (true, Some(true)) => self.sent(current),
@@ -421,16 +491,16 @@ impl LabelWatch {
         self.failures = self.failures.saturating_add(1);
     }
 
-    /// Announces the change in `current` (the labels as just read; `None` when they could
+    /// Announces the change in `current` (the digest as just read; `None` when it could
     /// not be read) by sending `overview` through `emit`, and records it as announced only
     /// when that went out.
-    fn announce<T>(
+    fn announce<O>(
         &mut self,
-        current: Option<LabelDigest>,
-        overview: impl FnOnce() -> Option<T>,
-        emit: impl FnOnce(T, &LabelDigest) -> bool,
+        current: Option<T>,
+        overview: impl FnOnce() -> Option<O>,
+        emit: impl FnOnce(O, &T) -> bool,
     ) -> Announced {
-        let Some(current_labels) = current.as_ref() else {
+        let Some(current_value) = current.as_ref() else {
             self.failed();
             return Announced::Retry;
         };
@@ -438,7 +508,7 @@ impl LabelWatch {
             self.settled();
             return Announced::Quiet;
         }
-        if overview().is_some_and(|overview| emit(overview, current_labels)) {
+        if overview().is_some_and(|overview| emit(overview, current_value)) {
             self.sent(current);
             Announced::Sent
         } else {
@@ -507,6 +577,15 @@ pub async fn chat_set_muted(
     muted: bool,
 ) -> Outcome<()> {
     bridge.chats.set_muted(&chat_id, muted).await
+}
+
+#[tauri::command]
+pub async fn chat_set_pinned(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    pinned: bool,
+) -> Outcome<()> {
+    bridge.chats.set_pinned(&chat_id, pinned).await
 }
 
 #[tauri::command]
@@ -673,6 +752,35 @@ pub fn chat_capture_attachment(
 }
 
 #[tauri::command(async)]
+pub fn chat_attachment_preview(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+    bridge.chats.attachment_preview(&chat_id, &attachment_id)
+}
+
+#[tauri::command]
+pub async fn chat_attachment_pdf(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<tauri::ipc::Response> {
+    let chats = Arc::clone(&bridge.chats);
+    tauri::async_runtime::spawn_blocking(move || {
+        chats
+            .attachment_pdf(&chat_id, &attachment_id)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| ChatFailure {
+        code: "failed",
+        message: error.to_string(),
+        prepared_worktree: None,
+    })?
+}
+
+#[tauri::command(async)]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -742,6 +850,19 @@ pub async fn chat_remove_queued(
     }
 }
 
+#[tauri::command]
+pub async fn chat_reorder_queued(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    expected_order: Vec<String>,
+    order: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .reorder_queued(&chat_id, expected_order, order)
+        .await
+}
+
 #[tauri::command(async)]
 pub fn chat_check_queue_edits(
     bridge: State<'_, ChatBridge>,
@@ -788,6 +909,25 @@ pub async fn chat_change_setting(
     value: String,
 ) -> Outcome<SettingChangeView> {
     bridge.chats.change_setting(&chat_id, setting, &value).await
+}
+
+#[tauri::command(async)]
+pub fn chat_file_diff(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    tool_id: Option<String>,
+) -> Outcome<ticketd_core::ChatFileDiff> {
+    bridge.chats.file_diff(&chat_id, &path, tool_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn chat_read_local_image(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<String> {
+    bridge.chats.read_local_image(&chat_id, &path)
 }
 
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
@@ -858,6 +998,20 @@ pub async fn chat_stop(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcom
     bridge.chats.stop(&chat_id).await
 }
 
+/// Sends text directly to a sub-agent that accepts input.
+#[tauri::command]
+pub async fn chat_send_sub_agent(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent: String,
+    text: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .await
+}
+
 /// Stops one sub-agent of a Chat and nothing else. Stale when it no longer runs.
 #[tauri::command]
 pub async fn chat_stop_sub_agent(
@@ -866,6 +1020,30 @@ pub async fn chat_stop_sub_agent(
     sub_agent: String,
 ) -> Outcome<()> {
     bridge.chats.stop_sub_agent(&chat_id, &sub_agent).await
+}
+
+/// Stops one background task of a Chat and nothing else. Stale when it no longer runs.
+#[tauri::command]
+pub async fn chat_stop_background_task(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    task_id: String,
+) -> Outcome<()> {
+    bridge.chats.stop_background_task(&chat_id, &task_id).await
+}
+
+/// One read of a background task's log, from `offset` (a byte offset into the whole log).
+#[tauri::command]
+pub async fn chat_background_task_output(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    task_id: String,
+    offset: Option<u64>,
+) -> Outcome<crate::background_task_output::TaskOutput> {
+    bridge
+        .chats
+        .background_task_output(&chat_id, &task_id, offset)
+        .await
 }
 
 #[tauri::command]
@@ -942,6 +1120,20 @@ pub async fn chat_set_link(
 }
 
 #[tauri::command]
+pub async fn chat_set_sub_agent_ticket_link(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent_id: String,
+    ticket_id: String,
+    present: bool,
+) -> Outcome<bool> {
+    bridge
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, &sub_agent_id, &ticket_id, present)
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_resume(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -954,12 +1146,13 @@ pub async fn chat_resume(
 pub async fn chat_save_as_document(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
-    response_id: String,
+    item_id: String,
     title: String,
+    selection: DocumentSelection,
 ) -> Outcome<String> {
     bridge
         .chats
-        .save_as_document(&chat_id, &response_id, &title)
+        .save_as_document(&chat_id, &item_id, &title, selection)
 }
 
 #[tauri::command]
@@ -989,11 +1182,8 @@ pub async fn restore_workspace(
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
-            crate::workspace_session()
-                .and_then(|session| {
-                    session.exclusive(|path| ticketd_core::Workspace::restore(path, backup))
-                })
-                .map_err(|error| error.to_string())
+            let path = ticketd_core::default_workspace_path()?;
+            replace_workspace(&path, &backup, crate::workspace_session)
         })
         .await;
     // Everything the background loops follow was replaced.
@@ -1002,6 +1192,15 @@ pub async fn restore_workspace(
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }
     restored
+}
+
+pub(crate) fn replace_workspace(
+    workspace: &Path,
+    backup: &Path,
+    session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
+) -> Result<PathBuf, ticketd_core::Error> {
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+    session()?.exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
 }
 
 /// The person's answer to the Quit confirmation.
@@ -1020,38 +1219,48 @@ pub fn chat_answer_quit(app: AppHandle, bridge: State<'_, ChatBridge>, quit: boo
 /// Brings the window back. The page was never unloaded, so its views are still attached
 /// to the same host: nothing is started again.
 pub fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    tray::show_main_window(app);
     if let Some(bridge) = app.try_state::<ChatBridge>() {
         bridge.chats.notify_usage_activity();
     }
-    app.remove_tray_by_id(TRAY_ID);
 }
 
-/// Whether closing the window now hides it and keeps Chats and Automations going,
-/// instead of quitting.
+/// Whether closing the window now hides it to the tray (either because Quick Capture's
+/// keep-in-tray preference is on or because Chats/Automations are active), instead of quitting.
 /// The page asks before it starts its own way out.
 #[tauri::command]
-pub fn close_keeps_running(bridge: State<'_, ChatBridge>) -> bool {
-    page_close_keeps_running(&bridge)
+pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> bool {
+    let prefs = crate::quick_capture_prefs::current(&app);
+    page_close_keeps_running(&bridge, &prefs)
 }
 
 /// The page asks this once per close, after the shell's own close handling. A confirmed
 /// Quit is spent here: from now the page's way out decides, and when it keeps the
 /// window open (sync's "Keep open") later closes and Quits behave as before it.
-fn page_close_keeps_running(bridge: &ChatBridge) -> bool {
-    let keeps = keeps_running(bridge);
+fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
+    let keeps = keeps_running(bridge, prefs);
     bridge.quit_confirmed.store(false, Ordering::SeqCst);
     keeps
 }
 
-fn keeps_running(bridge: &ChatBridge) -> bool {
-    !bridge.quit_confirmed.load(Ordering::SeqCst)
-        && close_action(bridge.chats.stopping(), bridge.chats.automations_on())
-            == CloseAction::KeepRunning
+fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
+    close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+}
+
+fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
+    tray::close_decision(
+        prefs,
+        chat_close_action(bridge),
+        bridge.quit_confirmed.load(Ordering::SeqCst),
+    ) == CloseDecision::HideToTray
+}
+
+/// Marks an explicit Quit request so the main window's `CloseRequested` handler
+/// proceeds through the page's exit/upload guards instead of hiding to the tray.
+pub fn mark_quit_confirmed(app: &AppHandle) {
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.quit_confirmed.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Quit was asked for while Chats are working or runs going and the person has not
@@ -1067,57 +1276,6 @@ pub fn confirms_quit(app: &AppHandle) -> bool {
         }
         QuitAction::Quit => false,
     }
-}
-
-/// Quit from the tray: the window comes back so that what the way out has to show
-/// (the Chat confirmation, uploads still running) is seen.
-fn request_quit(app: &AppHandle) {
-    show_window(app);
-    app.exit(0);
-}
-
-/// Keeps a shown tray icon saying what the hidden Chats are doing now. When they have
-/// finished, ticketd stays open for their results and for sync, and the tray says so.
-fn update_tray(app: &AppHandle, overview: &Overview) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tray_tooltip(overview)));
-    }
-}
-
-/// Once the window was hidden with Chats working, the tray icon is the way back to the
-/// window and the place to quit, until the window is shown again.
-fn show_tray(app: &AppHandle, overview: &Overview) -> tauri::Result<()> {
-    if app.tray_by_id(TRAY_ID).is_some() {
-        update_tray(app, overview);
-        return Ok(());
-    }
-    let open = MenuItemBuilder::with_id("open", "Open ticketd").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit ticketd").build(app)?;
-    let menu = MenuBuilder::new(app).items(&[&open, &quit]).build()?;
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip(tray_tooltip(overview))
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_window(app),
-            "quit" => request_quit(app),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_window(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    Ok(())
 }
 
 /// Stop app-owned execution before exit or a Windows installer handoff.
@@ -1139,7 +1297,7 @@ pub fn cancel_shutdown(app: &AppHandle) {
     show_window(app);
 }
 
-/// Handles the application events that decide whether Chats keep running.
+/// Handles the application events that decide whether Chats or the tray keep running.
 pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
     // On Linux the event loop delivers events before `setup` manages the bridge.
     // No Chat can exist yet, so there is nothing to decide.
@@ -1152,19 +1310,20 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             event: WindowEvent::CloseRequested { api, .. },
             ..
         } if label == "main" => {
-            // Otherwise the window closes exactly as before Chat existed.
-            if keeps_running(&bridge) {
+            let prefs = crate::quick_capture_prefs::current(app);
+            if keeps_running(&bridge, &prefs) {
                 api.prevent_close();
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
                 bridge.chats.notify_usage_activity();
-                // Without a tray icon, starting ticketd again brings the window back.
+                let chat_keeps = chat_close_action(&bridge) == CloseAction::KeepRunning;
                 let overview = bridge.chats.overview().unwrap_or(Overview {
                     working: bridge.chats.working(),
                     ..Overview::default()
                 });
-                let _ = show_tray(app, &overview);
+                tray::update_chat_overview(app, &overview);
+                tray::set_main_hidden(app, true, chat_keeps);
             }
         }
         // Coming back to ticketd, perhaps after moving a Chat's folder back into place.
@@ -1285,6 +1444,65 @@ mod tests {
         assert!(watch.retry_due());
     }
 
+    fn sub_links(ticket: &str) -> SubAgentLinkDigest {
+        vec![("chat-1".to_owned(), "sa-1".to_owned(), ticket.to_owned())]
+    }
+
+    #[test]
+    fn link_only_refresh_failures_schedule_retry_and_failed_emits_keep_previous_digest() {
+        // 1. Quiet labels + link change + failing overview schedules sub-agent link retry,
+        //    then clears once announcement succeeds.
+        let mut label_watch = LabelWatch::new(Some(labels("T-1")));
+        let mut links = SubAgentLinkWatch::new(Some(sub_links("t-1")));
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-1")),
+            Some(sub_links("t-2")),
+            || None::<u8>,
+            |_, _| true,
+        );
+        assert!(!label_watch.retry_due());
+        assert!(links.retry_due());
+        assert!(links.changed(&Some(sub_links("t-2"))));
+
+        // Succeed on retry -> settles retry and advances digest.
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-1")),
+            Some(sub_links("t-2")),
+            || Some(1u8),
+            |_, _| true,
+        );
+        assert!(!links.retry_due());
+        assert!(!links.changed(&Some(sub_links("t-2"))));
+
+        // 2. Concurrent label + link change when emit fails returns false once, keeps both
+        //    digests unadvanced, and schedules retries for both watches.
+        announce_refresh(
+            &mut label_watch,
+            &mut links,
+            Some(labels("T-2")),
+            Some(sub_links("t-3")),
+            || Some(1u8),
+            |_, _| false,
+        );
+        assert!(label_watch.retry_due());
+        assert!(links.retry_due());
+        assert!(label_watch.changed(&Some(labels("T-2"))));
+        assert!(links.changed(&Some(sub_links("t-3"))));
+
+        // 3. Full-overview path keeps previous sub-agent link digest when emit fails.
+        let mut overview_links = SubAgentLinkWatch::new(Some(sub_links("t-1")));
+        overview_links.after_overview(Some(sub_links("t-2")), Some(false));
+        assert!(overview_links.retry_due());
+        assert!(overview_links.changed(&Some(sub_links("t-2"))));
+        overview_links.after_overview(Some(sub_links("t-2")), Some(true));
+        assert!(!overview_links.retry_due());
+        assert!(!overview_links.changed(&Some(sub_links("t-2"))));
+    }
+
     #[test]
     fn a_confirmed_quit_that_the_page_does_not_complete_is_asked_again() {
         let bridge = ChatBridge {
@@ -1298,8 +1516,12 @@ mod tests {
             notifications: Mutex::new(HashMap::new()),
         };
 
-        // The confirmed quit's own close goes on to the page's way out.
-        assert!(!page_close_keeps_running(&bridge));
+        // The confirmed quit's own close goes on to the page's way out even when
+        // Quick Capture keeps the window in the tray by default.
+        assert!(!page_close_keeps_running(
+            &bridge,
+            &QuickCaptureSettings::default()
+        ));
 
         // The page kept the window open (sync's "Keep open"): the next Quit asks again
         // and the next close hides the window while Chats work.

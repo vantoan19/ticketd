@@ -426,7 +426,7 @@ const activityFeedSchema = lazySchema(() =>
     }),
   ]),
 );
-const evidenceSchema = lazySchema(() =>
+export const evidenceSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     kind: z.enum([
@@ -444,13 +444,13 @@ const evidenceSchema = lazySchema(() =>
     origin: recordOriginSchema.nullish(),
   }),
 );
-const linkedPullRequestSchema = lazySchema(() =>
+export const linkedPullRequestSchema = lazySchema(() =>
   z.object({
     key: githubPullRequestSchema,
     evidence: z.array(evidenceSchema).min(1),
   }),
 );
-const evidencePageSchema = lazySchema(() =>
+export const evidencePageSchema = lazySchema(() =>
   z.object({
     items: z.array(evidenceSchema),
     total: z.number().int().nonnegative(),

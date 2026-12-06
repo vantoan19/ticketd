@@ -30,7 +30,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ("entities", "id, kind"),
     (
         "documents",
-        "id, title, body, created_at, updated_at, trashed, originating_activity_id, kept, summary, role, project_id, instruction_mode",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role, project_id, instruction_mode",
     ),
     (
         "workspace_instructions",
@@ -52,6 +52,20 @@ const EXPORTED: &[(&str, &str)] = &[
     ("project_checkouts", "project_id, path"),
     ("plans", "id, name, archived, purpose, spec_document_id"),
     ("plan_documents", "plan_id, document_id"),
+    (
+        "plan_updates",
+        "number, id, plan_id, brief, reported_at, updated_at, editing_agent, supporting_document_id",
+    ),
+    (
+        "plan_evidence",
+        "number, id, plan_id, kind, name, value, created_at, updated_at, editing_agent",
+    ),
+    (
+        "plan_events",
+        "number, id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent",
+    ),
+    ("plan_attachments", "plan_id, attachment_id"),
+    ("plan_update_reads", "plan_id, seen_through"),
     ("ticket_documents", "ticket_id, document_id"),
     (
         "tickets",
@@ -128,9 +142,15 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chats",
-        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, workflow_guide, title_is_custom",
+        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
     ),
     ("chat_links", "chat_id, kind, target_id"),
+    ("chat_sub_agent_links", "chat_id, sub_agent_id, ticket_id"),
+    ("chat_link_suppressions", "chat_id, kind, target_id"),
+    (
+        "chat_sub_agent_link_suppressions",
+        "chat_id, sub_agent_id, ticket_id",
+    ),
     (
         "chat_sessions",
         "id, chat_id, position, native_session_id, origin, started_at",
@@ -141,7 +161,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_messages",
-        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
     ),
     (
         "chat_submission_attempts",
@@ -165,7 +185,11 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "chat_sub_agent_runs",
-        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id",
+        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
+    ),
+    (
+        "chat_background_tasks",
+        "id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, stopped_by, stop_reason, title, command, summary, output_file, output_preview, detail, payload, position, started_at, ended_at, updated_at, exit_code",
     ),
     ("automations", "id, name, definition, trashed, created_at"),
     (
@@ -242,6 +266,18 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "chat_changes",
         "a change feed the interface polls, not content",
+    ),
+    (
+        "chat_observation_receipts",
+        "device-local receipts for replaying accepted Chat observations",
+    ),
+    (
+        "chat_workspace_generation",
+        "device-local identity for the independent Chat journal",
+    ),
+    (
+        "chat_link_observations",
+        "device-local write-link observation log materialized into Chat and sub-agent links",
     ),
     (
         "chat_record_writes",
@@ -415,17 +451,17 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     (
         "external_duplicate_targets",
         "url",
-        "the target's viewer address, as documented in docs/export.md",
+        "the target's viewer address, as documented in docs/contracts/export.md",
     ),
     (
         "external_duplicate_targets",
         "last_known",
-        "its last-known flag, as documented in docs/export.md",
+        "its last-known flag, as documented in docs/contracts/export.md",
     ),
     (
         "source_status",
         "partial_message",
-        "the last run's partial-read message, as documented in docs/export.md",
+        "the last run's partial-read message, as documented in docs/contracts/export.md",
     ),
     (
         "source_status",
@@ -435,12 +471,12 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     (
         "source_sync",
         "conversation_error_code",
-        "the latest failed read of an issue's comments, as documented in docs/export.md",
+        "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
     ),
     (
         "source_sync",
         "conversation_error_message",
-        "the latest failed read of an issue's comments, as documented in docs/export.md",
+        "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
     ),
     (
         "chats",
@@ -449,9 +485,15 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     (
         "chats",
+        "silent_link_change_seq",
+        "bookkeeping of silent Chat link changes for live session context",
+    ),
+    (
+        "chats",
         "marked_unread",
         "what this device's person has read",
     ),
+    ("chats", "pinned", "this device's Chat list preference"),
     (
         "chats",
         "read_through",

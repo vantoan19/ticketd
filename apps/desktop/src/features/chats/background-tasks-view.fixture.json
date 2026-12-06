@@ -1,0 +1,104 @@
+{
+  "claude-code": [
+    {
+      "id": "bt-run",
+      "native_id": "toolu_run",
+      "kind": "command",
+      "state": "running",
+      "owner": "sa-tests",
+      "tool_id": "tool-bt-run",
+      "title": "Task run",
+      "command": "npm test",
+      "summary": "12 of 40 tests",
+      "started_at": "2026-12-05T10:00:00Z",
+      "elapsed_ms": 300000,
+      "stoppable": true,
+      "output_available": true,
+      "output_source": "rpc"
+    },
+    {
+      "id": "bt-watch",
+      "native_id": "toolu_watch",
+      "kind": "monitor",
+      "state": "running",
+      "title": "Task watch",
+      "started_at": "2026-12-05T10:00:00Z",
+      "elapsed_ms": 300000,
+      "stoppable": true,
+      "output_available": false,
+      "output_source": "rpc"
+    },
+    {
+      "id": "bt-done",
+      "native_id": "toolu_done",
+      "kind": "command",
+      "state": "completed",
+      "title": "Task done",
+      "started_at": "2026-12-05T10:00:00Z",
+      "ended_at": "2026-12-05T10:02:00Z",
+      "elapsed_ms": 120000,
+      "stoppable": false,
+      "output_available": true,
+      "output_source": "file",
+      "output_file": "/tmp/claude/tasks/done.output"
+    },
+    {
+      "id": "bt-stop",
+      "native_id": "toolu_stop",
+      "kind": "command",
+      "state": "stopped",
+      "title": "Task stop",
+      "stopped_by": "person",
+      "stop_reason": "turned_off",
+      "started_at": "2026-12-05T10:00:00Z",
+      "ended_at": "2026-12-05T10:01:00Z",
+      "elapsed_ms": 60000,
+      "stoppable": false,
+      "output_available": true,
+      "output_source": "file",
+      "output_file": "/tmp/claude/tasks/stop.output"
+    },
+    {
+      "id": "bt-lost",
+      "native_id": "toolu_lost",
+      "kind": "workflow",
+      "state": "lost",
+      "title": "Task lost",
+      "started_at": "2026-12-05T10:00:00Z",
+      "ended_at": "2026-12-05T10:03:00Z",
+      "elapsed_ms": 180000,
+      "stoppable": false,
+      "output_available": false,
+      "output_source": "none"
+    }
+  ],
+  "codex": [
+    {
+      "id": "bt-failed",
+      "native_id": "toolu_failed",
+      "kind": "command",
+      "state": "failed",
+      "title": "Task failed",
+      "command": "cargo build",
+      "started_at": "2026-12-05T10:00:00Z",
+      "ended_at": "2026-12-05T10:01:30Z",
+      "elapsed_ms": 90000,
+      "stoppable": false,
+      "output_available": true,
+      "output_source": "rpc",
+      "exit_code": 1
+    },
+    {
+      "id": "bt-serve",
+      "native_id": "toolu_serve",
+      "kind": "daemon",
+      "state": "running",
+      "title": "Task serve",
+      "started_at": "2026-12-05T10:00:00Z",
+      "elapsed_ms": 300000,
+      "stoppable": true,
+      "output_available": false,
+      "output_source": "rpc"
+    }
+  ]
+}

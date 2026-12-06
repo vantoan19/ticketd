@@ -14,6 +14,8 @@ import {
   type Ref,
 } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CornerUpRight,
   LoaderCircle,
@@ -48,6 +50,7 @@ import {
   cutTitle,
   isDenyOption,
   recordNamer,
+  requestAskerTitle,
   requestLabel,
   ticketdParts,
   type PendingRequest,
@@ -57,6 +60,7 @@ import {
 type Queued = ChatState["queue"][number];
 
 type RequestFocus = boolean | number | (() => boolean);
+type ApprovalHeading = { label: string; actions: ReactNode };
 
 type IndexedOption = {
   option: PendingRequest["options"][number];
@@ -81,11 +85,12 @@ function AskerName({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
-  if (!asker || !agent) return null;
-  const name = cutTitle(agent.title);
+  const title = requestAskerTitle(request, asker?.agents ?? []);
+  if (!title) return null;
+  const name = cutTitle(title);
   return (
     <>
-      {asker.open ? (
+      {agent && asker?.open ? (
         <RecordLink
           data-sub-agent={`request:${request.id}`}
           title={name === agent.title ? undefined : agent.title}
@@ -113,6 +118,7 @@ function Request({
   answerDraft,
   questionDrafts,
   focusTitle = false,
+  approvalHeading,
 }: {
   request: PendingRequest;
   /** Names the Chat's linked records by their titles. */
@@ -122,6 +128,8 @@ function Request({
   count: number;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
+  /** In a sub-agent, the approval shares the compact footer status row. */
+  approvalHeading?: ApprovalHeading;
   onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -149,10 +157,13 @@ function Request({
   const [error, setError] = useState<FailureDescription | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
+  const compactApproval = question ? undefined : approvalHeading;
   const showAnswerField = question && request.free_text && !answerInComposer;
   const structured = !!request.ticketd?.length;
   const command =
-    !question && !structured ? request.command || request.subject : undefined;
+    !question && (!structured || compactApproval)
+      ? request.command || (!structured ? request.subject : undefined)
+      : undefined;
   const subject =
     command && request.subject !== command ? request.subject : undefined;
   const exact = command
@@ -310,10 +321,40 @@ function Request({
       })}
     </div>
   );
+  const titleContent = question ? (
+    requestLabel(request)
+  ) : request.ticketd?.length ? (
+    <>
+      <AskerName request={request} asker={asker} />
+      {request.title}{" "}
+      {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && part.text !== "," && " "}
+          {part.code ? (
+            <code className="chat-mono">{part.text}</code>
+          ) : (
+            part.text
+          )}
+        </Fragment>
+      ))}
+    </>
+  ) : (
+    <>
+      <AskerName request={request} asker={asker} />
+      {request.title}
+    </>
+  );
   const header = (
-    <div className="chat-request-head">
+    <div
+      className={cn(
+        "chat-request-head",
+        compactApproval && "chat-subagent-foot",
+      )}
+    >
       {question ? (
         <MessageCircleQuestion size={16} aria-hidden />
+      ) : compactApproval ? (
+        <StatusDot tone="attention" size={6} />
       ) : (
         <StatusDot tone="attention" className="mt-1.5" />
       )}
@@ -325,33 +366,22 @@ function Request({
         tabIndex={-1}
         aria-describedby={command ? commandId : undefined}
       >
-        {question ? (
-          requestLabel(request)
-        ) : request.ticketd?.length ? (
+        {compactApproval ? (
           <>
-            <AskerName request={request} asker={asker} />
-            {request.title}{" "}
-            {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
-              <Fragment key={index}>
-                {index > 0 && part.text !== "," && " "}
-                {part.code ? (
-                  <code className="chat-mono">{part.text}</code>
-                ) : (
-                  part.text
-                )}
-              </Fragment>
-            ))}
+            <span aria-hidden>{compactApproval.label}</span>
+            <span className="sr-only">{titleContent}</span>
           </>
         ) : (
-          <>
-            <AskerName request={request} asker={asker} />
-            {request.title}
-          </>
+          titleContent
         )}
       </h3>
       {!question && (
         <span className="shrink-0 text-xs text-muted-foreground">
-          Asked <Time value={request.at} />
+          Asked{" "}
+          <Time
+            value={request.at}
+            format={compactApproval ? "compact" : "sentence"}
+          />
         </span>
       )}
       {count > 1 && (
@@ -359,12 +389,14 @@ function Request({
           {position} of {count}
         </span>
       )}
+      {compactApproval?.actions}
     </div>
   );
   return (
     <Rise
       role="group"
       data-request={request.request}
+      data-compact-approval={compactApproval ? "" : undefined}
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
@@ -448,9 +480,13 @@ function Request({
         </>
       ) : (
         <>
+          {compactApproval && header}
           <div className="chat-approval-content">
-            {header}
+            {!compactApproval && header}
             <div className="chat-request-body">
+              {compactApproval && (structured || !request.command) && (
+                <p className="chat-request-reason">{titleContent}</p>
+              )}
               {subject && (
                 <p id={subjectId} className="chat-request-reason">
                   <CodeSpans text={subject} />
@@ -534,6 +570,7 @@ function QueueCard({
   canSendNow,
   adopted,
   canRemove,
+  move,
   onSendNow,
   onEdit,
   onRemove,
@@ -542,16 +579,29 @@ function QueueCard({
   canSendNow: boolean;
   adopted: boolean;
   canRemove: boolean;
+  move?: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
   onSendNow: () => Promise<void>;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const textId = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const reorder = (by: -1 | 1) => {
+    // The move button can become disabled at either end of the queue.
+    row.current?.focus({ preventScroll: true });
+    move?.run(by);
+  };
   const [sending, setSending] = useState(false);
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
-      <Rise className="flex w-full items-center min-h-8">
+      <Rise
+        ref={row}
+        className="flex min-h-8 w-full items-center"
+        role="group"
+        aria-labelledby={textId}
+        tabIndex={0}
+      >
         <span className="chat-queue-main">
           <span id={textId} className="chat-queue-text">
             {[
@@ -572,6 +622,26 @@ function QueueCard({
           <span className="chat-queue-sending">Sending…</span>
         ) : (
           <span className="chat-queue-actions">
+            {move && (
+              <>
+                <IconButton
+                  label="Move queued message up"
+                  aria-describedby={textId}
+                  disabled={!move.up}
+                  onClick={() => reorder(-1)}
+                >
+                  <ArrowUp aria-hidden />
+                </IconButton>
+                <IconButton
+                  label="Move queued message down"
+                  aria-describedby={textId}
+                  disabled={!move.down}
+                  onClick={() => reorder(1)}
+                >
+                  <ArrowDown aria-hidden />
+                </IconButton>
+              </>
+            )}
             {canSendNow && (
               <IconButton
                 label="Send now"
@@ -619,6 +689,7 @@ export function ActivityDock({
   requests,
   plan,
   strip,
+  tasks,
   lead,
   asker,
   dockRef,
@@ -633,18 +704,23 @@ export function ActivityDock({
   draftLocked,
   onEdit,
   onRemove,
+  onReorder,
   onResume,
   focusRequest = false,
+  approvalHeading,
 }: {
   chat: ChatState;
   /** Focuses the request title. A callback checks whether to focus once mounted. */
   focusRequest?: RequestFocus;
+  approvalHeading?: ApprovalHeading;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
   plan?: ReactNode;
   /** The sub-agent strip, beside the plan pill on one line. */
   strip?: ReactNode;
+  /** The background-task pill, beside the others on one line. */
+  tasks?: ReactNode;
   /** Above everything else in the dock: a line saying another agent needs the person. */
   lead?: ReactNode;
   /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
@@ -662,10 +738,27 @@ export function ActivityDock({
   draftLocked: boolean;
   onEdit: (queuedId: string) => void;
   onRemove: (queuedId: string) => void;
+  onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume: () => void;
 }) {
   const request = requests[0];
   const { queue, queue_paused: paused } = chat;
+  const [moving, setMoving] = useState(false);
+  const canMove = !moving && !draftLocked;
+  const reorder = (index: number, by: -1 | 1) => {
+    const item = queue[index];
+    const other = queue[index + by];
+    if (!onReorder || !canMove || !item || !other) return;
+    const expected = queue.map(({ id }) => id);
+    const order = [...expected];
+    order[index] = other.id;
+    order[index + by] = item.id;
+    setMoving(true);
+    void onReorder(expected, order).then(
+      () => setMoving(false),
+      () => setMoving(false),
+    );
+  };
   const waiting = queue.filter((queued) => !queued.editing).length;
   // During a turn that cannot be steered, a queued message can only wait.
   const live = chat.activity === "working" || chat.activity === "waiting";
@@ -691,16 +784,20 @@ export function ActivityDock({
             name={recordNamer(chat.links)}
             {...(asker && { asker })}
             focusTitle={focusRequest}
+            {...(approvalHeading && { approvalHeading })}
           />
         )}
       </Presence>
-      {(plan || strip) && (
+      {(plan || strip || tasks) && (
         <section
           className="chat-activity-slot"
-          data-line={plan && strip ? "" : undefined}
+          data-line={
+            [plan, strip, tasks].filter(Boolean).length > 1 ? "" : undefined
+          }
         >
           {plan}
           {strip}
+          {tasks}
         </section>
       )}
       <Presence initial={false}>
@@ -728,12 +825,21 @@ export function ActivityDock({
             </div>
             <ol aria-label="Queued messages">
               <Presence initial={false}>
-                {queue.map((queued) => (
+                {queue.map((queued, index) => (
                   <QueueCard
                     key={queued.id}
                     queued={queued}
                     adopted={queueEdits.includes(queued.id)}
                     canRemove={!draftLocked}
+                    move={
+                      onReorder && queue.length > 1
+                        ? {
+                            up: canMove && index > 0,
+                            down: canMove && index < queue.length - 1,
+                            run: (by) => reorder(index, by),
+                          }
+                        : undefined
+                    }
                     canSendNow={
                       !queued.editing &&
                       (!live ||

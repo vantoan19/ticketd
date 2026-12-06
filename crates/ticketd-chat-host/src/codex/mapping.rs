@@ -13,10 +13,13 @@ use crate::{
     ApprovalDecision, DeliveryEvidence, EventKind, InteractionAnswer, InteractionKind,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, Refusal,
-    SubmissionId, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
+    SubmissionId, SubmissionKind, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
 };
 
+mod background;
 mod children;
+pub(super) use background::Tracker;
+pub(super) use children::child_input_acknowledged;
 
 use super::report::{REOPEN_WITH, Reports};
 use super::steps::tool_detail;
@@ -32,7 +35,6 @@ const IGNORED_NOTIFICATIONS: &[&str] = &[
     "app/list/updated",
     "hook/completed",
     "hook/started",
-    "item/commandExecution/terminalInteraction",
     "item/fileChange/outputDelta",
     "item/fileChange/patchUpdated",
     "item/mcpToolCall/progress",
@@ -67,8 +69,32 @@ pub(super) enum Call {
     OpenThread,
     StartTurn(SubmissionId),
     Steer(SubmissionId),
+    SubAgentInput {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        kind: SubmissionKind,
+    },
+    SubAgentRead {
+        thread: String,
+        revision: u64,
+    },
     ListModels,
     ListPermissionProfiles,
+    /// One page of `thread/backgroundTerminals/list` in a reconciliation round.
+    ListTerminals {
+        round: u64,
+        thread: String,
+        page: u32,
+    },
+    /// `thread/backgroundTerminals/terminate` for one process.
+    Terminate {
+        /// The task's id (not the `processId` it names).
+        task: String,
+    },
+    /// `thread/backgroundTerminals/clean` for a sub-agent's thread.
+    Clean {
+        thread: String,
+    },
 }
 
 pub(super) fn acknowledged_turn(result: &Value) -> Option<NativeTurnId> {
@@ -117,6 +143,11 @@ pub(super) struct Session {
     pub(super) reports: Reports,
     /// The child threads the Chat's thread started: its sub-agents.
     children: Vec<children::Child>,
+    /// The provider may report a loaded thread before the parent announces the child.
+    direct_input_threads: HashSet<String>,
+    reports_direct_input_metadata: bool,
+    /// Background terminals: commands with a process, the tasks they became.
+    pub(super) background: Tracker,
 }
 
 impl Session {
@@ -135,6 +166,8 @@ impl Session {
         self.runtime.disconnected();
         self.tools.clear();
         self.children.clear();
+        self.direct_input_threads.clear();
+        self.background.clear();
     }
 
     // -- replies ------------------------------------------------------------------
@@ -152,7 +185,29 @@ impl Session {
                 let reply = reply.as_ref().map_err(rejection_reason);
                 vec![self.reports.profiles_listed(reply)]
             }
+            (
+                Call::ListTerminals {
+                    round,
+                    thread,
+                    page,
+                },
+                reply,
+            ) => self.terminals_listed(*round, thread, *page, reply),
+            (Call::Terminate { task }, reply) => self.terminal_terminated(task, reply),
+            (Call::Clean { thread }, reply) => self.terminals_cleaned(thread, reply),
             (Call::OpenThread, Ok(result)) => self.thread_opened(result),
+            (
+                Call::SubAgentInput {
+                    sub_agent,
+                    submission,
+                    kind,
+                },
+                reply,
+            ) => self.child_input_reply(sub_agent, submission, kind, reply, late),
+            (Call::SubAgentRead { thread, revision }, Ok(result)) => {
+                self.child_read_reply(thread, *revision, result)
+            }
+            (Call::SubAgentRead { .. }, Err(_)) => Vec::new(),
             (Call::StartTurn(submission), Ok(result)) => {
                 let Some(turn) = acknowledged_turn(result) else {
                     return vec![unknown("turn/start reply without a turn", result)];
@@ -203,6 +258,8 @@ impl Session {
             return Vec::new();
         };
         self.thread = Some(thread.to_owned());
+        self.reports_direct_input_metadata =
+            result.pointer("/thread/canAcceptDirectInput").is_some();
         let model = text(result, &["model"]).unwrap_or("unknown");
         let approval = brief(result.get("approvalPolicy"));
         let sandbox = brief(result.get("sandbox"));
@@ -259,6 +316,13 @@ impl Session {
     // -- notifications ------------------------------------------------------------
 
     pub fn notification(&mut self, method: &str, params: &Value) -> Vec<EventKind> {
+        if method == "thread/started"
+            && let Some(thread) = params.get("thread")
+            && let Some(id) = text(thread, &["id"])
+            && self.thread().is_some_and(|main| main != id)
+        {
+            return self.child_thread_started(id, thread);
+        }
         // Another thread of this process is a sub-agent's: what it does is its own, never
         // the Chat's turn.
         if self.is_other_thread(params) {
@@ -291,9 +355,13 @@ impl Session {
                     text: text.to_owned(),
                 }]
             }),
-            "item/commandExecution/outputDelta" => {
-                delta(params).map(|(turn, item, text)| vec![self.tool_output(turn, item, text)])
-            }
+            "item/commandExecution/outputDelta" => delta(params).map(|(turn, item, text)| {
+                let task = self.command_output(&item.0, text);
+                let mut events = vec![self.tool_output(turn, item, text)];
+                events.extend(task);
+                events
+            }),
+            "item/commandExecution/terminalInteraction" => Some(self.terminal_interaction(params)),
             "item/reasoning/summaryTextDelta" => Some(self.reports.reasoning_delta(params)),
             "turn/plan/updated" => Reports::plan(params).map(|plan| vec![plan]),
             "turn/diff/updated" => Some(self.reports.turn_diff(params).into_iter().collect()),
@@ -403,16 +471,23 @@ impl Session {
         self.turn_errors.remove(id);
         self.tools.clear();
         self.reports.turn_ended(id);
+        // What still runs from this turn is a background task, said before the turn ends.
+        let thread = self.thread().unwrap_or_default().to_owned();
+        // An interrupt does not end Codex's background terminals, so what still runs is
+        // tracked too: ticketd stops it with the other tasks before the harness closes.
+        let mut events = self.promote(&thread, id);
+        self.request_reconcile(false);
         // Codex reports interruption as an outcome. Unattended denials and
         // commands it could not start are additional observations.
-        Some(
+        events.extend(
             self.runtime
                 .end_turn(NativeTurnId::new(id), outcome, |marks| TurnEvidence {
                     interrupt_written: false,
                     denied: Self::denied_reason(marks.denied),
                     not_started: marks.not_started,
                 }),
-        )
+        );
+        Some(events)
     }
 
     fn problem(&self, error: &Value) -> Problem {
@@ -508,6 +583,9 @@ impl Session {
             },
         };
         announced.extend(events);
+        if kind == "commandExecution" {
+            announced.extend(self.track_command(&thread, Some(turn), item, completed));
+        }
         Some(announced)
     }
 
@@ -741,6 +819,15 @@ impl Session {
             match text(params, &["threadId"]).filter(|_| self.is_other_thread(params)) {
                 Some(thread) => {
                     let child_turn = text(params, &["turnId"]);
+                    if child_turn.is_some_and(|turn| self.is_other_known_child_turn(thread, turn)) {
+                        return (
+                            Vec::new(),
+                            Some(json!({"id": id, "error": {
+                                "code": -32000,
+                                "message": "The request belongs to a different sub-agent turn"
+                            }})),
+                        );
+                    }
                     let events = self.known(thread, child_turn, json!({}));
                     let owner = NativeSubAgentId::new(thread);
                     self.runtime

@@ -26,7 +26,18 @@ export function bridgeDefault(
 ): unknown {
   switch (command) {
     case "plugin:webview|set_webview_zoom":
+    case "set_active_project_context":
       return null;
+    case "quick_capture_settings":
+      return {
+        trayEnabled: true,
+        keepInTrayOnClose: true,
+        shortcut: "Alt+Shift+T",
+      };
+    case "quick_capture_shortcut_status":
+      return { configured: "Alt+Shift+T", active: true, error: null };
+    case "quick_capture_screen_permission":
+      return { supported: false, status: "unknown" };
     case "attachment_upload_destination":
       return { kind: "local" };
     case "attachment_upload_limit":
@@ -38,6 +49,10 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "retry_workspace_open":
+      return null;
+    case "workspace_upgrade_state":
+      return { revision: 0, state: "idle" };
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":
@@ -47,6 +62,28 @@ export function bridgeDefault(
       return { configured: false, message: "" };
     case "activity_update_count":
       return 0;
+    case "plan_record":
+      return {
+        plan_id: "",
+        latest_update: null,
+        update_count: 0,
+        event_count: 0,
+        seen_through: null,
+        unread: false,
+        evidence: {
+          items: [],
+          total: 0,
+          ordinary_total: 0,
+          proof: [],
+          pull_requests: [],
+        },
+        files: [],
+      };
+    case "plan_record_feed":
+      return [];
+    case "plan_evidence_page":
+      return { items: [], total: 0, proof: [], pull_requests: [] };
+    case "get_plan_update":
     case "latest_update":
     case "latest_review_report":
     case "get_activity":

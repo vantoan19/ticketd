@@ -341,6 +341,53 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             start.background,
             start.native
         ),
+        EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+            format!("sub-agent-direct-input-refresh {}", sub_agent.0)
+        }
+        EventKind::SubAgentDirectInput {
+            sub_agent,
+            available,
+        } => {
+            format!("sub-agent-direct-input {} {available}", sub_agent.0)
+        }
+        EventKind::SubAgentStartInvalidated {
+            sub_agent,
+            submission,
+        } => {
+            format!(
+                "sub-agent-start-invalidated {} {}",
+                sub_agent.0, submission.0
+            )
+        }
+        EventKind::SubAgentInputAccepted {
+            sub_agent,
+            submission,
+            run,
+            ..
+        } => {
+            format!(
+                "sub-agent-input-accepted {} {} {}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputEnded {
+            sub_agent,
+            submission,
+            run,
+            outcome,
+            detail,
+        } => {
+            format!(
+                "sub-agent-input-ended {} {} {} {outcome:?} {detail:?}",
+                sub_agent.0, submission.0, run.0
+            )
+        }
+        EventKind::SubAgentInputRejected {
+            sub_agent,
+            submission,
+        } => {
+            format!("sub-agent-input-rejected {} {}", sub_agent.0, submission.0)
+        }
         EventKind::SubAgentUpdated {
             sub_agent,
             run,
@@ -398,6 +445,39 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             files_brief(files),
             sub_agent.0
         ),
+        EventKind::BackgroundTaskStarted(start) => format!(
+            "background-task-started {} run {:?} {} owner {:?}",
+            start.task.0,
+            start.run,
+            start.kind.as_str(),
+            start.owner.as_ref().map(|owner| &owner.0)
+        ),
+        EventKind::BackgroundTaskUpdated(update) => {
+            format!(
+                "background-task-updated {} run {:?}",
+                update.task.0, update.run
+            )
+        }
+        EventKind::BackgroundTaskProgress(progress) => format!(
+            "background-task-progress {} run {:?}",
+            progress.task.0, progress.run
+        ),
+        EventKind::BackgroundTaskOutputDelta(delta) => format!(
+            "background-task-output {} run {:?} {} bytes",
+            delta.task.0,
+            delta.run,
+            delta.text.len()
+        ),
+        EventKind::BackgroundTaskEnded(end) => format!(
+            "background-task-ended {} run {:?} {:?}",
+            end.task.0, end.run, end.outcome
+        ),
+        EventKind::BackgroundTasksSnapshot(snapshot) => {
+            format!(
+                "background-tasks-snapshot {} running",
+                snapshot.running.len()
+            )
+        }
         EventKind::InteractionRequested(request) => match &request.kind {
             InteractionKind::Approval {
                 description,
