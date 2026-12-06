@@ -121,8 +121,16 @@ interface SessionState {
    * `task_notification` do not say what kind of task they are about.
    */
   subAgents: Set<string>;
-  /** Non-agent background tasks forwarded as `background_task_started`, by task id. */
-  backgroundTasks: Set<string>;
+  /**
+   * Non-agent background tasks forwarded as `background_task_started`, by task id, with the
+   * run the bridge last saw for each (null when the frames name none).
+   */
+  backgroundTasks: Map<string, string | null>;
+  /**
+   * Shell-typed tasks a snapshot listed before any `task_started` or tool evidence said
+   * what they are (a Monitor runs as a shell). Held out of `running` for one snapshot.
+   */
+  pendingShells: Set<string>;
   /** Ambient or transcript-less tasks: their later frames are dropped too. */
   excludedTasks: Set<string>;
   /**
@@ -635,7 +643,8 @@ export function createBridge(deps: BridgeDeps) {
       requests: new Map(),
       thinking: new Set(),
       subAgents: new Set(),
-      backgroundTasks: new Set(),
+      backgroundTasks: new Map(),
+      pendingShells: new Set(),
       excludedTasks: new Set(),
       foregroundTasks: new Map(),
       toolNames: new Map(),
@@ -1420,6 +1429,7 @@ export function createBridge(deps: BridgeDeps) {
     if (taskId !== null && current.subAgents.has(taskId))
       return subAgentEnded(current, message);
     const status = text(message.status);
+    if (taskId !== null) current.pendingShells.delete(taskId);
     if (taskId !== null && current.foregroundTasks.delete(taskId))
       return unmapped(current, message);
     if (
@@ -1431,6 +1441,12 @@ export function createBridge(deps: BridgeDeps) {
     ) {
       return unmapped(current, message);
     }
+    // A run that sorts before the one being followed is late: its end must not remove the
+    // task, or the current run's end would drop as unknown. Run ids sort in opening order.
+    const ending = text(message.run_id);
+    const following = current.backgroundTasks.get(taskId) ?? null;
+    if (ending !== null && following !== null && ending < following)
+      return unmapped(current, message);
     current.backgroundTasks.delete(taskId);
     return emit({
       event: "background_task_ended",
@@ -1476,6 +1492,16 @@ export function createBridge(deps: BridgeDeps) {
     return "other";
   }
 
+  /** Follow the newest run named for a task; a frame without a run changes nothing. */
+  function rememberRun(current: Session, taskId: string, run: string | null) {
+    const known = current.backgroundTasks.get(taskId) ?? null;
+    if (
+      !current.backgroundTasks.has(taskId) ||
+      (run !== null && (known === null || run > known))
+    )
+      current.backgroundTasks.set(taskId, run ?? known);
+  }
+
   const toolNameOf = (current: Session, toolUseId: unknown) => {
     const id = text(toolUseId);
     return id === null ? null : (current.toolNames.get(id) ?? null);
@@ -1487,7 +1513,8 @@ export function createBridge(deps: BridgeDeps) {
     taskId: string,
     taskType: string | null,
   ) {
-    current.backgroundTasks.add(taskId);
+    rememberRun(current, taskId, text(message.run_id));
+    current.pendingShells.delete(taskId);
     return emit({
       event: "background_task_started",
       generation: current.generation,
@@ -1538,7 +1565,8 @@ export function createBridge(deps: BridgeDeps) {
     const entries = Array.isArray(message.tasks)
       ? message.tasks.filter(isObject)
       : [];
-    return emit({
+    const pending = new Set<string>();
+    const event = emit({
       event: "background_tasks_snapshot",
       generation: current.generation,
       running: entries.flatMap((entry) => {
@@ -1554,8 +1582,11 @@ export function createBridge(deps: BridgeDeps) {
         ) {
           return [];
         }
-        if (current.foregroundTasks.has(taskId)) {
-          if (entry.is_backgrounded !== true) return [];
+        // The SDK lists only live background tasks and its entries carry no
+        // `is_backgrounded`: membership is what says a known foreground shell moved.
+        const foreground = current.foregroundTasks.get(taskId);
+        if (foreground !== undefined) {
+          if (entry.is_backgrounded === false) return [];
           current.foregroundTasks.delete(taskId);
         } else if (
           taskType === "local_bash" &&
@@ -1563,25 +1594,40 @@ export function createBridge(deps: BridgeDeps) {
         ) {
           return [];
         }
+        const toolUseId =
+          text(entry.tool_use_id) ?? text(foreground?.tool_use_id);
+        if (
+          foreground === undefined &&
+          !current.backgroundTasks.has(taskId) &&
+          toolUseId === null &&
+          classifyTask(taskType) === "command" &&
+          !current.pendingShells.has(taskId)
+        ) {
+          // The level usually precedes `task_started`, and a Monitor is a shell until
+          // that frame's tool_use says otherwise. Wait for it; a shell still listed by
+          // the next snapshot with no start is taken for a plain command.
+          pending.add(taskId);
+          return [];
+        }
         // A task first seen here is still ours to follow: later updates and its end
         // must map, not drop as unknown.
-        current.backgroundTasks.add(taskId);
+        rememberRun(current, taskId, text(entry.run_id));
         return [
           {
             task_id: taskId,
             run_id: text(entry.run_id),
-            kind: classifyTask(
-              taskType,
-              toolNameOf(current, entry.tool_use_id),
-            ),
+            kind: classifyTask(taskType, toolNameOf(current, toolUseId)),
             parent_task_id: text(entry.parent_task_id),
-            tool_use_id: text(entry.tool_use_id),
-            description: text(entry.description),
-            command: text(entry.command),
+            tool_use_id: toolUseId,
+            description:
+              text(entry.description) ?? text(foreground?.description),
+            command: text(entry.command) ?? text(foreground?.command),
           },
         ];
       }),
     });
+    current.pendingShells = pending;
+    return event;
   }
 
   function subAgentStarted(current: Session, message: Json, taskId: string) {
