@@ -43,7 +43,11 @@ export const MAX_SUB_AGENT_PROMPT_CHARS = 65_536;
 
 /** The part of an SDK query handle the bridge uses. The SDK's `Query` satisfies it. */
 export interface SdkQuery extends AsyncIterable<unknown> {
-  interrupt(): Promise<{ still_queued: string[] } | undefined>;
+  interrupt(options?: {
+    cancelQueued?: boolean;
+  }): Promise<{ still_queued: string[]; cancelled?: string[] } | undefined>;
+  /** Drops one queued input by uuid; true when it was still queued. */
+  cancelAsyncMessage?(uuid: string): Promise<boolean>;
   initializationResult(): Promise<{
     claude_code_version?: string;
     models?: unknown[];
@@ -97,6 +101,10 @@ type Json = Record<string, unknown>;
 interface Submission {
   submissionId: string;
   evidence: InputEvidence;
+  /** Sent at priority `now`, to join the running turn. */
+  steer: boolean;
+  /** Claude Code's `queued` lifecycle frame for it was seen: it holds the input. */
+  queued: boolean;
 }
 
 interface PendingRequest {
@@ -112,6 +120,10 @@ interface SessionState {
   /** Unresolved inputs by the uuid sent to Claude Code, in submission order. */
   submissions: Map<string, Submission>;
   inputQueue: SDKUserMessage[];
+  /** Claude Code advertised `interrupt_cancel_queued_v1` on `system/init`. */
+  cancelQueuedOnInterrupt: boolean;
+  /** Waiting for a `queued` lifecycle frame, by uuid. */
+  queuedWaiters: Set<() => void>;
   wakeInput: (() => void) | undefined;
   requests: Map<string, PendingRequest>;
   /** Content block indices of the thinking blocks being streamed. */
@@ -634,6 +646,8 @@ export function createBridge(deps: BridgeDeps) {
       generation: command.generation,
       submissions: new Map(),
       inputQueue: [],
+      cancelQueuedOnInterrupt: false,
+      queuedWaiters: new Set(),
       wakeInput: undefined,
       requests: new Map(),
       thinking: new Set(),
@@ -848,12 +862,16 @@ export function createBridge(deps: BridgeDeps) {
     current.submissions.set(uuid, {
       submissionId: command.submission_id,
       evidence: "none",
+      steer: command.steer === true,
+      queued: false,
     });
     current.inputQueue.push({
       type: "user",
       uuid,
       message: { role: "user", content },
       parent_tool_use_id: null,
+      // `now` makes Claude Code abort the running tools and start this input.
+      ...(command.steer && { priority: "now" as const }),
     });
     current.wakeInput?.();
   }
@@ -1000,7 +1018,66 @@ export function createBridge(deps: BridgeDeps) {
     });
   }
 
-  function interrupt(
+  /**
+   * Drops inputs Claude Code never started: they leave the unresolved set and the
+   * host is told. An input that already started (it has `processing` evidence) is
+   * not one: its cancel is the turn being aborted, not a refusal.
+   */
+  function rejectUnstarted(
+    current: Session,
+    uuids: string[],
+    reason: "cancelled" | "discarded" | "refused",
+  ): string[] {
+    const rejected: string[] = [];
+    for (const uuid of uuids) {
+      const submission = current.submissions.get(uuid);
+      if (!submission || submission.evidence === "processing") continue;
+      current.submissions.delete(uuid);
+      const unread = current.inputQueue.findIndex((m) => m.uuid === uuid);
+      if (unread >= 0) current.inputQueue.splice(unread, 1);
+      rejected.push(submission.submissionId);
+    }
+    if (rejected.length > 0) {
+      emit({
+        event: "input_rejected",
+        generation: current.generation,
+        submission_ids: rejected,
+        reason,
+      });
+    }
+    return rejected;
+  }
+
+  /** How long Stop waits for Claude Code to take a steer it was just handed. */
+  const QUEUED_WAIT_MS = 1000;
+
+  /**
+   * A steer handed to the SDK but not yet queued by Claude Code is in flight: an
+   * interrupt that lands first would cancel nothing and the steer would start after
+   * Stop. Wait (bounded) for its `queued` lifecycle frame so the interrupt can see it.
+   */
+  async function steersInFlight(current: Session) {
+    const inFlight = () =>
+      [...current.submissions.values()].some(
+        (s) => s.steer && s.evidence === "handed_to_sdk" && !s.queued,
+      );
+    if (!inFlight()) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        if (inFlight()) return;
+        current.queuedWaiters.delete(done);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        current.queuedWaiters.delete(done);
+        resolve();
+      }, QUEUED_WAIT_MS);
+      current.queuedWaiters.add(done);
+    });
+  }
+
+  async function interrupt(
     current: Session,
     command: Extract<Command, { cmd: "interrupt" }>,
   ) {
@@ -1008,26 +1085,54 @@ export function createBridge(deps: BridgeDeps) {
     for (const requestId of [...current.requests.keys()]) {
       cancelRequest(current, requestId, "interrupted");
     }
-    current.query.interrupt().then(
-      (receipt) =>
-        emit({
-          event: "interrupt_result",
-          id: command.id,
-          generation: current.generation,
-          receipt: receipt !== undefined,
-          still_queued_submission_ids: submissionIds(
-            current,
-            receipt?.still_queued,
-          ),
-        }),
-      (error: unknown) =>
-        emit({
-          event: "sdk_error",
-          generation: current.generation,
-          source: "interrupt",
-          error: errorInfo(error),
-        }),
+    const steers = (filter: (s: Submission) => boolean) =>
+      [...current.submissions.entries()]
+        .filter(([, s]) => s.steer && filter(s))
+        .map(([uuid]) => uuid);
+    // A steer the SDK has not read is ours to drop; Claude Code never sees it.
+    const cancelled = rejectUnstarted(
+      current,
+      steers((s) => s.evidence === "none"),
+      "cancelled",
     );
+    try {
+      await steersInFlight(current);
+      if (current.ended) return;
+      const receipt = await current.query.interrupt(
+        current.cancelQueuedOnInterrupt ? { cancelQueued: true } : undefined,
+      );
+      if (current.cancelQueuedOnInterrupt) {
+        cancelled.push(
+          ...rejectUnstarted(current, strings(receipt?.cancelled), "cancelled"),
+        );
+      } else if (current.query.cancelAsyncMessage) {
+        // Older Claude Code: Stop leaves queued inputs alone, so drop each steer.
+        for (const uuid of strings(receipt?.still_queued)) {
+          if (!current.submissions.get(uuid)?.steer) continue;
+          if (await current.query.cancelAsyncMessage(uuid)) {
+            cancelled.push(...rejectUnstarted(current, [uuid], "cancelled"));
+          }
+        }
+      }
+      emit({
+        event: "interrupt_result",
+        id: command.id,
+        generation: current.generation,
+        receipt: receipt !== undefined,
+        still_queued_submission_ids: submissionIds(
+          current,
+          receipt?.still_queued,
+        ),
+        cancelled_submission_ids: cancelled,
+      });
+    } catch (error: unknown) {
+      emit({
+        event: "sdk_error",
+        generation: current.generation,
+        source: "interrupt",
+        error: errorInfo(error),
+      });
+    }
   }
 
   async function stopTask(
@@ -1246,7 +1351,15 @@ export function createBridge(deps: BridgeDeps) {
           return taskEnded(current, message);
         if (message.subtype === "background_tasks_changed")
           return backgroundTasksSnapshot(current, message);
+        if (message.subtype === "status") {
+          // A status frame that names the inputs it is about echoes them as taken.
+          noteProcessing(current, message);
+          return unmapped(current, message);
+        }
         if (message.subtype !== "init") return unmapped(current, message);
+        current.cancelQueuedOnInterrupt = strings(
+          message.capabilities,
+        ).includes("interrupt_cancel_queued_v1");
         return emit({
           event: "session_info",
           generation,
@@ -1365,6 +1478,8 @@ export function createBridge(deps: BridgeDeps) {
         }
         return;
       }
+      case "command_lifecycle":
+        return commandLifecycle(current, message);
       case "result":
         return turnResult(current, message);
       default:
@@ -1730,6 +1845,36 @@ export function createBridge(deps: BridgeDeps) {
     }
   }
 
+  /**
+   * Claude Code's account of one input it was given. `started` proves the input is being
+   * processed; `completed` alone proves nothing about delivery, and `queued` only that it
+   * holds the input. An input dropped before it started is refused.
+   */
+  function commandLifecycle(current: Session, message: Json) {
+    const uuid = text(message.command_uuid);
+    const state = text(message.state);
+    if (uuid === null) return unmapped(current, message);
+    switch (state) {
+      case "queued": {
+        const submission = current.submissions.get(uuid);
+        if (submission) submission.queued = true;
+        for (const waiter of [...current.queuedWaiters]) waiter();
+        return;
+      }
+      case "started":
+        return noteProcessing(current, { user_message_uuid: uuid });
+      case "completed":
+        return;
+      case "cancelled":
+      case "discarded":
+      case "refused":
+        rejectUnstarted(current, [uuid], state);
+        return;
+      default:
+        return unmapped(current, message);
+    }
+  }
+
   function turnResult(current: Session, message: Json) {
     const uuids = consumedUuids(message);
     const resolved: string[] = [];
@@ -1752,6 +1897,9 @@ export function createBridge(deps: BridgeDeps) {
       unmatched_uuids: unmatched,
       pending_submission_ids: [...current.submissions.values()].map(
         (s) => s.submissionId,
+      ),
+      pending_steer_submission_ids: [...current.submissions.values()].flatMap(
+        (s) => (s.steer ? [s.submissionId] : []),
       ),
       subtype: text(message.subtype),
       is_error: message.is_error === true,
