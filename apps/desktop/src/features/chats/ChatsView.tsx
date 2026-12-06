@@ -662,6 +662,7 @@ export function ChatsView({
         titleEditor={
           searchOpen ? (
             <NavigatorSearch
+              clearable={false}
               aria-label="Search Chats"
               placeholder="Search Chats…"
               value={query}
