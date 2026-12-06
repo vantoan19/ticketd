@@ -1,0 +1,46 @@
+# Native Chats, Automations, and Tray
+
+Architecture for desktop-hosted coding-agent Chats (`crates/ticketd-chat-host`, `apps/chat-bridge-claude`), event-driven Automations (`crates/ticketd-automation-runner`), managed worktrees, and the system tray / Quick Capture window. Chats are available at launch ([ADR 0030](../adr/0030-chats-are-available-at-launch.md)).
+
+## Chat supervisor and harness adapters
+
+- **Ownership boundary:** `ChatHost` (one per desktop process in `apps/desktop/src-tauri/src/chats.rs`) supervises dispatch, visible queues, one active turn per Chat, and process lifetimes. Adapters translate native protocols and report observations — they never write SQLite or decide turn/tool display states. One supervisor module (`outcome`) derives `TurnEnding` and tool states identically across all harnesses, enforced by a shared adapter conformance suite.
+- **Plug-in catalog & Step readers ([ADR 0022](../adr/0022-harnesses-plug-into-ticketds-chat-vocabulary.md)):** Core owns data-only harness descriptors; the host pairs each with a lazy adapter factory and Step reader that classifies stored native tool evidence when views build (so display improvements apply to historical Chats with no format migration).
+- **Three supported harnesses:**
+  - **Claude Code:** Supervised through the Bun-compiled TypeScript Agent SDK bridge (`apps/chat-bridge-claude`), bundled as a Tauri sidecar pointed at the user's installed Claude Code binary (the bridge holds no second durable store).
+  - **Codex:** Supervised directly over `codex app-server` structured JSON-RPC stdio.
+  - **Antigravity ([ADR 0025](../adr/0025-antigravity-uses-acp-for-person-driven-chats.md), [ADR 0035](../adr/0035-find-antigravity-through-the-login-shell.md)):** Discovered via login-shell `PATH` first, supervised over ACP JSON-RPC (`agy acp`) for person-driven Chats. Missing native resume history opens an empty session with a notice rather than replaying transcripts; permission restarts hold dispatch until exit is confirmed.
+- **Observation journal ([ADR 0046](../adr/0046-retain-accepted-chat-observations.md)):** Accepted observation batches write to a device-local SQLite journal independently of the Workspace so live Chats do not stall on Workspace write locks; a background drain commits them with replay receipts, and startup replays accepted entries for the matching Workspace instance before releasing new work or starting the Automation runner.
+- **Bounded protocol discipline:** Duplex stdio drains continuously while RPCs or approvals await; stderr drains separately at `debug`. Submission commands carry application ID and runtime generation; stale generations are refused, and uncertain deliveries are never auto-resent.
+- **Subscription usage probes:** `ChatHost` caches account usage reads in memory (1-min TTL, up to 15-min backoff on unavailable, focused-window polling only) without writing usage data to SQLite or logs.
+- **View delivery:** Opening a Chat returns a translated view snapshot (`chat_view.rs`) plus a sequenced delta channel (`resync` if a view falls behind). Chat list rows update via `chat-overview` events rather than Workspace polling.
+
+## Context injection, sub-agents, background tasks, and autonomous linking
+
+- **Context & frozen workflow guide ([ADR 0032](../adr/0032-chats-keep-their-first-workflow-guide.md)):** The host builds text naming linked records, topic instructions, and the `ticketd` CLI path, freezing the active workflow guide on the first submission. UI link edits notify live sessions via `ChatHost::links_changed`; agent-driven CLI link changes do not re-inject mid-session.
+- **Sub-agents & background tasks ([ADR 0029](../adr/0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md), [ADR 0041](../adr/0041-allow-direct-input-when-codex-confirms-it.md), [ADR 0044](../adr/0044-track-background-tasks-in-a-lane-of-their-own.md)):** Sub-agents (Claude agent tasks, Codex child threads, Antigravity child conversations / `/swarm`) and finite/long-running background tasks (shells, monitors, background tool calls) live in dedicated lanes beside main Turns. Antigravity combines authoritative ACP `<childId>:` frames with a dormant-until-triggered, size-capped read-only `brain/` observer that yields automatically if ACP advertises native sub-agents.
+- **Write credit & autonomous linking ([ADR 0042](../adr/0042-autonomous-linking-for-chats-and-sub-agents.md)):** Harnesses inherit `TICKETD_CHAT_ID`. CLI writes record observations in `chat_link_observations` and attribute status moves/Activities to the main agent or sub-agent via per-call env vars (`CODEX_TOOL_CALL_ID`, `ANTIGRAVITY_SOURCE_METADATA`) or bracketed shell Step windows (`chat_step_windows`). Pure `AutoLinkEngine` rules apply **Plan-batch restraint** (creating tickets inside a Plan links only the Plan to the main Chat), isolate sub-agent Ticket links in `chat_sub_agent_links`, honor explicit unlink suppressions, and skip auto-linking on ambiguous overlaps rather than guessing. `&self` readers apply in-memory overlays when pending observations exist.
+
+## Permissions and unattended isolation
+
+- **Person-driven Chats ([ADR 0020](../adr/0020-full-access-in-a-persons-chat.md)):** Permission changes during a Turn hold until Turn end (blocking steering and dispatch of queued follow-ups) and persist immediately to the Chat record (`reopen_with`). Claude Full access maps to `bypassPermissions` (started with `allowDangerouslySkipPermissions` without enabling it until chosen); Codex Full access sends `never` + `dangerFullAccess` per turn (hidden if user config forbids no-sandbox).
+- **Automation agents (strictly unattended):** Never receive Full access and never prompt for approval (any approval request stops and fails the step).
+  - _Claude Code:_ Runs in `dontAsk` with explicit tool allowlists, folder-restricted `Edit(./**)`, `Agent` tool disallowed, and zero user/project settings, hooks, `CLAUDE.md`, MCP servers, or skills loaded; `ticketd` CLI is allowed by name via host-prepended `PATH`.
+  - _Codex:_ Runs with `on-request` (every request immediately declined), `readOnly` or folder-scoped `workspaceWrite` sandbox, sub-agents/hooks/MCP/project `AGENTS.md` disabled, and exposes `ticketd` as a dynamic tool answered by the host process (refusing `restore-workspace` and `skills install`) so even read-only sandboxes can update tickets.
+
+## Managed worktrees
+
+Core records worktree ownership (`project`, base commit, checkout path, Git admin/shared dirs) via replayable first-send requests. `ChatHost` holds an external shared usage claim and per-child PID/boot-ID markers across nested folders and aliases to detect surviving processes after host exit. Removal previews verify Git registration, tracked/untracked/ignored files, and branch/commit under an exclusive claim before invoking `git worktree remove` with a crash-recoverable removal marker.
+
+## Automation runner
+
+`crates/ticketd-automation-runner` runs passes over the Workspace event log (`events.rs`, [ADR 0012](../adr/0012-automations-on-a-workspace-event-log.md)) and local-time schedules:
+
+- **Actor rules:** `person` and external-source `sync` events trigger matching Automations; `automation` events (tagged via `TICKETD_AUTOMATION_RUN_ID`) and incoming `workspace_sync` events never trigger Automations. One active run per `(ticket, Automation)` is enforced by a partial unique index.
+- **State machine:** Pure matching and step progression live in core (`advance_automation_run`). `Change ticket` and `If` execute atomically inside core; `Run agent` creates a run-owned Chat (`chats.automation_run_id`) with ticket prose fenced as data and enforces time/turn limits; optional `on_failure` paths handle domain refusals (storage errors always end as `Needs attention`). Runs survive locally for 90 days; runs orphaned by process exit end as `Needs attention` on next launch.
+- **Takeover:** Sending a message or pressing Stop in a running Automation Chat fences the run, ends it as `Taken over`, closes every unattended session of that run, and resumes that Chat as a normal person-driven Chat with the user's own defaults.
+
+## Tray lifecycle and Quick Capture
+
+- **Unified tray (`apps/desktop/src-tauri/src/tray.rs`):** Shown when the device-local tray preference is on or active Chats/Automations need background execution. Closing the main window hides to tray while either holds; single-instance focus raises the running window (`tauri-plugin-single-instance`); explicit Quit asks before stopping active Chats/uploads. Autostart uses `tauri-plugin-autostart` behind two ticketd commands (never exposed directly to windows).
+- **Quick Capture (`quick_capture.rs`, `quick_capture_prefs.rs`, `quick_capture_uploads.rs`):** Frameless always-on-top `"quick-capture"` webview with minimal capability (`capabilities/quick-capture.json`) and device-local JSON preferences in `app_config_dir()`. Captures persist staged images locally first (`import_attachment_bytes`) so capture always works offline, then promote to Drive via a restart-safe background retry queue when Drive uploads are configured. macOS interactive screenshots run `/usr/sbin/screencapture -i -x -t png` behind a zero-`unsafe` testable `ScreenCaptureRunner` trait with RAII temp cleanup.

@@ -203,6 +203,7 @@ test("fast runs all independent checks in parallel and reports failures cleanly"
     "git diff --cached --check",
     "git diff --check",
     "node --test",
+    "node scripts/check-docs.mjs",
     "node scripts/check-versions.mjs",
     "npm exec --no -- markdownlint-cli2",
     "npm run format:check",

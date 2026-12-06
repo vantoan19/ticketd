@@ -98,6 +98,7 @@ if runs fast; then
   run_fast "markdownlint" npm exec --no -- markdownlint-cli2
   # The app, CLI check, and About page read the version from different files; keep them equal.
   run_fast "check-versions" node scripts/check-versions.mjs
+  run_fast "check-docs" node scripts/check-docs.mjs
   run_fast "script tests" node --test scripts/*.test.mjs
   run_fast "git diff whitespace" bash -c 'git diff --check && git diff --cached --check'
   if [[ -f Cargo.toml ]]; then run_fast "cargo fmt" cargo fmt --all -- --check; fi

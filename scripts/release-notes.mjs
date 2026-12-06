@@ -39,12 +39,11 @@ const overviewPrompt =
   "<!-- One or two sentences on what this release is for. -->";
 
 function callouts(version) {
-  const blob = `https://github.com/${repository}/blob/v${version}`;
   const prerelease = isPrerelease(version)
     ? "> [!NOTE]\n> **Prerelease.** In-app updates never offer a prerelease; install it by hand.\n\n"
     : "";
   return `${prerelease}> [!IMPORTANT]
-> **Unsigned preview.** This build is not code signed or notarized. macOS and Windows warn before the first launch. The [install guide](${blob}/docs/install.md) has the steps:
+> **Unsigned preview.** This build is not code signed or notarized. macOS and Windows warn before the first launch. The [install guide](https://ticketd.dev/docs/install) has the steps:
 >
 > - **macOS:** \`/usr/bin/xattr -dr com.apple.quarantine /Applications/ticketd.app\`, or **Open Anyway** in System Settings → Privacy & Security.
 > - **Windows:** SmartScreen's **More info → Run anyway**. Smart App Control blocks unsigned installers; build from source there.`;
@@ -66,7 +65,7 @@ const footerStart = "Full documentation:";
 
 function footer(version) {
   const blob = `https://github.com/${repository}/blob/v${version}`;
-  return `${footerStart} [README](${blob}/README.md) · [Install](${blob}/docs/install.md) · [CLI](${blob}/docs/cli.md)`;
+  return `${footerStart} [README](${blob}/README.md) · [Install](https://ticketd.dev/docs/install) · [CLI](https://ticketd.dev/docs/reference/cli)`;
 }
 
 export function handWrittenNotes(version, format) {
@@ -132,7 +131,7 @@ export function versionBumpBody(version, format) {
 
 1. **Start CI.** A PR opened with the workflow token does not trigger workflows. If no Quality run appears below, close this PR and reopen it; that starts Quality, and \`CI result\` must pass before merging. A PR you opened yourself from the workflow's link runs CI as usual.
 2. **Write the release notes** below: edit this description, keeping the two marker comments. GitHub's generated notes, grouped by PR label, are added under them.
-3. **Merge.** When \`CI result\` passes on the merge commit, the Release workflow builds that exact commit and creates the draft release v${version} with every file, \`SHA256SUMS\` and build attestations. Then follow [Test a draft release](https://github.com/${repository}/blob/main/docs/releasing.md#test-a-draft-release).
+3. **Merge.** When \`CI result\` passes on the merge commit, the Release workflow builds that exact commit and creates the draft release v${version} with every file, \`SHA256SUMS\` and build attestations. Then follow [Test a draft release](https://github.com/${repository}/blob/main/docs/operations/releasing.md#test-a-draft-release).
 
 ## Release notes
 

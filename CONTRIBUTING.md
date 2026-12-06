@@ -32,7 +32,7 @@ For example, **“Older dates are cut off in the ticket list”** tells the read
 
 ### Plan implementation in your local ticketd workspace
 
-Keep the public issue focused on the outcome, decisions, and evidence a reviewer needs. Organize implementation steps, investigations, and subtickets in your **own local ticketd workspace**. For the clipped date, checking the formatter, trying a layout, and testing older dates are local tasks under the same public bug. Put the GitHub issue URL in your local ticket for reference. [Getting started with ticketd](docs/first-ticket.md)
+Keep the public issue focused on the outcome, decisions, and evidence a reviewer needs. Organize implementation steps, investigations, and subtickets in your **own local ticketd workspace**. For the clipped date, checking the formatter, trying a layout, and testing older dates are local tasks under the same public bug. Put the GitHub issue URL in your local ticket for reference. [Quickstart](https://ticketd.dev/docs/quickstart)
 
 Never publish that breakdown as separate GitHub issues, GitHub sub-issues, or a task list pasted into the public description. Contributors can still share a finding or prototype on the original issue when a maintainer invites exploration. Bring back the conclusion or the decision you need. An invitation to explore leaves the implementation decision open. [Triage labels and outcomes](docs/agents/triage-labels.md)
 
@@ -47,21 +47,21 @@ Browse [ready, unassigned issues](https://github.com/vantoan19/ticketd/issues?q=
 
 ## Where to start
 
-| If you're changing…                   | Start here                                                                                                                                  | First focused check                                                                                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Setup or a walkthrough                | [Install](docs/install.md), [first ticket](docs/first-ticket.md), and [development setup](docs/development.md)                              | Follow the published steps in a fresh workspace. Record the platform, version, and observed result.                                                                      |
-| CLI commands or JSON output           | [CLI adapter](crates/ticketd-cli/src/) and [CLI integration tests](crates/ticketd-cli/tests/)                                               | For JSON output, run `cargo test -p ticketd-cli --test json_output`.                                                                                                     |
-| Agent operating guides                | [Bundled Markdown](crates/ticketd-cli/skill-data/) and [discovery skill](skills/ticketd/SKILL.md)                                           | Run `cargo test -p ticketd-cli --test skills_command` and try changed examples in a disposable workspace.                                                                |
-| Domain behavior or persistence        | [Shared Rust core](crates/ticketd-core/src/), [integration tests](crates/ticketd-core/tests/), and [architectural decisions](docs/adr/)     | Run the test for the affected behavior. For backup review, use `cargo test -p ticketd-core --test backup_review`.                                                        |
-| Desktop interactions or accessibility | [Feature components](apps/desktop/src/features/), [Tauri adapter](apps/desktop/src-tauri/src/), and [interface guidance](docs/agents/ui.md) | Run the adjacent component test. For posting updates, use `npm test -w @ticketd/desktop -- src/features/tickets/Activity.test.tsx`, then try the interaction in the app. |
+| If you're changing…                   | Start here                                                                                                                                                  | First focused check                                                                                                                                                      |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup or a walkthrough                | [Install](apps/docs/content/docs/install.mdx), [quickstart](apps/docs/content/docs/quickstart.mdx), and [development setup](docs/operations/development.md) | Follow the published steps in a fresh workspace. Record the platform, version, and observed result.                                                                      |
+| CLI commands or JSON output           | [CLI adapter](crates/ticketd-cli/src/) and [CLI integration tests](crates/ticketd-cli/tests/)                                                               | For JSON output, run `cargo test -p ticketd-cli --test json_output`.                                                                                                     |
+| Agent operating guides                | [Bundled Markdown](crates/ticketd-cli/skill-data/) and [discovery skill](skills/ticketd/SKILL.md)                                                           | Run `cargo test -p ticketd-cli --test skills_command` and try changed examples in a disposable workspace.                                                                |
+| Domain behavior or persistence        | [Shared Rust core](crates/ticketd-core/src/), [integration tests](crates/ticketd-core/tests/), and [architectural decisions](docs/adr/)                     | Run the test for the affected behavior. For backup review, use `cargo test -p ticketd-core --test backup_review`.                                                        |
+| Desktop interactions or accessibility | [Feature components](apps/desktop/src/features/), [Tauri adapter](apps/desktop/src-tauri/src/), and [interface guidance](docs/agents/ui.md)                 | Run the adjacent component test. For posting updates, use `npm test -w @ticketd/desktop -- src/features/tickets/Activity.test.tsx`, then try the interaction in the app. |
 
-For the full component map, see [architecture and module responsibilities](docs/architecture.md#source-layout).
+For the full component map, see [architecture and module responsibilities](docs/internals/00-architecture.md#module-responsibilities).
 
 ## Set up and make a change
 
 1. Fork the repository, clone your fork, and create a descriptive branch such as `fix/cli-error-message`.
-2. Follow [development setup](docs/development.md), including a disposable workspace. Use synthetic data in examples, screenshots, and issue reports.
-3. Read the [engineering guidelines](docs/agents/quality.md). The [product description](docs/product.md) and [glossary](GLOSSARY.md) define current behavior and terms. The [architecture guide](docs/architecture.md) and [decision records](docs/adr/) explain module boundaries. For a desktop change, consult the [interface guidance](docs/agents/ui.md) and [design guide](DESIGN.md).
+2. Follow [development setup](docs/operations/development.md), including a disposable workspace. Use synthetic data in examples, screenshots, and issue reports.
+3. Read the [engineering guidelines](docs/agents/quality.md). The [product description](docs/product.md) and [glossary](GLOSSARY.md) define current behavior and terms. The [architecture guide](docs/internals/00-architecture.md) and [decision records](docs/adr/README.md) explain module boundaries. For a desktop change, consult the [interface guidance](docs/agents/ui.md) and [design guide](DESIGN.md).
 4. Solve one underlying problem per PR. If it requires changing an established behavior or architectural decision, name that decision on the issue, explain the trade-off, and get maintainer agreement. Update the durable documentation alongside the implementation.
 5. Start with focused checks, then run `npm run build` and `./scripts/check` before handoff. Report unavailable checks and why.
 
@@ -99,4 +99,4 @@ The normal merge path for every change is a PR targeting `main`, with the branch
 
 **Emergency bypass is limited to containing an active incident.** A maintainer takes the narrowest action that stops the harm, such as pausing distribution or reverting to known-good behavior. Record the incident, the checks performed, the gate bypassed, and who will verify recovery. Keep sensitive details in the private reporting channel. A remedy that meets the independent-review criteria still requires that approval. Deadlines and flaky tests follow the ordinary process.
 
-Version bumps, tags, and releases are maintainer-managed. See the [release guide](docs/releasing.md).
+Version bumps, tags, and releases are maintainer-managed. See the [release guide](docs/operations/releasing.md).

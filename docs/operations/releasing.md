@@ -6,21 +6,21 @@ not claim those checks have already been passed.
 
 ## Current build workflow
 
-One reusable workflow, [Distribution](../.github/workflows/distribution.yml), builds
+One reusable workflow, [Distribution](../../.github/workflows/distribution.yml), builds
 the CLI and bundles that executable in the desktop installer for macOS Apple Silicon,
 Ubuntu 24.04 x86-64, and Windows x86-64. It builds the exact main commit its caller
 passes and uploads one artifact per platform, named `ticketd-<platform>-<short SHA>`.
 Three workflows call it:
 
-- [Release](../.github/workflows/release.yml) runs when Quality succeeds on a push
+- [Release](../../.github/workflows/release.yml) runs when Quality succeeds on a push
   to `main`. It builds that commit and keeps the packages for 14 days. When the
   commit's version has no release yet, it also creates the draft release (see
   the [release model](#release-model)). Run it by hand to draft again after
   deleting a draft, or for a [dry run](#dry-run-a-release).
-- The manual [Package workflow](../.github/workflows/package.yml) builds the current
+- The manual [Package workflow](../../.github/workflows/package.yml) builds the current
   `main` with seven-day retention. Its `linux-distribution` target builds only
   Linux, and `native-smoke` runs the Linux native desktop smoke test on any branch.
-- [Version bump](../.github/workflows/version-bump.yml) builds nothing. It opens
+- [Version bump](../../.github/workflows/version-bump.yml) builds nothing. It opens
   the PR that starts a release.
 
 The scripts behind them are tested by `./scripts/check fast`. `release-plan.mjs`
@@ -97,7 +97,7 @@ no scope review or security assessment. Brand verification needs:
   publicly on the consent screen.
 - Homepage `https://ticketd.dev/` and privacy policy
   `https://ticketd.dev/docs/reference/privacy`. The privacy page is built from
-  [PRIVACY.md](../PRIVACY.md) and carries the Google API Services User Data
+  [PRIVACY.md](../../PRIVACY.md) and carries the Google API Services User Data
   Policy statement.
 - Authorized domain `ticketd.dev`, verified in Google Search Console by an owner
   of the Cloud project.
@@ -160,7 +160,7 @@ Distribution workflow, which builds only `main` commits:
   job has read-only permissions.
 
 The Quality, Package (native smoke test) and Pages jobs set up their runner through the
-[prepare action](../.github/actions/prepare/action.yml). The Distribution, Release and Version
+[prepare action](../../.github/actions/prepare/action.yml). The Distribution, Release and Version
 bump workflows keep their own setup: Distribution checks out the exact commit it is asked to
 build, which can predate the action. Only `main` writes its caches (the Rust build and
 `node_modules`); pull request runs read them and never write, so a contribution cannot plant a
@@ -242,7 +242,7 @@ Build continuously, publish deliberately. There are no nightlies or update chann
 
    Every file has a build-provenance attestation. The notes are the PR's hand-written
    section, then GitHub's generated notes, grouped by the labels in
-   [`.github/release.yml`](../.github/release.yml).
+   [`.github/release.yml`](../../.github/release.yml).
 
 4. The maintainer tests the draft's own files (see the checklist below).
 5. **Publish** makes those same files public as Latest. Installed desktop copies
@@ -323,7 +323,7 @@ Test the draft's own files, not a local build:
    `npm run desktop -- icon src-tauri/app-icon.svg` from the repository root;
    retain the desktop outputs in `apps/desktop/src-tauri/icons/`.
 5. Verify the root license and all required third-party license texts accompany
-   the distributed files. Use [the attribution index](../THIRD_PARTY_NOTICES.md)
+   the distributed files. Use [the attribution index](../../THIRD_PARTY_NOTICES.md)
    as a starting point, then review the actual dependency and asset contents of
    each platform artifact. The current workflow does not assemble a complete
    third-party notice bundle.

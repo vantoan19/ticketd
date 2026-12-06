@@ -81,7 +81,7 @@ pub(crate) enum Mode {
 }
 
 /// How long a batch may take. It is one of the bounds on a request that came with batches
-/// (`docs/cli.md`: size, operations, individual edits and time), so that a plan nobody is
+/// (CLI batch limits: size, operations, individual edits and time), so that a plan nobody is
 /// watching cannot run without end; a batch that runs past it rolls back instead of
 /// committing part of a plan. It is checked between operations, so one slow operation can
 /// still overrun it. It is not derived from the connection's busy timeout, which also

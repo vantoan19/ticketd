@@ -448,17 +448,17 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     (
         "external_duplicate_targets",
         "url",
-        "the target's viewer address, as documented in docs/export.md",
+        "the target's viewer address, as documented in docs/contracts/export.md",
     ),
     (
         "external_duplicate_targets",
         "last_known",
-        "its last-known flag, as documented in docs/export.md",
+        "its last-known flag, as documented in docs/contracts/export.md",
     ),
     (
         "source_status",
         "partial_message",
-        "the last run's partial-read message, as documented in docs/export.md",
+        "the last run's partial-read message, as documented in docs/contracts/export.md",
     ),
     (
         "source_status",
@@ -468,12 +468,12 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
     (
         "source_sync",
         "conversation_error_code",
-        "the latest failed read of an issue's comments, as documented in docs/export.md",
+        "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
     ),
     (
         "source_sync",
         "conversation_error_message",
-        "the latest failed read of an issue's comments, as documented in docs/export.md",
+        "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
     ),
     (
         "chats",

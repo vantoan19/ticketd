@@ -1,7 +1,7 @@
 name: Version bump
 
 # Opens the PR that starts a release: it sets one version everywhere and drafts the release notes.
-# When it merges and CI passes, the Release workflow drafts the release. See docs/releasing.md.
+# When it merges and CI passes, the Release workflow drafts the release. See docs/operations/releasing.md.
 on:
   workflow_dispatch:
     inputs:

@@ -1,111 +1,142 @@
 ---
 title: CLI reference
-description: Find the command for tickets, relationships, Documents, Plans and workspace operations.
+description: Command index, output contracts, Plan records, Chat links, tags, duplicates, and shared filters for the ticketd CLI.
 ---
 
-Most workspace commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link that you can paste into a Document. `ticketd skills get`, `ticketd instructions` and `ticketd instructions TOPIC` print plain text by default. Run `ticketd COMMAND --help` for a command's arguments and flags. On failure, check stderr and the nonzero exit code.
+Most data commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link; `--help`, `ticketd skills get`, and `ticketd instructions [TOPIC]` print plain text by default. Run `ticketd COMMAND --help` for full arguments and flags.
+
+Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runtime failure (read stderr), and **`2`** is an argument/usage error.
 
 ## Tickets
 
-| Command                          | Does                                                      |
-| -------------------------------- | --------------------------------------------------------- |
-| `create TITLE`                   | Create a ticket.                                          |
-| `show REFERENCE`                 | Show a ticket.                                            |
-| `change REFERENCE`               | Change the title, description, status or project.         |
-| `list`                           | List tickets with combined filters.                       |
-| `search QUERY`                   | Search titles, plus bodies and briefs from 3 characters.  |
-| `context REFERENCE`              | Retrieve [bounded context](/docs/agents/bounded-context). |
-| `history REFERENCE`              | Show ticket history.                                      |
-| `backlinks REFERENCE`            | List incoming references with their passages.             |
-| `trash`, `restore`, `trash-list` | Move to trash, restore, and list trashed tickets.         |
+| Command                          | Does                                                                                    |
+| -------------------------------- | --------------------------------------------------------------------------------------- |
+| `create TITLE`                   | Create a ticket (title: single non-empty line, ≤ 1000 chars).                           |
+| `show REFERENCE`                 | Show a ticket.                                                                          |
+| `change REFERENCE`               | Change title, description, status, or project (`--agent` sets descriptive attribution). |
+| `list`                           | List tickets with combined filters (`--latest-update` adds bounded latest brief).       |
+| `search QUERY`                   | Search titles, plus bodies and briefs from 3 characters (excludes trash).               |
+| `context REFERENCE`              | Retrieve [bounded context](/docs/agents/bounded-context) (supports `--pull-requests`).  |
+| `history REFERENCE`              | Show automatic ticket history.                                                          |
+| `backlinks REFERENCE`            | List incoming references with passages and Unicode scalar spans (`mention_start/end`).  |
+| `trash`, `restore`, `trash-list` | Move to trash, restore, and list trashed tickets.                                       |
 
-## Relationships
+## Relationships and tags
 
-| Command                                  | Does                                                       |
-| ---------------------------------------- | ---------------------------------------------------------- |
-| `add-dependency BLOCKER DEPENDENT`       | Add a blocking dependency.                                 |
-| `remove-dependency BLOCKER DEPENDENT`    | Remove a blocking dependency.                              |
-| `set-parent REFERENCE --parent PARENT`   | Assign a parent. Omit `--parent` to remove it.             |
-| `add-relationship SOURCE TARGET KIND`    | Add a `related` or `discovered` link.                      |
-| `remove-relationship SOURCE TARGET KIND` | Remove that link.                                          |
-| `mark-duplicate SOURCE CANONICAL`        | Mark a ticket with no blocking edges as a duplicate.       |
-| `preview-duplicate SOURCE CANONICAL`     | Inspect dependencies before a reviewed duplicate decision. |
-| `remove-duplicate`                       | Remove a duplicate designation.                            |
-| `add-tag REFERENCE TAG`, `remove-tag`    | Add or remove a tag.                                       |
-| `graph REFERENCE`                        | View a bounded dependency graph.                           |
+| Command                                  | Does                                                                       |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| `add-dependency BLOCKER DEPENDENT`       | Add a blocking dependency.                                                 |
+| `remove-dependency BLOCKER DEPENDENT`    | Remove a blocking dependency.                                              |
+| `set-parent REFERENCE --parent PARENT`   | Assign a parent (omit `--parent` to clear).                                |
+| `add-relationship SOURCE TARGET KIND`    | Add a `related` or `discovered` link.                                      |
+| `remove-relationship SOURCE TARGET KIND` | Remove that link.                                                          |
+| `mark-duplicate SOURCE CANONICAL`        | Mark a ticket without blocking edges as a duplicate.                       |
+| `preview-duplicate SOURCE CANONICAL`     | Inspect blocking dependencies before a reviewed duplicate decision.        |
+| `remove-duplicate SOURCE`                | Remove a duplicate designation.                                            |
+| `tag-groups`                             | List Workspace tag groups, their collection scopes, and member tags.       |
+| `add-tag REFERENCE TAG`, `remove-tag`    | Add or remove a ticket tag (replaces the active choice in a scoped group). |
+| `graph REFERENCE`                        | View a bounded dependency graph.                                           |
 
-## Progress
+## Progress and Plan records
 
-| Command    | Does                                                              |
-| ---------- | ----------------------------------------------------------------- |
-| `activity` | `add`, `edit`, `delete`, `show` and `list` a ticket's activities. |
-| `evidence` | `add`, `edit`, `delete` and `list` implementation evidence.       |
-| `inbox`    | Read followed-ticket updates and items needing attention.         |
-| `reminder` | `show`, `set`, `snooze` and `dismiss` a ticket reminder.          |
+Pass `--plan PLAN_ID` in place of a ticket reference on `activity`, `evidence`, and `attachment add|list|link|detach` to record run-level updates, evidence, and files directly on a Plan (archived Plans accept these writes; Plan records never mix with member tickets).
 
-## Documents and Plans
+| Command    | Does                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------- |
+| `activity` | `add`, `edit`, `delete`, `show`, and `list` (`--updates` or `--all`) on a ticket or `--plan`.         |
+| `evidence` | `add`, `edit`, `delete`, and `list` (`branch`, `worktree`, `pull-request`, `commit`, `verification`). |
+| `inbox`    | Read followed-ticket updates and items needing attention.                                             |
+| `reminder` | `show`, `set`, `snooze`, and `dismiss` a ticket reminder.                                             |
 
-| Command    | Does                                                                               |
-| ---------- | ---------------------------------------------------------------------------------- |
-| `document` | Create, read, search, change, pin, tag, link and trash Documents.                  |
-| `plan`     | Create, list, show, rename, archive and reactivate Plans; manage tickets and spec. |
-| `project`  | Create, edit, show and list projects; register and unregister checkouts.           |
+## Documents, Plans, Projects, and Chats
 
-## Writes for agents
+| Command    | Does                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `document` | `create`, `show`, `read`, `change`, `recent`, `search`, `pins`, `pin`, `keep`, `tag`, `tags`, `link`, `link-ticket`, `unlink-ticket`, `create-ticket`, `references`, `incoming`, `backlinks`, `trash`, `trash-list`, `restore`. |
+| `plan`     | `create`, `list` (`--all`), `show`, `context` (`--bodies`), `add`, `remove`, `rename`, `purpose`, `spec`, `document`, `archive`, `reactivate`.                                                                                  |
+| `project`  | `create` (`--remote`/`--no-remote`), `edit`, `show`, `list` (`--all`), `register`, `unregister`, `archive`, `reactivate`, `connect-source`.                                                                                     |
+| `chat`     | Inside a hosted Chat: `rename`, `link`, `unlink`, and `links` (see [Native Chats](/docs/agents/chats-and-automations)).                                                                                                         |
 
-| Command      | Does                                                                  |
-| ------------ | --------------------------------------------------------------------- |
-| `write FILE` | Execute one JSON write request. With `--request-id`, a retry is safe. |
-| `batch FILE` | Apply a JSON array of operations [atomically](/docs/agents/batches).  |
+## Safe writes, guarded edits, and batches
 
-## Guides and files
+| Command      | Does                                                                                   |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `write FILE` | Execute one JSON write request (`-` reads stdin). `--request-id` deduplicates retries. |
+| `batch FILE` | Apply up to 100 operations / 1,000 edits / 1 MiB [atomically](/docs/agents/batches).   |
 
-| Command                                       | Does                                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `skills list`, `skills get`, `skills install` | Read the built-in guides or install the agent discovery skill.                       |
-| `instructions`                                | Read the workflow guide in use and find topic instructions.                          |
-| `instructions TOPIC`                          | Read current instructions for tickets, updates, documents, files, evidence or plans. |
-| `instructions [TOPIC] --json`                 | Read the exact Markdown, Document ID and revision for the guide in use or a topic.   |
-| `instructions --guide DOCUMENT_ID --json`     | Read a particular saved workflow guide by ID.                                        |
-| `instructions edit DOCUMENT_ID`               | Replace saved Markdown from a file or stdin using an expected revision.              |
-| `attachment`                                  | Add and inspect local file snapshots and authorized Drive references.                |
+Pass `expected_title` or `expected_body` in a `change_ticket` patch (or `--expected-revision` on `instructions edit`) to prevent overwriting concurrent edits:
+
+```sh
+jq -n --arg ref "$ticket_ref" '{
+  operation: "change_ticket", reference: $ref,
+  patch: {expected_title: "Old title", title: "Updated title"}
+}' | ticketd write -
+```
+
+## Guides, instructions, and files
+
+| Command                                       | Does                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `skills list`, `skills get`, `skills install` | Read bundled version-matched guides or install the portable discovery skill.                                             |
+| `instructions [TOPIC]`                        | Print the active workflow guide or topic instructions (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`). |
+| `instructions [TOPIC] --json`                 | Read exact Markdown, Document `id`, and opaque `revision` (`--guide DOCUMENT_ID` selects a specific guide).              |
+| `instructions edit DOCUMENT_ID`               | Replace saved Markdown with `--expected-revision` and `--body-file` (`--topic` or `--guide`).                            |
+| `attachment`                                  | `add`, `list`, `link`, `detach`, `search`, `tag`, `tags`, `drive-add`, `drive-upload`.                                   |
 
 ## Workspace
 
-| Command                  | Does                                                                                |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `workspace`              | Print the workspace path and format versions.                                       |
-| `backup PATH`            | Save a consistent backup to a new file.                                             |
-| `inspect-backup PATH`    | Check integrity and retained file bytes before restoring.                           |
-| `export-markdown`        | Export a ticket or Document with portable Markdown, available files and a manifest. |
-| `restore-workspace PATH` | Restore a backup.                                                                   |
-| `export`                 | Export a portable JSON snapshot.                                                    |
+| Command                  | Does                                                                        |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `workspace`              | Print the workspace path and format versions without migrating.             |
+| `backup PATH`            | Save a portable single-file backup (`{"path":...}`).                        |
+| `inspect-backup PATH`    | Verify SQLite integrity, views, and attachment checksums without restoring. |
+| `export-markdown`        | Export a ticket or Document as portable Markdown with files and a manifest. |
+| `restore-workspace PATH` | Restore a backup (`{"restored":...,"safety_backup":...}`).                  |
+| `export`                 | Export a deterministic JSON snapshot (`--file` prints `{"ok":true}`).       |
 
 ## Ticket sources
 
-| Command                                     | Does                                                       |
-| ------------------------------------------- | ---------------------------------------------------------- |
-| `source list`                               | Find provider IDs, settings schemas and saved connections. |
-| `source add PROVIDER`                       | Preview settings with `--preview` or add a connection.     |
-| `source CONNECTION refresh`                 | Import matches and update tracked tickets.                 |
-| `source CONNECTION sign-in --config-file -` | Replace credentials supplied as a JSON object on stdin.    |
-| `source extension add PATH`                 | Review and install a local extension package.              |
-| `source extension link PATH`                | Register and run a development package in place.           |
-| `source conformance PROVIDER`               | Check a registered extension against the contract.         |
+| Command                                      | Does                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `source list`                                | Inspect available providers, settings schemas, and saved connections.          |
+| `source github ...`                          | Manage built-in GitHub repositories, refreshes, and project logins.            |
+| `source add PROVIDER`                        | Preview (`--preview`) or add an extension connection.                          |
+| `source CONNECTION status\|refresh\|sign-in` | Inspect, refresh (`--ticket REF`), or replace credentials (`--config-file -`). |
+| `source publish REF`                         | Preview (`--preview`) and publish (`--expect FINGERPRINT`) a ticket.           |
+| `source reconcile-github` / `source resolve` | Repair legacy GitHub links or recover unresolved publications.                 |
+| `source extension list\|add\|link\|remove`   | Manage local or development ticket source extension packages.                  |
+| `source conformance PROVIDER`                | Run the read-only (or `--strict` / `--publish`) contract suite.                |
 
-Run `ticketd skills get sources` for connection, publication and recovery workflows.
-See the [CLI source guide](https://github.com/vantoan19/ticketd/blob/main/docs/cli.md#ticket-sources).
+See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get sources`.
 
-## Filters shared by `list` and `search`
+## Duplicates [#duplicates]
 
-| Flag                                | Keeps                                          |
-| ----------------------------------- | ---------------------------------------------- |
-| `--project ID`, `--unlinked`        | One project's tickets, or tickets without one. |
-| `--plan ID`                         | One Plan's tickets.                            |
-| `--status STATUS`                   | One status.                                    |
-| `--tag TAG`                         | Tickets with every tag given. Repeat the flag. |
-| `--availability ready` or `blocked` | Ready or Blocked tickets.                      |
-| `--family REFERENCE`                | A parent ticket and its subtickets.            |
-| `--source PROVIDER` or `local`      | Tickets owned by a source, or local ones.      |
-| `--limit N`, `--offset N`           | A page of results. The default limit is 50.    |
-| `--latest-update`                   | Adds each ticket's latest update.              |
+`ticketd mark-duplicate SOURCE CANONICAL` refuses while `SOURCE` has blocking dependencies in either direction. Preview the edges first, choose `replace` (move to canonical), `remove`, or `retain` (leaves dependent waiting), and commit atomically with `ticketd write`. Choose a distinct `--request-id` for each reviewed decision and reuse it only when retrying that exact same request (reusing an ID with different content fails):
+
+```sh
+ticketd preview-duplicate T-KQ1 T-KQ3 \
+  | jq '{operation: "mark_duplicate_reviewed", source, canonical,
+         expected_canonical: .canonical,
+         decisions: [.edges[] | {edge: ., choice: "replace"}]}' \
+  | ticketd write - --request-id duplicate-1
+```
+
+To move blocking dependencies without marking `SOURCE` a duplicate, preview with `--separate` and use `"operation": "edit_dependencies_reviewed"`.
+
+## Shared filters
+
+`list` and `search` share these flags (`document recent`, `document search`, and `attachment search` also accept `--tag`, `--tag-group`, `--no-tag-in-group`, and `--untagged`):
+
+| Flag                                | Keeps                                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| `--project ID`, `--unlinked`        | One Project's tickets, or tickets with no Project.                                |
+| `--plan ID`                         | One Plan's tickets.                                                               |
+| `--status STATUS`                   | One status (`Todo`, `In progress`, `In review`, `Done`, `Canceled`, `Duplicate`). |
+| `--tag TAG`                         | Items carrying every given tag (repeat the flag).                                 |
+| `--tag-group GROUP TAG`             | Items matching any given choice in that group (AND across groups).                |
+| `--no-tag-in-group GROUP`           | Items with no value selected in that group.                                       |
+| `--availability ready` or `blocked` | Ready or Blocked non-trashed `Todo` tickets.                                      |
+| `--family REFERENCE`                | A parent ticket and its subtickets.                                               |
+| `--source PROVIDER` or `local`      | Externally owned tickets for that provider, or locally owned tickets.             |
+| `--limit N`, `--offset N`           | Page slice (tickets default `50`, max `100`).                                     |
+| `--latest-update`                   | Wraps each row as `{"ticket": ..., "latest_update": ...}`.                        |

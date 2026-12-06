@@ -177,6 +177,7 @@
 }
 .chat-status > [data-slot="status-dot"],
 .chat-status > svg {
+  flex: none;
   margin-right: 6px;
 }
 /* The status word is never cut ("Question", "Approval needed"); only the

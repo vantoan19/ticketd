@@ -1,6 +1,6 @@
 //! Sync files for tickets, Documents, Plans, projects, Automations, Automation
 //! agents and the workflow guide choice. The Markdown and YAML convention is
-//! recorded in `docs/sync-file-format.md`.
+//! recorded in `docs/contracts/sync-file-format.md`.
 //!
 //! One table of fields per block ([`shape`]) drives writing, parsing and validation,
 //! so the three cannot drift apart. Applying a record writes only the fields that

@@ -2,7 +2,7 @@
 
 ## Decision
 
-A person's desktops share one Workspace through that person's own Google Drive. Each device keeps its own SQLite Workspace and local Attachment files and stays fully usable offline. Every ticket, Document, Plan and project is also written to an app-created, visible Drive folder as one readable Markdown file: a YAML header for fields, then the Markdown text, with a ticket's Activities and Implementation evidence as sections of the ticket's file ([sync file format](../sync-file-format.md)). Managed Attachments are ordinary files beside them. Devices upload the files of records that changed and poll for files changed elsewhere. The live SQLite file is never synchronized.
+A person's desktops share one Workspace through that person's own Google Drive. Each device keeps its own SQLite Workspace and local Attachment files and stays fully usable offline. Every ticket, Document, Plan and project is also written to an app-created, visible Drive folder as one readable Markdown file: a YAML header for fields, then the Markdown text, with a ticket's Activities and Implementation evidence as sections of the ticket's file ([sync file format](../contracts/sync-file-format.md)). Managed Attachments are ordinary files beside them. Devices upload the files of records that changed and poll for files changed elsewhere. The live SQLite file is never synchronized.
 
 The files are not encrypted. There is no sync password, key handling or key recovery. Access stays within the existing `drive.file` scope, so ticketd sees only files it created.
 
