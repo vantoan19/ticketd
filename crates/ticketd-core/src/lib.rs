@@ -672,6 +672,15 @@ pub enum Error {
         "workspace schema version {0} is newer than this application supports; update ticketd to open it"
     )]
     NewerSchema(i64),
+    #[error(
+        "refusing to migrate default workspace {} from format version {current_version} to {target_version} in a development build; set TICKETD_TEST_WORKSPACE to a disposable workspace file, or set TICKETD_ALLOW_DEV_MIGRATION=1 to migrate it",
+        workspace.display()
+    )]
+    DevWorkspaceMigrationBlocked {
+        workspace: std::path::PathBuf,
+        current_version: i64,
+        target_version: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -857,6 +866,7 @@ impl Workspace {
             MIGRATION_WAIT,
             true,
             None,
+            &MigrationGuard::from_environment(),
         )
     }
 
@@ -871,6 +881,7 @@ impl Workspace {
             MIGRATION_WAIT,
             true,
             Some(observer),
+            &MigrationGuard::from_environment(),
         )
     }
 
@@ -878,12 +889,18 @@ impl Workspace {
     /// Existing workspaces still receive the same migration and restore recovery.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false, None).map_err(
-            |source| Error::WorkspaceUnavailable {
-                path: path.to_path_buf(),
-                source: Box::new(source),
-            },
+        Self::open_within(
+            path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            false,
+            None,
+            &MigrationGuard::from_environment(),
         )
+        .map_err(|source| Error::WorkspaceUnavailable {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })
     }
 
     /// [`Workspace::open`] with other bounds on its two waits, so a test of
@@ -894,7 +911,14 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), open_workspaces, migration, true, None)
+        Self::open_within(
+            path.as_ref(),
+            open_workspaces,
+            migration,
+            true,
+            None,
+            &MigrationGuard::from_environment(),
+        )
     }
 
     fn open_within(
@@ -903,6 +927,7 @@ impl Workspace {
         migration_wait: Duration,
         create: bool,
         observer: Option<&dyn Fn(UpgradeState)>,
+        migration_guard: &MigrationGuard,
     ) -> Result<Self, Error> {
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
@@ -991,6 +1016,7 @@ impl Workspace {
                 return Err(Error::NewerSchema(version));
             }
             if version > 0 && version < FORMAT_VERSION {
+                migration_guard.check(path, version)?;
                 tell(UpgradeState::NeedsUpgrade);
             }
             if version == FORMAT_VERSION {
@@ -1034,6 +1060,9 @@ impl Workspace {
                 return Err(Error::NewerSchema(version));
             }
             if version < FORMAT_VERSION {
+                if version > 0 {
+                    migration_guard.check(path, version)?;
+                }
                 let backup = if version > 0 {
                     Some(
                         Self::migration_backup(&connection, path, &|percent| {
@@ -1334,15 +1363,113 @@ pub use batch::BatchOperation;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
+#[cfg(debug_assertions)]
+const ALLOW_DEV_MIGRATION_ENV: &str = "TICKETD_ALLOW_DEV_MIGRATION";
+
+#[cfg(debug_assertions)]
+fn non_blank_path(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value.and_then(|raw| {
+        if raw.to_string_lossy().trim().is_empty() {
+            None
+        } else {
+            Some(raw.into())
+        }
+    })
+}
+
+/// Non-blank value of `TICKETD_TEST_WORKSPACE`, if set in a debug build.
+#[cfg(debug_assertions)]
+pub(crate) fn test_workspace_env() -> Option<std::path::PathBuf> {
+    non_blank_path(std::env::var_os("TICKETD_TEST_WORKSPACE"))
+}
+
+#[cfg(debug_assertions)]
+fn parse_allow_dev_migration(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|raw| {
+        let text = raw.to_string_lossy();
+        let trimmed = text.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
+}
+
+#[cfg(debug_assertions)]
+fn dev_migration_allowed() -> bool {
+    parse_allow_dev_migration(std::env::var_os(ALLOW_DEV_MIGRATION_ENV).as_deref())
+}
+
+#[cfg(debug_assertions)]
+fn same_existing_file(path: &Path, protected: &Path) -> bool {
+    let Ok(target) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let Ok(default_file) = std::fs::canonicalize(protected) else {
+        return false;
+    };
+    target == default_file
+}
+
+/// Stops debug builds from migrating this device's real default Workspace unless
+/// `TICKETD_ALLOW_DEV_MIGRATION=1` is set. Release builds compile this away.
+struct MigrationGuard {
+    #[cfg(debug_assertions)]
+    protected_default: Option<std::path::PathBuf>,
+    #[cfg(debug_assertions)]
+    allow_dev_migration: bool,
+}
+
+impl MigrationGuard {
+    fn from_environment() -> Self {
+        #[cfg(debug_assertions)]
+        {
+            Self {
+                protected_default: os_default_workspace_path().ok(),
+                allow_dev_migration: dev_migration_allowed(),
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Self {}
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn check(&self, path: &Path, current_version: i64) -> Result<(), Error> {
+        if self.allow_dev_migration || current_version <= 0 || current_version >= FORMAT_VERSION {
+            return Ok(());
+        }
+        let Some(protected) = self.protected_default.as_deref() else {
+            return Ok(());
+        };
+        if same_existing_file(path, protected) {
+            return Err(Error::DevWorkspaceMigrationBlocked {
+                workspace: restore::reported_path(path.to_path_buf()),
+                current_version,
+                target_version: FORMAT_VERSION,
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn check(&self, _path: &Path, _current_version: i64) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
+fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
+    let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
+    Ok(dirs.data_dir().join("workspace.sqlite3"))
+}
+
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {
     // Development builds can exercise the desktop against a disposable workspace.
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("TICKETD_TEST_WORKSPACE") {
-        return Ok(path.into());
+    if let Some(path) = test_workspace_env() {
+        return Ok(path);
     }
-    let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
-    Ok(dirs.data_dir().join("workspace.sqlite3"))
+    os_default_workspace_path()
 }
 
 /// Where the default workspace file is, without opening or creating anything, so a
@@ -1398,5 +1525,257 @@ fn io_reason(error: &std::io::Error) -> String {
             let text = text.split(" (os error").next().unwrap_or(&text);
             text.split(" at path").next().unwrap_or(text).to_lowercase()
         }
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[allow(clippy::unwrap_used)]
+mod dev_migration_guard_tests {
+    use std::{cell::RefCell, ffi::OsStr, path::Path};
+
+    use super::*;
+
+    fn read_user_version(path: &Path) -> i64 {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap()
+    }
+
+    fn has_pre_migration_backup(directory: &Path) -> bool {
+        std::fs::read_dir(directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("pre-migration")
+            })
+    }
+
+    #[test]
+    fn debug_build_blocks_migrating_protected_default_workspace_without_leaving_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let older = FORMAT_VERSION - 1;
+        create_workspace_at_format_version(&path, older).unwrap();
+        let bytes_before = std::fs::read(&path).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: false,
+        };
+        let seen = RefCell::new(Vec::new());
+        let error = match Workspace::open_within(
+            &path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            Some(&|state| seen.borrow_mut().push(state)),
+            &guard,
+        ) {
+            Ok(_) => unreachable!("debug build must refuse to migrate protected default workspace"),
+            Err(error) => error,
+        };
+
+        assert_eq!(error.kind(), FailureKind::Failed);
+        assert!(matches!(
+            error,
+            Error::DevWorkspaceMigrationBlocked {
+                current_version,
+                target_version,
+                ..
+            } if current_version == older && target_version == FORMAT_VERSION
+        ));
+        let message = error.to_string();
+        assert!(message.contains("TICKETD_TEST_WORKSPACE"), "{message}");
+        assert!(
+            message.contains("TICKETD_ALLOW_DEV_MIGRATION=1"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes_before);
+        assert_eq!(read_user_version(&path), older);
+        assert!(!has_pre_migration_backup(dir.path()));
+        assert!(seen.into_inner().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn debug_build_blocks_migrating_symlink_to_protected_default_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let default_path = dir.path().join("workspace.sqlite3");
+        let alias = dir.path().join("alias.sqlite3");
+        let older = FORMAT_VERSION - 1;
+        create_workspace_at_format_version(&default_path, older).unwrap();
+        std::os::unix::fs::symlink(&default_path, &alias).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(default_path.clone()),
+            allow_dev_migration: false,
+        };
+        let result = Workspace::open_within(
+            &alias,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        );
+        assert!(matches!(
+            result,
+            Err(Error::DevWorkspaceMigrationBlocked { .. })
+        ));
+        assert_eq!(read_user_version(&default_path), older);
+    }
+
+    #[test]
+    fn debug_build_allows_migrating_protected_default_workspace_with_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        create_workspace_at_format_version(&path, FORMAT_VERSION - 1).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: true,
+        };
+        let workspace = Workspace::open_within(
+            &path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        )
+        .unwrap();
+        drop(workspace);
+        assert_eq!(read_user_version(&path), FORMAT_VERSION);
+    }
+
+    #[test]
+    fn debug_build_allows_migrating_disposable_workspace_without_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let default_path = dir.path().join("default.sqlite3");
+        let disposable = dir.path().join("disposable.sqlite3");
+        create_workspace_at_format_version(&default_path, FORMAT_VERSION - 1).unwrap();
+        create_workspace_at_format_version(&disposable, FORMAT_VERSION - 1).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(default_path.clone()),
+            allow_dev_migration: false,
+        };
+        let workspace = Workspace::open_within(
+            &disposable,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        )
+        .unwrap();
+        drop(workspace);
+        assert_eq!(read_user_version(&disposable), FORMAT_VERSION);
+        assert_eq!(read_user_version(&default_path), FORMAT_VERSION - 1);
+    }
+
+    #[test]
+    fn debug_build_allows_opening_current_format_default_workspace_without_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: false,
+        };
+        let workspace = Workspace::open_within(
+            &path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        )
+        .unwrap();
+        drop(workspace);
+        assert_eq!(read_user_version(&path), FORMAT_VERSION);
+    }
+
+    #[test]
+    fn debug_build_allows_creating_new_default_workspace_without_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: false,
+        };
+        let workspace = Workspace::open_within(
+            &path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        )
+        .unwrap();
+        drop(workspace);
+        assert_eq!(read_user_version(&path), FORMAT_VERSION);
+    }
+
+    #[test]
+    fn allow_dev_migration_parses_explicit_truthy_values_only() {
+        for truthy in ["1", " 1 ", "true", "TRUE", " True "] {
+            assert!(
+                parse_allow_dev_migration(Some(OsStr::new(truthy))),
+                "{truthy:?} should opt in"
+            );
+        }
+        assert!(!parse_allow_dev_migration(None));
+        for falsy in ["", "   ", "0", "false", "FALSE", "yes", "on", "2"] {
+            assert!(
+                !parse_allow_dev_migration(Some(OsStr::new(falsy))),
+                "{falsy:?} must stay guarded"
+            );
+        }
+    }
+
+    #[test]
+    fn non_blank_path_treats_blank_values_as_unset() {
+        assert_eq!(non_blank_path(None), None);
+        assert_eq!(non_blank_path(Some(std::ffi::OsString::from(""))), None);
+        assert_eq!(
+            non_blank_path(Some(std::ffi::OsString::from("  \t\n "))),
+            None
+        );
+        assert_eq!(
+            non_blank_path(Some(std::ffi::OsString::from("/tmp/dev.sqlite3"))),
+            Some(std::path::PathBuf::from("/tmp/dev.sqlite3"))
+        );
+    }
+}
+
+#[cfg(all(test, not(debug_assertions)))]
+#[allow(clippy::unwrap_used)]
+mod release_migration_guard_tests {
+    use super::*;
+
+    #[test]
+    fn release_build_guard_never_blocks_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        create_workspace_at_format_version(&path, FORMAT_VERSION - 1).unwrap();
+        let guard = MigrationGuard::from_environment();
+        assert!(guard.check(&path, FORMAT_VERSION - 1).is_ok());
+        let workspace = Workspace::open_within(
+            &path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            true,
+            None,
+            &guard,
+        )
+        .unwrap();
+        drop(workspace);
     }
 }
