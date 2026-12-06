@@ -166,7 +166,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Turn / Step / Monitoring**: One harness run until completion/failure/stop (`Turn`, never opened/closed by sub-agents); one normalized action (`Step`); calm post-Turn state while finite background tasks finish (`Monitoring`, never blocks sending).
 
-**Steer / Queue**: Sending a message into a running Turn where supported (`Steer`) vs. ticketd's ordered pending turns (`Queue`, pauseable and send-now capable).
+**Steer / Queue**: ticketd's ordered pending turns (`Queue`, pauseable), which is where a message sent during a running Turn goes by default, vs. an explicit choice to send it into the running Turn instead where the harness supports it (`Steer`).
 
 **Progress note / Stretch / Turn report**: Mid-turn harness text before more work (`Progress note`), collapsed Steps between notes (`Stretch`), and optional harness-supplied reasoning/plan/changed-files summary (`Turn report`).
 

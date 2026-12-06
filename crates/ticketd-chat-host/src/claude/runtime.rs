@@ -97,6 +97,16 @@ enum Kind {
     Setting(SettingKey, String),
 }
 
+impl Kind {
+    /// The input this command carries, whether it starts a turn or steers one.
+    fn submission(&self) -> Option<&SubmissionId> {
+        match self {
+            Self::Submit(id) | Self::Steer(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// How the bridge settled a command. A dropped sender means the runtime was lost.
 #[derive(Debug)]
 enum Reply {
@@ -142,8 +152,7 @@ impl State {
                 let taken =
                     |id: &SubmissionId| taken.into_iter().flatten().any(|taken| *taken == id.0);
                 self.commands.retain(|_, command| {
-                    command.waiter.is_some()
-                        || !matches!(&command.kind, Kind::Submit(id) | Kind::Steer(id) if taken(id))
+                    command.waiter.is_some() || !command.kind.submission().is_some_and(taken)
                 });
             }
             _ => {}
@@ -875,7 +884,7 @@ fn reason(message: &Value) -> String {
 fn input_rejected(state: &mut State, event: &Value) -> Vec<EventKind> {
     let mut answered = Vec::new();
     for rejected in event["submission_ids"].as_array().into_iter().flatten() {
-        let wanted = |_: &str, kind: &Kind| matches!(kind, Kind::Submit(id) | Kind::Steer(id) if rejected == &id.0);
+        let wanted = |_: &str, kind: &Kind| kind.submission().is_some_and(|id| rejected == &id.0);
         let message = format!(
             "Claude Code {} the input before it started",
             event["reason"].as_str().unwrap_or("dropped")
@@ -1348,7 +1357,7 @@ impl HarnessRuntime for ClaudeRuntime {
                         (SubmissionKind::StartTurn, None) => {}
                         (SubmissionKind::Steer { expected_turn }, Some(active))
                             if active == expected_turn => {}
-                        (_, active) => {
+                        (SubmissionKind::StartTurn | SubmissionKind::Steer { .. }, active) => {
                             return Err(Refusal::TurnMismatch {
                                 active: active.cloned(),
                             });

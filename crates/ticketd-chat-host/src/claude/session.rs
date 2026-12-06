@@ -68,13 +68,13 @@ pub(super) struct Session {
     /// Steers Claude Code has not started, named by the result that last left them. The
     /// aborted tool's input ends with a result of its own before the steer that aborted it
     /// starts, and that result is not the end of the turn.
-    steers_pending: HashSet<String>,
+    unstarted_steers: HashSet<String>,
     /// That result, kept until the steers either start (the turn goes on and their result
     /// ends it) or are dropped (it ends the turn then).
-    held_result: Option<Value>,
-    /// When `held_result` was kept: a steer Claude Code neither starts nor drops must not
+    result_awaiting_steers: Option<Value>,
+    /// When `result_awaiting_steers` was kept: a steer Claude Code neither starts nor drops must not
     /// keep the turn open for good.
-    held_since: Option<Instant>,
+    result_held_since: Option<Instant>,
 }
 
 /// How many frames of a sub-agent that has not been announced yet are held for it, and
@@ -260,9 +260,9 @@ impl Session {
     pub fn clear_live(&mut self) {
         self.runtime.disconnected();
         self.pending_inputs.clear();
-        self.steers_pending.clear();
-        self.held_result = None;
-        self.held_since = None;
+        self.unstarted_steers.clear();
+        self.result_awaiting_steers = None;
+        self.result_held_since = None;
         self.turn_error = None;
         self.tools.clear();
         self.declined.clear();
@@ -327,11 +327,11 @@ impl Session {
             "input_processing" => {
                 for submission in strings(event, "submission_ids") {
                     self.pending_inputs.remove(&submission);
-                    self.steers_pending.remove(&submission);
+                    self.unstarted_steers.remove(&submission);
                 }
-                if self.steers_pending.is_empty() {
+                if self.unstarted_steers.is_empty() {
                     // The steer is the turn's input now; its own result ends the turn.
-                    self.held_result = None;
+                    self.result_awaiting_steers = None;
                 }
                 let turn = self.turn_for_input(&mut events);
                 for submission in strings(event, "submission_ids") {
@@ -1386,7 +1386,7 @@ impl Session {
         let reason = text(event, "reason").unwrap_or("dropped");
         for submission in strings(event, "submission_ids") {
             self.pending_inputs.remove(&submission);
-            self.steers_pending.remove(&submission);
+            self.unstarted_steers.remove(&submission);
             events.push(EventKind::SubmissionEvidence {
                 submission: SubmissionId(submission),
                 evidence: DeliveryEvidence::Rejected {
@@ -1394,10 +1394,10 @@ impl Session {
                 },
             });
         }
-        if self.steers_pending.is_empty()
-            && let Some(mut held) = self.held_result.take()
+        if self.unstarted_steers.is_empty()
+            && let Some(mut held) = self.result_awaiting_steers.take()
         {
-            self.held_since = None;
+            self.result_held_since = None;
             // Its inputs were acknowledged when it arrived.
             held["submission_ids"] = json!([]);
             self.finish_turn(&held, events);
@@ -1410,12 +1410,12 @@ impl Session {
     pub(super) fn release_stale_result(&mut self, now: Instant, bound: Duration) -> Vec<EventKind> {
         let mut events = Vec::new();
         if self
-            .held_since
+            .result_held_since
             .is_some_and(|since| now.saturating_duration_since(since) >= bound)
-            && let Some(mut held) = self.held_result.take()
+            && let Some(mut held) = self.result_awaiting_steers.take()
         {
-            self.held_since = None;
-            self.steers_pending.clear();
+            self.result_held_since = None;
+            self.unstarted_steers.clear();
             held["submission_ids"] = json!([]);
             self.finish_turn(&held, &mut events);
         }
@@ -1423,12 +1423,12 @@ impl Session {
     }
 
     fn turn_result(&mut self, event: &Value, events: &mut Vec<EventKind>) {
-        self.held_result = None;
-        self.held_since = None;
-        self.steers_pending = strings(event, "pending_steer_submission_ids")
+        self.result_awaiting_steers = None;
+        self.result_held_since = None;
+        self.unstarted_steers = strings(event, "pending_steer_submission_ids")
             .into_iter()
             .collect();
-        if self.steers_pending.is_empty() {
+        if self.unstarted_steers.is_empty() {
             return self.finish_turn(event, events);
         }
         // A steer that aborted a tool starts after the result of the input it aborted: this
@@ -1442,8 +1442,8 @@ impl Session {
         self.pending_inputs = strings(event, "pending_submission_ids")
             .into_iter()
             .collect();
-        self.held_result = Some(event.clone());
-        self.held_since = Some(Instant::now());
+        self.result_awaiting_steers = Some(event.clone());
+        self.result_held_since = Some(Instant::now());
     }
 
     fn finish_turn(&mut self, event: &Value, events: &mut Vec<EventKind>) {

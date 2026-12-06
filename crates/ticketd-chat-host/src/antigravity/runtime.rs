@@ -214,9 +214,9 @@ struct Prompt {
     /// Which steer segment items belong to: 0 until the first steer.
     segment: usize,
     /// A steer's pre-steer chunks can still arrive until the next usage update.
-    boundary_pending: bool,
+    pre_steer_text_open: bool,
     /// Requests the runtime already held when this segment began.
-    requests_before_segment: usize,
+    requests_at_segment_start: usize,
 }
 
 impl Prompt {
@@ -242,8 +242,8 @@ impl Prompt {
             steers: HashMap::new(),
             earlier_outcome: None,
             segment: 0,
-            boundary_pending: false,
-            requests_before_segment: 0,
+            pre_steer_text_open: false,
+            requests_at_segment_start: 0,
         }
     }
     /// An item ID of the current segment. The first segment keeps the Turn's plain IDs.
@@ -272,8 +272,8 @@ impl Prompt {
         self.close_open_items(events);
         self.segment += 1;
         self.message_number = 0;
-        self.boundary_pending = true;
-        self.requests_before_segment = requests_held;
+        self.pre_steer_text_open = true;
+        self.requests_at_segment_start = requests_held;
         let seq = self.next_seq;
         self.next_seq += 1;
         self.in_flight += 1;
@@ -1038,7 +1038,7 @@ impl Session {
                 // A usage update ends a model step: pre-steer text still arriving after the
                 // steer was written closes here, before the steer's own chunks begin.
                 if let Some(prompt) = self.prompt.as_mut()
-                    && std::mem::take(&mut prompt.boundary_pending)
+                    && std::mem::take(&mut prompt.pre_steer_text_open)
                 {
                     events = self.pending_brain_events.drain(..).collect();
                     prompt.close_open_items(&mut events);
@@ -1373,7 +1373,7 @@ impl Session {
         if self
             .runtime
             .request_count()
-            .saturating_sub(prompt.requests_before_segment)
+            .saturating_sub(prompt.requests_at_segment_start)
             >= MAX_PERMISSION_REQUESTS_PER_PROMPT
         {
             return refused(
@@ -1558,10 +1558,11 @@ impl Session {
             let outcome = prompt_outcome(reply);
             let mut events = self.drain_pending_brain_events();
             events.extend(processing);
-            if let Some(prompt) = self.prompt.as_mut() {
-                if outcome != TurnOutcome::Completed && prompt.earlier_outcome.is_none() {
-                    prompt.earlier_outcome = Some(outcome.clone());
-                }
+            if let Some(prompt) = self.prompt.as_mut()
+                && outcome != TurnOutcome::Completed
+                && prompt.earlier_outcome.is_none()
+            {
+                prompt.earlier_outcome = Some(outcome);
             }
             return events;
         }

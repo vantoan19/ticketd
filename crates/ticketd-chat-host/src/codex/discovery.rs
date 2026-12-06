@@ -204,13 +204,12 @@ pub(super) fn capabilities(version: Option<&str>) -> Capabilities {
         }
     }
     Capabilities {
-        // Live-checked against codex-cli 0.172.0 (T-UB725): `turn/steer` with the active
-        // `expectedTurnId` replies `{turnId}` (the same turn), and the text arrives as a
-        // `userMessage` item of that turn; a wrong id fails with -32600 "expected active
-        // turn id ... but found ...". That turn could not run a model (the account hit its
-        // spend cap), so steering a running tool, image input and permission boundaries
-        // are not live-confirmed; `interrupts_tools: false` stays the documented
-        // behaviour of appending input.
+        // Confirmed on codex-cli 0.172.0: `turn/steer` with the active `expectedTurnId`
+        // replies `{turnId}` (the same turn), and the text arrives as a `userMessage` item
+        // of that turn; a wrong id fails with -32600 "expected active turn id ... but
+        // found ...". Steering a running tool, image input and permission boundaries are
+        // not confirmed; `interrupts_tools: false` is the documented behaviour of
+        // appending input.
         steering: gate(
             version,
             SteeringBehavior {

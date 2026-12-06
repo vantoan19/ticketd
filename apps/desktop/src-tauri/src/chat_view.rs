@@ -3126,10 +3126,10 @@ pub fn chat_state(
         steering: Steering {
             available: live.steering.is_some(),
             images_refused: live.steering_images_refused,
-            // Said beside Steer, so the person knows what it does before choosing it.
             interrupts_tools: live
                 .steering
                 .is_some_and(|steering| steering.interrupts_tools),
+            // Said beside Steer, so the person knows what it does before choosing it.
             effect: live.steering.map(|steering| {
                 if steering.interrupts_tools {
                     format!("May interrupt tools {name} is running")
