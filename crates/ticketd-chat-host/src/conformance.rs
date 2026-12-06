@@ -229,7 +229,11 @@ pub(crate) trait Provider: Send {
 
     /// Submits a steer of `turn` that the harness never answers in time: the adapter
     /// reports `Written`. Only called for [`Steering::Supported`].
-    async fn submit_steer_unanswered(&mut self, _id: &str, _turn: &NativeTurnId) -> DispatchOutcome {
+    async fn submit_steer_unanswered(
+        &mut self,
+        _id: &str,
+        _turn: &NativeTurnId,
+    ) -> DispatchOutcome {
         unimplemented!("declared Steering::Supported without playing an unanswered steer")
     }
 
@@ -574,7 +578,6 @@ async fn a_sub_agents_approval_goes_with_its_asker(p: &mut dyn Provider) {
     assert_eq!(answered, RespondOutcome::NotSent(Refusal::UnknownRequest));
     p.assert_nothing_else_written().await;
 }
-
 
 /// Starts a turn through the provider's usual path and returns the turn once it is known
 /// and running.

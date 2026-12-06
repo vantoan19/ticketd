@@ -3287,7 +3287,8 @@ impl Provider for AppServer {
 {{"server":{{"id":{request},"result":{{}}}}}}"#,
             turn.0
         ));
-        let (outcome, ()) = tokio::join!(self.runtime.interrupt(interrupt(&turn.0)), self.peer.play());
+        let (outcome, ()) =
+            tokio::join!(self.runtime.interrupt(interrupt(&turn.0)), self.peer.play());
         outcome
     }
 

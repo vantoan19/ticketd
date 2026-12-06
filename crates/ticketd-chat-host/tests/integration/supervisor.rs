@@ -1896,6 +1896,158 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     assert_eq!(f.submits()[1].text, "later");
 }
 
+/// A leading `/command` starts a turn of its own: sending it during a turn queues it.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+
+    f.send("  /compact").await;
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["  /compact"]);
+    assert!(notices(&f).is_empty(), "queueing is not a refusal");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "  /compact");
+}
+
+#[tokio::test(start_paused = true)]
+async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("later").await;
+    let command = f.send_file("/compact", SendMode::Queue).await;
+
+    f.host
+        .send_queued_now(&f.chat.id, &command.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["later", "/compact"]);
+    assert!(f.message(&command.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+    assert!(shown[0].contains("/compact"), "{shown:?}");
+
+    // The person's "send now" is kept: it starts the next turn, alone.
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+    assert_eq!(f.queued(), ["later"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let link = ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: f.core().create_ticket("Brand new").unwrap().id,
+    };
+    let linked = f
+        .host
+        .send_linking(
+            &f.chat.id,
+            "Read this",
+            SendMode::Queue,
+            Vec::new(),
+            vec![link],
+        )
+        .await
+        .unwrap();
+
+    f.host
+        .send_queued_now(&f.chat.id, &linked.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["Read this"]);
+    assert!(f.message(&linked.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "linked records: 1\n\nRead this");
+}
+
+/// The harness refuses a steer after it was written: whatever the refusal says, the
+/// input is back in the queue and runs as the next turn.
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_harness_refuses_late_returns_to_the_queue_for_the_next_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Possible
+    );
+
+    f.emit(EventKind::SubmissionEvidence {
+        submission: SubmissionId::new(f.message(&steer.id).attempts[0].id.clone()),
+        evidence: DeliveryEvidence::Rejected {
+            reason: "no active turn".to_owned(),
+        },
+    })
+    .await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Rejected
+    );
+    assert_eq!(f.submits().len(), 2, "not written again during the turn");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(3).await;
+    assert_eq!(submits[2].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[2].text, "also this");
+    assert_eq!(f.live().await.problem, None);
+}
+
+/// Stop while a steer's delivery is unknown: the turn ends, the steer is not resent by
+/// the queue, and the person is told it may or may not have reached the harness.
+#[tokio::test(start_paused = true)]
+async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_turn_the_person_stopped_is_interrupted_even_when_the_harness_says_completed() {
     let f = Fixture::new(FakeAdapter::codex());

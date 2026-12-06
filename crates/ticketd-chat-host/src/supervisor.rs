@@ -352,6 +352,19 @@ struct PendingInput {
     requires_link_context: bool,
 }
 
+/// A steer the harness has not confirmed: the words it carried, and whether it was
+/// written yet. An answer, a turn's list of submissions or a refusal settles it.
+struct SteerInFlight {
+    text: String,
+    written: bool,
+}
+
+/// Whether the person's words are a harness command (`/compact`), which starts a turn of
+/// its own and is never steered into the one running.
+fn is_slash_command(text: &str) -> bool {
+    text.trim_start().starts_with('/')
+}
+
 enum DispatchProgress {
     Finished,
     Skipped,
@@ -502,6 +515,8 @@ pub(crate) struct Supervisor {
     dispatching: Option<Dispatch>,
     /// A new turn that was written with no acknowledgment or turn seen yet.
     unconfirmed_start: Option<String>,
+    /// Steers handed to the adapter and not settled yet, by attempt.
+    steers: HashMap<String, SteerInFlight>,
     /// What the adapter reported about how the turn it names is ending, until its
     /// `TurnEnded` arrives.
     turn_evidence: Option<(NativeTurnId, TurnEvidence)>,
@@ -723,6 +738,7 @@ impl Supervisor {
             opening: None,
             dispatching: None,
             unconfirmed_start: None,
+            steers: HashMap::new(),
             turn_evidence: None,
             unconfirmed_deadline: None,
             active: None,
@@ -2079,7 +2095,9 @@ impl Supervisor {
         if mode == SendMode::Auto
             && let Some(message) = &receipt.message
         {
-            self.schedule_saved(message, self.active.is_none() || can_steer);
+            // A command starts a turn of its own: during a turn it waits in the queue.
+            let steers = can_steer && !is_slash_command(&message.text);
+            self.schedule_saved(message, self.active.is_none() || steers);
         }
         Ok(receipt)
     }
@@ -2370,6 +2388,37 @@ impl Supervisor {
                 .any(|file| file.media_type.starts_with("image/"))
         {
             return Err(Refusal::ImageInputUnsupported.attachment_error().into());
+        }
+        if self.active.is_some() {
+            let reason = if is_slash_command(&queued.text) {
+                Some("a command starts a turn of its own")
+            } else if queued.requires_link_context
+                && self.context.is_some()
+                && self.context_pending()
+            {
+                Some("it links records the agent has not been given yet")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                // Nothing is written mid-turn. The input stays on its queue card, and the
+                // person's "send now" is kept for the next turn, which it starts alone.
+                let words: String = queued.text.trim().chars().take(60).collect();
+                self.notice(format!(
+                    "refused_steer: \"{words}\" was not sent into the running turn because \
+                     {reason}. It stays queued and goes as a new turn after this one."
+                ));
+                let input = self.pending_input(&queued);
+                match self
+                    .direct
+                    .iter_mut()
+                    .find(|(pending, _)| pending.id == message_id)
+                {
+                    Some((_, intent)) => *intent = DirectSend::AfterTurn,
+                    None => self.direct.push_back((input, DirectSend::AfterTurn)),
+                }
+                return Ok(());
+            }
         }
         self.confirm_permission_restart_cleanup().await?;
         self.prepared_queue_edits.remove(&message_id);
@@ -3829,6 +3878,7 @@ impl Supervisor {
             });
         let _ = self.settle_runtime_loss();
         self.unconfirmed_start = None;
+        self.steers.clear();
         self.turn_evidence = None;
         self.unconfirmed_deadline = None;
         self.refreshing = None;
@@ -4386,6 +4436,15 @@ impl Supervisor {
                 workflow_guide_title: guide_title,
             });
         }
+        if !starts_turn {
+            self.steers.insert(
+                attempt.clone(),
+                SteerInFlight {
+                    text: message.text.clone(),
+                    written: false,
+                },
+            );
+        }
         self.dispatching = Some(Dispatch {
             attempt,
             generation,
@@ -4901,6 +4960,13 @@ impl Supervisor {
             self.on_wake_dispatched(attempt_id, current, outcome);
             return;
         }
+        // Only a written steer with no answer stays open; every other outcome settles it.
+        match (&outcome, self.steers.get_mut(&attempt_id)) {
+            (DispatchOutcome::Written, Some(steer)) if current => steer.written = true,
+            _ => {
+                self.steers.remove(&attempt_id);
+            }
+        }
         match outcome {
             DispatchOutcome::NotSent(refusal) => {
                 let detail = refusal.reason().to_owned();
@@ -4990,6 +5056,30 @@ impl Supervisor {
             if current {
                 self.pause(ChatProblem::DispatchRefused { detail });
             }
+        }
+    }
+
+    /// The person stopped a turn while steers sent into it had no answer. The harness may
+    /// or may not have taken them, so they are recorded as uncertain, never sent again by
+    /// ticketd, and the person is told which ones to decide about.
+    fn settle_unconfirmed_steers(&mut self) {
+        let mut open: Vec<(String, SteerInFlight)> = self
+            .steers
+            .drain()
+            .filter(|(_, steer)| steer.written)
+            .collect();
+        open.sort_by(|a, b| a.0.cmp(&b.0));
+        for (attempt_id, steer) in open {
+            let detail = "the turn was stopped before the harness confirmed this steer".to_owned();
+            self.record(vec![ChatObservation::SubmissionUncertain {
+                attempt_id,
+                detail: Some(detail),
+            }]);
+            let words: String = steer.text.trim().chars().take(60).collect();
+            self.notice(format!(
+                "The steer \"{words}\" may not have reached the harness when the turn was \
+                 stopped. It was not sent again; send it again if you still want it."
+            ));
         }
     }
 
@@ -5161,6 +5251,7 @@ impl Supervisor {
                 evidence,
             } => {
                 let attempt_id = submission.0;
+                self.steers.remove(&attempt_id);
                 let unconfirmed = self.unconfirmed_start.as_ref() == Some(&attempt_id);
                 if unconfirmed {
                     self.unconfirmed_start = None;
@@ -5611,6 +5702,7 @@ impl Supervisor {
                 let receipt =
                     is_active.then(|| self.persistence.receipt_reader.capture(turn_id.clone()));
                 for submission in submissions {
+                    self.steers.remove(&submission.0);
                     if self.unconfirmed_start.as_ref() == Some(&submission.0) {
                         self.unconfirmed_start = None;
                     }
@@ -5676,6 +5768,9 @@ impl Supervisor {
                 self.text.retain(|buffer| buffer.turn_id != turn_id);
                 self.interactions
                     .retain(|_, live| live.turn_id.as_ref() != Some(&turn_id));
+                if stopped {
+                    self.settle_unconfirmed_steers();
+                }
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.
