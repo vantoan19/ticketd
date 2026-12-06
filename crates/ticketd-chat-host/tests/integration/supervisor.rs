@@ -2048,6 +2048,63 @@ async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() 
     );
 }
 
+/// The turn can end before the steer's write outcome is handled. The steer is still
+/// unconfirmed: it gets the notice, and the late outcome must not bring it back.
+#[tokio::test(start_paused = true)]
+async fn stop_before_a_steers_write_outcome_still_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
+/// Losing the runtime with a steer unconfirmed tells the person too, and the steer is
+/// not queued again.
+#[tokio::test(start_paused = true)]
+async fn losing_the_runtime_with_an_unconfirmed_steer_tells_the_person() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let _reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.fake.lose_process().await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert!(
+        shown.iter().any(|text| text.contains("also this")
+            && text.contains("may not have reached")
+            && text.contains("contact with the harness was lost")),
+        "{shown:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_turn_the_person_stopped_is_interrupted_even_when_the_harness_says_completed() {
     let f = Fixture::new(FakeAdapter::codex());
