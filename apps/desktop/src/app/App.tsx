@@ -42,6 +42,7 @@ import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
+import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
 import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
 import {
@@ -872,6 +873,27 @@ function AppContent() {
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
+  useQuickCaptureBridge({
+    activeProjectId:
+      scopedProject && !scopedProject.archived ? scopedProject.id : null,
+    onOpenTicket: (ref) => {
+      void reportChange();
+      openExternal(ref);
+      nav.openRecord("tickets", { key: ticketsKey, record: ref });
+    },
+    onOpenDocument: (id) => {
+      void reportChange();
+      setDocumentTarget({ id, key: ++documentTargetKey.current });
+      nav.openRecord("documents", { record: id });
+    },
+    onOpenChats: () => {
+      openView("chats");
+    },
+    onOpenSettings: (section) => {
+      openView("settings");
+      setSettingsSection(resolveSettingsPage(section));
+    },
+  });
   const sourceProject = projects.find(
     (item) => item.id === projectSource?.projectId,
   );

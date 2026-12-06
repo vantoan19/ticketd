@@ -983,18 +983,53 @@ not from the workspace poll. Each wake rebuilds only the rows of Chats written
 since the last one or whose live state moved. The desktop starts observing Chat
 changes at launch.
 
-Closing the window while a Chat is working, a run is going, or an
-Automation is switched on for this device hides the window and shows a tray
-icon; the process, the host, the Automation runner and the page stay, so showing
-the window again attaches to the same work. An Automation that is on counts even
-when nothing is running, because it may start a run at any time and runs only in
-this process. Starting ticketd a second time shows the
-running window instead of starting a second host
-(`tauri-plugin-single-instance`). Quit from the tray or the system asks in the
-window first, then stops app-owned execution with bounded cleanup before the
-process exits; a run whose agent was stopped that way ends as Needs attention
-when ticketd next starts. Closing the window exits when there is no active Chat
-or run and no Automation is switched on.
+Closing the main window hides it to the tray whenever either **Keep running in tray
+when closing the window** is on (the default while the tray icon is enabled) or a Chat
+is working, a run is going, or an Automation is switched on for this device. In both
+cases the process, the host, the Automation runner and the page stay alive, so showing
+the window again attaches to the same work; an Automation that is on counts even when
+nothing is running, because it may start a run at any time and runs only in this
+process. Starting ticketd a second time shows the running window instead of starting
+a second host (`tauri-plugin-single-instance`). Quit from the tray or the system asks
+in the window first when Chats or pending uploads need confirmation, then stops
+app-owned execution with bounded cleanup before the process exits; a run whose agent
+was stopped that way ends as Needs attention when ticketd next starts. When keeping
+the app in the tray is off and there is no active Chat or run and no Automation is
+switched on, closing the window exits.
+
+### Tray icon and Quick Capture
+
+The desktop owns one unified tray controller (`apps/desktop/src-tauri/src/tray.rs`)
+that shows the system tray icon whenever the device-local tray preference is on or
+active Chats/Automations require background execution. On macOS it renders a
+transparent monochrome template icon derived from `app-icon.svg`
+(`icons/tray-template.png`, `icon_as_template(true)`); on other platforms it uses the
+standard app icon. Left-click toggles the floating `"quick-capture"` Tauri window;
+right-click opens the native tray menu, including live Chat counts when active.
+
+Device-local preferences (`trayEnabled`, `keepInTrayOnClose`, `shortcut`) live
+in `app_config_dir()/quick-capture.json` (`quick_capture_prefs.rs`), written
+atomically and never synced into the SQLite Workspace. Global shortcut registration
+uses `tauri-plugin-global-shortcut` (`quick_capture.rs`) and reports live registration
+status (`registered`, `disabled`, `conflict`, `unavailable`) without failing startup
+when a shortcut conflicts or the platform (such as Wayland) cannot register one.
+
+The `"quick-capture"` window is a frameless, always-on-top, rounded transparent
+webview centered on the cursor's monitor with a minimal capability
+(`capabilities/quick-capture.json`) granting only the window primitives it needs.
+Submitting a capture persists staged images locally first via the shared core
+(`import_attachment_bytes`), links and embeds them on the created Ticket or Document
+in one local path so capture works offline, and enqueues Drive promotion jobs in
+`app_config_dir()/quick-capture-uploads.json` (`quick_capture_uploads.rs`) when
+attachment uploads target Google Drive. A background worker retries queued uploads
+with exponential backoff across app restarts and replaces the local attachment URI
+and ticket attachment link with the uploaded Drive copy once confirmed.
+
+On macOS, interactive screenshot capture (`screen_capture.rs`) invokes
+`/usr/sbin/screencapture -i -x -t png` through a testable `ScreenCaptureRunner` trait
+with zero `unsafe` code, hiding Quick Capture during region/window selection, reading
+and removing temporary files via an RAII guard, and surfacing Screen Recording
+permission denial with a deep link to `Privacy_ScreenCapture` in System Settings.
 
 Switching an Automation off stops matching and leaves its active runs to finish.
 "Stop it and turn off" also ends its Queued and Running runs as Needs attention in
