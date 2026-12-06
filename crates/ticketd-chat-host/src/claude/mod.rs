@@ -34,7 +34,7 @@ use crate::stdio::{Serving, spawn, spawn_configured};
 use crate::{
     Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
     LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting,
-    Unattended, UsageState,
+    SteeringBehavior, Unattended, UsageState,
 };
 
 use runtime::Options;
@@ -417,9 +417,15 @@ fn verdict(executable: &Path, inspection: &Value) -> Inspection {
 /// What a session supports.
 fn capabilities() -> Capabilities {
     Capabilities {
-        steering: Capability::Unknown {
-            reason: "The bridge can add input to a running turn, but this has not been \
-                     validated against a live Claude Code; follow-ups stay queued"
+        steering: Capability::Supported {
+            // A steer is sent at priority `now`: Claude Code aborts the tools that are
+            // running and starts it in the same session.
+            behavior: SteeringBehavior {
+                interrupts_tools: true,
+            },
+            evidence: "Claude Code's `priority: 'now'` input, confirmed against a live \
+                       Claude Code 2.1.337: a running tool is aborted and the steer \
+                       starts as the next input"
                 .to_owned(),
         },
     }

@@ -227,6 +227,13 @@ pub(crate) trait Provider: Send {
         unimplemented!("declared Steering::Supported without playing an accepted steer")
     }
 
+    /// What the adapter reports for the steer `submit_steer` plays as accepted. Defaults to
+    /// acknowledging the steered turn. A harness whose reply to a steer is the end of its work
+    /// (Antigravity's concurrent Prompt) reports `Written` and settles through evidence.
+    fn accepted_steer(&self, turn: &NativeTurnId) -> DispatchOutcome {
+        DispatchOutcome::Acknowledged { turn: turn.clone() }
+    }
+
     /// Submits a steer of `turn` that the harness never answers in time: the adapter
     /// reports `Written`. Only called for [`Steering::Supported`].
     async fn submit_steer_unanswered(
@@ -620,10 +627,7 @@ async fn a_steer_is_accepted_without_ending_the_turn(p: &mut dyn Provider) {
 
     let outcome = p.submit_steer("s2", &turn).await;
 
-    assert_eq!(
-        outcome,
-        DispatchOutcome::Acknowledged { turn: turn.clone() }
-    );
+    assert_eq!(outcome, p.accepted_steer(&turn));
     assert_turn_still_running(p, &turn).await;
     p.assert_nothing_else_written().await;
 }
