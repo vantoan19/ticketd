@@ -329,6 +329,79 @@ describe("narrow windows", () => {
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
+  function Choice({ current }: { current: string | null }) {
+    const { Sub, SubTrigger, SubContent, RadioGroup, RadioItem } =
+      useMenuParts();
+    return (
+      <Sub>
+        <SubTrigger>Status</SubTrigger>
+        <SubContent indicators>
+          <RadioGroup value={current ?? ""}>
+            <RadioItem value="todo">Todo</RadioItem>
+            <RadioItem value="doing">In progress</RadioItem>
+          </RadioGroup>
+        </SubContent>
+      </Sub>
+    );
+  }
+
+  function openChoice(current: string | null) {
+    render(
+      <ContextMenuTarget
+        label="T-1 actions"
+        indicators
+        menu={() => <Choice current={current} />}
+      >
+        <div role="row" aria-label="T-1" />
+      </ContextMenuTarget>,
+    );
+    fireEvent.contextMenu(row());
+    return screen.getByRole("menuitem", { name: /^Status/ });
+  }
+
+  const highlighted = (el: HTMLElement) =>
+    el.hasAttribute("data-highlighted") &&
+    el.querySelector('[data-slot="highlight"], .ui-glide') !== null;
+
+  it.each([
+    ["a click", (t: HTMLElement) => fireEvent.click(t)],
+    ["Enter", (t: HTMLElement) => fireEvent.keyDown(t, { key: "Enter" })],
+    [
+      "ArrowRight",
+      (t: HTMLElement) => fireEvent.keyDown(t, { key: "ArrowRight" }),
+    ],
+  ])(
+    "focuses the current choice, with its fill, after %s",
+    async (_n, open) => {
+      setWidth(480);
+      const trigger = openChoice("doing");
+      trigger.focus();
+      open(trigger);
+      const current = await screen.findByRole("menuitemradio", {
+        name: "In progress",
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(document.activeElement).toBe(current);
+      expect(highlighted(current)).toBe(true);
+    },
+  );
+
+  it("focuses the back row, with its fill, when nothing is current", async () => {
+    setWidth(480);
+    const trigger = openChoice(null);
+    fireEvent.click(trigger);
+    const back = await screen.findByRole("menuitem", {
+      name: "Back to Status",
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).toBe(back);
+    expect(highlighted(back)).toBe(true);
+  });
+
   it("opens beside the menu with no back row in a wide window", async () => {
     setWidth(1200);
     render(<Rich$ indicators />);
