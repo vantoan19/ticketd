@@ -12,6 +12,7 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
+import { formatTime } from "@/lib/format";
 import { githubIntegration, githubSource } from "@/test/source-fixtures";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
@@ -526,4 +527,62 @@ test("shows the saved Linear team label and opens Linear and the exact Settings 
   expect(card.queryByRole("alert")).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Settings" }));
   expect(openSettings).toHaveBeenCalledWith("linear-2");
+});
+
+test("shows Paused until for a future rate-limit hold and clears it once past or synced", async () => {
+  const future = new Date(Date.now() + 25 * 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const expectedTime = formatTime(new Date(future));
+  const start = vi.fn();
+  const shell = (status: SourceStatus) => (
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [status],
+        entries: [github("github", "GitHub", "personal")],
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+        connectionRefreshes: {
+          active: new Map(),
+          running: {},
+          outcomes: new Map(),
+          start,
+          cancel: vi.fn(),
+        },
+      }}
+    >
+      <SidebarSyncStatus />
+    </SourceActivityContext.Provider>
+  );
+
+  const delayed: SourceStatus = {
+    ...health("github", {
+      code: "rate_limited",
+      message: "the source is rate limiting requests; retry in 1500 seconds",
+    }),
+    health: "delayed",
+    retry_after: future,
+    unavailable_tickets: 0,
+  };
+  const view = render(shell(delayed), { wrapper: RestorePointsProvider });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "GitHub" }), {
+    detail: 1,
+  });
+  const card = within(screen.getByRole("region", { name: "GitHub details" }));
+  expect(card.getByText(`Paused until ${expectedTime}`)).toBeTruthy();
+  expect(card.queryByText("Every 5 min")).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Retry" }));
+  expect(start).toHaveBeenCalledWith("github", false);
+
+  view.rerender(shell({ ...delayed, retry_after: past }));
+  expect(card.queryByText(/Paused until/)).toBeNull();
+  expect(card.getByText("Every 5 min")).toBeTruthy();
+
+  view.rerender(shell(health("github", null)));
+  expect(card.queryByText(/Paused until/)).toBeNull();
+  expect(card.getByText("Every 5 min")).toBeTruthy();
 });

@@ -7,6 +7,7 @@ import {
   isExtensionLatched,
   SIGNED_OUT,
   githubSourceRow,
+  pauseDeadline,
 } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
@@ -165,6 +166,10 @@ export function useSourceSyncRows(): SyncStatusRow[] {
           ),
         ].join(", ")
       : saved?.account;
+    const pauseTime =
+      !signedOut && !unavailable
+        ? pauseDeadline(health?.retry_after, now)
+        : null;
     const facts = [
       ...(target ? [target] : []),
       ...(health?.tracked_tickets != null
@@ -173,14 +178,16 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       ...(account ? [{ label: "Account", value: account }] : []),
       ...(signedOut
         ? [{ label: "Checks", value: "Paused until you sign in" }]
-        : interval
-          ? [
-              {
-                label: "Checks",
-                value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
-              },
-            ]
-          : []),
+        : pauseTime
+          ? [{ label: "Checks", value: `Paused until ${pauseTime}` }]
+          : interval
+            ? [
+                {
+                  label: "Checks",
+                  value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
+                },
+              ]
+            : []),
       ...(issueCount && state && !signedOut
         ? [{ label: "Issues", value: String(issueCount) }]
         : []),
