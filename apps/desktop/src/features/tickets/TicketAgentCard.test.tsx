@@ -523,21 +523,21 @@ test.each([false, true])(
   },
 );
 
-test("working alongside review keeps the review card above a secondary working card without repeating the report", async () => {
+test("working alongside review renders inside a single review card's top live ribbon without repeating the report", async () => {
   vi.setSystemTime(new Date(now));
   agents = ticketAgentFixtures(Date.parse(now)).many;
   linked = [summary("working")];
   open({ ...ticket, status: "In review" });
-  const reviewCard = within(
-    await screen.findByRole("region", { name: "Ready for review" }),
-  );
+  const reviewRegion = await screen.findByRole("region", {
+    name: "Ready for review",
+  });
+  const reviewCard = within(reviewRegion);
   expect(reviewCard.getByText("Reviewed the rate limiter.")).toBeTruthy();
-  const region = await screen.findByRole("region", {
+  expect(document.querySelectorAll(".ticket-decision-card")).toHaveLength(1);
+  const region = reviewCard.getByRole("region", {
     name: "Agents on this ticket",
   });
-  expect(region.classList.contains("ticket-decision-card")).toBe(true);
-  expect(region.hasAttribute("data-secondary")).toBe(true);
-  expect(region.hasAttribute("data-working")).toBe(true);
+  expect(region.classList.contains("ticket-review-ribbon")).toBe(true);
   const card = within(region);
   const working = card.getByRole("status");
   expect(working.getAttribute("aria-live")).toBe("polite");

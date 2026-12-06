@@ -42,14 +42,36 @@ const lineOf = (agent: TicketAgent) =>
 export function TicketAgentsLabel({
   agents,
   reference,
+  compact = false,
 }: {
   agents: TicketAgent[];
   reference: string;
+  compact?: boolean;
 }) {
   const { requestChat } = useChatFeature();
   const first = agents[0];
   if (!first) return null;
   const line = lineOf(first);
+  const open = (agent: TicketAgent) =>
+    requestChat(openAgentChat(agentTarget(agent), reference, true));
+  if (compact) {
+    return (
+      <>
+        <span className="ticket-review-ribbon-who">
+          <WorkingLine agents={agents} open={open} compact={Boolean(line)} />
+        </span>
+        {line ? (
+          <span className="ticket-review-ribbon-detail">
+            <span aria-hidden="true">· </span>
+            {line}
+            <Elapsed started={first.started_at} />
+          </span>
+        ) : (
+          <Elapsed started={first.started_at} />
+        )}
+      </>
+    );
+  }
   return (
     <>
       <div className="ticket-decision-line ticket-decision-title">
@@ -59,12 +81,7 @@ export function TicketAgentsLabel({
           decorative
         />
         <span>
-          <WorkingLine
-            agents={agents}
-            open={(agent) =>
-              requestChat(openAgentChat(agentTarget(agent), reference, true))
-            }
-          />
+          <WorkingLine agents={agents} open={open} />
         </span>
       </div>
       <p className="ticket-decision-byline">
@@ -101,20 +118,31 @@ function AgentName({
 function WorkingLine({
   agents,
   open,
+  compact = false,
 }: {
   agents: TicketAgent[];
   open: (agent: TicketAgent) => void;
+  compact?: boolean;
 }) {
   const [first, second, ...rest] = agents;
   if (!first) return null;
   const name = (agent: TicketAgent) => (
     <AgentName agent={agent} onOpen={() => open(agent)} />
   );
-  if (!second) return <>{name(first)} is working on this ticket</>;
+  const suffix = (text: string) =>
+    compact ? <span className="sr-only">{text}</span> : text;
+  if (!second)
+    return (
+      <>
+        {name(first)}
+        {suffix(" is working on this ticket")}
+      </>
+    );
   if (rest.length === 0)
     return (
       <>
-        {name(first)} and {name(second)} are working on this ticket
+        {name(first)} and {name(second)}
+        {suffix(" are working on this ticket")}
       </>
     );
   const many = agents.slice(1);
@@ -160,8 +188,8 @@ function WorkingLine({
             ))}
           </div>
         </DropdownMenuContent>
-      </DropdownMenu>{" "}
-      are working on this ticket
+      </DropdownMenu>
+      {suffix(" are working on this ticket")}
     </>
   );
 }

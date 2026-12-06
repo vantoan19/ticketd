@@ -7,10 +7,6 @@
   padding: 16px 20px;
 }
 
-.ticket-decision-card[data-secondary] {
-  margin-top: 12px;
-}
-
 .ticket-decision-byline,
 .ticket-decision-row {
   display: flex;
@@ -53,11 +49,60 @@
   margin: 8px -20px -16px;
 }
 
-.ticket-decision-origin {
-  margin-top: 8px;
+.ticket-decision-layer > .ticket-review-ribbon {
+  /* Let the live ribbon reach the card edges across the panel padding. */
+  margin: -16px -20px 8px;
+  padding: 8px 20px;
+  min-height: 40px;
+  display: grid;
+  align-items: center;
 }
 
-.ticket-review-work {
+.ticket-review-ribbon-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ticket-review-ribbon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.ticket-review-ribbon-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.ticket-review-ribbon-who {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ticket-review-ribbon-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket-review-ribbon-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  margin-inline-end: -8px;
+}
+
+.ticket-decision-origin {
   margin-top: 8px;
 }
 

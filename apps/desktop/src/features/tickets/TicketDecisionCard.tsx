@@ -47,11 +47,7 @@ import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
-import {
-  agentCardName,
-  showsTrackedWork,
-  type TicketAgentState,
-} from "./ticket-agent-state";
+import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -319,6 +315,15 @@ export function TicketDecisionCard({
         variant={review ? "summary" : "well"}
         cardRef={card}
       >
+        {alongsideReview && agentState && (
+          <div
+            className="ticket-review-ribbon"
+            role="region"
+            aria-label={agentCardName(agentState)}
+          >
+            {agentContent}
+          </div>
+        )}
         <TicketReport
           review={review}
           select={select}
@@ -433,26 +438,6 @@ export function TicketDecisionCard({
           />
         </div>
       )}
-      {alongsideReview &&
-        agentState &&
-        (isCompactReviewWork(agentState) ? (
-          <div
-            className="ticket-review-work"
-            role="region"
-            aria-label={agentCardName(agentState)}
-          >
-            {agentContent}
-          </div>
-        ) : (
-          <DecisionPanel
-            state={agentCardName(agentState)}
-            stateKey={agentState.kind}
-            working={agentState.kind === "working"}
-            secondary
-          >
-            {agentContent}
-          </DecisionPanel>
-        ))}
     </>
   );
 }
@@ -674,21 +659,10 @@ function ReviewHandoffNote({
   );
 }
 
-function isCompactReviewWork(state: TicketAgentState) {
-  if (state.kind !== "working") return false;
-  const tracked = state.agents.find((agent) => agent.work);
-  if (!tracked?.work) return false;
-  const others =
-    state.agents.filter((agent) => agent.id !== tracked.id).length +
-    (state.interrupted?.length ?? 0);
-  return others === 0;
-}
-
 export function DecisionPanel({
   state,
   stateKey = state,
   working = false,
-  secondary = false,
   variant = "well",
   cardRef,
   children,
@@ -696,7 +670,6 @@ export function DecisionPanel({
   state: string;
   stateKey?: string;
   working?: boolean;
-  secondary?: boolean;
   variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
@@ -706,7 +679,6 @@ export function DecisionPanel({
       <section
         className="ticket-decision-card"
         data-working={working ? "" : undefined}
-        data-secondary={secondary ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
         aria-label={state}
