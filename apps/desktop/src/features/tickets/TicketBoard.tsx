@@ -107,7 +107,10 @@ import type { PlanChoice } from "./ticket-actions-support";
 
 /** Cards the board reads per column at a time (useTicketBoard). */
 const BOARD_PAGE = 50;
-/** Terminal statuses fold to a 40px header until someone opens them. */
+/**
+ * Any column can fold to a 40px header; these start folded until someone opens
+ * them. Which columns are folded is kept in memory for the session.
+ */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
 const NO_AGENTS: readonly TicketAgent[] = [];
@@ -272,7 +275,21 @@ export function TicketBoard({
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const [folded, setFolded] = useState<ReadonlySet<string>>(
+    () => new Set(FOLDED_BY_DEFAULT),
+  );
+  const unfold = (...statuses: string[]) =>
+    setFolded((old) => new Set([...old].filter((s) => !statuses.includes(s))));
+  const fold = (status: string) => setFolded((old) => new Set(old).add(status));
+  const unfolded: ReadonlySet<string> = useMemo(
+    () =>
+      new Set(
+        workspace.board.columns
+          .map((c) => c.status)
+          .filter((s) => !folded.has(s)),
+      ),
+    [workspace.board.columns, folded],
+  );
   // A card the person moves into a folded column opens that column, so the
   // card (and focus on its status trigger) never disappears into it.
   const [moved, setMoved] = useState<ReadonlySet<string>>(new Set());
@@ -283,8 +300,7 @@ export function TicketBoard({
   if (moving.length > 0) setMoved(new Set([...moved, ...moving]));
   const landed = workspace.board.columns.filter(
     (column) =>
-      FOLDED_BY_DEFAULT.has(column.status) &&
-      !unfolded.has(column.status) &&
+      folded.has(column.status) &&
       column.tickets.some(
         (ticket) =>
           moved.has(ticket.reference) &&
@@ -296,7 +312,7 @@ export function TicketBoard({
       landed.flatMap((column) => column.tickets.map((t) => t.reference)),
     );
     setMoved(new Set([...moved].filter((r) => !arrived.has(r))));
-    setUnfolded(new Set([...unfolded, ...landed.map((c) => c.status)]));
+    unfold(...landed.map((c) => c.status));
     const [first] = landed;
     if (first) setColumnReveal({ status: first.status, kind: "open" });
   }
@@ -307,15 +323,11 @@ export function TicketBoard({
         column.tickets.some((ticket) => ticket.reference === revealTarget),
       )
     : undefined;
-  if (
-    revealColumn &&
-    FOLDED_BY_DEFAULT.has(revealColumn.status) &&
-    !unfolded.has(revealColumn.status)
-  ) {
-    setUnfolded(new Set([...unfolded, revealColumn.status]));
+  if (revealColumn && folded.has(revealColumn.status)) {
+    unfold(revealColumn.status);
     setColumnReveal({ status: revealColumn.status, kind: "open" });
   }
-  const prevUnfolded = useRef<ReadonlySet<string>>(new Set());
+  const prevUnfolded = useRef<ReadonlySet<string>>(unfolded);
   useLayoutEffect(() => {
     const board = boardRef.current;
     const saved = workspace.boardScroll();
@@ -343,11 +355,7 @@ export function TicketBoard({
   }, [unfolded, workspace.board.columns, workspace, boardRef]);
   useEffect(() => {
     if (!visible || empty || !revealTarget || !revealColumn) return;
-    if (
-      FOLDED_BY_DEFAULT.has(revealColumn.status) &&
-      !unfolded.has(revealColumn.status)
-    )
-      return;
+    if (folded.has(revealColumn.status)) return;
     const card = boardRef.current?.querySelector<HTMLElement>(
       `[data-board-reference="${revealTarget}"]`,
     );
@@ -359,7 +367,7 @@ export function TicketBoard({
     empty,
     revealTarget,
     revealColumn,
-    unfolded,
+    folded,
     boardRef,
     onRevealed,
   ]);
@@ -417,7 +425,7 @@ export function TicketBoard({
   // motion change the tokens for the next motion.
   const smooth = spring("smooth");
   // Columns that open or fold move the ones after them (see layoutDependency).
-  const unfoldedKey = [...unfolded].join(",");
+  const foldedKey = [...folded].join(",");
   const menu = useMemo(
     () => ({ projects: workspace.projects, plans: workspace.plans }),
     [workspace.projects, workspace.plans],
@@ -529,7 +537,7 @@ export function TicketBoard({
             drag && status !== drag.ticket.status
               ? ticketStatusChoices(drag.ticket).includes(status)
               : undefined;
-          const folded = FOLDED_BY_DEFAULT.has(status) && !unfolded.has(status);
+          const isFolded = folded.has(status);
           const columnProps = {
             "data-board-status": status,
             "data-drop-allowed": allowed,
@@ -538,13 +546,13 @@ export function TicketBoard({
             "data-reveal":
               columnReveal?.status === status ? columnReveal.kind : undefined,
           };
-          if (folded)
+          if (isFolded)
             return (
               <Card variant="well" asChild key={status}>
                 <m.section
                   {...columnEnter[position]}
                   layout="position"
-                  layoutDependency={unfoldedKey}
+                  layoutDependency={foldedKey}
                   transition={{ layout: smooth }}
                   className="board-column"
                   data-folded=""
@@ -558,7 +566,7 @@ export function TicketBoard({
                       aria-expanded={false}
                       disabled={Boolean(drag) || statusAction.pending.size > 0}
                       onClick={() => {
-                        setUnfolded((old) => new Set(old).add(status));
+                        unfold(status);
                         setColumnReveal({ status, kind: "open" });
                       }}
                     >
@@ -647,7 +655,7 @@ export function TicketBoard({
                 className="board-column"
                 {...columnEnter[position]}
                 layout="position"
-                layoutDependency={unfoldedKey}
+                layoutDependency={foldedKey}
                 transition={{ layout: smooth }}
                 {...columnProps}
               >
@@ -673,24 +681,20 @@ export function TicketBoard({
                         <Plus />
                       </IconButton>
                     )}
-                    {FOLDED_BY_DEFAULT.has(status) && (
+                    {
                       <IconButton
                         label={`Fold ${status}`}
                         disabled={
                           Boolean(drag) || statusAction.pending.size > 0
                         }
                         onClick={() => {
-                          setUnfolded((old) => {
-                            const next = new Set(old);
-                            next.delete(status);
-                            return next;
-                          });
+                          fold(status);
                           setColumnReveal({ status, kind: "fold" });
                         }}
                       >
                         <ChevronsLeftRight />
                       </IconButton>
-                    )}
+                    }
                   </span>
                 </header>
                 <ColumnMenu
@@ -705,16 +709,10 @@ export function TicketBoard({
                         if (add) onAdd(status, add);
                       },
                     })}
-                  {...(FOLDED_BY_DEFAULT.has(status) && {
-                    onFold: () => {
-                      setUnfolded((old) => {
-                        const next = new Set(old);
-                        next.delete(status);
-                        return next;
-                      });
-                      setColumnReveal({ status, kind: "fold" });
-                    },
-                  })}
+                  onFold={() => {
+                    fold(status);
+                    setColumnReveal({ status, kind: "fold" });
+                  }}
                   foldDisabled={Boolean(drag) || statusAction.pending.size > 0}
                 >
                   <div className="board-column-body" aria-busy={loading}>
