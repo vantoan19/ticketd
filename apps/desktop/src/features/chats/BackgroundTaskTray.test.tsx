@@ -54,7 +54,7 @@ function chatOf(
   tasks: BackgroundTask[],
   options: {
     harness?: keyof typeof HARNESSES;
-    activity?: "idle" | "failed" | "working";
+    activity?: "idle" | "failed" | "working" | "interrupted";
     items?: TranscriptItem[];
     restart?: { background_tasks: string[] };
   } = {},
