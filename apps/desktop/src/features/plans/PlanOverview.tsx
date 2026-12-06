@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { RecordLink } from "@/components/ui/record-link";
+import { ExternalLinkMenu } from "@/components/ui/record-link-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -24,7 +25,7 @@ import { compactAgo, formatDateTime } from "@/lib/format";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useNow } from "@/lib/use-now";
 import { Visibility } from "@/lib/workspace-reads";
-import { PlanDocuments } from "./PlanDocuments";
+import { PlanDocumentContextMenu, PlanDocuments } from "./PlanDocuments";
 import { PlanEmptyState } from "./PlanEmptyState";
 import { PlanOverviewChanges } from "./PlanOverviewChanges";
 import { PlanOverviewFiles } from "./PlanOverviewFiles";
@@ -117,17 +118,23 @@ export function PlanOverview({
               <PlanPurpose key={plan.id} plan={current} state={state} />
               {(spec || view?.pull_request) && (
                 <div className="plan-overview-links">
-                  {spec && (
-                    <RecordLink
-                      variant="row"
-                      onClick={() =>
-                        openDocument?.(spec.id, `Back to ${current.name}`)
-                      }
-                      aria-label={`Spec: ${spec.heading}`}
+                  {spec && view && (
+                    <PlanDocumentContextMenu
+                      doc={spec}
+                      view={view}
+                      state={state}
                     >
-                      <FileText aria-hidden="true" />
-                      {spec.heading}
-                    </RecordLink>
+                      <RecordLink
+                        variant="row"
+                        onClick={() =>
+                          openDocument?.(spec.id, `Back to ${current.name}`)
+                        }
+                        aria-label={`Spec: ${spec.heading}`}
+                      >
+                        <FileText aria-hidden="true" />
+                        {spec.heading}
+                      </RecordLink>
+                    </PlanDocumentContextMenu>
                   )}
                   {view?.pull_request && (
                     <PlanPullRequestLink
@@ -163,6 +170,8 @@ export function PlanOverview({
                       state={state}
                     />
                     <PlanOverviewSections
+                      planId={current.id}
+                      plans={plans}
                       work={work}
                       updates={view.latest_updates}
                       statusSince={view.status_since}
@@ -188,6 +197,9 @@ export function PlanOverview({
                 <Visibility hidden={!activityVisible}>
                   <PlanOverviewChanges
                     plan={current}
+                    members={view.members}
+                    projects={projects}
+                    plans={plans}
                     selected={selected}
                     onOpen={onOpen}
                     onSeen={onActivitySeen}
@@ -235,22 +247,25 @@ function PlanPullRequestLink({ planId, url }: { planId: string; url: string }) {
   } catch {
     return null;
   }
+  const open = () => {
+    void plansClient.openPullRequest(planId, url).catch(() => {
+      statusLine.show({
+        tone: "error",
+        message: "Couldn’t open the pull request.",
+      });
+    });
+  };
   return (
-    <RecordLink
-      variant="row"
-      aria-label={number ? `Pull request #${number}` : "Pull request"}
-      onClick={() => {
-        void plansClient.openPullRequest(planId, url).catch(() => {
-          statusLine.show({
-            tone: "error",
-            message: "Couldn’t open the pull request.",
-          });
-        });
-      }}
-    >
-      <GitPullRequest aria-hidden="true" />
-      {number ? `#${number}` : "Pull request"}
-    </RecordLink>
+    <ExternalLinkMenu href={url} onOpen={open}>
+      <RecordLink
+        variant="row"
+        aria-label={number ? `Pull request #${number}` : "Pull request"}
+        onClick={open}
+      >
+        <GitPullRequest aria-hidden="true" />
+        {number ? `#${number}` : "Pull request"}
+      </RecordLink>
+    </ExternalLinkMenu>
   );
 }
 

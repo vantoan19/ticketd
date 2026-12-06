@@ -34,6 +34,7 @@ export function TicketContextTarget({
   open = false,
   ring = "row",
   onChooseStatus,
+  onOpenChange,
   children,
 }: {
   ticket: Ticket;
@@ -49,6 +50,8 @@ export function TicketContextTarget({
   ring?: ContextRing;
   /** Changes the status the host's own way; see TicketActions. */
   onChooseStatus?: (status: string) => void;
+  /** The menu opened or closed, for a host that reads more once it is open. */
+  onOpenChange?: (open: boolean) => void;
   children: ReactElement;
 }) {
   const changed = useTicketChanged();
@@ -72,6 +75,7 @@ export function TicketContextTarget({
         indicators
         onOpenChange={(next) => {
           if (next) setBulkMenu(smartBulk);
+          onOpenChange?.(next);
         }}
         menu={() =>
           showBulk ? (

@@ -1,12 +1,28 @@
-import { useContext, useId, useState, type RefObject } from "react";
-import { FileText, MoreHorizontal, Star, StarOff, Unlink } from "lucide-react";
+import {
+  useContext,
+  useId,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from "react";
+import {
+  ArrowUpRight,
+  FileText,
+  Link2,
+  MoreHorizontal,
+  Star,
+  StarOff,
+  Unlink,
+} from "lucide-react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useCopyText } from "@/components/ui/use-copy-text";
+import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -26,19 +42,12 @@ import "./plan-overview-panels.css";
 type PlanDocument = View["documents"][number];
 type Actions = Pick<PlanViewState, "apply" | "pending">;
 
-export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
-  const headingId = useId();
-  const [expanded, setExpanded] = useState(false);
-  const openDocument = useContext(DocumentNavigation);
+/** Setting and clearing the spec, and taking a Document out of the Plan, each with Undo. */
+function usePlanDocumentActions(view: View, state: Actions) {
   const act = usePlanAction(state);
-  const { id: planId, name: planName, archived } = view.plan;
+  const { id: planId, name: planName } = view.plan;
   const specId = view.plan.spec_document_id;
   const spec = view.documents.find((doc) => doc.id === specId);
-  const documents = spec
-    ? [spec, ...view.documents.filter((doc) => doc.id !== spec.id)]
-    : view.documents;
-  if (!documents.length) return null;
-  const shown = expanded ? documents : documents.slice(0, 6);
   const setSpec = (doc: PlanDocument | null) =>
     void act(
       () => plansClient.setSpec(planId, doc?.id ?? null),
@@ -63,6 +72,105 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
           }),
       },
     );
+  return { setSpec, remove };
+}
+
+/**
+ * A linked Document's actions on the Plan's Overview, written once for its ⋯
+ * menu and its right-click menu. Spec and Remove stay out of an archived Plan.
+ */
+function PlanDocumentRows({
+  doc,
+  view,
+  state,
+}: {
+  doc: PlanDocument;
+  view: View;
+  state: Actions;
+}) {
+  const { Item, Separator, Shortcut } = useMenuParts();
+  const openDocument = useContext(DocumentNavigation);
+  const copy = useCopyText();
+  const { setSpec, remove } = usePlanDocumentActions(view, state);
+  const isSpec = doc.id === view.plan.spec_document_id;
+  return (
+    <>
+      {openDocument && (
+        <Item
+          onSelect={() => openDocument(doc.id, `Back to ${view.plan.name}`)}
+        >
+          <ArrowUpRight aria-hidden />
+          Open
+          <Shortcut>↵</Shortcut>
+        </Item>
+      )}
+      <Item
+        onSelect={() =>
+          copy("Markdown link", documentLinkMarkdown(doc.id, doc.heading))
+        }
+      >
+        <Link2 aria-hidden />
+        Copy Markdown link
+      </Item>
+      {!view.plan.archived && (
+        <>
+          <Separator />
+          {isSpec ? (
+            <Item onSelect={() => setSpec(null)}>
+              <StarOff aria-hidden="true" />
+              Stop using as spec
+            </Item>
+          ) : (
+            <Item disabled={doc.trashed} onSelect={() => setSpec(doc)}>
+              <Star aria-hidden="true" className="text-icon-caution" />
+              Set as spec
+            </Item>
+          )}
+          <Separator />
+          <Item variant="destructive" onSelect={() => remove(doc)}>
+            <Unlink aria-hidden="true" />
+            Remove from Plan
+          </Item>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A Document the Plan links (its spec or a supporting one), with its right-click menu. */
+export function PlanDocumentContextMenu({
+  doc,
+  view,
+  state,
+  children,
+}: {
+  doc: PlanDocument;
+  view: View;
+  state: Actions;
+  children: ReactElement;
+}) {
+  return (
+    <ContextMenuTarget
+      label={`${doc.heading} actions`}
+      menu={() => <PlanDocumentRows doc={doc} view={view} state={state} />}
+    >
+      {children}
+    </ContextMenuTarget>
+  );
+}
+
+export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
+  const headingId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const openDocument = useContext(DocumentNavigation);
+  const { name: planName, archived } = view.plan;
+  const specId = view.plan.spec_document_id;
+  const spec = view.documents.find((doc) => doc.id === specId);
+  const documents = spec
+    ? [spec, ...view.documents.filter((doc) => doc.id !== spec.id)]
+    : view.documents;
+  if (!documents.length) return null;
+  const shown = expanded ? documents : documents.slice(0, 6);
   return (
     <section aria-labelledby={headingId}>
       <h2 className="plan-overview-section-heading flex items-center gap-2">
@@ -70,68 +178,54 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
       </h2>
       <ul className="plan-overview-documents" role="list">
         {shown.map((doc) => (
-          <li key={doc.id}>
-            <RecordLink
-              variant="row"
-              aria-label={[
-                doc.heading,
-                doc.id === specId && "Spec",
-                doc.trashed && "In Trash",
-              ]
-                .filter(Boolean)
-                .join(", ")}
-              onClick={() => openDocument?.(doc.id, `Back to ${planName}`)}
-            >
-              <FileText
-                size={16}
-                aria-hidden="true"
-                className="text-muted-foreground"
-              />
-              <span className="plan-overview-document-title">
-                {doc.heading}
-              </span>
-              {doc.id === specId && <Badge variant="filled">Spec</Badge>}
-              {doc.trashed && <Badge size="sm">In Trash</Badge>}
-            </RecordLink>
-            {!archived && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    label={`Actions for ${doc.heading}`}
-                    size="icon-row-action"
-                    tooltipSide="top"
-                    disabled={state.pending}
-                  >
-                    <MoreHorizontal />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {doc.id === specId ? (
-                    <DropdownMenuItem onSelect={() => setSpec(null)}>
-                      <StarOff aria-hidden="true" />
-                      Stop using as spec
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem
-                      disabled={doc.trashed}
-                      onSelect={() => setSpec(doc)}
+          <PlanDocumentContextMenu
+            key={doc.id}
+            doc={doc}
+            view={view}
+            state={state}
+          >
+            <li>
+              <RecordLink
+                variant="row"
+                aria-label={[
+                  doc.heading,
+                  doc.id === specId && "Spec",
+                  doc.trashed && "In Trash",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                onClick={() => openDocument?.(doc.id, `Back to ${planName}`)}
+              >
+                <FileText
+                  size={16}
+                  aria-hidden="true"
+                  className="text-muted-foreground"
+                />
+                <span className="plan-overview-document-title">
+                  {doc.heading}
+                </span>
+                {doc.id === specId && <Badge variant="filled">Spec</Badge>}
+                {doc.trashed && <Badge size="sm">In Trash</Badge>}
+              </RecordLink>
+              {!archived && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      label={`Actions for ${doc.heading}`}
+                      size="icon-row-action"
+                      tooltipSide="top"
+                      disabled={state.pending}
                     >
-                      <Star aria-hidden="true" className="text-icon-caution" />
-                      Set as spec
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => remove(doc)}
-                  >
-                    <Unlink aria-hidden="true" />
-                    Remove from Plan
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </li>
+                      <MoreHorizontal />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <PlanDocumentRows doc={doc} view={view} state={state} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </li>
+          </PlanDocumentContextMenu>
         ))}
       </ul>
       {documents.length > 6 && (
