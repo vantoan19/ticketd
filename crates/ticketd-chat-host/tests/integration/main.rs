@@ -7,5 +7,6 @@
 mod antigravity;
 mod context;
 mod fake_adapter;
+mod live_steer;
 mod supervisor;
 mod usage;
