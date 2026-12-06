@@ -51,6 +51,28 @@ export function bridgeDefault(
       return { configured: false, message: "" };
     case "activity_update_count":
       return 0;
+    case "plan_record":
+      return {
+        plan_id: "",
+        latest_update: null,
+        update_count: 0,
+        event_count: 0,
+        seen_through: null,
+        unread: false,
+        evidence: {
+          items: [],
+          total: 0,
+          ordinary_total: 0,
+          proof: [],
+          pull_requests: [],
+        },
+        files: [],
+      };
+    case "plan_record_feed":
+      return [];
+    case "plan_evidence_page":
+      return { items: [], total: 0, proof: [], pull_requests: [] };
+    case "get_plan_update":
     case "latest_update":
     case "latest_review_report":
     case "get_activity":

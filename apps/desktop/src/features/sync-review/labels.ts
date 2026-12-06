@@ -63,5 +63,6 @@ export function conflictLabel(
   const what = inner === "body" ? "text" : inner.replaceAll("_", " ");
   if (section.kind === "evidence")
     return `Implementation evidence${section.name ? ` “${section.name}”` : ""}: ${what}`;
+  if (section.kind === "plan_event") return `Plan event: ${what}`;
   return `Activity${section.reported_at ? ` from ${dayLabel(section.reported_at, now)}` : ""}: ${what}`;
 }

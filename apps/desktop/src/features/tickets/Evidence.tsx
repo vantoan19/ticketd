@@ -25,17 +25,7 @@ import {
 } from "@/components/ui/select";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  CheckCheck,
-  FolderGit2,
-  GitBranch,
-  GitCommitHorizontal,
-  GitPullRequest,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
-} from "lucide-react";
+import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -55,10 +45,8 @@ import {
 } from "@/lib/api/github-pull-requests";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
-  sentence,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import "./evidence.css";
@@ -72,14 +60,14 @@ import {
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
 import { LinkedPullRequests } from "./LinkedPullRequests";
-
-const evidenceIcons = {
-  pull_request: GitPullRequest,
-  commit: GitCommitHorizontal,
-  branch: GitBranch,
-  worktree: FolderGit2,
-  verification: CheckCheck,
-};
+import {
+  evidenceIcons,
+  isGithubLink,
+  saveFailure,
+  shortCommit,
+  typeNames,
+  valueLabels,
+} from "./evidence-model";
 
 const noItems: EvidenceRecord[] = [];
 const noPullRequests: LinkedPullRequest[] = [];
@@ -89,47 +77,9 @@ const blank: EvidenceInput = {
   value: "",
   editing_agent: null,
 };
-/** One name per type, in the rows and in the dialog (DB-26). */
-const typeNames = {
-  pull_request: "Pull request",
-  commit: "Commit",
-  branch: "Branch",
-  worktree: "Worktree",
-  verification: "Verification",
-} as const;
-/** What the value field asks for, by type. */
-const valueLabels = {
-  pull_request: "Pull request URL",
-  commit: "URL, reference, or path",
-  branch: "URL, reference, or path",
-  worktree: "URL, reference, or path",
-  verification: "What was checked and its outcome",
-} as const;
-
 /** A failure the page knows the words for, with nothing to put under Details. */
 function plainFailure(title: string, text: string): FailureDescription {
   return { code: "failed", title, sentence: text, action: null, details: "" };
-}
-
-/** A rejected save: the core's validation sentence without its prefix. */
-function saveFailure(reason: unknown, editing: boolean): FailureDescription {
-  const failure = describeFailure(
-    reason,
-    editing ? "save the evidence" : "add the evidence",
-  );
-  const { message } = toFailure(reason);
-  return message.startsWith("invalid evidence: ")
-    ? {
-        ...failure,
-        sentence: sentence(message.slice("invalid evidence: ".length)),
-        action: null,
-      }
-    : failure;
-}
-
-/** A commit is read by its first characters; the full value stays in the tooltip and in Copy. */
-function shortCommit(value: string): string {
-  return /^[0-9a-f]{12,}$/i.test(value) ? value.slice(0, 10) : value;
 }
 
 export function Evidence({
@@ -741,14 +691,6 @@ export function Evidence({
   );
 }
 
-function isGithubLink(value: string) {
-  try {
-    return new URL(value).hostname === "github.com";
-  } catch {
-    return false;
-  }
-}
-
 function presentPullRequest(value: string, sources: readonly SourceEntry[]) {
   let url: URL;
   try {
@@ -795,7 +737,7 @@ function presentPullRequest(value: string, sources: readonly SourceEntry[]) {
  * address (a pull request reads "owner/repo #57"), a short commit with the
  * full hash in a tooltip, or the text itself.
  */
-function EvidenceValue({
+export function EvidenceValue({
   item,
   sources,
   onOpenFailed,

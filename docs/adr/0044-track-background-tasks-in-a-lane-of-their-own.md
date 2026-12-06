@@ -1,4 +1,4 @@
-# ADR 0043 · Track background tasks in a lane of their own
+# ADR 0044 · Track background tasks in a lane of their own
 
 [ADR 0029](0029-sub-agents-are-a-lane-of-their-own-in-a-chat.md) left Claude
 background shells and monitors as Steps and let them be dropped. Backgrounded

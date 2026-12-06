@@ -1362,7 +1362,7 @@ What a harness did not report is not drawn: no row, pill, card, files row or con
 
 ### Background tasks
 
-Background tasks are work a harness leaves running (ADR 0043). They share the sub-agent's row recipe and are never Chats. The Chat details section is titled **Activity** (count, then All, Live and Tasks), and shows when a Chat has any sub-agent or task.
+Background tasks are work a harness leaves running (ADR 0044). They share the sub-agent's row recipe and are never Chats. The Chat details section is titled **Activity** (count, then All, Live and Tasks), and shows when a Chat has any sub-agent or task.
 
 A **task leaf** is one 28px row in the tree, aligned to the 16px chevron and icon columns at every depth: kind icon (Shell, Monitor, MCP task, Workflow, Long-running) or a 12px spinner, the title, then a clock or outcome word. No second line; output belongs to the log tab. A monitor or long-running task reads "Monitoring" with a still icon. An owner lists its tasks before its child sub-agents, running first, then the latest five finished with Show earlier. Stop is the filled square in a 24px row-action button, shown on hover or focus where the harness can stop one task, named "Stop {title}". Antigravity rows get none and no disabled button; the shared tooltip and the log tab say once that it cannot stop one task.
 

@@ -1308,7 +1308,12 @@ export function createMockChatClient(
     requestQuit() {
       const stopping = {
         chats: [...chats.values()].filter(
-          (entry) => entry.chat.retention !== "trashed" && live(entry.chat),
+          (entry) =>
+            entry.chat.retention !== "trashed" &&
+            (live(entry.chat) ||
+              entry.chat.background_tasks.some(
+                (one) => one.state === "running",
+              )),
         ).length,
         runs: client.runsGoing,
       };
