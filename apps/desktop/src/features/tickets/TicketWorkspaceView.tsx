@@ -67,6 +67,8 @@ const DETAIL_PANEL_STYLE = {
 } as const;
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;
+/** The width that fits the list and two tickets (300 + 2 x 440); narrower, the list steps aside. */
+const BESIDE_THREE_MIN_WIDTH = 1180;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
 /** The list pane's starting width in px, by split; a Plan's holds its folded header (DESIGN.md section 10). */
 const LIST_WIDTH = { inbox: 392, plan: 400, list: 360, board: 360 } as const;
@@ -138,6 +140,7 @@ export function TicketWorkspaceView({
   const workspaceRef = useRef<HTMLDivElement>(null);
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
+  const roomForThree = !useNarrowPane(workspaceRef, BESIDE_THREE_MIN_WIDTH);
   // Overview and Flow are scoped to one visit. List and Board use the layout
   // the Plan was given, else the shared preference.
   const planScope = workspace.trash ? "" : workspace.navigation.plan;
@@ -433,19 +436,40 @@ export function TicketWorkspaceView({
     : expanded
       ? "expanded"
       : "split";
-  // Open beside (a ticket chip's menu): a second ticket takes the list's place
-  // next to the one being read. Back, Close and the pane's own return close it.
+  // Open beside (a ticket chip's menu): a second ticket opens in a new pane to
+  // the right of the one being read, which stays where it is. Where the window
+  // fits only two tickets the list steps aside. Back, Close and the pane's own
+  // return close it.
   const [besideTicket, setBesideTicket] = useState<string | null>(null);
   const canOpenBeside =
     mode === "split" && !narrow && !inboxMode && !hidden && !chatBeside;
   const besideOpen = besideTicket !== null && canOpenBeside && !!selected;
   useBackLayer(besideOpen, () => setBesideTicket(null));
+  const besideLayout = besideOpen ? (roomForThree ? "three" : "two") : null;
+  const besidePosition =
+    workspace.layout === "board" || overviewPlan
+      ? null
+      : workspace.positionFor(besideTicket);
+  const besideOutsideResults =
+    besideOpen &&
+    !besidePosition &&
+    !overviewPlan &&
+    !(workspace.layout === "board"
+      ? workspace.board.columns.some((column) => column.loading)
+      : workspace.loading) &&
+    !workspace.queryError &&
+    !(
+      workspace.layout === "board"
+        ? workspace.board.columns.flatMap((column) => column.tickets)
+        : workspace.tickets
+    ).some((ticket) => ticket.reference === besideTicket);
   // Apply each split mode's width when entering split mode or changing modes
   // while split. Use useEffect so panel constraints (e.g. removing list's
   // 480px cap for Flow) are already registered with the panel group.
   const wasSplit = useRef(false);
   useEffect(() => {
-    const active = mode === "split" && !narrow && !board && !chatBeside;
+    const active =
+      mode === "split" && !narrow && !board && !chatBeside && !besideOpen;
     if (!active) {
       activeSplit.current = splitMode;
       wasSplit.current = false;
@@ -471,11 +495,29 @@ export function TicketWorkspaceView({
     narrow,
     board,
     chatBeside,
+    besideOpen,
     splitMode,
     groupRef,
     listPanelRef,
     detailPanelRef,
   ]);
+  // Opening a third pane: the list keeps its width and the two tickets share
+  // the rest, so the ticket being read stays on the left of the new one.
+  useEffect(() => {
+    if (besideLayout !== "three") return;
+    const width = workspaceRef.current?.clientWidth ?? 0;
+    if (width <= 0) return;
+    const list = Math.min(
+      LIST_WIDTH[splitMode as keyof typeof LIST_WIDTH] ?? 360,
+      480,
+    );
+    const each = ((width - list) / 2 / width) * 100;
+    groupRef.current?.setLayout({
+      list: (list / width) * 100,
+      detail: each,
+      beside: each,
+    });
+  }, [besideLayout, splitMode, groupRef]);
   const { arrival, leaving } = usePaneMotion(mode);
   const detailLeaving = leaving?.pane === "detail";
   const peek =
@@ -728,7 +770,12 @@ export function TicketWorkspaceView({
             // The split handle is hidden here; left enabled, the panel library still
             // claims presses nearby, which stopped the sidebar's New menu from opening.
             disabled={
-              narrow || expanded || !displayedSelection || peek || chatBeside
+              narrow ||
+              expanded ||
+              !displayedSelection ||
+              peek ||
+              chatBeside ||
+              besideLayout === "two"
             }
             className={cn(
               "ticket-workspace",
@@ -739,6 +786,7 @@ export function TicketWorkspaceView({
             )}
             data-narrow={narrow || undefined}
             data-chat-beside={chatBeside || undefined}
+            data-ticket-beside={besideLayout ?? undefined}
             data-peek={peek || undefined}
             data-pane-arrival={arrival ?? undefined}
             data-pane-leaving={leaving?.pane}
@@ -758,7 +806,7 @@ export function TicketWorkspaceView({
               const current = activeSplit.current;
               // Only real drag resizes persist a split width; full-width modes
               // and mode transitions must not overwrite another mode's default.
-              if (meta.isUserInteraction) {
+              if (meta.isUserInteraction && !besideOpen) {
                 splitLayouts.current[current] = meta.requestedLayout ?? layout;
                 (current === "inbox"
                   ? inboxSplit
@@ -780,7 +828,6 @@ export function TicketWorkspaceView({
               minSize={inboxMode ? 360 : 300}
               maxSize={
                 !inboxMode &&
-                !besideOpen &&
                 !board &&
                 !dependenciesOpen &&
                 selected &&
@@ -793,29 +840,7 @@ export function TicketWorkspaceView({
                 splitMode === "flow" ? undefined : LIST_WIDTH[splitMode]
               }
             >
-              {besideOpen && besideTicket && (
-                <StatusLineRegion>
-                  <TicketDetails
-                    key={besideTicket}
-                    selected={besideTicket}
-                    mention={null}
-                    expanded={false}
-                    onExpand={() => {}}
-                    onReturn={() => setBesideTicket(null)}
-                    setSelected={(reference) => setBesideTicket(reference)}
-                    opened={[besideTicket]}
-                    onMentionReady={() => {}}
-                    onClearMention={() => {}}
-                    projects={workspace.projects}
-                    plans={workspace.plans}
-                    returnLabel={selected ?? ""}
-                  />
-                </StatusLineRegion>
-              )}
-              <div
-                // Kept mounted under the pane beside: list scroll and drafts survive it.
-                style={{ display: besideOpen ? "none" : "contents" }}
-              >
+              <div style={{ display: "contents" }}>
                 {inbox ??
                   (overviewPlan ? (
                     <PlanOverview
@@ -919,7 +944,7 @@ export function TicketWorkspaceView({
             <ResizablePanel
               id="detail"
               panelRef={detailPanelRef}
-              minSize={520}
+              minSize={besideOpen ? 440 : 520}
               // The panel library makes its content box `overflow: auto` with an
               // auto height, so a percentage-height child never gets a bound and the
               // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
@@ -958,6 +983,46 @@ export function TicketWorkspaceView({
                 </OpenTicketBeside.Provider>
               )}
             </ResizablePanel>
+            {besideOpen && besideTicket && (
+              <>
+                <ResizableHandle overlay aria-label="Resize opened ticket" />
+                <ResizablePanel
+                  id="beside"
+                  minSize={440}
+                  style={DETAIL_PANEL_STYLE}
+                >
+                  <StatusLineRegion>
+                    <TicketDetails
+                      key={besideTicket}
+                      besidePane
+                      selected={besideTicket}
+                      mention={null}
+                      expanded={false}
+                      onExpand={() => {
+                        // The ticket takes the whole detail, as Expand does.
+                        const reference = besideTicket;
+                        setBesideTicket(null);
+                        workspace.open(reference);
+                        setExpanded(true);
+                        focusPane.current = "detail";
+                      }}
+                      onReturn={() => setBesideTicket(null)}
+                      setSelected={(reference) => setBesideTicket(reference)}
+                      opened={[besideTicket]}
+                      onMentionReady={() => {}}
+                      onClearMention={() => {}}
+                      projects={workspace.projects}
+                      plans={workspace.plans}
+                      position={besidePosition}
+                      outsideResults={besideOutsideResults}
+                      readReviewQueue={workspace.readReviewQueue}
+                      returnLabel={workspace.scopeName}
+                      backTo={selected ?? ""}
+                    />
+                  </StatusLineRegion>
+                </ResizablePanel>
+              </>
+            )}
           </ResizablePanelGroup>
         </div>
       </Visibility>

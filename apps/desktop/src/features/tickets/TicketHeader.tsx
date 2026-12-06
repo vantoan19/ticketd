@@ -92,6 +92,7 @@ export function TicketHeader({
   position = null,
   outsideResults = false,
   onAdjacent,
+  positionOnly = false,
   projects = [],
   returnLabel = "All tickets",
   backTo = returnLabel,
@@ -117,6 +118,8 @@ export function TicketHeader({
   outsideResults?: boolean;
   /** Opens the ticket before (-1) or after (1) this one in the list. */
   onAdjacent?: (direction: 1 | -1) => void;
+  /** Show the list position without Previous and Next (a ticket opened beside another). */
+  positionOnly?: boolean;
   selected: string | null;
   ticket: Ticket | undefined;
   expanded: boolean;
@@ -262,6 +265,7 @@ export function TicketHeader({
     : outsideResults
       ? "Not in the current results"
       : "No position in the current list";
+  const showPosition = Boolean(onAdjacent) || positionOnly;
   const sourceURL = ticket?.source?.url;
   const agentCommand = contextCommand(ticket?.reference ?? "");
   const owner = ticket ? externalSource(ticket) : null;
@@ -294,7 +298,7 @@ export function TicketHeader({
             >
               {selected ?? "Ticket details"}
             </h2>
-            {selected && (!narrow || (!onAdjacent && !compactCopy)) && (
+            {selected && (!narrow || (!showPosition && !compactCopy)) && (
               <CopyButton
                 label="Copy reference"
                 text={selected}
@@ -341,7 +345,7 @@ export function TicketHeader({
           <>
             {ticket && (
               <div className="ticket-personal-actions">
-                {onAdjacent && (
+                {showPosition && (
                   <div
                     ref={listPosition}
                     className="list-position"
@@ -359,36 +363,42 @@ export function TicketHeader({
                         </span>
                       </Tooltip>
                     )}
-                    <IconButton
-                      label={previousLabel}
-                      shortcut="K"
-                      aria-keyshortcuts="K"
-                      disabled={!position || position.index <= 1}
-                      onClick={() => {
-                        adjacentFocus.current = {
-                          direction: -1,
-                          from: selected,
-                        };
-                        onAdjacent(-1);
-                      }}
-                    >
-                      <ChevronUp />
-                    </IconButton>
-                    <IconButton
-                      label={nextLabel}
-                      shortcut="J"
-                      aria-keyshortcuts="J"
-                      disabled={!position || position.index >= position.total}
-                      onClick={() => {
-                        adjacentFocus.current = {
-                          direction: 1,
-                          from: selected,
-                        };
-                        onAdjacent(1);
-                      }}
-                    >
-                      <ChevronDown />
-                    </IconButton>
+                    {onAdjacent && (
+                      <>
+                        <IconButton
+                          label={previousLabel}
+                          shortcut="K"
+                          aria-keyshortcuts="K"
+                          disabled={!position || position.index <= 1}
+                          onClick={() => {
+                            adjacentFocus.current = {
+                              direction: -1,
+                              from: selected,
+                            };
+                            onAdjacent(-1);
+                          }}
+                        >
+                          <ChevronUp />
+                        </IconButton>
+                        <IconButton
+                          label={nextLabel}
+                          shortcut="J"
+                          aria-keyshortcuts="J"
+                          disabled={
+                            !position || position.index >= position.total
+                          }
+                          onClick={() => {
+                            adjacentFocus.current = {
+                              direction: 1,
+                              from: selected,
+                            };
+                            onAdjacent(1);
+                          }}
+                        >
+                          <ChevronDown />
+                        </IconButton>
+                      </>
+                    )}
                   </div>
                 )}
                 <DropdownMenu>
@@ -414,7 +424,7 @@ export function TicketHeader({
                         </Tooltip>
                       </DropdownMenuLabel>
                     )}
-                    {narrow && onAdjacent && (
+                    {narrow && showPosition && (
                       <DropdownMenuLabel aria-label={positionReason}>
                         {positionText}
                         {positionReason && <> · {positionReason}</>}

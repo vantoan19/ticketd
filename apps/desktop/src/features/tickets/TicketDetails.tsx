@@ -64,7 +64,13 @@ export function TicketDetails({
   readReviewQueue,
   leaving = false,
   peek = false,
+  besidePane = false,
 }: {
+  /**
+   * A ticket opened beside the one being read: the full header, with the list
+   * position but no Previous or Next, and a Back that closes the pane.
+   */
+  besidePane?: boolean;
   outsideResults?: boolean;
   readReviewQueue?: ReadReviewQueue | undefined;
   /** The pane is fading out after the ticket closed: it takes no input. */
@@ -177,6 +183,7 @@ export function TicketDetails({
       hidden={hidden}
       inert={leaving}
       data-expanded={expanded || undefined}
+      data-beside-pane={besidePane || undefined}
       data-empty={selected === null || undefined}
       aria-labelledby="detail-heading"
     >
@@ -205,6 +212,7 @@ export function TicketDetails({
                 {...(returnLabel && { returnLabel })}
                 {...(backTo && { backTo })}
                 {...(onAdjacent && { onAdjacent })}
+                positionOnly={besidePane}
               />
               <div
                 ref={scroller}

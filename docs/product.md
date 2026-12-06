@@ -589,7 +589,11 @@ position, and drafts stay as they are.
   stays highlighted while the menu is open. Editable text keeps the system menu, and empty space has
   no menu.
 - **Open beside.** On a ticket reference, Open beside opens the ticket in a new
-  pane next to the one being read; Back closes it.
+  pane to the right of the one being read, which stays where it is. The new pane
+  has the full ticket header (Back, reference and Copy, its place in the current
+  results, actions, expand and close). Back and close shut it. In a window too
+  narrow for the list and two tickets the list steps aside; in a stacked window
+  the menu has no Open beside.
 - **Undo.** Reversible changes apply at once with Undo in the status line;
   irreversible ones ask first.
 - **Keyboard.** Shift+F10 or the ContextMenu key opens the menu under the focused

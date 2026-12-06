@@ -57,9 +57,16 @@ class ResizeObserverStub {
         [{ contentRect: { width: ticketListWidth } } as ResizeObserverEntry],
         this as unknown as ResizeObserver,
       );
-    if (narrowViewport && target.classList.contains("plan-workspace"))
+    if (
+      (narrowViewport || workspaceWidth !== null) &&
+      target.classList.contains("plan-workspace")
+    )
       this.callback(
-        [{ contentRect: { width: 500 } } as ResizeObserverEntry],
+        [
+          {
+            contentRect: { width: workspaceWidth ?? 500 },
+          } as ResizeObserverEntry,
+        ],
         this as unknown as ResizeObserver,
       );
   }
@@ -70,6 +77,8 @@ window.ResizeObserver = ResizeObserverStub;
 Element.prototype.scrollIntoView = () => {};
 
 let narrowViewport = false;
+// The Tickets workspace's width in a test that needs a width between the two breakpoints.
+let workspaceWidth: number | null = null;
 let ticketListWidth: number | null = null;
 const viewportListeners = new Set<() => void>();
 function resizeViewport(narrow: boolean) {
@@ -267,6 +276,7 @@ afterEach(() => {
   sessionStorage.clear();
   narrowViewport = false;
   ticketListWidth = null;
+  workspaceWidth = null;
   clearWorkspaceFailure();
   // A command no fake answers means the bridge contract moved under the test.
   const unknown = unknownCommands.splice(0);
@@ -1598,6 +1608,85 @@ test.each(["split", "expanded", "beside", "narrow"])(
     expect(second.getAttribute("aria-pressed")).toBe("false");
   },
 );
+
+async function openBesideFromChip(width: number | null) {
+  workspaceWidth = width;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  const panes = [...document.querySelectorAll<HTMLElement>(".ticket-detail")];
+  return { panes, chip };
+}
+
+test("Open beside opens the ticket in a new pane to the right, with the full header", async () => {
+  const { panes } = await openBesideFromChip(null);
+  expect(panes).toHaveLength(2);
+  const [read, beside] = panes as [HTMLElement, HTMLElement];
+  // The ticket being read stays first; the new pane follows it.
+  expect(within(read).getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(read.compareDocumentPosition(beside)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(beside.closest("#beside")).toBeTruthy();
+  expect(read.closest("#detail")).toBeTruthy();
+  // The list is still there on the left.
+  expect(screen.getByRole("button", { name: /First/ })).toBeTruthy();
+  const header = within(beside);
+  expect(header.getByRole("button", { name: /^Back to T-KQ1/ })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Copy reference" })).toBeTruthy();
+  expect(header.getByText("2 of 2 todo")).toBeTruthy();
+  expect(header.getByRole("button", { name: "Ticket actions" })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+  expect(
+    header.getByRole("button", { name: "Close ticket details" }),
+  ).toBeTruthy();
+  // It is not a second walk through the list.
+  expect(header.queryByRole("button", { name: "Next ticket" })).toBeNull();
+});
+
+test("Back and Close on the new pane close it and leave the ticket being read", async () => {
+  for (const name of [/^Back to T-KQ1/, "Close ticket details"]) {
+    const { panes } = await openBesideFromChip(null);
+    fireEvent.click(
+      within(panes[1] as HTMLElement).getByRole("button", { name }),
+    );
+    await act(async () => {});
+    expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+    cleanup();
+    bridge.invoke.mockReset();
+  }
+});
+
+test("Open beside in a window that fits two tickets steps the list aside", async () => {
+  const { panes } = await openBesideFromChip(1000);
+  expect(panes).toHaveLength(2);
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.getAttribute("data-ticket-beside"),
+  ).toBe("two");
+});
 
 test("closing after Next restores focus to the current ticket rather than the original row", async () => {
   const tickets = [bulkTicket(1), bulkTicket(2)];
