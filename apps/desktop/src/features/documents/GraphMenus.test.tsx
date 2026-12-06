@@ -165,3 +165,19 @@ test("+ and = zoom in and - zooms out by the menu's step, only in the canvas and
   fireEvent.keyDown(document.body, { key: "+" });
   expect(instance.zoomTo).not.toHaveBeenCalled();
 });
+
+test("after a click in the canvas, + zooms though focus stayed on the page around it, as WebKit leaves it", () => {
+  canvas();
+  const region = screen.getByRole("region", { name: "Connections canvas" });
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  fireEvent.pointerDown(region);
+  fireEvent.keyDown(document.body, { key: "+" });
+  expect(instance.zoomTo).toHaveBeenCalledTimes(1);
+  // A click elsewhere ends it, and a key on another control never zooms.
+  fireEvent.keyDown(outside, { key: "+" });
+  fireEvent.pointerDown(outside);
+  fireEvent.keyDown(document.body, { key: "+" });
+  expect(instance.zoomTo).toHaveBeenCalledTimes(1);
+  outside.remove();
+});

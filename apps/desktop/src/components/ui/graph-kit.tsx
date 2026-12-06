@@ -605,9 +605,11 @@ export function GraphCanvasMenuRows({
 
 /**
  * Binds + (or =) and - to the canvas's Zoom in and Zoom out, the keys the
- * right-click menu shows. Render it inside a `GraphCanvas`: it listens on that
- * canvas, so the keys work only while focus is inside the graph. They never
- * fire while typing, nor with Cmd, Ctrl or Alt held (those stay page zoom).
+ * right-click menu shows. Render it inside a `GraphCanvas`: the keys work
+ * while focus is inside the graph, or after a click in it. WebKit does not
+ * focus a button or the pane on click, so focus stays on the page around the
+ * canvas; a click anywhere else ends that. They never fire while typing, nor
+ * with Cmd, Ctrl or Alt held (those stay page zoom).
  * Pass the same handlers and limits as the menu rows, so a key does exactly
  * what the row does, and nothing at the zoom limits where the row is disabled.
  */
@@ -634,10 +636,16 @@ export function GraphZoomKeys({
       '[data-slot="graph-canvas"]',
     );
     if (!canvas) return;
+    let clicked = false;
+    const onPointerDown = (event: PointerEvent) => {
+      clicked = event.target instanceof Node && canvas.contains(event.target);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (event.target instanceof Element && isEditableTarget(event.target))
-        return;
+      if (!(event.target instanceof Element)) return;
+      if (isEditableTarget(event.target)) return;
+      const inCanvas = canvas.contains(event.target);
+      if (!inCanvas && !(clicked && event.target.contains(canvas))) return;
       const now = latest.current;
       if (matchesShortcut(event, "graph-zoom-in")) {
         event.preventDefault();
@@ -647,8 +655,12 @@ export function GraphZoomKeys({
         if (now.zoom > now.min + 0.001) now.onZoomOut();
       }
     };
-    canvas.addEventListener("keydown", onKeyDown);
-    return () => canvas.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
   return <span ref={marker} hidden />;
 }
