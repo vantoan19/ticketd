@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useTaskOutput } from "./background-task-output";
+import { KEPT_CHARS, useTaskOutput } from "./background-task-output";
 import type {
   BackgroundTask,
   BackgroundTaskOutput,
@@ -57,4 +57,35 @@ test("when the log's source changes from stored text to the file, it is read aga
   await act(async () => {});
   expect(offsets).toEqual([undefined, undefined]);
   expect(result.current.log.text).toBe("file tail\n");
+});
+
+test("a long log keeps only its end in memory and goes on from the backend's offset", async () => {
+  const offsets: (number | undefined)[] = [];
+  const chunk = "x".repeat(KEPT_CHARS - 10);
+  const replies = [
+    read({ text: chunk, offset: 0, next_offset: chunk.length }),
+    read({
+      text: "tail-of-log\n",
+      offset: chunk.length,
+      next_offset: chunk.length + 12,
+    }),
+  ];
+  const client = {
+    backgroundTaskOutput: (_c: string, _t: string, offset?: number) => {
+      offsets.push(offset);
+      return Promise.resolve(replies.shift()!);
+    },
+  } as unknown as ChatClient;
+  const { result } = renderHook(() =>
+    useTaskOutput(client, "c", "t", true, "rpc"),
+  );
+  await act(async () => {});
+  expect(result.current.log.truncated).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(offsets).toEqual([undefined, chunk.length]);
+  expect(result.current.log.text).toHaveLength(KEPT_CHARS);
+  expect(result.current.log.text.endsWith("tail-of-log\n")).toBe(true);
+  expect(result.current.log.truncated).toBe(true);
 });

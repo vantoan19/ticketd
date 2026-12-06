@@ -10,6 +10,8 @@ import type {
 } from "./client";
 
 const POLL_MS = 1000;
+/** The most text kept in memory; a longer log keeps its end and says it is cut. */
+export const KEPT_CHARS = 1 << 20;
 
 type Log = {
   text: string;
@@ -29,11 +31,14 @@ const EMPTY: Log = {
 /** Fold one read into the log: append what follows, replace after a gap. */
 function appendOutput(log: Log, read: BackgroundTaskOutput): Log {
   const continues = read.offset === log.next && log.next > 0;
+  const joined = continues ? log.text + read.text : read.text;
+  const cut = joined.length > KEPT_CHARS;
   return {
-    text: continues ? log.text + read.text : read.text,
+    text: cut ? joined.slice(-KEPT_CHARS) : joined,
     next: read.next_offset,
     size: read.size,
-    truncated: log.truncated || read.truncated || (log.next > 0 && !continues),
+    truncated:
+      log.truncated || read.truncated || (log.next > 0 && !continues) || cut,
     complete: read.complete,
   };
 }
