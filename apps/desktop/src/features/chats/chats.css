@@ -50,6 +50,13 @@
 .chat-pane > .detail-header {
   flex: none;
 }
+.chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
+  padding-inline-start: 8px;
+}
+.chat-list-filters {
+  flex: none;
+  padding: 8px;
+}
 .chat-rows {
   flex: 1;
   min-height: 0;

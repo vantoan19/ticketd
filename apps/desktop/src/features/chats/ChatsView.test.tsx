@@ -6635,6 +6635,7 @@ test("searches linked ticket references and projects and filters visible Chats",
     { chat: chatState({ id: "third", title: "Storefront backlog" }) },
   ]);
   const list = within(screen.getByRole("list", { name: "Chats" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: " t-83 " } });
   expect(list.getByRole("button", { name: /^Verify checkout/ }).tabIndex).toBe(
@@ -6646,14 +6647,18 @@ test("searches linked ticket references and projects and filters visible Chats",
     list.getByRole("button", { name: /^Storefront backlog/ }),
   ).toBeTruthy();
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Working" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Working/ }));
   expect(
     list.queryByRole("button", { name: /^Storefront backlog/ }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Unread/ }));
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
   fireEvent.change(search, { target: { value: "missing" } });
   expect(screen.getByText("No matching Chats")).toBeTruthy();
+  fireEvent.click(button("Close search"));
+  expect(screen.queryByRole("searchbox", { name: "Search Chats" })).toBeNull();
+  expect(document.activeElement).toBe(button("Search Chats"));
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
 });
 
 test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
@@ -6837,6 +6842,7 @@ test("preserves the conversation search below the file tabs when a preview takes
       }),
     },
   );
+  fireEvent.click(button("Search Chats"));
   fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search Chats" }), {
     key: "f",
     ctrlKey: true,
@@ -6898,6 +6904,7 @@ test("drops a screenshot from the transcript into the current draft", async () =
 
 test("folds the desktop Chat list to a rail without losing its search or the draft", async () => {
   await open(one({ id: "c1", title: "Release notes" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: "release" } });
   type("Keep this draft");
