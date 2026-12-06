@@ -1268,6 +1268,10 @@ pub enum ChatObservation {
         #[serde(default)]
         run_id: Option<String>,
         text: String,
+        /// Bytes of this run's output that came before `text` and were dropped before
+        /// they were written; they still count toward the run's total.
+        #[serde(default)]
+        dropped_bytes: u64,
     },
     /// A task ended; `state` is anything but `Running`. The first end settles it: a later
     /// one (or one of an older run) is ignored, as is one for a task never seen.
@@ -2902,6 +2906,7 @@ fn observe(
             native_id,
             run_id,
             text,
+            dropped_bytes,
         } => background_tasks::observe(
             connection,
             chat_id,
@@ -2909,6 +2914,7 @@ fn observe(
                 native_id,
                 run_id,
                 text,
+                dropped_bytes,
             },
         ),
         ChatObservation::BackgroundTaskEnded {

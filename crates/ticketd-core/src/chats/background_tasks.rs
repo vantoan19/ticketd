@@ -191,6 +191,11 @@ impl ChatBackgroundTask {
         self.output_bytes() > self.output_preview.len() as u64
     }
 
+    /// Whether the task already left this run behind for a newer one.
+    pub fn left_run(&self, run: &str) -> bool {
+        self.earlier_runs().iter().any(|earlier| earlier == run)
+    }
+
     fn earlier_runs(&self) -> Vec<String> {
         self.payload_map()
             .get("earlier_runs")
@@ -229,6 +234,7 @@ pub(super) enum Change {
         native_id: String,
         run_id: Option<String>,
         text: String,
+        dropped_bytes: u64,
     },
     Ended {
         native_id: String,
@@ -344,10 +350,15 @@ fn relation(task: &ChatBackgroundTask, incoming: &Option<String>) -> Run {
     let Some(incoming) = incoming else {
         return Run::Current;
     };
+    if task.run_id.as_ref() == Some(incoming) {
+        return Run::Current;
+    }
+    // A remembered run stays late even when the task's current run has no name.
+    if task.earlier_runs().contains(incoming) {
+        return Run::Late;
+    }
     match &task.run_id {
         None => Run::Current,
-        Some(kept) if kept == incoming => Run::Current,
-        Some(_) if task.earlier_runs().contains(incoming) => Run::Late,
         Some(_) => Run::Newer,
     }
 }
@@ -401,7 +412,12 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 Run::Late => return Ok(()),
                 // A frame that names no run continues a running task and starts over an
                 // ended one.
-                Run::Current if run_id.is_none() && !task.state.is_live() => Run::Newer,
+                // A run named over an ended task whose run had no name is a new run too.
+                Run::Current
+                    if !task.state.is_live() && (run_id.is_none() || task.run_id.is_none()) =>
+                {
+                    Run::Newer
+                }
                 other => other,
             };
             match run {
@@ -460,6 +476,7 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             native_id,
             run_id,
             text,
+            dropped_bytes,
         } => {
             let Some(task) = read_by_native(connection, chat_id, &native_id)? else {
                 return Ok(());
@@ -476,7 +493,7 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 }
                 preview.drain(..start);
             }
-            let total = task.output_bytes() + text.len() as u64;
+            let total = task.output_bytes() + dropped_bytes + text.len() as u64;
             let payload = payload_with(&task, |payload| {
                 payload.insert("output_bytes".into(), Value::from(total));
             });

@@ -32,6 +32,11 @@ use crate::{
 /// order; settling inside the same batch would replace the real outcome.
 pub(super) const SNAPSHOT_GRACE: Duration = Duration::from_secs(3);
 
+/// Pending task output (text bytes) past which it is written without waiting for the
+/// checkpoint. JSON escaping can multiply text several times over, and a batch must stay far
+/// under the journal's 32 MiB.
+const PENDING_OUTPUT_FLUSH_BYTES: usize = 2 * 1024 * 1024;
+
 /// Who asked the harness to stop a task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TaskStop {
@@ -116,8 +121,13 @@ impl Supervisor {
             Some(task) if task.state == BackgroundTaskState::Running => {
                 Some((task.kind, task.owner, task.run_id))
             }
-            // A start of a newer run than the stored one has not been applied yet.
-            Some(task) => announced.filter(|(_, _, run)| run.is_some() && *run != task.run_id),
+            // A start the store has not applied yet. Over an ended task, core begins a new
+            // run for a start that names none or a run it has not left behind; a start of
+            // the run it holds or of one it left behind is dropped.
+            Some(task) => announced.filter(|(_, _, run)| match run {
+                None => true,
+                Some(run) => task.run_id.as_ref() != Some(run) && !task.left_run(run),
+            }),
             None => announced,
         };
         match live {
@@ -132,6 +142,10 @@ impl Supervisor {
                         stop: None,
                         missing_since: None,
                     });
+                // A replacement run is not the one that was asked to stop.
+                if entry.run.is_some() && run.is_some() && entry.run != run {
+                    entry.stop = None;
+                }
                 entry.kind = kind;
                 entry.owner = owner;
                 entry.run = run;
@@ -158,6 +172,7 @@ impl Supervisor {
             command: start.command,
             output_file: start.output_file,
         }]);
+        self.ended_tasks.remove(&native);
         self.sync_task(&native, Some(announced));
         if let Some(task) = self.background_tasks.get_mut(&native) {
             task.missing_since = None;
@@ -202,13 +217,14 @@ impl Supervisor {
         match self
             .task_output
             .last_mut()
-            .filter(|(task, run, _)| *task == native && *run == delta.run)
+            .filter(|(task, run, _, _)| *task == native && *run == delta.run)
         {
-            Some((_, _, text)) => text.push_str(&delta.text),
-            None => self.task_output.push((native, delta.run, delta.text)),
+            Some((_, _, text, _)) => text.push_str(&delta.text),
+            None => self.task_output.push((native, delta.run, delta.text, 0)),
         }
-        // Whatever one task would not keep is not worth holding here either.
-        if let Some((_, _, text)) = self.task_output.last_mut()
+        // Whatever one task would not keep is not worth holding here either; the count of
+        // what was dropped goes along, so the total stays right.
+        if let Some((_, _, text, dropped)) = self.task_output.last_mut()
             && text.len() > BACKGROUND_TASK_OUTPUT_LIMIT
         {
             let mut cut = text.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
@@ -216,9 +232,22 @@ impl Supervisor {
                 cut += 1;
             }
             text.drain(..cut);
+            *dropped += cut as u64;
         }
-        self.checkpoint_at
-            .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+        // Different tasks never merge, so the whole buffer is bounded too: past this, it
+        // is written at the next turn of the loop rather than at the checkpoint, long
+        // before one batch could near the journal's limit.
+        let pending: usize = self
+            .task_output
+            .iter()
+            .map(|(_, _, text, _)| text.len())
+            .sum();
+        if pending >= PENDING_OUTPUT_FLUSH_BYTES {
+            self.checkpoint_at = Some(Instant::now());
+        } else {
+            self.checkpoint_at
+                .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+        }
     }
 
     /// Output waiting to be written, as observations, in order.
@@ -226,10 +255,11 @@ impl Supervisor {
         self.task_output
             .drain(..)
             .map(
-                |(native_id, run_id, text)| ChatObservation::BackgroundTaskOutput {
+                |(native_id, run_id, text, dropped_bytes)| ChatObservation::BackgroundTaskOutput {
                     native_id,
                     run_id,
                     text,
+                    dropped_bytes,
                 },
             )
             .collect()
@@ -280,12 +310,17 @@ impl Supervisor {
             output_file: end.output_file,
         }]);
         // The store drops the end of a run that is no longer the latest; so does this side.
-        if self
-            .background_tasks
-            .get(&native)
-            .is_none_or(|task| end_run.is_none() || task.run.is_none() || task.run == end_run)
-        {
+        let settled = self.background_tasks.get(&native).map_or_else(
+            || Some(end_run.clone()),
+            |task| {
+                (end_run.is_none() || task.run.is_none() || task.run == end_run)
+                    .then(|| task.run.clone().or_else(|| end_run.clone()))
+            },
+        );
+        if let Some(run) = settled {
             self.background_tasks.remove(&native);
+            // Until the end is written, a list taken before it still names the task.
+            self.ended_tasks.insert(native, run);
         }
     }
 
@@ -303,7 +338,7 @@ impl Supervisor {
                 if let Some(task) = self.background_tasks.get_mut(&start.task.0) {
                     task.missing_since = None;
                 }
-            } else if !self.ended_in_store(&start) {
+            } else if !self.ended_here(&start) && !self.ended_in_store(&start) {
                 self.task_started(start, run);
             }
         }
@@ -315,6 +350,17 @@ impl Supervisor {
                 task.missing_since.get_or_insert(now);
             }
         }
+    }
+
+    /// Whether this side saw the task end after that list was taken, before the store has
+    /// the end: only a started frame, or a run the end did not settle, may begin it again.
+    fn ended_here(&self, start: &BackgroundTaskStart) -> bool {
+        self.ended_tasks.get(&start.task.0).is_some_and(|ended| {
+            start
+                .run
+                .as_ref()
+                .is_none_or(|run| ended.as_ref() == Some(run))
+        })
     }
 
     /// Whether the store already has this run of the task as ended. A list reply can be
@@ -519,16 +565,34 @@ impl Supervisor {
         self.stop_requests_for(Some(&owners), TaskStop::Person)
     }
 
-    /// Asks the harness to stop each, ignoring the answers: the ends arrive as events.
-    pub(super) async fn send_task_stops(&mut self, requests: Vec<StopBackgroundTaskRequest>) {
-        let Some(handle) = self.runtime.as_ref().map(|runtime| runtime.handle.clone()) else {
-            return;
-        };
+    /// Asks the harness to stop each; the ends arrive as events. A request the harness
+    /// refused (or that could not be sent) takes back its mark, so a later Stop asks again,
+    /// and the first such reason is returned. An unanswered one keeps its mark: it may stop.
+    pub(super) async fn send_task_stops(
+        &mut self,
+        requests: Vec<StopBackgroundTaskRequest>,
+    ) -> Option<String> {
+        let handle = self
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.handle.clone())?;
+        let mut failed = None;
         for request in requests {
-            let _ = self
+            let native = request.task.0.clone();
+            let outcome = self
                 .drive(timeout(CLOSE_TIMEOUT, handle.stop_background_task(request)))
                 .await;
+            let reason = match outcome {
+                Ok(StopBackgroundTaskOutcome::Refused { reason }) => reason,
+                Ok(StopBackgroundTaskOutcome::NotSent(refusal)) => refusal.reason().to_owned(),
+                _ => continue,
+            };
+            if let Some(task) = self.background_tasks.get_mut(&native) {
+                task.stop = None;
+            }
+            failed.get_or_insert(reason);
         }
+        failed
     }
 
     /// ticketd is closing the harness for `why` (or the person stopped the Chat): every
@@ -574,6 +638,7 @@ impl Supervisor {
             self.record(Vec::new());
         }
         self.background_tasks.clear();
+        self.ended_tasks.clear();
         self.task_output.clear();
     }
 }

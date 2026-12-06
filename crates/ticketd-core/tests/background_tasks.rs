@@ -57,6 +57,7 @@ fn output(native: &str, text: &str) -> ChatObservation {
         native_id: native.into(),
         run_id: None,
         text: text.into(),
+        dropped_bytes: 0,
     }
 }
 
@@ -198,6 +199,7 @@ fn run_ids_order_frames_by_when_they_arrived() {
                 native_id: "bash-1".into(),
                 run_id: Some("zz-old".into()),
                 text: "late".into(),
+                dropped_bytes: 0,
             },
         ],
     );
@@ -460,4 +462,71 @@ fn tasks_survive_a_backup_and_restore_and_an_export_lists_them() {
             .len(),
         2
     );
+}
+
+#[test]
+fn bytes_dropped_before_writing_still_count_and_mark_the_output_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    observe(
+        &mut workspace,
+        &chat,
+        vec![
+            started("bash-1", None),
+            ChatObservation::BackgroundTaskOutput {
+                native_id: "bash-1".into(),
+                run_id: None,
+                text: "tail".into(),
+                dropped_bytes: 1000,
+            },
+        ],
+    );
+    let task = task(&workspace, &chat, "bash-1");
+    assert_eq!(task.output_preview, "tail");
+    assert_eq!(task.output_bytes(), 1004);
+    assert!(task.output_truncated());
+}
+
+#[test]
+fn a_remembered_run_stays_late_after_an_unnamed_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    observe(
+        &mut workspace,
+        &chat,
+        vec![
+            started("bash-1", Some("r1")),
+            ended("bash-1", Some("r1"), BackgroundTaskState::Completed),
+            // No run named: a new run, so r1 is remembered and the current run unnamed.
+            started("bash-1", None),
+            ended("bash-1", Some("r1"), BackgroundTaskState::Failed),
+            ChatObservation::BackgroundTaskOutput {
+                native_id: "bash-1".into(),
+                run_id: Some("r1".into()),
+                text: "late".into(),
+                dropped_bytes: 0,
+            },
+        ],
+    );
+    let task = task(&workspace, &chat, "bash-1");
+    assert_eq!(task.state, BackgroundTaskState::Running);
+    assert_eq!(task.output_preview, "");
+}
+
+#[test]
+fn a_named_run_over_an_ended_unnamed_task_starts_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    observe(
+        &mut workspace,
+        &chat,
+        vec![
+            started("bash-1", None),
+            ended("bash-1", None, BackgroundTaskState::Completed),
+            started("bash-1", Some("r2")),
+        ],
+    );
+    let task = task(&workspace, &chat, "bash-1");
+    assert_eq!(task.state, BackgroundTaskState::Running);
+    assert_eq!(task.run_id.as_deref(), Some("r2"));
 }

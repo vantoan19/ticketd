@@ -515,8 +515,11 @@ pub(crate) struct Supervisor {
     sub_agent_notes: HashMap<String, SubAgentNote>,
     /// The background tasks running in this runtime, by native ID.
     background_tasks: HashMap<String, background_tasks::LiveTask>,
-    /// Task output not written yet: (task, run, text), in order.
-    task_output: Vec<(String, Option<String>, String)>,
+    /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
+    task_output: Vec<(String, Option<String>, String, u64)>,
+    /// Tasks seen ending here, with their run, until a started frame begins them again: a
+    /// list taken before the end must not reopen what the end has not yet written.
+    ended_tasks: HashMap<String, Option<String>>,
     /// Direct sub-agents that finished with no turn running and have not been told to the
     /// main agent, for a harness that never resumes it by itself.
     unreported: Vec<Finished>,
@@ -745,6 +748,7 @@ impl Supervisor {
             sub_agent_notes: HashMap::new(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
+            ended_tasks: HashMap::new(),
             unreported: Vec::new(),
             wake_after: None,
             wake_polled: Instant::now(),
@@ -3000,7 +3004,9 @@ impl Supervisor {
             // runs on; one it cannot stop alone ends with the harness, closed below.
             if self.tasks_all_stoppable() {
                 let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
-                self.send_task_stops(tasks).await;
+                if let Some(reason) = self.send_task_stops(tasks).await {
+                    return Err(HostError::BackgroundTaskNotStopped(reason));
+                }
                 return Ok(());
             }
         }
