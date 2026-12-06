@@ -319,6 +319,183 @@ pub(crate) fn scratch(version: i64) -> Result<Connection, Error> {
     Ok(connection)
 }
 
+/// Returns `true` when `connection` holds no schema objects yet (a brand-new empty file).
+pub(crate) fn is_empty_database(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Initializes a brand-new empty Workspace at `path` by cloning the ladder-built empty template
+/// and refreshing the per-workspace identity fields (`device.code` and
+/// `chat_workspace_generation.generation`).
+///
+/// The template is built solely by running [`LADDER`] steps `1..=FORMAT_VERSION` (ADR 0014),
+/// never from a hand-maintained schema copy.
+pub(crate) fn clone_empty_workspace(
+    path: &std::path::Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<(), Error> {
+    #[cfg(any(test, feature = "test-template-db"))]
+    if let Some(template_path) = shared_template_path()? {
+        return clone_empty_workspace_from_file(template_path, path, flags);
+    }
+    let bytes = in_process_template_bytes()?;
+    std::fs::write(path, bytes)?;
+    refresh_cloned_workspace_identity(path, flags)
+}
+
+#[cfg(any(test, feature = "test-template-db"))]
+fn clone_empty_workspace_from_file(
+    template_path: &std::path::Path,
+    path: &std::path::Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<(), Error> {
+    // Write in place instead of `fs::copy` (which uses APFS `clonefile` on macOS and replaces the
+    // destination inode, breaking callers that captured `FileIdentity` before opening).
+    let mut source = std::fs::File::open(template_path)?;
+    let mut destination = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    std::io::copy(&mut source, &mut destination)?;
+    drop(destination);
+    refresh_cloned_workspace_identity(path, flags)
+}
+
+fn refresh_cloned_workspace_identity(
+    path: &std::path::Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<(), Error> {
+    let mut connection = Connection::open_with_flags(path, flags)?;
+    crate::session::configure(&connection)?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    device::reset_initial_code(&tx)?;
+    embedded_attachments::renew_workspace_id(&tx)?;
+    chats::journal::renew_generation(&tx)?;
+    // Refreshing per-workspace identity rows fires change-token triggers; a brand-new
+    // Workspace starts at token 0, matching a fresh ladder migration.
+    tx.execute("UPDATE workspace_changes SET token = 0 WHERE id = 1", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Builds a single-file SQLite image of an empty Workspace at [`FORMAT_VERSION`] by running
+/// [`LADDER`] from `0` to [`FORMAT_VERSION`].
+fn template_bytes_from_ladder() -> Result<Vec<u8>, Error> {
+    let source = scratch(FORMAT_VERSION)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("template.sqlite3");
+    {
+        let mut destination = Connection::open(&path)?;
+        let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
+        backup.step(-1)?;
+    }
+    Ok(std::fs::read(&path)?)
+}
+
+fn in_process_template_bytes() -> Result<&'static [u8], Error> {
+    static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
+    if let Some(bytes) = TEMPLATE.get() {
+        return Ok(bytes.as_slice());
+    }
+    let bytes = template_bytes_from_ladder()?;
+    Ok(TEMPLATE.get_or_init(|| bytes).as_slice())
+}
+
+#[cfg(any(test, feature = "test-template-db"))]
+const TEST_TEMPLATE_DB_ENV: &str = "TICKETD_TEST_TEMPLATE_DB";
+
+#[cfg(any(test, feature = "test-template-db"))]
+const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+/// Reads the 100-byte SQLite header to verify that `path` exists, is a SQLite 3 database, and
+/// carries `PRAGMA user_version == FORMAT_VERSION` (big-endian i32 at offset 60).
+#[cfg(any(test, feature = "test-template-db"))]
+fn has_valid_template_header(path: &std::path::Path) -> Result<bool, Error> {
+    use std::io::Read as _;
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut header = [0u8; 100];
+    let mut read = 0;
+    while read < header.len() {
+        match file.read(&mut header[read..])? {
+            0 => return Ok(false),
+            n => read += n,
+        }
+    }
+    if &header[..16] != SQLITE_HEADER_MAGIC {
+        return Ok(false);
+    }
+    let version = i64::from(i32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]));
+    Ok(version == FORMAT_VERSION)
+}
+
+/// Ensures `path` holds a complete, valid empty Workspace template for [`FORMAT_VERSION`],
+/// populating it once under an exclusive lock and installing it via atomic rename so concurrent
+/// test processes never observe a half-written file.
+#[cfg(any(test, feature = "test-template-db"))]
+fn ensure_shared_template_file(path: &std::path::Path) -> Result<(), Error> {
+    use fs2::FileExt;
+    if has_valid_template_header(path)? {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = crate::backup::lock_file(path)?;
+    FileExt::lock_exclusive(&lock)?;
+    if has_valid_template_header(path)? {
+        return Ok(());
+    }
+    let bytes = template_bytes_from_ladder()?;
+    let mut staged_name = path.file_name().map_or_else(
+        || std::ffi::OsString::from("template"),
+        std::ffi::OsStr::to_os_string,
+    );
+    staged_name.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let staged = path.with_file_name(staged_name);
+    std::fs::write(&staged, &bytes)?;
+    if let Err(error) = std::fs::rename(&staged, path) {
+        let _ = std::fs::remove_file(&staged);
+        if !has_valid_template_header(path)? {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
+/// Returns the shared cross-process test template path when `TICKETD_TEST_TEMPLATE_DB` is set
+/// (test-only feature; production builds never read this variable).
+#[cfg(any(test, feature = "test-template-db"))]
+fn shared_template_path() -> Result<Option<&'static std::path::Path>, Error> {
+    static SHARED: OnceLock<std::path::PathBuf> = OnceLock::new();
+    if let Some(path) = SHARED.get() {
+        return Ok(Some(path.as_path()));
+    }
+    let Some(raw) = std::env::var_os(TEST_TEMPLATE_DB_ENV).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = std::path::PathBuf::from(raw);
+    ensure_shared_template_file(&path)?;
+    Ok(Some(SHARED.get_or_init(|| path).as_path()))
+}
+
 /// Writes a new Workspace file at format version `version`, built by the real ladder
 /// and holding no rows. Tests seed it with SQL that is valid at that version and then
 /// open, back up or restore it.
@@ -429,12 +606,24 @@ pub(crate) fn objects_at(version: i64) -> Result<Objects, Error> {
         return Ok(objects.clone());
     }
     // Built outside the lock: two checks that race both build it and store the same value.
-    let objects = Objects::read(&scratch(version)?)?;
+    let objects = objects_from_template_or_ladder(version)?;
     built
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(version, objects.clone());
     Ok(objects)
+}
+
+fn objects_from_template_or_ladder(version: i64) -> Result<Objects, Error> {
+    #[cfg(any(test, feature = "test-template-db"))]
+    if version == FORMAT_VERSION
+        && let Some(template_path) = shared_template_path()?
+    {
+        let connection =
+            Connection::open_with_flags(template_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        return Objects::read(&connection);
+    }
+    Objects::read(&scratch(version)?)
 }
 
 const TICKETS: &str = "CREATE TABLE tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, title TEXT NOT NULL, status TEXT NOT NULL);";
