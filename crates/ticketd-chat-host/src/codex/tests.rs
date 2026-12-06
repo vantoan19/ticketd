@@ -3759,13 +3759,13 @@ mod background_tasks {
             .into_iter()
             .map(|(_, _, call)| call);
         let (main, child) = (asked.next().unwrap(), asked.next().unwrap());
-        session.reply(&main, &list_reply(&[("exec7", "p7")], None), true);
+        session.reply(&child, &list_reply(&[("exec7", "p7")], None), true);
         let error = Err(crate::json_rpc::RpcError {
             code: -32603,
             message: "no".to_owned(),
             data: Value::Null,
         });
-        assert!(session.reply(&child, &error, true).is_empty());
+        assert!(session.reply(&main, &error, true).is_empty());
         let events = turn(&mut session, "turn/completed", "child", "c2", "completed");
         assert!(
             tasks(&events)
