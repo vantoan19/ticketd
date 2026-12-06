@@ -9,7 +9,7 @@ change.
 
 ```sh
 cargo run --quiet --locked -p ticketd-core --example source_contract_schema \
-  > docs/source-extensions/contract-2.schema.json
+  > docs/contracts/source-extensions/contract-2.schema.json
 ```
 
 ## Supplying credentials

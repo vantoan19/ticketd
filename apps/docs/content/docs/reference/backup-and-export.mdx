@@ -1,45 +1,56 @@
 ---
 title: Backup and export
-description: Back up the workspace with its retained local files, inspect a backup, or share Markdown and JSON.
+description: Use desktop restore points, create portable workspace backups, or share tickets as Markdown and JSON.
 ---
 
 Find the workspace for the current OS user with `ticketd workspace`. It prints the default path and supported format without opening the database.
 
-## Back up and inspect
+## Desktop restore points
 
-Choose a new path in an existing directory. A backup contains the database and retained local attachment bytes. It also preserves request replay outcomes. Drive references keep their metadata. Credentials and remote file bytes stay outside the backup.
+The desktop saves a **restore point** automatically the first time you open ticketd each day and retains the last 7, plus labeled safety copies saved before any restore or format-raising upgrade.
+
+1. Open **Settings › Backups & export**. **Restore points** lists available points, newest first. Choose **Back up now** before a risky change to save and verify one immediately.
+2. Choose **Restore…** on a point (or **Restore from a file…** for a standalone `ticketd backup` file). Review the side-by-side comparison of tickets, Documents, Activities, last change, and whether Workspace sync turns off.
+3. Choose **Replace Workspace** to confirm. ticketd saves a **Before restoring** safety point first so you can step back.
+
+Restore points stay on this computer beside the Workspace file and share local attachment bytes — they are not synced. Restoring disconnects Workspace sync; choose **Reconnect** afterward to merge changes with your sync folder.
+
+## Portable CLI backup and inspect
+
+To save one standalone file that restores on any computer, choose a new path in an existing directory. A backup contains the SQLite database, retained local attachment bytes, and request replay outcomes. Drive references retain metadata; credentials and remote file bytes stay outside the backup.
 
 ```sh
 ticketd backup workspace-backup.sqlite3
 ticketd inspect-backup workspace-backup.sqlite3
 ```
 
-Inspection checks integrity and retained-file checksums without restoring anything. A missing or damaged retained file blocks restoration.
+Inspection verifies database integrity, required views, and retained-file checksums without modifying anything. Missing or damaged retained files block restoration.
 
-## Restore
+## Restore from the CLI
 
-Close the desktop app and other ticketd operations first. Restore saves a safety copy before replacing the active workspace. Use `--target` to restore into a separate database.
+Close the desktop app and other ticketd processes first. Restore saves a safety copy before replacing the active workspace. Use `--target` to restore into a separate database.
 
 ```sh
 ticketd restore-workspace workspace-backup.sqlite3
 ```
 
-The desktop also offers backup inspection and restore in **Settings › Backups & export**. Older binaries may be unable to open a newer workspace format. Back up before upgrading.
+Older binaries may refuse a newer workspace format; back up before upgrading.
 
-## Share a ticket or Document
+## Share a ticket or Document as Markdown
 
-Choose an existing output directory. ticketd creates a new `ticketd-export-*` folder inside it. The export includes Markdown, portable references, available local files and a manifest that names omissions.
+- **Desktop:** Open a ticket or Document, open its actions menu (`⋯`), and choose **Export Markdown with files…**. Choose a destination folder, review **Show manifest** (especially on **Export partially complete**), and share the whole `ticketd-export-*` folder so `content.md` keeps working relative links.
+- **CLI:** Choose an existing output directory:
 
 ```sh
 ticketd export-markdown --ticket T-RL12 --output .
 ```
 
-Read the JSON result and the manifest for partial exports. Access to a Drive viewer link depends on the recipient’s permissions. In the desktop, choose **Export Markdown with files** from a ticket or Document.
+The export contains the title, description, direct attachments, and a manifest naming omissions. Access to an external Drive viewer link still depends on the recipient's Drive permissions.
 
-## Export workspace records
+## Export workspace records as JSON
 
 ```sh
 ticketd export --file workspace.json
 ```
 
-The JSON snapshot includes records in the trash and describes machine-specific checkout paths. The file option publishes completed output to a new path. Use backups for restoration and JSON for inspection or transfer. See the [export format](https://github.com/vantoan19/ticketd/blob/main/docs/export.md) for details.
+The JSON snapshot includes trashed records and local checkout paths. Use backups for restoration and JSON for inspection or transfer. See the [export format specification](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/export.md) for details.

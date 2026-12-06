@@ -1,5 +1,5 @@
 //! The agents at work on a ticket, for the ticket's label "{model} is working on this
-//! ticket" (spec #609, decisions 16 and 17; `docs/architecture.md`).
+//! ticket" (spec #609, decisions 16 and 17; `docs/internals/chats-automations.md`).
 //!
 //! Who counts: the main agent of a Chat linked to the ticket while its turn runs (waiting
 //! for its sub-agents or for the person is still running), and any agent, main or

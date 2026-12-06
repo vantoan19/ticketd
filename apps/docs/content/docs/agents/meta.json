@@ -1,1 +1,9 @@
-{ "pages": ["connect", "bounded-context", "reporting", "batches"] }
+{
+  "pages": [
+    "connect",
+    "chats-and-automations",
+    "bounded-context",
+    "reporting",
+    "batches"
+  ]
+}

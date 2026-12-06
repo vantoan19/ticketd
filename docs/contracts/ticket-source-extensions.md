@@ -7,9 +7,9 @@ writes UTF-8 on standard input and output.
 
 ## Try the TypeScript example
 
-From the ticketd checkout, use the Node version in [`.nvmrc`](../.nvmrc)
+From the ticketd checkout, use the Node version in [`.nvmrc`](../../.nvmrc)
 and a ticketd CLI that supports Contract 2. Make sure `node` is on the PATH of
-the process that launches the CLI or desktop. The [example package](../examples/ticket-source-example-ts)
+the process that launches the CLI or desktop. The [example package](../../examples/ticket-source-example-ts)
 uses synthetic issues and makes no network requests.
 
 ```sh
@@ -75,7 +75,7 @@ export TICKETD_SOURCE_EXTENSIONS_DIR="$PWD/target/source-author/extensions"
 ticketd workspace
 ```
 
-The [disposable Workspace setup](development.md#use-a-disposable-workspace)
+The [disposable Workspace setup](../operations/development.md#use-a-disposable-workspace)
 has native Windows examples.
 
 To install a copy, run `ticketd source extension add PATH`. ticketd shows the
@@ -419,7 +419,7 @@ lost replies in a controlled fixture where no real issue will be created.
 
 ## Rust SDK
 
-The [`ticketd-source-sdk` crate](../crates/ticketd-source-sdk) supplies typed
+The [`ticketd-source-sdk` crate](../../crates/ticketd-source-sdk) supplies typed
 models, handshake negotiation, the stdio loop, and error envelopes. Add it as
 a Git dependency from the ticketd repository.
 
@@ -428,7 +428,7 @@ cargo add --git https://github.com/vantoan19/ticketd ticketd-source-sdk
 ```
 
 Pin a tested commit with Cargo's `--rev` when distributing your extension.
-Use the Rust toolchain in [`rust-toolchain.toml`](../rust-toolchain.toml).
+Use the Rust toolchain in [`rust-toolchain.toml`](../../rust-toolchain.toml).
 Implement `Extension` with your description, connection check, discovery and
 fetch, then call `serve_stdio` from your entry point. Add validation, dynamic
 choices or conversation as needed. To offer publication, implement the
@@ -450,6 +450,6 @@ fn main() -> std::io::Result<()> {
 
 Build the binary, put it alongside the manifest in the folder you link, and
 use the same conformance command as for any other language. The
-[Linear adapter](../crates/ticketd-source-linear) is a Rust implementation of
+[Linear adapter](../../crates/ticketd-source-linear) is a Rust implementation of
 the contract. The SDK is available as a Git dependency while live Linear
 verification is pending.

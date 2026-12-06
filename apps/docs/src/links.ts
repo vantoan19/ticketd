@@ -3,7 +3,7 @@ export const links = {
   releases: "https://github.com/vantoan19/ticketd/releases",
   license: "https://github.com/vantoan19/ticketd/blob/main/LICENSE",
   development:
-    "https://github.com/vantoan19/ticketd/blob/main/docs/development.md",
+    "https://github.com/vantoan19/ticketd/blob/main/docs/operations/development.md",
 } as const;
 
 /** Absolute URL path for ordinary anchors, static assets and text resources.

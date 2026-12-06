@@ -1,13 +1,13 @@
 # Develop ticketd
 
 The desktop is a Tauri application with a React frontend. The desktop and CLI
-share the Rust core. See [architecture](architecture.md) for responsibilities
-and [contributing](../CONTRIBUTING.md) for the review workflow.
+share the Rust core. See [architecture](../internals/00-architecture.md) for responsibilities
+and [contributing](../../CONTRIBUTING.md) for the review workflow.
 
 ## Prerequisites
 
-Install Git, Rust through rustup, and Node from [`.nvmrc`](../.nvmrc).
-Rustup uses [`rust-toolchain.toml`](../rust-toolchain.toml), including rustfmt and
+Install Git, Rust through rustup, and Node from [`.nvmrc`](../../.nvmrc).
+Rustup uses [`rust-toolchain.toml`](../../rust-toolchain.toml), including rustfmt and
 Clippy. Install the npm version in `package.json` (`npm install --global npm@10.9.2`).
 Commit lockfile changes only when deliberately updating dependencies.
 
@@ -145,8 +145,8 @@ The **Desktop visual checks** CI job uploads both themes as the
 fails.
 
 When an intended design change alters the layout, update the relevant section
-of [DESIGN.md](../DESIGN.md) and the measurement or interaction in
-[the browser check](../apps/desktop/visual/instructions.mjs). Run the check
+of [DESIGN.md](../../DESIGN.md) and the measurement or interaction in
+[the browser check](../../apps/desktop/visual/instructions.mjs). Run the check
 and review the before and after captures in both themes. The rendered geometry
 and console checks determine pass or fail. Keep the screenshots as review
 evidence.
@@ -194,7 +194,7 @@ disabled without a registration. Local attachments remain available.
 
 For integration work, see [Google configuration](releasing.md#configure-google-drive-for-a-build),
 [Drive verification](testing-google-drive.md), and the opt-in
-[live runner](../tests/live/README.md). Live verification contacts real services
+[live runner](../../tests/live/README.md). Live verification contacts real services
 and can create remote files. Use a dedicated test account and destination. The S3
 storage tests, including the opt-in run against a local MinIO, are in
 [Testing S3 sync storage](testing-s3.md).
