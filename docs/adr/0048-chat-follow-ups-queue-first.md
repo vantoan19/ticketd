@@ -22,8 +22,10 @@ that can be steered.
 ## Consequences
 
 - A steer's delivery can be uncertain: the harness may or may not have taken it
-  when the Turn is stopped or contact is lost. ticketd never sends an uncertain
-  steer again on its own and tells the person which ones to decide about.
+  when the Turn it joined ends or is stopped, or contact is lost. ticketd never
+  sends an uncertain steer again on its own and tells the person which ones to
+  decide about. A steer belongs to the Turn it joined: a later Stop does not ask
+  about it.
 - A steer the harness refuses after it was written returns to the Queue and goes
   as a new Turn after the current one.
 - Answering an open question still sends immediately.

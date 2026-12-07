@@ -354,10 +354,14 @@ struct PendingInput {
     slash_command: bool,
 }
 
-/// A steer the harness has not confirmed: the words it carried. An answer, a turn's
-/// list of submissions or a refusal settles it.
+/// A steer the harness has not confirmed: the words it carried and the turn it joined.
+/// An answer, a turn's list of submissions or a refusal settles it, and so does the end
+/// of that turn: only the turn it joined can say what became of it.
 struct SteerInFlight {
     text: String,
+    turn: NativeTurnId,
+    /// The write went through and nothing has answered it.
+    written: bool,
 }
 
 /// The start of the person's words, short enough to quote in a notice.
@@ -3889,7 +3893,7 @@ impl Supervisor {
             });
         let _ = self.settle_runtime_loss();
         self.unconfirmed_start = None;
-        self.settle_unconfirmed_steers("contact with the harness was lost");
+        self.settle_unconfirmed_steers("contact with the harness was lost", None);
         self.turn_evidence = None;
         self.unconfirmed_deadline = None;
         self.refreshing = None;
@@ -4447,11 +4451,13 @@ impl Supervisor {
                 workflow_guide_title: guide_title,
             });
         }
-        if !starts_turn {
+        if let (false, Some(active)) = (starts_turn, &self.active) {
             self.steers.insert(
                 attempt.clone(),
                 SteerInFlight {
                     text: message.text.clone(),
+                    turn: active.native.clone(),
+                    written: false,
                 },
             );
         }
@@ -5004,6 +5010,19 @@ impl Supervisor {
                 self.not_accepted(dispatch, current, reason);
             }
             DispatchOutcome::Written => {
+                if current && !dispatch.starts_turn {
+                    // The turn the steer joined can have ended before this was handled.
+                    let ended = self.steers.get(&attempt_id).is_some_and(|steer| {
+                        self.active
+                            .as_ref()
+                            .is_none_or(|active| active.native != steer.turn)
+                    });
+                    if ended {
+                        self.settle_unconfirmed_steers("the turn ended", Some(&attempt_id));
+                    } else if let Some(steer) = self.steers.get_mut(&attempt_id) {
+                        steer.written = true;
+                    }
+                }
                 if current && dispatch.starts_turn && self.active.is_none() {
                     self.unconfirmed_start = Some(attempt_id);
                     self.unconfirmed_deadline =
@@ -5066,15 +5085,38 @@ impl Supervisor {
         }
     }
 
-    /// The person stopped a turn while steers sent into it had no answer. The harness may
-    /// or may not have taken them, so they are recorded as uncertain, never sent again by
-    /// ticketd, and the person is told which ones to decide about.
-    fn settle_unconfirmed_steers(&mut self, cause: &str) {
-        // A steer whose write outcome has not been handled yet is as unconfirmed as a
-        // written one: the stop can arrive before the outcome does.
-        let mut open: Vec<(String, SteerInFlight)> = self.steers.drain().collect();
-        open.sort_by(|a, b| a.0.cmp(&b.0));
-        for (attempt_id, steer) in open {
+    /// A turn ended, or contact was lost, while steers sent into it had no answer. The
+    /// harness may or may not have taken them, so they are recorded as uncertain, never
+    /// sent again by ticketd, and the person is told which ones to decide about.
+    ///
+    /// `only` limits this to one steer. A stop settles the steers of the turn it stopped,
+    /// written or not, since it can come before a write's outcome. A turn that ended on
+    /// its own settles the written ones; the rest settle when their write outcome shows
+    /// the turn was over. A steer belongs to the turn it joined, never to a later stop.
+    fn settle_unconfirmed_steers(&mut self, cause: &str, only: Option<&str>) {
+        self.settle_steers(cause, |attempt_id, _| {
+            only.is_none_or(|only| only == attempt_id)
+        });
+    }
+
+    fn settle_turn_steers(&mut self, cause: &str, turn: &NativeTurnId, written_only: bool) {
+        self.settle_steers(cause, |_, steer| {
+            steer.turn == *turn && (steer.written || !written_only)
+        });
+    }
+
+    fn settle_steers(&mut self, cause: &str, settles: impl Fn(&str, &SteerInFlight) -> bool) {
+        let mut open: Vec<String> = self
+            .steers
+            .iter()
+            .filter(|(attempt_id, steer)| settles(attempt_id, steer))
+            .map(|(attempt_id, _)| attempt_id.clone())
+            .collect();
+        open.sort();
+        for attempt_id in open {
+            let Some(steer) = self.steers.remove(&attempt_id) else {
+                continue;
+            };
             let detail = format!("{cause} before the harness confirmed this steer");
             self.record(vec![ChatObservation::SubmissionUncertain {
                 attempt_id,
@@ -5774,7 +5816,9 @@ impl Supervisor {
                 self.interactions
                     .retain(|_, live| live.turn_id.as_ref() != Some(&turn_id));
                 if stopped {
-                    self.settle_unconfirmed_steers("the turn was stopped");
+                    self.settle_turn_steers("the turn was stopped", &turn, false);
+                } else {
+                    self.settle_turn_steers("the turn ended", &turn, true);
                 }
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person

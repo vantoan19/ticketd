@@ -2069,6 +2069,69 @@ async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() 
     );
 }
 
+/// A turn that ends with a steer unconfirmed settles it then, as uncertain and never
+/// resent. A later Stop is about the turn it stops, not about this steer.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_with_an_unconfirmed_steer_settles_it_and_a_later_stop_does_not_ask_again()
+{
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("the turn ended"),
+        "{shown:?}"
+    );
+
+    f.send("next").await;
+    f.wait_for_submissions(3).await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Interrupted,
+    ))
+    .await;
+    settle().await;
+    assert_eq!(notices(&f).len(), 1, "{:?}", notices(&f));
+    assert_eq!(f.submits().len(), 3, "the steer was not sent again");
+}
+
+/// The write outcome of a steer can come after the turn it joined has ended.
+#[tokio::test(start_paused = true)]
+async fn a_steers_write_outcome_after_its_turn_ended_settles_it_as_uncertain() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(!f.queued().contains(&"also this".to_owned()));
+}
+
 /// The turn can end before the steer's write outcome is handled. The steer is still
 /// unconfirmed: it gets the notice, and the late outcome must not bring it back.
 #[tokio::test(start_paused = true)]
