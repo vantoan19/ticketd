@@ -21,6 +21,7 @@ import {
   ticketdParts,
   composerControls,
   composerPlaceholder,
+  steerableQueued,
   duration,
   problemNotice,
   mergeSteps,
@@ -1722,4 +1723,21 @@ test("a step that started a background task does not merge with the step after i
     "m1",
     "m2",
   ]);
+});
+
+test("the empty-box steer skips a queued command, which starts a turn of its own", () => {
+  const working = chatState({
+    id: "c1",
+    title: "x",
+    activity: "working",
+    steering: { available: true },
+    queue: [
+      { id: "q1", text: "  /compact" },
+      { id: "q2", text: "keep going" },
+    ],
+  });
+  expect(steerableQueued(working)?.id).toBe("q2");
+  expect(
+    steerableQueued({ ...working, queue: [working.queue[0]!] }),
+  ).toBeUndefined();
 });

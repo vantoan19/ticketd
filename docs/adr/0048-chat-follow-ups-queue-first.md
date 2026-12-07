@@ -11,6 +11,14 @@ is something it can take (no images it cannot read, no slash command, no new
 links). A harness that cannot steer stays Queue-only. The composer says what a
 steer does on the harness before the person chooses it.
 
+The composer decides only what it can know: whether the harness steers and
+whether it reads the images. Whether a message is a slash command, or links
+records the agent has not been given, is the host's call, so Steer is not hidden
+for those drafts. The host refuses the steer with a `refused_steer` note, writes
+nothing into the running Turn and keeps the message for a Turn of its own. The
+empty-box shortcut passes over queued slash commands so it reaches a message
+that can be steered.
+
 ## Consequences
 
 - A steer's delivery can be uncertain: the harness may or may not have taken it

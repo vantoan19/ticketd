@@ -1376,11 +1376,16 @@ export function canSteer(chat: ChatState, hasImages = false) {
   );
 }
 
-/** The first queued message that Steer can send into the running turn. */
+/**
+ * The first queued message that Steer can send into the running turn. A
+ * command starts a turn of its own and the host refuses to steer it, so it is
+ * passed over rather than chosen again on every press.
+ */
 export function steerableQueued(chat: ChatState) {
   return chat.queue.find(
     (queued) =>
       !queued.editing &&
+      !queued.text.trimStart().startsWith("/") &&
       canSteer(
         chat,
         queued.attachments?.some((file) =>
