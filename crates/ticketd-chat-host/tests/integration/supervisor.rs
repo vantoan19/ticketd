@@ -1915,6 +1915,27 @@ async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() 
     assert_eq!(submits[1].text, "  /compact");
 }
 
+/// A command sent while the first submission still awaits its acknowledgment is queued
+/// for the pump; once the turn starts it must not go out as a steer.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_before_the_turn_started_is_not_steered_into_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let first = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.send("/compact").await;
+
+    first.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["/compact"]);
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+}
+
 #[tokio::test(start_paused = true)]
 async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
     let f = Fixture::new(FakeAdapter::codex());

@@ -350,6 +350,8 @@ enum DirectSend {
 struct PendingInput {
     id: String,
     requires_link_context: bool,
+    /// A command starts a turn of its own, so it is never steered into the one running.
+    slash_command: bool,
 }
 
 /// A steer the harness has not confirmed: the words it carried. An answer, a turn's
@@ -2118,6 +2120,7 @@ impl Supervisor {
         PendingInput {
             id: message.id.clone(),
             requires_link_context: message.requires_link_context && self.context.is_some(),
+            slash_command: is_slash_command(&message.text),
         }
     }
 
@@ -2126,7 +2129,9 @@ impl Supervisor {
     }
 
     fn waits_for_new_turn(&self, input: &PendingInput, intent: DirectSend) -> bool {
-        intent == DirectSend::AfterTurn || (input.requires_link_context && self.context_pending())
+        intent == DirectSend::AfterTurn
+            || (intent == DirectSend::Auto && input.slash_command)
+            || (input.requires_link_context && self.context_pending())
     }
 
     fn context_pending(&self) -> bool {
@@ -3127,6 +3132,8 @@ impl Supervisor {
         self.resend = Some(PendingInput {
             id: message_id,
             requires_link_context,
+            // A resend goes alone, as a new turn.
+            slash_command: false,
         });
         if requires_link_context && !self.context_pending() {
             self.refresh_context(ContextRefreshScope::LinkedInput);
