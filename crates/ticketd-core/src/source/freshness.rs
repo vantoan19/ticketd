@@ -549,6 +549,39 @@ impl Workspace {
         })
     }
 
+    /// Caps any persisted rate-limit hold beyond `MAX_RATE_LIMIT` from `now_secs`
+    /// down to that one-hour ceiling so scheduling and status reads agree.
+    pub(super) fn clamp_source_holds(&mut self, now_secs: u64) -> Result<usize, Error> {
+        let Some(received) = i64::try_from(now_secs)
+            .ok()
+            .and_then(|secs| DateTime::from_timestamp(secs, 0))
+        else {
+            return Ok(0);
+        };
+        let Some(ceiling) = retry_deadline(received, MAX_RATE_LIMIT_SECS) else {
+            return Ok(0);
+        };
+        let ceiling = ceiling.to_rfc3339_opts(SecondsFormat::Millis, true);
+        crate::write_scope::run(&self.connection, |transaction| {
+            let mut updated = 0;
+            for table in [
+                "source_connection_status",
+                "github_repository_status",
+                "github_tracked_status",
+                "source_status",
+            ] {
+                updated += transaction.execute(
+                    &format!(
+                        "UPDATE {table} SET retry_after = ?1
+                         WHERE retry_after IS NOT NULL AND julianday(retry_after) > julianday(?1)"
+                    ),
+                    [&ceiling],
+                )?;
+            }
+            Ok(updated)
+        })
+    }
+
     /// The latest time, in seconds since the Unix epoch, before which any source
     /// asked not to be contacted again. `None` when no hold is recorded.
     pub fn source_hold_until(&self) -> Result<Option<u64>, Error> {

@@ -110,6 +110,27 @@ struct ConnectionSchedule {
     observed_hold: Option<ObservedHold>,
 }
 
+impl ConnectionSchedule {
+    /// Caps any unpersisted hold beyond `MAX_RATE_LIMIT_SECS` on first sight so
+    /// intermediate ticks do not slide the deadline forward.
+    fn resolve_hold(&mut self, raw_hold: u64, cap: u64) -> u64 {
+        match self.observed_hold {
+            Some(observed) if observed.raw == raw_hold => observed.capped,
+            _ if raw_hold <= cap => {
+                self.observed_hold = None;
+                raw_hold
+            }
+            _ => {
+                self.observed_hold = Some(ObservedHold {
+                    raw: raw_hold,
+                    capped: cap,
+                });
+                cap
+            }
+        }
+    }
+}
+
 pub struct RefreshCoordinator {
     clock: Arc<dyn Clock>,
     policy: RefreshPolicy,
@@ -278,7 +299,33 @@ impl RefreshCoordinator {
         let mut workspace = open()?;
         let workspace = workspace.borrow_mut();
         let now = self.clock.now_secs();
-        let sources = workspace.source_schedule()?;
+        let cap = now.saturating_add(super::freshness::MAX_RATE_LIMIT_SECS);
+        let mut sources = workspace.source_schedule()?;
+        let needs_persist = {
+            let state = self.lock();
+            sources.iter().any(|(id, raw_hold)| {
+                *raw_hold > cap
+                    && !matches!(
+                        state.connections.get(id).and_then(|s| s.observed_hold),
+                        Some(observed) if observed.raw == *raw_hold
+                    )
+            })
+        };
+        if needs_persist {
+            // Normalize legacy holds in SQLite so status views and restarted
+            // coordinators agree on the capped deadline; fall back to an in-memory
+            // cap only if persistence cannot run (e.g., read-only workspace).
+            match workspace.clamp_source_holds(now) {
+                Ok(0) => {}
+                Ok(_) => sources = workspace.source_schedule()?,
+                Err(error) => {
+                    tracing::debug!(
+                        error_kind = error.kind().code(),
+                        "could not persist normalized source rate-limit hold; using in-memory cap"
+                    );
+                }
+            }
+        }
         let due = {
             let mut state = self.lock();
             let mut due = Vec::new();
@@ -295,24 +342,7 @@ impl RefreshCoordinator {
                             failures: 0,
                             observed_hold: None,
                         });
-                // Cap any pre-existing hold beyond the ceiling once on first sight
-                // so intermediate ticks do not slide it forward. Check any active
-                // anchor before `raw_hold <= cap` so holds 1h–2h out stay anchored.
-                let cap = now.saturating_add(super::freshness::MAX_RATE_LIMIT_SECS);
-                let hold = match schedule.observed_hold {
-                    Some(observed) if observed.raw == raw_hold => observed.capped,
-                    _ if raw_hold <= cap => {
-                        schedule.observed_hold = None;
-                        raw_hold
-                    }
-                    _ => {
-                        schedule.observed_hold = Some(ObservedHold {
-                            raw: raw_hold,
-                            capped: cap,
-                        });
-                        cap
-                    }
-                };
+                let hold = schedule.resolve_hold(raw_hold, cap);
                 let next = schedule.next_due.max(hold);
                 if now >= next {
                     due.push(id);
@@ -455,5 +485,21 @@ mod tests {
         assert_eq!(policy.delay_after_run(&mut failures, true, u64::MAX), 3600);
         assert_eq!(policy.delay_after_run(&mut failures, false, 999_999), 300);
         assert_eq!(failures, 0);
+    }
+
+    #[test]
+    fn resolve_hold_keeps_initial_anchor_when_read_only_fallback_advances() {
+        let mut schedule = ConnectionSchedule {
+            next_due: 0,
+            failures: 0,
+            observed_hold: None,
+        };
+        // A legacy 90-minute hold (5400s) is capped to 3600s on first sight.
+        assert_eq!(schedule.resolve_hold(5400, 3600), 3600);
+        // At t = 30m (1800s), cap = 5400s matches raw_hold; keep the original 3600s anchor.
+        assert_eq!(schedule.resolve_hold(5400, 5400), 3600);
+        // Once the hold clears or changes within the cap, the anchor resets.
+        assert_eq!(schedule.resolve_hold(0, 7200), 0);
+        assert!(schedule.observed_hold.is_none());
     }
 }
