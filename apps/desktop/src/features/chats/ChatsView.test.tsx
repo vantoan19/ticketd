@@ -507,7 +507,9 @@ test("a queue failure leaves the pending Chat history status visible", async () 
   fireEvent.click(button("Queue"));
 
   expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
-  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+  expect(
+    await screen.findByText("Saving history", {}, { timeout: 3_000 }),
+  ).toBeTruthy();
 });
 
 test("a storage failure and the uncertain delivery decision are both visible", async () => {

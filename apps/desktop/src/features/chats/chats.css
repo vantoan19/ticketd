@@ -2667,3 +2667,11 @@
 .chat-task-pill .chat-plan-pill-count.chat-task-name {
   flex: 0 1 auto;
 }
+/* A slow Chat history save, beside the title. */
+.chat-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  white-space: nowrap;
+}
