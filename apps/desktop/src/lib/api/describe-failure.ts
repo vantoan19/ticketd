@@ -108,6 +108,8 @@ function plainCause(
       return "Sign-in wasn't finished in your browser, so nothing changed.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
+    case "extension_timeout_limit":
+      return "The source extension stopped after repeated timeouts.";
     case "offline":
     case "unavailable":
       return "ticketd can't reach the service. Check the connection.";

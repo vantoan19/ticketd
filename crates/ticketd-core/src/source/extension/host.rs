@@ -27,7 +27,7 @@ use super::{
     super::contract::check_publication_deadline,
     CONTRACT_VERSION, Launch, RefreshControl, SourceError,
     logs::ExtensionLog,
-    process::{CallBudget, CallControl, EXIT_POLL, Fault, LINE_LIMIT, Process},
+    process::{CallBudget, CallControl, EXIT_POLL, Exchange, Fault, LINE_LIMIT, Process},
     redaction::Redactions,
     wire::{Call, Description, JsonRpc, Request},
 };
@@ -35,6 +35,7 @@ use super::{
 const CONTRACT_VERSIONS: &[u32] = &[CONTRACT_VERSION];
 const CRASH_LIMIT: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(3 * 60);
+const TIMEOUT_LIMIT: usize = 3;
 
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
@@ -81,7 +82,7 @@ impl Limits {
 pub(super) struct Host {
     state: Mutex<State>,
     next: AtomicU64,
-    limits: Limits,
+    limits: Arc<Mutex<Limits>>,
     log_dir: Mutex<Option<PathBuf>>,
 }
 
@@ -214,11 +215,19 @@ impl Host {
     #[cfg(test)]
     pub(super) fn with_limits(limits: Limits) -> Self {
         Self {
-            limits,
+            limits: Arc::new(Mutex::new(limits)),
             state: Mutex::default(),
             next: AtomicU64::new(0),
             log_dir: Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_limits(&self, limits: Limits) {
+        *self
+            .limits
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = limits;
     }
 
     pub(super) fn set_log_dir(&self, path: &Path) {
@@ -268,7 +277,7 @@ impl Host {
             .map(Arc::new);
         let task = runtime.handle.spawn(session(
             key.clone(),
-            self.limits,
+            self.limits.clone(),
             closing.clone(),
             messages,
             redactions.clone(),
@@ -443,18 +452,20 @@ impl Write for CappedFrame {
 
 async fn session(
     key: ConnectionKey,
-    limits: Limits,
+    limits: Arc<Mutex<Limits>>,
     mut closing: watch::Receiver<bool>,
     mut messages: mpsc::Receiver<Message>,
     redactions: Redactions,
     log: Option<Arc<ExtensionLog>>,
 ) {
+    let read_limits = || *limits.lock().unwrap_or_else(|error| error.into_inner());
     let diagnostics = SessionDiagnostics { redactions, log };
     let mut active: Option<(Arc<Launch>, Process)> = None;
-    let mut idle_at = Instant::now() + limits.idle;
+    let mut idle_at = Instant::now() + read_limits().idle;
     let mut poll = interval(EXIT_POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut crashes = VecDeque::new();
+    let mut consecutive_timeouts: usize = 0;
     loop {
         tokio::select! {
             biased;
@@ -475,6 +486,7 @@ async fn session(
             message = messages.recv() => match message {
                 Some(Message::Retry(reply)) => {
                     crashes.clear();
+                    consecutive_timeouts = 0;
                     let _ = reply.send(());
                 }
                 Some(Message::Call { definition, request, refresh, reply }) => {
@@ -490,32 +502,52 @@ async fn session(
                         let _ = reply.send(Err(SourceError::ExtensionCrashLimit));
                         continue;
                     }
+                    if consecutive_timeouts >= TIMEOUT_LIMIT {
+                        let _ = reply.send(Err(SourceError::ExtensionTimeoutLimit));
+                        continue;
+                    }
                     let mut control = CallControl {
                         refresh: refresh.as_ref(),
                         closing: &mut closing,
                         deadline: request.deadline.map(Instant::from_std),
                         source_id: key.id.as_deref(),
                     };
+                    let session_limits = read_limits();
                     let result = serve(
                         &mut active,
                         &definition,
                         key.id.is_some(),
                         &request,
-                        limits,
+                        session_limits,
                         &mut control,
                         &diagnostics,
                     ).await;
                     let result = match result {
-                        Ok(result) => result,
+                        Ok(CallOutcome::Completed(result)) => {
+                            consecutive_timeouts = 0;
+                            result
+                        }
+                        Ok(CallOutcome::NotSent(error)) => Err(error),
+                        Ok(CallOutcome::Canceled) => Err(Fault::Canceled.into()),
+                        Ok(CallOutcome::TimedOut) => {
+                            consecutive_timeouts += 1;
+                            if consecutive_timeouts >= TIMEOUT_LIMIT {
+                                stop(&mut active).await;
+                            }
+                            Err(Fault::Timeout.into())
+                        }
                         Err(fault) => {
                             if fault.counts_as_crash() {
                                 record_crash(&mut crashes);
+                            }
+                            if matches!(fault, Fault::Timeout) {
+                                consecutive_timeouts += 1;
                             }
                             stop(&mut active).await;
                             Err(fault.into())
                         }
                     };
-                    idle_at = Instant::now() + limits.idle;
+                    idle_at = Instant::now() + session_limits.idle;
                     let _ = reply.send(result);
                 }
                 None => break,
@@ -580,6 +612,13 @@ struct SessionDiagnostics {
     log: Option<Arc<ExtensionLog>>,
 }
 
+enum CallOutcome {
+    Completed(Result<Value, SourceError>),
+    NotSent(SourceError),
+    Canceled,
+    TimedOut,
+}
+
 async fn serve(
     active: &mut Option<(Arc<Launch>, Process)>,
     definition: &Definition,
@@ -588,9 +627,9 @@ async fn serve(
     limits: Limits,
     control: &mut CallControl<'_>,
     diagnostics: &SessionDiagnostics,
-) -> Result<Result<Value, SourceError>, Fault> {
+) -> Result<CallOutcome, Fault> {
     if let Err(error) = check_publication_deadline(request.deadline) {
-        return Ok(Err(error));
+        return Ok(CallOutcome::NotSent(error));
     }
     if active.is_none() {
         let process = match definition.launch.command().and_then(|command| {
@@ -604,7 +643,7 @@ async fn serve(
             )
         }) {
             Ok(process) => process,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => return Ok(CallOutcome::NotSent(error)),
         };
         *active = Some((definition.launch.clone(), process));
         if connection {
@@ -618,9 +657,14 @@ async fn serve(
                 serde_json::to_vec(&hello).map_err(|error| Fault::Protocol(error.to_string()))?;
             frame.push(b'\n');
             if let Some((_, process)) = active.as_mut() {
-                let response = process
+                let response = match process
                     .exchange(hello.id, &frame, limits.budget(true), control)
-                    .await?;
+                    .await?
+                {
+                    Exchange::Response(response) => response,
+                    Exchange::Canceled => return Err(Fault::Canceled),
+                    Exchange::TimedOut => return Err(Fault::Timeout),
+                };
                 let checked = response.and_then(|value| {
                     let description = parse_handshake(&definition.launch, value)?;
                     if definition.cached.as_deref() != Some(&description) {
@@ -632,18 +676,18 @@ async fn serve(
                 });
                 if let Err(error) = checked {
                     stop(active).await;
-                    return Ok(Err(error));
+                    return Ok(CallOutcome::Completed(Err(error)));
                 }
             }
         }
     }
     if let Err(error) = check_publication_deadline(request.deadline) {
-        return Ok(Err(error));
+        return Ok(CallOutcome::NotSent(error));
     }
     let Some((_, process)) = active.as_mut() else {
         return Err(Fault::Crash);
     };
-    let result = process
+    let outcome = process
         .exchange(
             request.id,
             &request.frame,
@@ -651,18 +695,22 @@ async fn serve(
             control,
         )
         .await?;
-    Ok(result.map_err(|error| {
-        // A process can make further tracker calls after creating the issue.
-        // Only explicit mutation evidence can settle its attempt as failed.
-        if request.publishing
-            && error.ruled_out_creation()
-            && !matches!(error, SourceError::NotSent(_) | SourceError::Rejected(_))
-        {
-            SourceError::PublicationUnconfirmed(Box::new(error))
-        } else {
-            error
-        }
-    }))
+    Ok(match outcome {
+        Exchange::Response(result) => CallOutcome::Completed(result.map_err(|error| {
+            // A process can make further tracker calls after creating the issue.
+            // Only explicit mutation evidence can settle its attempt as failed.
+            if request.publishing
+                && error.ruled_out_creation()
+                && !matches!(error, SourceError::NotSent(_) | SourceError::Rejected(_))
+            {
+                SourceError::PublicationUnconfirmed(Box::new(error))
+            } else {
+                error
+            }
+        })),
+        Exchange::Canceled => CallOutcome::Canceled,
+        Exchange::TimedOut => CallOutcome::TimedOut,
+    })
 }
 
 fn describe(versions: &[u32]) -> Call<'_> {

@@ -5129,7 +5129,7 @@ async fn a_failed_restore_reopens_the_original_chat_and_marks_its_outcome_seen()
     .await;
     f.wait_for_turn(&id, ChatTurnState::Completed).await;
 
-    let core = f.core();
+    let mut core = f.core();
     let backup = f.dir.path().join("valid.ticketd-backup");
     assert!(core.backup(&backup).unwrap());
     let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();

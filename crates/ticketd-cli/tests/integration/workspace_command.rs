@@ -798,7 +798,7 @@ fn backup_with_unsettled_chat_history_and_no_owner_reports_how_to_retry() {
     let path = dir.path().join("workspace.sqlite3");
     let previous = dir.path().join("previous.sqlite3");
     let destination = dir.path().join("new.sqlite3");
-    let (workspace, chat) = workspace_with_chat(dir.path());
+    let (mut workspace, chat) = workspace_with_chat(dir.path());
     workspace.backup(&previous).unwrap();
     let last_backup = workspace.last_backup().unwrap();
     let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();

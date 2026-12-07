@@ -344,7 +344,7 @@ pub fn automation_runs_at_once() -> Result<RunsAtOnce, String> {
 #[tauri::command(async)]
 pub fn set_automation_runs_at_once(runs: usize) -> Result<(), String> {
     open_workspace()
-        .and_then(|workspace| workspace.set_automation_runs_at_once(runs))
+        .and_then(|mut workspace| workspace.set_automation_runs_at_once(runs))
         .map_err(|error| error.to_string())
 }
 

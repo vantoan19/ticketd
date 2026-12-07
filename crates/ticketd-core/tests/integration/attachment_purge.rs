@@ -528,7 +528,7 @@ fn backup_racing_purge_is_a_complete_before_or_after_snapshot() {
     let start = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         let backup_run = scope.spawn(|| {
-            let reader = Workspace::open(&path).unwrap();
+            let mut reader = Workspace::open(&path).unwrap();
             start.wait();
             reader.backup(&backup).unwrap();
         });
@@ -558,7 +558,7 @@ fn backup_racing_purge_is_a_complete_before_or_after_snapshot() {
 #[test]
 fn backup_without_required_purge_status_is_incomplete_and_cannot_restore() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let backup = dir.path().join("damaged.sqlite3");
     workspace.backup(&backup).unwrap();
     rusqlite::Connection::open(&backup)

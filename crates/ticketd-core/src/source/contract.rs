@@ -41,6 +41,8 @@ pub enum SourceError {
     PublicationUnconfirmed(Box<SourceError>),
     #[error("the source extension crashed five times in three minutes. Retry to restart it")]
     ExtensionCrashLimit,
+    #[error("the source extension timed out three times in a row. Retry to restart it")]
+    ExtensionTimeoutLimit,
     #[error("source refresh canceled")]
     RefreshCanceled,
     /// The request never left this machine (no DNS answer, connection refused),
@@ -79,6 +81,7 @@ pub(crate) enum FailureCode {
     RateLimited,
     Unavailable,
     ExtensionCrashLimit,
+    ExtensionTimeoutLimit,
     RefreshCanceled,
     Rejected,
     Protocol,
@@ -90,13 +93,14 @@ pub(crate) enum FailureCode {
 }
 
 impl FailureCode {
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Unauthenticated,
         Self::Forbidden,
         Self::NotFound,
         Self::RateLimited,
         Self::Unavailable,
         Self::ExtensionCrashLimit,
+        Self::ExtensionTimeoutLimit,
         Self::RefreshCanceled,
         Self::Rejected,
         Self::Protocol,
@@ -115,6 +119,7 @@ impl FailureCode {
             Self::RateLimited => "rate_limited",
             Self::Unavailable => "unavailable",
             Self::ExtensionCrashLimit => "extension_crash_limit",
+            Self::ExtensionTimeoutLimit => "extension_timeout_limit",
             Self::RefreshCanceled => "refresh_canceled",
             Self::Rejected => "rejected",
             Self::Protocol => "protocol",
@@ -137,6 +142,7 @@ impl FailureCode {
             Self::RateLimited
             | Self::Unavailable
             | Self::ExtensionCrashLimit
+            | Self::ExtensionTimeoutLimit
             | Self::RefreshCanceled => ErrorClass::Transient,
             Self::Protocol | Self::Unsupported | Self::IncompatibleContract => ErrorClass::System,
         }
@@ -154,6 +160,7 @@ impl FailureCode {
         match self {
             Self::Unavailable
             | Self::ExtensionCrashLimit
+            | Self::ExtensionTimeoutLimit
             | Self::Unauthenticated
             | Self::Forbidden
             | Self::NotFound
@@ -177,6 +184,7 @@ impl FailureCode {
         match self {
             Self::Unavailable
             | Self::ExtensionCrashLimit
+            | Self::ExtensionTimeoutLimit
             | Self::RateLimited
             | Self::Unauthenticated => true,
             Self::RefreshCanceled
@@ -203,6 +211,7 @@ impl SourceError {
             Self::RateLimited { .. } => FailureCode::RateLimited,
             Self::Unavailable(_) | Self::NotSent(_) => FailureCode::Unavailable,
             Self::ExtensionCrashLimit => FailureCode::ExtensionCrashLimit,
+            Self::ExtensionTimeoutLimit => FailureCode::ExtensionTimeoutLimit,
             Self::RefreshCanceled => FailureCode::RefreshCanceled,
             Self::Rejected(_) => FailureCode::Rejected,
             Self::Protocol(_) => FailureCode::Protocol,
@@ -251,6 +260,7 @@ impl SourceError {
             | Self::Rejected(_)
             | Self::NotSent(_)
             | Self::ExtensionCrashLimit
+            | Self::ExtensionTimeoutLimit
             | Self::Unsupported(_)
             | Self::InvalidConfiguration(_)
             | Self::UnknownProvider(_)

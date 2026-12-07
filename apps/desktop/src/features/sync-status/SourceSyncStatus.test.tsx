@@ -341,6 +341,86 @@ test("keeps a queued manual refresh separate from background progress and retrie
   );
 });
 
+test("reports repeated extension timeouts and unlatches when Retry is clicked", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", {
+    configurable: true,
+    value: {},
+  });
+  native.listen.mockResolvedValue(() => {});
+  const empty = { generation: 0, finished: 0, connections: {} };
+  native.invoke.mockImplementation(async (command) => {
+    if (command === "source_refresh_activity") return empty;
+    if (command === "restore_points") return restorePoints;
+    if (command === "daily_restore_point_status")
+      return { revision: 0, running: false, failure: null };
+    if (command === "refresh_sources")
+      return {
+        imported: [],
+        updated: [],
+        unchanged: 0,
+        refreshed_at: new Date().toISOString(),
+        failures: [],
+      };
+    return false;
+  });
+
+  const statuses = [
+    health("github-2", {
+      code: "extension_timeout_limit",
+      message: "Timed out at /tmp/provider.log",
+    }),
+  ];
+  const readHealth = vi.fn();
+  function Shell() {
+    const connectionRefreshes = useSourceConnectionRefresh(
+      statuses,
+      readHealth,
+    );
+    return (
+      <SourceActivityContext.Provider
+        value={{
+          refreshing: false,
+          connectionRefreshes,
+          sources: statuses,
+          entries: [github("github-2", "GitHub at work", "work")],
+          intervalSecs: 300,
+          openSettings: () => {},
+          refreshAll: async () => {},
+        }}
+      >
+        <SidebarSyncStatus />
+      </SourceActivityContext.Provider>
+    );
+  }
+  render(<Shell />, { wrapper: RestorePointsProvider });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
+  const group = within(screen.getByRole("region", { name: "Ticket sources" }));
+  fireEvent.click(group.getByRole("button", { name: "GitHub at work" }), {
+    detail: 1,
+  });
+  const card = within(
+    screen.getByRole("region", { name: "GitHub at work details" }),
+  );
+  expect(card.getByRole("alert").textContent).toContain(
+    "The source extension stopped after repeated timeouts.",
+  );
+  expect(card.queryByText(/provider.log/)).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Details" }));
+  expect(card.getByText(/provider.log/)).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "Retry" }));
+  });
+  expect(native.invoke).toHaveBeenLastCalledWith(
+    "refresh_sources",
+    expect.objectContaining({
+      connection: "github-2",
+      retry: true,
+    }),
+  );
+});
+
 test("offers Add when there are no saved ticket sources", async () => {
   const openSettings = vi.fn();
   render(
