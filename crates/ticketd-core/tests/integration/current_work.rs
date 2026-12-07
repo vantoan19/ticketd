@@ -429,3 +429,171 @@ fn trash_badge_counts_only_documents_matching_the_library_filter() {
         1
     );
 }
+
+#[test]
+fn active_project_topic_docs_join_instructions_after_workspace_and_archived_ones_move_to_finished_work()
+ {
+    use ticketd_core::InstructionMode;
+
+    let (dir, mut workspace) = open_workspace();
+    let make_project = |workspace: &mut Workspace, name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        workspace
+            .create_project(name, path.to_str().unwrap())
+            .unwrap()
+    };
+    let alpha = make_project(&mut workspace, "Alpha");
+    let beta = make_project(&mut workspace, "Beta");
+    let gamma = make_project(&mut workspace, "Gamma");
+
+    tick();
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        panic!("expected a guide Document");
+    };
+    tick();
+    let WriteResult::Document(ws_topic) = workspace
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Tickets,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a Workspace topic Document");
+    };
+    tick();
+    let beta_topic = workspace
+        .create_project_topic_instructions(
+            &beta.id,
+            InstructionTopic::Tickets,
+            "- Beta rule.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    tick();
+    let alpha_topic = workspace
+        .create_project_topic_instructions(
+            &alpha.id,
+            InstructionTopic::Tickets,
+            "- Alpha rule.",
+            InstructionMode::Append,
+        )
+        .unwrap();
+    tick();
+    let gamma_topic = workspace
+        .create_project_topic_instructions(
+            &gamma.id,
+            InstructionTopic::Plans,
+            "- Gamma rule.",
+            InstructionMode::Append,
+        )
+        .unwrap();
+    workspace
+        .set_document_tag(&beta_topic.id, "ops", true)
+        .unwrap();
+    workspace
+        .set_document_tag(&gamma_topic.id, "ops", true)
+        .unwrap();
+
+    // Workspace instructions come first (workflow guide then Workspace topic), then active Projects by name.
+    let active_work = workspace.current_work(false).unwrap();
+    let ids: Vec<_> = active_work
+        .instructions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            guide.id.as_str(),
+            ws_topic.id.as_str(),
+            alpha_topic.id.as_str(),
+            beta_topic.id.as_str(),
+            gamma_topic.id.as_str(),
+        ]
+    );
+    assert_eq!((active_work.finished, active_work.unlinked), (0, 0));
+
+    // Archiving Gamma moves its topic doc out of Instructions and into Finished work.
+    workspace.set_project_archived(&gamma.id, true).unwrap();
+    let after_archive = workspace.current_work(false).unwrap();
+    let ids: Vec<_> = after_archive
+        .instructions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            guide.id.as_str(),
+            ws_topic.id.as_str(),
+            alpha_topic.id.as_str(),
+            beta_topic.id.as_str(),
+        ]
+    );
+    assert_eq!((after_archive.finished, after_archive.unlinked), (1, 0));
+
+    let finished = workspace.finished_documents_page(50, 0, false).unwrap();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].id, gamma_topic.id);
+    assert!(
+        finished[0]
+            .instruction_project
+            .as_ref()
+            .is_some_and(|p| p.id == gamma.id && p.archived)
+    );
+    assert!(
+        workspace
+            .unlinked_documents_page(50, 0, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Tag filters apply cleanly to both Instructions and Finished work.
+    let ops = LibraryTagFilter {
+        tags: vec!["ops".into()],
+        ..Default::default()
+    };
+    let ops_work = workspace.current_work_filtered(false, &ops).unwrap();
+    assert_eq!(
+        ops_work
+            .instructions
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        [beta_topic.id.as_str()]
+    );
+    assert_eq!(ops_work.finished, 1);
+    assert_eq!(
+        workspace
+            .finished_documents_filtered(50, 0, false, &ops)
+            .unwrap()
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        [gamma_topic.id.as_str()]
+    );
+    let other = LibraryTagFilter {
+        tags: vec!["other".into()],
+        ..Default::default()
+    };
+    let other_work = workspace.current_work_filtered(false, &other).unwrap();
+    assert!(other_work.instructions.is_empty());
+    assert_eq!(other_work.finished, 0);
+
+    // Reactivating Gamma moves its topic doc back from Finished work to Instructions.
+    workspace.set_project_archived(&gamma.id, false).unwrap();
+    let reactivated = workspace.current_work(false).unwrap();
+    assert_eq!(reactivated.finished, 0);
+    assert!(
+        reactivated
+            .instructions
+            .iter()
+            .any(|row| row.id == gamma_topic.id)
+    );
+}

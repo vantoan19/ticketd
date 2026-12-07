@@ -580,6 +580,8 @@ pub struct ChatState {
     pub queue_paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_guide_source: Option<ticketd_core::EffectiveGuideSource>,
     /// How full the live session's context window is, when the harness reported it.
     pub context: Option<ContextView>,
     /// The live session's settings, when the harness reported them.
@@ -814,7 +816,7 @@ pub struct Surroundings {
     /// have been cut from it (`title_may_be_cut`).
     pub first_line: Option<String>,
     pub queue: Vec<Queued>,
-    pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
+    pub frozen_workflow_guide: ticketd_core::ChatWorkflowGuideView,
     pub project: Option<ProjectRef>,
     /// Read only for an open Chat; list rows do not show it.
     pub branch: Option<Branch>,
@@ -3153,7 +3155,8 @@ pub fn chat_state(
                 .iter()
                 .find(|message| !message.editing)
                 .is_some_and(|message| live.prepared_queue_edits.contains(&message.id)),
-        workflow_guide: around.workflow_guide.clone(),
+        workflow_guide: around.frozen_workflow_guide.guide.clone(),
+        workflow_guide_source: around.frozen_workflow_guide.source.clone(),
         context: chat_reports::context(live),
         settings: chat_reports::settings(live),
         unseen: chat.marked_unread

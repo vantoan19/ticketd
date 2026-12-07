@@ -37,15 +37,17 @@ pub struct CurrentWork {
     pub trashed: u32,
 }
 
-/// Every live ordinary Document with where it belongs. A ticket links a Document when it mentions or
-/// attaches it (the same links a list row shows), and is open in Todo, In progress or In review.
+/// Every live ordinary Document with where it belongs, plus live topic instruction Documents of
+/// archived Projects (which move out of Current work › Instructions into Finished work).
+/// A ticket links an ordinary Document when it mentions or attaches it (the same links a list row
+/// shows), and is open in Todo, In progress or In review.
 /// `?1` includes Activity details, as in every other browsing read.
 const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
-    (SELECT id FROM (SELECT p.id AS id, p.name AS name, coalesce(p.spec_document_id = d.id, 0) AS spec FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = d.id AND p.archived = 0) ORDER BY spec DESC, name, id LIMIT 1) AS own_plan,
-    (SELECT p.id FROM tickets t JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id) ORDER BY p.name, p.id LIMIT 1) AS ticket_plan,
-    EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id)) AS open_ticket,
-    (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id))) AS linked
-    FROM documents d WHERE d.trashed = 0 AND d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)";
+    CASE WHEN d.role IS NULL THEN (SELECT id FROM (SELECT p.id AS id, p.name AS name, coalesce(p.spec_document_id = d.id, 0) AS spec FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = d.id AND p.archived = 0) ORDER BY spec DESC, name, id LIMIT 1) END AS own_plan,
+    CASE WHEN d.role IS NULL THEN (SELECT p.id FROM tickets t JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id) ORDER BY p.name, p.id LIMIT 1) END AS ticket_plan,
+    CASE WHEN d.role IS NULL THEN EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id)) ELSE 0 END AS open_ticket,
+    CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id))) ELSE 1 END AS linked
+    FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
 
 fn classified() -> String {
     CLASSIFIED
@@ -180,7 +182,10 @@ impl Workspace {
             let mut values = Vec::new();
             let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
             let mut statement = self.connection.prepare(&format!(
-                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND d.role IS NOT NULL{tags} ORDER BY d.role = 'workflow_guide' DESC, d.updated_at DESC, d.id"
+                "SELECT {columns} FROM documents d
+                 LEFT JOIN projects p ON p.id = d.project_id
+                 WHERE d.trashed = 0 AND d.role IS NOT NULL AND (d.project_id IS NULL OR p.archived = 0){tags}
+                 ORDER BY d.project_id IS NOT NULL ASC, d.role = 'workflow_guide' DESC, lower(coalesce(p.name, '')) ASC, d.updated_at DESC, d.id ASC"
             ))?;
             let instructions = statement
                 .query_map(params_from_iter(values), |row| summary_from_row(row, None))?

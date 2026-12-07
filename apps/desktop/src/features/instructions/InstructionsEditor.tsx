@@ -30,7 +30,11 @@ import {
   DocumentEditor,
   type ModalCaptureAfterSave,
 } from "@/features/documents/DocumentEditor";
-import type { Document } from "@/features/documents/api";
+import type {
+  Document,
+  InstructionMode,
+  InstructionTopic,
+} from "@/features/documents/api";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -43,6 +47,8 @@ import {
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useWrote } from "@/lib/workspace-reads";
 import { instructions } from "./api";
+import { ProjectTopicSummary } from "./ProjectTopicSummary";
+import { topicCopy } from "./topic-copy";
 import { useInstructionTrash } from "./use-instruction-trash";
 
 type Capture = NonNullable<
@@ -55,6 +61,9 @@ export function InstructionsEditor({
   activeGuideId,
   newlyCreated,
   metadata,
+  projectTopic,
+  feedback,
+  readOnlyReason = null,
   onClose,
   resolveReturnFocus,
 }: {
@@ -63,6 +72,16 @@ export function InstructionsEditor({
   newlyCreated?: boolean;
   /** Topic timing below the title. */
   metadata?: ReactNode;
+  projectTopic?: {
+    id: string;
+    name: string;
+    topic: InstructionTopic;
+    mode: InstructionMode;
+    disabled: boolean;
+    onMode: (topic: InstructionTopic, mode: InstructionMode) => void;
+  };
+  feedback?: ReactNode;
+  readOnlyReason?: string | null;
   onClose: () => void;
   resolveReturnFocus?: Capture["resolveReturnFocus"];
 }) {
@@ -71,7 +90,8 @@ export function InstructionsEditor({
   const openTicket = useContext(TicketNavigation);
   const wrote = useWrote();
   const { pendingId: trashPendingId, setTrashed } = useInstructionTrash();
-  const blockedReason = editingBlockedReason(useWorkspaceState());
+  const workspaceBlockedReason = editingBlockedReason(useWorkspaceState());
+  const blockedReason = readOnlyReason ?? workspaceBlockedReason;
   const running = useRef(false);
   const useButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -88,6 +108,13 @@ export function InstructionsEditor({
   const active = activeGuideId === document.id;
   const choiceLabel = active ? "Stop using this guide" : "Use this guide";
   const ChoiceIcon = active ? CircleMinus : CircleCheck;
+  const projectPlaceholder =
+    projectTopic &&
+    `Add instructions for ${projectTopic.name}. ${
+      projectTopic.mode === "replace"
+        ? `These are used instead of Workspace’s ${topicCopy[projectTopic.topic].label} instructions.`
+        : `These are shown after Workspace’s ${topicCopy[projectTopic.topic].label} instructions and take precedence on conflict.`
+    }`;
 
   async function run(goal: string, action: () => Promise<void>) {
     if (running.current || blockedReason) return;
@@ -129,13 +156,14 @@ export function InstructionsEditor({
   }
 
   function actions(afterSave: ModalCaptureAfterSave) {
-    const showInDocuments = openDocument
-      ? () =>
-          afterSave((saved) => {
-            destination.current = saved.id;
-            setCloseRequest((request) => request + 1);
-          })
-      : undefined;
+    const showInDocuments =
+      openDocument && !readOnlyReason
+        ? () =>
+            afterSave((saved) => {
+              destination.current = saved.id;
+              setCloseRequest((request) => request + 1);
+            })
+        : undefined;
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -222,6 +250,7 @@ export function InstructionsEditor({
       key={document.id}
       initial={document}
       closeRequest={closeRequest}
+      readOnlyReason={readOnlyReason}
       onClose={() => {
         const target = destination.current;
         onClose();
@@ -238,8 +267,25 @@ export function InstructionsEditor({
         ...(newlyCreated && !copy && { newlyCreated }),
         headerActions: actions,
         ...(resolveReturnFocus && { resolveReturnFocus }),
+        ...(projectPlaceholder && { placeholder: projectPlaceholder }),
         metadata:
           metadata ??
+          (projectTopic
+            ? (afterSave) => (
+                <ProjectTopicSummary
+                  projectId={projectTopic.id}
+                  name={projectTopic.name}
+                  topic={projectTopic.topic}
+                  mode={projectTopic.mode}
+                  disabled={projectTopic.disabled || !!blockedReason}
+                  onChange={(mode) =>
+                    afterSave(() =>
+                      projectTopic.onMode(projectTopic.topic, mode),
+                    )
+                  }
+                />
+              )
+            : undefined) ??
           (!isTopic &&
             (active ? (
               <span className="document-meta-part">
@@ -268,13 +314,15 @@ export function InstructionsEditor({
                 </span>
               )
             ))),
-        feedback: error && (
-          <FailureAlert
-            failure={error.failure}
-            onRetry={error.retry}
-            size="compact"
-          />
-        ),
+        feedback:
+          feedback ??
+          (error && (
+            <FailureAlert
+              failure={error.failure}
+              onRetry={error.retry}
+              size="compact"
+            />
+          )),
       }}
     />
   );

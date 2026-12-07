@@ -146,6 +146,7 @@ impl Error {
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::InstructionTargetChanged
+            | Self::TopicInstructionsAlreadyExist { .. }
             | Self::RequestConflict(_)
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
@@ -226,6 +227,7 @@ impl Error {
             | Self::FixedInstructionsTitle
             | Self::InstructionsRequireDesktop
             | Self::UnknownInstructionTopic(_)
+            | Self::InvalidInstructionMode(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
             | Self::TitleNotOneLine

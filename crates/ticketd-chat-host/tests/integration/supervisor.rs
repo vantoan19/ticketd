@@ -3617,6 +3617,93 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
+    use ticketd_core::{
+        DocumentPatch, EffectiveGuideSource, InstructionMode, InstructionTopic,
+        ProjectWorkflowGuideChoice, WriteRequest, WriteResult,
+    };
+
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = f._dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let project = core
+        .create_project("Billing", checkout.to_str().unwrap())
+        .unwrap();
+    let project_link = ChatLink {
+        kind: ChatLinkKind::Project,
+        id: project.id.clone(),
+    };
+    core.set_chat_link(&f.chat.id, project_link.clone(), true)
+        .unwrap();
+    core.choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+        .unwrap();
+    core.create_project_topic_instructions(
+        &project.id,
+        InstructionTopic::Plans,
+        "Update the rollout plan.",
+        InstructionMode::Append,
+    )
+    .unwrap();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            body: Some("Workspace handoff details.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let opener: WorkspaceOpener = {
+        let path = f.path.clone();
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace())
+    };
+    let context_workspace = opener.clone();
+    f.host = ChatHost::with_context(
+        opener,
+        vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id| {
+            let workspace = context_workspace().map_err(|error| error.to_string())?;
+            ticketd_chat_host::context::for_chat(&workspace, chat_id, &crate::support::ready_cli())
+                .map(Some)
+                .map_err(|error| error.to_string())
+        })),
+    )
+    .unwrap();
+    f.send("first").await;
+    let sent = f.wait_for_submissions(1).await;
+    let project_command = format!("`ticketd instructions plans --project {}`", project.id);
+    assert!(sent[0].text.contains(&project_command), "{}", sent[0].text);
+    assert!(!sent[0].text.contains("Workspace handoff details."));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    core.set_chat_link(&f.chat.id, project_link, false).unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("second").await;
+    let sent = f.wait_for_submissions(2).await;
+    assert!(
+        sent[1]
+            .text
+            .contains("`ticketd instructions <topic> --workspace`")
+    );
+    assert!(!sent[1].text.contains(&project_command));
+    assert!(!sent[1].text.contains("Workspace handoff details."));
+    let frozen = core.chat_workflow_guide_view(&f.chat.id).unwrap();
+    assert!(frozen.guide.is_none());
+    assert_eq!(
+        frozen.source,
+        Some(EffectiveGuideSource::ProjectNone {
+            project_id: project.id,
+            project_name: "Billing".into(),
+        })
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn live_state_is_readable_without_a_view_and_cleared_when_the_chat_stops() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut changed = f.host.changed();

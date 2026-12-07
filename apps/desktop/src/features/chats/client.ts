@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { z } from "zod";
+import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
@@ -1063,9 +1064,12 @@ export const chatStateSchema = z.object({
       title: z.string(),
       changed: z.boolean(),
       available: z.boolean(),
+      project_id: z.string().optional(),
+      project_name: z.string().optional(),
     })
     .nullable()
     .default(null),
+  workflow_guide_source: guideSourceSchema.optional(),
   /** The live session's settings, for the composer's pickers (#368). */
   settings: z
     .object({

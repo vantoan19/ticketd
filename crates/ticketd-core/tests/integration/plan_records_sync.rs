@@ -387,7 +387,7 @@ fn plan_files_are_written_in_format_10_and_others_keep_their_format() {
     let attached = "---\nkind: plan\nformat: 9\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\nname: \"P\"\nattachments:\n  - \"7f33311b-1b2b-4f9a-bf08-6d61634da326\"\n---\n";
     assert!(SyncRecord::parse(attached).is_err());
     assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 10")).is_ok());
-    assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 11")).is_err());
+    assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 12")).is_err());
 }
 
 #[test]

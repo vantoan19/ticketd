@@ -20,6 +20,7 @@ import {
   type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
+  type LinkRef,
   type Step,
   type TranscriptItem,
   type WorktreeFolder,
@@ -4596,7 +4597,18 @@ test.each([
   {
     case: "no guide",
     guide: null,
+    source: undefined,
     text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "a Project No guide override",
+    guide: null,
+    source: {
+      kind: "project_none" as const,
+      project_id: "p1",
+      project_name: "Billing",
+    },
+    text: "No workflow guide was sent (turned off for Billing).",
   },
   {
     case: "an unavailable guide",
@@ -4606,12 +4618,20 @@ test.each([
       changed: false,
       available: false,
     },
+    source: undefined,
     text: "Everyday workflow",
   },
 ])(
   "the Chat context reports $case without an Open guide action",
-  async ({ guide, text }) => {
-    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+  async ({ guide, source, text }) => {
+    await open(
+      one({
+        id: "c1",
+        title: "Limiter",
+        workflow_guide: guide,
+        ...(source && { workflow_guide_source: source }),
+      }),
+    );
     fireEvent.click(button(/^Folder web-app/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
@@ -4624,6 +4644,37 @@ test.each([
     expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
   },
 );
+
+test("the Chat context labels a frozen Project workflow guide with its Project", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-2",
+        title: "Billing workflow",
+        changed: false,
+        available: true,
+        project_id: "p1",
+        project_name: "Billing",
+      },
+      workflow_guide_source: {
+        kind: "project",
+        project_id: "p1",
+        project_name: "Billing",
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = within(panel.getByRole("region", { name: "Workflow guide" }));
+  expect(guide.getByText("Billing workflow")).toBeTruthy();
+  expect(
+    guide.getByText("Workflow guide for Billing, sent with the first message."),
+  ).toBeTruthy();
+});
 
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
@@ -6175,6 +6226,17 @@ function mockWorkflowGuide(
 ) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
+      case "preview_chat_workflow_guide": {
+        const guide = [workflowGuide, anotherWorkflowGuide].find(
+          ({ id }) => id === active(),
+        );
+        return {
+          guide: guide ? { id: guide.id, title: guide.title } : null,
+          source: { kind: "workspace" },
+          project: null,
+          workspace_guide_title: guide?.title ?? null,
+        };
+      }
       case "workspace_instructions":
         return {
           active_guide_id: active(),
@@ -6657,6 +6719,66 @@ test("between steps, while words stream, the one live line says Writing", async 
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+});
+
+test("New Chat resolves the first-message guide again as Project links change", async () => {
+  const openSettings = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "preview_chat_workflow_guide") {
+      const linked =
+        args &&
+        "links" in args &&
+        Array.isArray(args.links) &&
+        args.links.some(
+          (link: LinkRef) => link.kind === "project" && link.id === "p1",
+        );
+      return linked
+        ? {
+            guide: null,
+            source: {
+              kind: "project_none",
+              project_id: "p1",
+              project_name: "Storefront",
+            },
+            project: {
+              id: "p1",
+              name: "Storefront",
+              matched_by: "linked_project",
+            },
+            workspace_guide_title: workflowGuide.title,
+          }
+        : {
+            guide: { id: workflowGuide.id, title: workflowGuide.title },
+            source: { kind: "workspace" },
+            project: null,
+            workspace_guide_title: workflowGuide.title,
+          };
+    }
+    return [];
+  });
+  await open([], undefined, { openSettings });
+  const user = userEvent.setup();
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
+  await user.click(screen.getByRole("button", { name: "Link a record" }));
+  await user.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Guide: None · Storefront" }),
+  );
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(
+    within(popover).getByText("Set for Storefront (from linked Project)"),
+  ).toBeTruthy();
+  expect(
+    within(popover).queryByRole("button", { name: "Open guide" }),
+  ).toBeNull();
+  await user.click(
+    within(popover).getByRole("button", { name: "Project instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions", {
+    projectId: "p1",
+  });
+  await user.click(screen.getByRole("button", { name: /Remove.*Storefront/ }));
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
 });
 
 test("searches linked ticket references and projects and filters visible Chats", async () => {

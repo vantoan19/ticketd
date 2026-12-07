@@ -3,9 +3,11 @@ import type { SettingsPageId } from "@/features/settings/settings-sections";
 
 export type SourceControlTarget = { githubHost: string; projectId?: string };
 
+export type SettingsTarget = SourceControlTarget | { projectId: string };
+
 export type NavigateSettings = (
   page: SettingsPageId,
-  target?: SourceControlTarget,
+  target?: SettingsTarget,
 ) => void;
 
 /**

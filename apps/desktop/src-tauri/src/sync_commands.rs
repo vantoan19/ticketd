@@ -256,10 +256,13 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
-fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
-        return "No guide".into();
+        return absent.into();
     };
+    if value == "none" {
+        return "No guide".into();
+    }
     let (id, trashed) = value
         .strip_prefix("trashed ")
         .map_or((value.as_str(), false), |id| (id, true));
@@ -276,6 +279,15 @@ fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
         format!("{title} (in Trash)")
     } else {
         title
+    }
+}
+
+fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflowGuideMode {
+    use ticketd_core::ProjectWorkflowGuideMode::{Guide, Inherit, None as NoGuide};
+    match value {
+        Some(SyncValue::Text(raw)) if raw == "none" || raw.starts_with("trashed ") => NoGuide,
+        Some(SyncValue::Text(_)) => Guide,
+        _ => Inherit,
     }
 }
 
@@ -313,10 +325,14 @@ pub struct ConflictField {
     local: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
     remote_device: String,
     /// Names the other value shown; sent back with the choice made on it.
@@ -375,6 +391,20 @@ fn tag_group_labels(
         .collect())
 }
 
+fn conflict_title(
+    workspace: &Workspace,
+    record: &SyncRecord,
+    title: String,
+) -> Result<String, Error> {
+    if record.kind == SyncKind::Document
+        && record.fields.contains_key("project")
+        && let Some(project) = workspace.document_row(&record.id)?.instruction_project
+    {
+        return Ok(format!("{title} · {}", project.name));
+    }
+    Ok(title)
+}
+
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
     workspace
         .sync_conflicts()?
@@ -399,7 +429,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict.title,
+                title: conflict_title(workspace, &record, conflict.title)?,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -430,7 +460,7 @@ fn conflict(
         kind,
         id,
         reference,
-        title,
+        title: conflict_title(workspace, &record, title)?,
         detected_at,
         read,
         local_device: bound.map_or_else(|| "This desktop".into(), |bound| bound.device.clone()),
@@ -448,21 +478,46 @@ fn conflict(
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
                         (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
-                        _ if kind == SyncKind::WorkspaceInstructions => {
-                            display_guide(workspace, value)
-                        }
-                        _ => display(workspace, value),
+                        _ => match (kind, field.field.as_str(), value) {
+                            (SyncKind::WorkspaceInstructions, _, _) => {
+                                display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Project, "workflow_guide", _) => {
+                                let guide = display_guide(workspace, value, "Use Workspace default");
+                                if matches!(value, Some(SyncValue::Text(raw)) if raw.starts_with("trashed ")) {
+                                    let title = guide.strip_suffix(" (in Trash)").unwrap_or(&guide);
+                                    format!("No guide ({title} in Trash)")
+                                } else {
+                                    guide
+                                }
+                            }
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "append" => "Add to Workspace".into(),
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "replace" => "Replace Workspace".into(),
+                            (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
+                            _ => display(workspace, value),
+                        },
                     };
                     (text, None)
                 };
                 let (local, local_image_png) = display(field.local.as_ref());
                 let (remote, remote_image_png) = display(field.remote.as_ref());
+                let is_project_guide = kind == SyncKind::Project && field.field == "workflow_guide";
                 ConflictField {
                     section: section(&record, &field.field),
                     local,
                     local_image_png,
                     remote,
                     remote_image_png,
+                    local_guide_mode: is_project_guide.then(|| project_guide_mode(field.local.as_ref())),
+                    remote_guide_mode: is_project_guide.then(|| project_guide_mode(field.remote.as_ref())),
                     local_changed_at: field.local_changed_at,
                     remote_changed_at: field.remote_changed_at,
                     remote_device: field

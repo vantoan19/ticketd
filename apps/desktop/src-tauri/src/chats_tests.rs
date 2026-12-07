@@ -19,8 +19,7 @@ use crate::chat_view::BranchView;
 use super::*;
 use ticketd_chat_host::conditions::ChatProblemKind;
 
-#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use crate::worktree_git;
 
 struct Fixture {
     dir: tempfile::TempDir,

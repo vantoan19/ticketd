@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct ProjectArchiveOutcome {
 impl Project {
     /// The first active Project, in list order, that holds this folder.
     pub fn for_folder<'a>(projects: &'a [Self], folder: &Path) -> Option<&'a Self> {
-        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let folder = canonicalize_for_matching(folder);
         projects
             .iter()
             .filter(|project| !project.archived)
@@ -39,6 +39,54 @@ impl Project {
                     .any(|path| !path.is_empty() && folder.starts_with(path))
             })
     }
+}
+
+/// Canonicalize `path`, or its deepest existing ancestor when `path` does not exist yet,
+/// so folder prefix matching sees the same canonical root (Windows `\\?\` / 8.3 paths,
+/// Unix symlinks) as stored checkout and worktree paths while normalizing `.` and `..`.
+pub(crate) fn canonicalize_for_matching(path: &Path) -> PathBuf {
+    if path.as_os_str().is_empty() {
+        return PathBuf::new();
+    }
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut missing = Vec::new();
+    let mut current = path;
+    while let Some(last) = {
+        let mut parts = current.components();
+        let last = parts.next_back();
+        current = parts.as_path();
+        last
+    } {
+        if matches!(last, Component::RootDir | Component::Prefix(_)) {
+            break;
+        }
+        missing.push(last);
+        let probe = if current.as_os_str().is_empty() && path.is_relative() {
+            Path::new(".")
+        } else if current.as_os_str().is_empty() {
+            break;
+        } else {
+            current
+        };
+        if let Ok(mut canonical) = std::fs::canonicalize(probe) {
+            for component in missing.into_iter().rev() {
+                match component {
+                    Component::Normal(name) => canonical.push(name),
+                    Component::ParentDir => {
+                        canonical.pop();
+                    }
+                    Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+                }
+            }
+            return canonical;
+        }
+        if current.as_os_str().is_empty() {
+            break;
+        }
+    }
+    path.to_path_buf()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,30 +214,54 @@ impl Workspace {
     }
 
     pub fn resolve_project(&self, directory: &std::path::Path) -> Result<Option<Project>, Error> {
+        self.resolve_project_for_directory(directory, false)
+    }
+
+    /// Resolve an explicit instruction scope from a folder, including managed worktrees.
+    pub fn resolve_instruction_project(&self, directory: &Path) -> Result<Option<Project>, Error> {
+        self.resolve_project_for_directory(directory, true)
+    }
+
+    fn resolve_project_for_directory(
+        &self,
+        directory: &Path,
+        include_worktrees: bool,
+    ) -> Result<Option<Project>, Error> {
         let directory = std::fs::canonicalize(directory)?;
-        let mut matches = Vec::new();
-        for project in self
-            .list_projects()?
-            .into_iter()
-            .filter(|project| !project.archived)
-        {
-            if project.paths.iter().any(|path| {
-                std::fs::canonicalize(path).is_ok_and(|root| directory.starts_with(root))
-            }) {
-                matches.push(project);
+        self.read(|workspace| {
+            let worktree_projects = if include_worktrees {
+                crate::managed_worktrees::ready_worktree_projects_for_folder(
+                    &workspace.connection,
+                    &directory,
+                )?
+            } else {
+                Vec::new()
+            };
+            let mut matches = Vec::new();
+            for project in list_projects_on(&workspace.connection)?
+                .into_iter()
+                .filter(|project| !project.archived)
+            {
+                let in_checkout = project.paths.iter().any(|path| {
+                    std::fs::canonicalize(path).is_ok_and(|root| directory.starts_with(root))
+                });
+                let in_worktree = worktree_projects.iter().any(|pid| pid == &project.id);
+                if in_checkout || in_worktree {
+                    matches.push(project);
+                }
             }
-        }
-        match matches.len() {
-            0 => Ok(None),
-            1 => Ok(matches.pop()),
-            _ => Err(Error::AmbiguousProject(
-                matches
-                    .iter()
-                    .map(|project| format!("{} ({})", project.name, project.id))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )),
-        }
+            match matches.len() {
+                0 => Ok(None),
+                1 => Ok(matches.pop()),
+                _ => Err(Error::AmbiguousProject(
+                    matches
+                        .iter()
+                        .map(|project| format!("{} ({})", project.name, project.id))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )),
+            }
+        })
     }
 
     pub fn create_project(&mut self, name: &str, path: &str) -> Result<Project, Error> {
@@ -310,28 +382,54 @@ impl Workspace {
         find(&self.connection, id)
     }
 
-    /// The Project one of whose checkouts holds `folder`. Checkout paths are stored
-    /// canonical, so the folder is resolved first when it exists.
-    pub fn project_for_folder(&self, folder: &std::path::Path) -> Result<Option<Project>, Error> {
+    /// The Project whose registered checkout holds `folder`.
+    /// Checkout paths are stored canonical, so the folder is resolved first when it exists.
+    pub fn project_for_folder(&self, folder: &Path) -> Result<Option<Project>, Error> {
         Ok(Project::for_folder(&self.list_projects()?, folder).cloned())
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
-        self.read(|_| {
-            let mut statement = self.connection.prepare(
-                "SELECT id, name, path, remote, archived FROM projects ORDER BY name, id",
-            )?;
-            let rows = statement
-                .query_map([], row)?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows.into_iter()
-                .map(|mut project| {
-                    project.paths = paths(&self.connection, &project.id)?;
-                    Ok(project)
-                })
-                .collect()
-        })
+        self.read(|_| list_projects_on(&self.connection))
     }
+}
+
+pub(crate) fn list_projects_on(connection: &Connection) -> Result<Vec<Project>, Error> {
+    let mut statement = connection
+        .prepare("SELECT id, name, path, remote, archived FROM projects ORDER BY name, id")?;
+    let rows = statement
+        .query_map([], row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|mut project| {
+            project.paths = paths(connection, &project.id)?;
+            Ok(project)
+        })
+        .collect()
+}
+
+/// How an execution folder identified an active Project.
+pub(crate) enum ProjectFolderMatch {
+    Worktree,
+    Checkout,
+}
+
+/// Active Project matching `folder` via a ready managed worktree, then a registered checkout.
+pub(crate) fn match_active_project_folder(
+    connection: &Connection,
+    folder: &Path,
+) -> Result<Option<(Project, ProjectFolderMatch)>, Error> {
+    let projects = list_projects_on(connection)?;
+    let worktree_projects =
+        crate::managed_worktrees::ready_worktree_projects_for_folder(connection, folder)?;
+    if let Some(project) = projects
+        .iter()
+        .find(|project| !project.archived && worktree_projects.iter().any(|pid| pid == &project.id))
+    {
+        return Ok(Some((project.clone(), ProjectFolderMatch::Worktree)));
+    }
+    Ok(Project::for_folder(&projects, folder)
+        .cloned()
+        .map(|project| (project, ProjectFolderMatch::Checkout)))
 }
 
 pub(crate) fn prepare_create(name: &str, path: &str) -> Result<Project, Error> {
