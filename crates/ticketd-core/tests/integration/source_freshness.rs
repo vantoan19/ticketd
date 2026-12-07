@@ -577,22 +577,26 @@ fn a_preexisting_multi_year_hold_in_sqlite_is_capped_when_scheduled() {
     }
 
     let clock = ManualClock::at(DAY);
-    let coordinator = coordinator(&clock);
+    let first = coordinator(&clock);
     let open = || f.open_workspace();
 
-    // The first tick caps the legacy 10-year hold to 1 hour (3600s).
+    // The first tick persists the healed 1-hour deadline in SQLite so both status
+    // reads and restarted coordinators agree on it.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
     assert_eq!(
-        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
-        3600
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
-    // Intermediate ticks count down against that initial cap without sliding forward.
+
+    // Even a brand-new coordinator after a restart continues counting down the
+    // persisted 1-hour deadline rather than starting a fresh 1-hour wait.
     clock.advance(1800);
-    assert_eq!(
-        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
-        1800
-    );
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
     clock.advance(1800);
-    let report = ran(coordinator.tick(&f.engine, &open).unwrap());
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
     assert!(report.failures.is_empty());
     assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
     assert_eq!(f.workspace.source_hold_until().unwrap(), None);
@@ -613,23 +617,25 @@ fn a_preexisting_90_minute_hold_in_sqlite_fires_at_one_hour_not_90_minutes() {
     }
 
     let clock = ManualClock::at(DAY);
-    let coordinator = coordinator(&clock);
+    let first = coordinator(&clock);
     let open = || f.open_workspace();
 
-    // First sight anchors the 90-minute hold to t = 60m (3600s).
+    // First sight persists the 1-hour deadline (t = 60m) back into SQLite.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
     assert_eq!(
-        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
-        3600
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
-    // At t = 30m, raw_hold (90m) is now within 1 hour of `now`; the existing anchor
-    // must keep it firing at t = 60m rather than sliding out to t = 90m.
+
+    // At t = 30m, both the active coordinator and a restarted one fire at t = 60m.
     clock.advance(1800);
-    assert_eq!(
-        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
-        1800
-    );
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 1800);
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
     clock.advance(1800);
-    let report = ran(coordinator.tick(&f.engine, &open).unwrap());
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
     assert!(report.failures.is_empty());
     assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
     assert_eq!(f.workspace.source_hold_until().unwrap(), None);
