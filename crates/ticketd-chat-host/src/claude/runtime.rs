@@ -343,8 +343,8 @@ impl Connection {
             Err(_) => {
                 let mut state = self.state();
                 match state.commands.get_mut(&id) {
-                    // A late refusal of a submission is still evidence about it.
-                    Some(command) if matches!(command.kind, Kind::Submit(_)) => {
+                    // A late refusal of a submission or a steer is still evidence about it.
+                    Some(command) if matches!(command.kind, Kind::Submit(_) | Kind::Steer(_)) => {
                         command.waiter = None;
                     }
                     Some(_) => {
@@ -1642,5 +1642,44 @@ mod tests {
 
             assert!(connection.state().commands.is_empty());
         }
+    }
+
+    /// A steer whose reply timed out may still be refused: the refusal returns it to the
+    /// queue instead of leaving it uncertain.
+    #[tokio::test(start_paused = true)]
+    async fn a_steer_refused_after_its_reply_timed_out_is_rejected() {
+        let (_peer, io) = pipes();
+        let (connection, _events) = Connection::start(io, RuntimeGeneration(7), Options::default());
+        let submission = SubmissionId::new("steer");
+        let outcome = connection
+            .call(|_| {
+                Ok((
+                    json!({"cmd": "submit", "submission_id": submission.0}),
+                    Kind::Steer(submission.clone()),
+                ))
+            })
+            .await;
+        assert!(matches!(outcome, CallOutcome::TimedOut));
+
+        let applied = connection.apply(Line::Complete(
+            json!({
+                "v": PROTOCOL, "event": "command_rejected", "generation": 7, "id": "c1",
+                "code": "turn_active", "message": "no",
+            })
+            .to_string()
+            .into_bytes(),
+        ));
+
+        assert!(
+            matches!(
+                applied.events.as_slice(),
+                [EventKind::SubmissionEvidence {
+                    evidence: DeliveryEvidence::Rejected { .. },
+                    ..
+                }]
+            ),
+            "{:?}",
+            applied.events
+        );
     }
 }
