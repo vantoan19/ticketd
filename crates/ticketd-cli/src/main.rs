@@ -1986,7 +1986,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         _ => None,
     };
     if let Command::Backup { path } = &command {
-        match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+        match ticketd_core::test_workspace_env() {
             Some(workspace) => Workspace::backup_file(workspace, path)?,
             None => Workspace::backup_default(path)?,
         };
@@ -2001,7 +2001,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("TICKETD_TEST_WORKSPACE").map(std::path::PathBuf::from));
+            .or_else(ticketd_core::test_workspace_env);
         return restore_workspace(
             destination.as_deref(),
             Path::new(path),
@@ -2012,7 +2012,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
     if matches!(command, Command::Workspace) {
-        let file = match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+        let file = match ticketd_core::test_workspace_env() {
             Some(workspace) => ticketd_core::workspace_file(workspace)?,
             None => ticketd_core::default_workspace_file()?,
         };
@@ -3653,7 +3653,7 @@ fn chat_command(
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
     // Integration tests run the real executable against a private database on every OS.
     // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
-    match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+    match ticketd_core::test_workspace_env() {
         Some(path) => Workspace::open(path),
         None => Workspace::open_default(),
     }

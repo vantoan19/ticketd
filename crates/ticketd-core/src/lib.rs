@@ -687,6 +687,15 @@ pub enum Error {
         "workspace schema version {0} is newer than this application supports; update ticketd to open it"
     )]
     NewerSchema(i64),
+    #[error(
+        "refusing to migrate default workspace {} from format version {current_version} to {target_version} in a development build; set TICKETD_TEST_WORKSPACE to a disposable workspace file, or set TICKETD_ALLOW_DEV_MIGRATION=1 to migrate it",
+        workspace.display()
+    )]
+    DevWorkspaceMigrationBlocked {
+        workspace: std::path::PathBuf,
+        current_version: i64,
+        target_version: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -872,6 +881,7 @@ impl Workspace {
             MIGRATION_WAIT,
             true,
             None,
+            &MigrationGuard::from_environment(),
         )
     }
 
@@ -886,19 +896,35 @@ impl Workspace {
             MIGRATION_WAIT,
             true,
             Some(observer),
+            &MigrationGuard::from_environment(),
         )
     }
 
     /// Opens an initialized workspace without creating a missing database.
     /// Existing workspaces still receive the same migration and restore recovery.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        Self::open_within(path, OPEN_WORKSPACES_WAIT, MIGRATION_WAIT, false, None).map_err(
-            |source| Error::WorkspaceUnavailable {
-                path: path.to_path_buf(),
-                source: Box::new(source),
-            },
+        Self::open_existing_with_guard(path.as_ref(), &MigrationGuard::from_environment())
+    }
+
+    pub(crate) fn open_existing_with_guard(
+        path: &Path,
+        migration_guard: &MigrationGuard,
+    ) -> Result<Self, Error> {
+        Self::open_within(
+            path,
+            OPEN_WORKSPACES_WAIT,
+            MIGRATION_WAIT,
+            false,
+            None,
+            migration_guard,
         )
+        .map_err(|source| match source {
+            error @ Error::DevWorkspaceMigrationBlocked { .. } => error,
+            other => Error::WorkspaceUnavailable {
+                path: path.to_path_buf(),
+                source: Box::new(other),
+            },
+        })
     }
 
     /// [`Workspace::open`] with other bounds on its two waits, so a test of
@@ -909,7 +935,14 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
-        Self::open_within(path.as_ref(), open_workspaces, migration, true, None)
+        Self::open_within(
+            path.as_ref(),
+            open_workspaces,
+            migration,
+            true,
+            None,
+            &MigrationGuard::from_environment(),
+        )
     }
 
     fn open_within(
@@ -918,6 +951,7 @@ impl Workspace {
         migration_wait: Duration,
         create: bool,
         observer: Option<&dyn Fn(UpgradeState)>,
+        migration_guard: &MigrationGuard,
     ) -> Result<Self, Error> {
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
@@ -1006,6 +1040,7 @@ impl Workspace {
                 return Err(Error::NewerSchema(version));
             }
             if version > 0 && version < FORMAT_VERSION {
+                migration_guard.check(path, version)?;
                 tell(UpgradeState::NeedsUpgrade);
             }
             if version == FORMAT_VERSION {
@@ -1053,6 +1088,9 @@ impl Workspace {
                 session::remove_wal_files(path)?;
                 format::clone_empty_workspace(path, flags)?;
             } else if version < FORMAT_VERSION {
+                if version > 0 {
+                    migration_guard.check(path, version)?;
+                }
                 let backup = if version > 0 {
                     Some(
                         Self::migration_backup(&connection, path, &|percent| {
@@ -1350,18 +1388,26 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
 
 mod batch;
 pub use batch::BatchOperation;
+mod migration_guard;
+use migration_guard::MigrationGuard;
+pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
+
+/// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
+fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
+    let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
+    Ok(dirs.data_dir().join("workspace.sqlite3"))
+}
 
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {
     // Development builds can exercise the desktop against a disposable workspace.
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("TICKETD_TEST_WORKSPACE") {
-        return Ok(path.into());
+    if let Some(path) = test_workspace_env() {
+        return Ok(path);
     }
-    let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
-    Ok(dirs.data_dir().join("workspace.sqlite3"))
+    os_default_workspace_path()
 }
 
 /// Where the default workspace file is, without opening or creating anything, so a
