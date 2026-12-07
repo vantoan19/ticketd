@@ -1509,19 +1509,21 @@ impl Session {
                 prompt.in_flight == 0,
             )
         };
-        let processing = self.runtime.processing(submission.clone(), turn.clone());
         let refused = reply
             .as_ref()
             .err()
             .is_some_and(|error| refused_before_processing(error, seq != 0));
-        // Any other error on a steer can come after Antigravity took it, and nothing else
-        // shows it did: leave the steer unconfirmed instead of calling it processing.
-        let processing = if seq != 0 && reply.is_err() && !refused {
+        // A steer is classified before it is tied to the Turn, or the Turn would list it
+        // as processed: only an answer shows it ran. A refusal is rejected without being
+        // tied, and any other error on a steer can come after Antigravity took it, with
+        // nothing else showing it did, so that steer stays unconfirmed.
+        let processing = if seq != 0 && reply.is_err() {
             None
         } else {
-            processing
+            self.runtime.processing(submission.clone(), turn.clone())
         };
-        if refused && processing.is_some() {
+        let mut rejection = None;
+        if refused && (seq != 0 || processing.is_some()) {
             let evidence = EventKind::SubmissionEvidence {
                 submission,
                 evidence: DeliveryEvidence::Rejected {
@@ -1538,18 +1540,15 @@ impl Session {
                 events.push(evidence);
                 return events;
             }
-            let earlier = self
-                .prompt
-                .as_mut()
-                .and_then(|prompt| prompt.earlier_outcome.take());
-            self.prompt = None;
-            let outcome = if seq == 0 {
-                prompt_outcome(reply)
-            } else {
-                earlier.unwrap_or(TurnOutcome::Completed)
-            };
-            self.runtime.end_turn(turn, outcome, |_| Default::default());
-            return vec![evidence];
+            if seq == 0 {
+                self.prompt = None;
+                let outcome = prompt_outcome(reply);
+                self.runtime.end_turn(turn, outcome, |_| Default::default());
+                return vec![evidence];
+            }
+            // The last steer was refused after the Prompt answered: the Turn ends the way
+            // it would have, with the Prompt's outcome.
+            rejection = Some(evidence);
         }
         if !settled_last {
             // An earlier Prompt answers when a steer overtakes it. The Turn is still running.
@@ -1567,6 +1566,7 @@ impl Session {
             return events;
         }
         let mut events = self.drain_pending_brain_events();
+        events.extend(rejection);
         events.extend(processing);
         if let Some(prompt) = &mut self.prompt {
             prompt.flush_message(&mut events);
@@ -1578,7 +1578,13 @@ impl Session {
             .prompt
             .as_mut()
             .and_then(|prompt| prompt.earlier_outcome.take());
-        let outcome = match (prompt_outcome(reply), quota_diagnostic, earlier) {
+        // A refused last steer says nothing about the Prompt's own outcome.
+        let reply_outcome = if refused && seq != 0 {
+            TurnOutcome::Completed
+        } else {
+            prompt_outcome(reply)
+        };
+        let outcome = match (reply_outcome, quota_diagnostic, earlier) {
             (TurnOutcome::Completed, Some(diagnostic), _) => {
                 TurnOutcome::Failed(problem(ProblemKind::QuotaExhausted, diagnostic))
             }

@@ -6531,6 +6531,89 @@ async fn a_steer_that_fails_with_an_internal_error_is_left_unconfirmed() {
     opened.runtime.close().await;
 }
 
+/// The Turn's list of submissions is what the supervisor settles as delivered: a steer
+/// that failed with an error that proves nothing must not be in it.
+#[tokio::test]
+async fn a_steer_left_unconfirmed_is_not_listed_as_processed_when_the_turn_ends() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32603,"message":"boom"}}),
+    )
+    .await;
+    drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let ended = turn_ended_submissions(&mut opened.events).await;
+    assert_eq!(ended, ["first"]);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_refused_steer_is_not_listed_as_processed_when_the_turn_ends() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32602,"message":"No"}}),
+    )
+    .await;
+    drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let ended = turn_ended_submissions(&mut opened.events).await;
+    assert_eq!(ended, ["first"]);
+    opened.runtime.close().await;
+}
+
+/// The Prompt answered first and the last steer is refused afterwards: the Turn ends
+/// with the Prompt's own outcome, and what the Prompt had streamed is closed.
+#[tokio::test]
+async fn a_refused_last_steer_ends_the_turn_with_the_prompts_outcome() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(&mut peer, &text_update("agent_message_chunk", " more")).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::TurnEnded { .. })),
+        "the steer is still in flight: {shown:?}"
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32602,"message":"No"}}),
+    )
+    .await;
+    let (outcome, preceding) = prompt_end(&mut opened.events, "first").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    let rejected = preceding.iter().position(|k| {
+        matches!(k, EventKind::SubmissionEvidence {
+            submission, evidence: DeliveryEvidence::Rejected { .. } } if submission.0 == "steer")
+    });
+    assert!(rejected.is_some(), "{preceding:?}");
+    assert!(
+        preceding
+            .iter()
+            .any(|k| matches!(k, EventKind::MessageCompleted { text, .. } if text == " more")),
+        "the Prompt's streamed message is closed: {preceding:?}"
+    );
+    opened.runtime.close().await;
+}
+
+async fn turn_ended_submissions(events: &mut EventStream) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.expect("event stream closed");
+            if let EventKind::TurnEnded { submissions, .. } = event.kind {
+                return submissions.into_iter().map(|id| id.0.to_string()).collect();
+            }
+        }
+    })
+    .await
+    .expect("the turn did not end within five seconds")
+}
+
 #[tokio::test]
 async fn a_wire_id_reused_by_a_steer_segment_still_asks_for_approval() {
     let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
