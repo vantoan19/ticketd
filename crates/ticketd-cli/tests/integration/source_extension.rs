@@ -787,7 +787,9 @@ for await (const line of createInterface({{ input: process.stdin, crlfDelay: Inf
         String::from_utf8_lossy(&add.stderr)
     );
 
+    let before = chrono::Utc::now().timestamp();
     let limited = run(&["source", "rate-limited-tracker", "refresh"]);
+    let after = chrono::Utc::now().timestamp();
     assert!(!limited.status.success());
     let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
     assert_eq!(report["failures"][0]["code"], "rate_limited");
@@ -798,11 +800,10 @@ for await (const line of createInterface({{ input: process.stdin, crlfDelay: Inf
     let retry_at = chrono::DateTime::parse_from_rfc3339(status.retry_after.as_deref().unwrap())
         .unwrap()
         .timestamp();
-    let attempted_at =
-        chrono::DateTime::parse_from_rfc3339(status.last_attempt_at.as_deref().unwrap())
-            .unwrap()
-            .timestamp();
-    assert_eq!(retry_at - attempted_at, 3600);
+    assert!(
+        (before + 3600..=after + 3600).contains(&retry_at),
+        "expected retry_after ~1 hour from attempt window ({before}..={after}), got {retry_at}"
+    );
     drop(stored);
 
     // A subsequent successful manual refresh clears the future hold immediately.

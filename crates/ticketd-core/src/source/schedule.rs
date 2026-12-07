@@ -7,8 +7,8 @@
 //! - **One refresh at a time per process.** A periodic tick that finds a refresh
 //!   running is skipped; a manual refresh waits for it and then runs.
 //! - **No tight retry loop.** A failed run doubles the wait up to a ceiling, and a
-//!   rate limit waits at least as long as the source asked. A success resumes
-//!   the normal interval once any hold has elapsed.
+//!   rate limit waits up to the 1-hour hold ceiling (`MAX_RATE_LIMIT_SECS`). A
+//!   successful full refresh clears any hold and resumes the normal interval.
 //! - **A rate limit survives a restart.** The first tick of a process honors the
 //!   hold persisted by earlier runs (including the CLI's).
 //!
@@ -98,10 +98,16 @@ struct State {
     connections: HashMap<String, ConnectionSchedule>,
 }
 
+#[derive(Clone, Copy)]
+struct ObservedHold {
+    raw: u64,
+    capped: u64,
+}
+
 struct ConnectionSchedule {
     next_due: u64,
     failures: u32,
-    observed_hold: Option<(u64, u64)>,
+    observed_hold: Option<ObservedHold>,
 }
 
 pub struct RefreshCoordinator {
@@ -289,19 +295,22 @@ impl RefreshCoordinator {
                             failures: 0,
                             observed_hold: None,
                         });
-                // Cap any pre-existing multi-year hold stored by an older build
-                // once on first sight so intermediate ticks do not slide it forward.
+                // Cap any pre-existing hold beyond the ceiling once on first sight
+                // so intermediate ticks do not slide it forward. Check any active
+                // anchor before `raw_hold <= cap` so holds 1h–2h out stay anchored.
                 let cap = now.saturating_add(super::freshness::MAX_RATE_LIMIT_SECS);
-                let hold = if raw_hold <= cap {
-                    schedule.observed_hold = None;
-                    raw_hold
-                } else {
-                    match schedule.observed_hold {
-                        Some((observed, capped)) if observed == raw_hold => capped,
-                        _ => {
-                            schedule.observed_hold = Some((raw_hold, cap));
-                            cap
-                        }
+                let hold = match schedule.observed_hold {
+                    Some(observed) if observed.raw == raw_hold => observed.capped,
+                    _ if raw_hold <= cap => {
+                        schedule.observed_hold = None;
+                        raw_hold
+                    }
+                    _ => {
+                        schedule.observed_hold = Some(ObservedHold {
+                            raw: raw_hold,
+                            capped: cap,
+                        });
+                        cap
                     }
                 };
                 let next = schedule.next_due.max(hold);
@@ -422,6 +431,7 @@ impl RefreshCoordinator {
                     .unwrap_or(0),
             );
             schedule.next_due = now.saturating_add(wait);
+            schedule.observed_hold = None;
         }
         result.map(|run| run.report.for_client())
     }

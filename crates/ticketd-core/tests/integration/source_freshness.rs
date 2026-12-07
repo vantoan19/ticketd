@@ -599,6 +599,43 @@ fn a_preexisting_multi_year_hold_in_sqlite_is_capped_when_scheduled() {
 }
 
 #[test]
+fn a_preexisting_90_minute_hold_in_sqlite_fires_at_one_hour_not_90_minutes() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, retry_after)
+             VALUES ('fake', ?1, 'rate_limited', 'legacy 90m hold', '2026-02-01T01:30:00.000Z')",
+            [T0],
+        )
+        .unwrap();
+    }
+
+    let clock = ManualClock::at(DAY);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
+
+    // First sight anchors the 90-minute hold to t = 60m (3600s).
+    assert_eq!(
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        3600
+    );
+    // At t = 30m, raw_hold (90m) is now within 1 hour of `now`; the existing anchor
+    // must keep it firing at t = 60m rather than sliding out to t = 90m.
+    clock.advance(1800);
+    assert_eq!(
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        1800
+    );
+    clock.advance(1800);
+    let report = ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
 fn one_unreadable_issue_neither_stops_the_others_nor_backs_off_the_source() {
     let mut f = Fixture::new();
     for id in 1..=3 {

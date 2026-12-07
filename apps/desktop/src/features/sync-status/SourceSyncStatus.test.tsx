@@ -578,6 +578,27 @@ test("shows Paused until for a future rate-limit hold and clears it once past or
   fireEvent.click(card.getByRole("button", { name: "Retry" }));
   expect(start).toHaveBeenCalledWith("github", false);
 
+  // A later auth or outage error hides Paused until <time> even if retry_after is future.
+  view.rerender(
+    shell({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unauthenticated", message: "Bad token" },
+    }),
+  );
+  expect(card.queryByText(`Paused until ${expectedTime}`)).toBeNull();
+  expect(card.getByText("Paused until you sign in")).toBeTruthy();
+
+  view.rerender(
+    shell({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unavailable", message: "Gateway timeout" },
+    }),
+  );
+  expect(card.queryByText(/Paused until/)).toBeNull();
+  expect(card.getByText("Every 5 min")).toBeTruthy();
+
   view.rerender(shell({ ...delayed, retry_after: past }));
   expect(card.queryByText(/Paused until/)).toBeNull();
   expect(card.getByText("Every 5 min")).toBeTruthy();

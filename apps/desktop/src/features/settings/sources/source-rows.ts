@@ -2,7 +2,7 @@ import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
-import { formatDateTime, formatTime, relativeDateTime } from "@/lib/format";
+import { relativeDateTime } from "@/lib/format";
 
 /** The core says these when the account itself is the problem. */
 export const SIGNED_OUT: readonly string[] = [
@@ -152,19 +152,6 @@ export function githubSourceRow(
       : "Not refreshed yet",
     entry: null,
   };
-}
-
-/** Local clock time when `retryAfter` is still in the future, or null once past/unset. */
-export function pauseDeadline(
-  retryAfter: string | null | undefined,
-  now = Date.now(),
-): string | null {
-  if (!retryAfter) return null;
-  const timestamp = Date.parse(retryAfter);
-  if (!Number.isFinite(timestamp) || timestamp <= now) return null;
-  return timestamp - now < 86_400_000
-    ? formatTime(new Date(timestamp))
-    : formatDateTime(retryAfter);
 }
 
 /** GitHub has one integration. Other sources show each saved connection. */

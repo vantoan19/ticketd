@@ -151,3 +151,16 @@ export function listTime(
       : {}),
   });
 }
+
+/** Local clock time when `retryAfter` is still in the future, or null once past/unset. */
+export function pauseDeadline(
+  retryAfter: string | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (!retryAfter) return null;
+  const timestamp = Date.parse(retryAfter);
+  if (!Number.isFinite(timestamp) || timestamp <= now) return null;
+  return timestamp - now < DAY
+    ? formatTime(new Date(timestamp))
+    : formatDateTime(retryAfter);
+}
