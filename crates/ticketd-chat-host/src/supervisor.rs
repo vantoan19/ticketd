@@ -6326,6 +6326,14 @@ impl Supervisor {
                 _ => None,
             },
             steering: self.active.as_ref().and_then(|_| self.steering()),
+            steering_interrupts_tools: self.active.is_some()
+                && self.runtime.as_ref().is_some_and(|runtime| {
+                    runtime
+                        .capabilities
+                        .steering
+                        .behavior()
+                        .is_some_and(|steering| steering.interrupts_tools)
+                }),
             steering_images_refused: self.active.is_some() && self.images_refused(true),
             delivery_unconfirmed: self.unconfirmed_start.is_some(),
             saving: self.saving(),

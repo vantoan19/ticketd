@@ -3128,9 +3128,7 @@ pub fn chat_state(
         steering: Steering {
             available: live.steering.is_some(),
             images_refused: live.steering_images_refused,
-            interrupts_tools: live
-                .steering
-                .is_some_and(|steering| steering.interrupts_tools),
+            interrupts_tools: live.steering_interrupts_tools,
             // Said beside Steer, so the person knows what it does before choosing it.
             effect: live.steering.map(|steering| {
                 if steering.interrupts_tools {
@@ -6920,6 +6918,30 @@ mod tests {
                 assert_eq!(views[0].output_source, "file");
             }
         }
+    }
+
+    /// A held permission change makes steering unavailable, yet a steer already running
+    /// keeps what it does, so its caption still says whether it switches tools.
+    #[test]
+    fn a_held_permission_change_keeps_what_a_running_steer_does() {
+        let stored_file = format!(
+            "{}/../../../crates/ticketd-chat-host/tests/fixtures/claude/sub_agent_restart_sent.stored.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let stored: ticketd_core::ChatSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&stored_file).expect("stored"))
+                .expect("the stored history reads");
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let live = ChatLive {
+            activity: Activity::Working,
+            running: true,
+            steering: None,
+            steering_interrupts_tools: true,
+            ..ChatLive::idle()
+        };
+        let state = super::chat_state(&stored.chat, &live, &tracker, &Surroundings::default());
+        assert!(!state.steering.available);
+        assert!(state.steering.interrupts_tools);
     }
 
     /// What the host sends of a Claude Chat after ticketd restarted with background

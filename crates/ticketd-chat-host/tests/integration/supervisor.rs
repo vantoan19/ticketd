@@ -22,8 +22,8 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, InterruptOutcome, NativeItemId, NativeRequestId, NativeSessionId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer,
-    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState,
-    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
+    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, SteeringBehavior, StopReason,
+    StopState, Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
     UnconfirmedCleanup, WorkspaceOpener, problem_kind,
 };
@@ -6612,6 +6612,34 @@ fn setting_changes(f: &Fixture) -> Vec<SettingChange> {
             _ => None,
         })
         .collect()
+}
+
+/// A held permission change makes steering unavailable, but a steer already running
+/// keeps what it does, so the Transcript still says it switches tools.
+#[tokio::test(start_paused = true)]
+async fn a_held_permission_change_keeps_what_a_running_steer_does() {
+    let f = Fixture::new(FakeAdapter::new(
+        &ticketd_core::harnesses::CODEX,
+        Capabilities {
+            steering: Capability::Supported {
+                behavior: SteeringBehavior {
+                    interrupts_tools: true,
+                },
+                evidence: "fake".to_owned(),
+            },
+        },
+    ));
+    f.send("Start under the current permissions").await;
+    assert!(f.live().await.steering_interrupts_tools);
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
+    f.host
+        .change_setting(&f.chat.id, SettingKey::Permission, "full")
+        .await
+        .unwrap();
+
+    let live = f.live().await;
+    assert_eq!(live.steering, None);
+    assert!(live.steering_interrupts_tools);
 }
 
 #[tokio::test(start_paused = true)]
