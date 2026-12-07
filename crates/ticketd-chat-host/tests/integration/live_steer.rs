@@ -127,30 +127,27 @@ fn messages(view: &ChatView, role: ChatRole) -> Vec<&ChatMessage> {
         .collect()
 }
 
+/// Logs the shape of the Chat (states and counts, never its text) for a failing live run.
 fn dump(label: &str, view: &ChatView) {
-    eprintln!("== {label}: steering={:?}", view.live.steering);
-    for item in &view.snapshot.items {
-        match item {
-            ChatItem::Turn(turn) => eprintln!(
-                "  turn {} state={:?} ending={:?} native={:?} detail={:?} problem={:?}",
-                turn.id, turn.state, turn.ending, turn.native_turn_id, turn.detail, turn.problem
-            ),
-            ChatItem::Message(message) => eprintln!(
-                "  {:?} queued={} turn={:?} text={:?} attempts={:?}",
-                message.role,
-                message.queued,
-                message.turn_id,
-                message.text,
-                message
-                    .attempts
-                    .iter()
-                    .map(|a| (a.intent, a.delivery, a.turn_id.clone(), a.detail.clone()))
-                    .collect::<Vec<_>>()
-            ),
-            ChatItem::Notice(notice) => eprintln!("  notice {:?}", notice.text),
-            other => eprintln!("  other {:.300}", format!("{other:?}")),
-        }
-    }
+    tracing::info!(
+        label,
+        steering = view.live.steering.is_some(),
+        turns = ?turns(view).iter().map(|turn| (turn.id.clone(), turn.state)).collect::<Vec<_>>(),
+        user_messages = messages(view, ChatRole::User).len(),
+        assistant_messages = messages(view, ChatRole::Assistant).len(),
+        attempts = ?messages(view, ChatRole::User)
+            .iter()
+            .flat_map(|message| &message.attempts)
+            .map(|attempt| (attempt.intent, attempt.delivery))
+            .collect::<Vec<_>>(),
+        notices = view
+            .snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(item, ChatItem::Notice(_)))
+            .count(),
+        "live steer view"
+    );
 }
 
 /// Starts a long turn and returns once its tool is running and steering is offered.
