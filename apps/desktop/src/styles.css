@@ -1588,7 +1588,7 @@ body:has([data-slot="dialog-overlay"])
 .recovery-screen {
   display: grid;
   min-height: 100vh;
-  padding: 48px 16px;
+  padding: calc(48px + var(--window-bar)) 16px 48px;
   background: var(--background);
   color: var(--foreground);
   place-items: start center;
@@ -2062,7 +2062,7 @@ body:has([data-slot="dialog-overlay"])
   font-weight: 400;
   letter-spacing: normal;
 }
-.ui-section-header > :is(h1, h2, h3) {
+.ui-section-header > :is(h1, h2, h3, h4) {
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: 20px;
@@ -2318,6 +2318,9 @@ html[data-window-bar] {
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.3px;
+}
+.sidebar-wordmark-cursor {
+  color: var(--muted-foreground);
 }
 .sidebar-jump {
   margin-bottom: 6px;
@@ -4983,6 +4986,40 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   .dialog-shell-compact-actions {
   top: 4px;
 }
+@media (max-width: 480px) {
+  /* Share the first row with the actions while keeping their tab order. */
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, auto);
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form > * {
+    grid-column: 1 / -1;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-header {
+    grid-area: 1 / 1;
+    align-self: center;
+    padding-right: 8px;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-actions {
+    position: static;
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    max-width: none;
+    padding: 4px 8px 4px 0;
+  }
+  .ui-dialog[data-surface="modal-capture"]
+    .dialog-shell-compact-actions
+    > .document-status {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: visible;
+    white-space: normal;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+}
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-body {
   padding: 12px 20px 18px;
@@ -5191,4 +5228,32 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+/* Workspace upgrade wait: the recovery screen's column with a steps card. */
+.recovery-screen[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-in);
+}
+.upgrade-steps {
+  margin-top: 24px;
+  align-self: stretch;
+}
+.upgrade-step-trail {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+}
+.upgrade-step-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+.upgrade-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
 }

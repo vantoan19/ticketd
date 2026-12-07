@@ -1,3 +1,4 @@
+import { instructionModes } from "@/features/instructions/mode-copy";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import {
 import {
   syncReview,
   type Conflict,
+  type ConflictField,
   type ConflictSummary,
   type Resolution,
 } from "@/lib/sync-review-api";
@@ -27,6 +29,25 @@ type Choice = Resolution["choice"];
 /** The latest known change time, or `otherwise` when none was recorded. */
 const latest = (times: (string | null)[], otherwise: string) =>
   times.reduce<string>((a, b) => (b && b > a ? b : a), "") || otherwise;
+
+function choiceDescription(
+  kind: ConflictSummary["kind"],
+  field: string,
+  value: string,
+  guideMode: ConflictField["local_guide_mode"],
+) {
+  if (kind === "document" && field === "instruction_mode")
+    return instructionModes.find(({ label }) => label === value)?.description;
+  switch (guideMode) {
+    case "inherit":
+      return "Uses the Workspace’s active guide";
+    case "none":
+      return "Overrides Workspace default";
+    case "guide":
+      return "Saved workflow guide";
+  }
+  return undefined;
+}
 
 /**
  * The comparison of a record's conflicting fields: this desktop's value beside
@@ -223,6 +244,12 @@ export function ConflictReview({
                   >
                     <ChoiceTile
                       value="local"
+                      description={choiceDescription(
+                        kind,
+                        field,
+                        local,
+                        entry.local_guide_mode,
+                      )}
                       aria-label={`${label} from this desktop${body ? "" : `: ${local || "empty"}`}`}
                       title={
                         <FieldValue
@@ -235,6 +262,12 @@ export function ConflictReview({
                     />
                     <ChoiceTile
                       value="remote"
+                      description={choiceDescription(
+                        kind,
+                        field,
+                        remote,
+                        entry.remote_guide_mode,
+                      )}
                       aria-label={`${label} from ${remote_device}${body ? "" : `: ${remote || "empty"}`}`}
                       title={
                         <FieldValue

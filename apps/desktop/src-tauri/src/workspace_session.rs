@@ -1,18 +1,50 @@
 //! The desktop's workspace for the lifetime of the app: the core's warm session on it,
 //! found the first time a command needs it (ADR 0016).
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ticketd_core::{Error, Workspace, WorkspaceGuard, WorkspaceSession};
 
+/// A failed upgrade or its backup, kept so callers queued behind it do not repeat the backup.
+enum UpgradeFailure {
+    Migration {
+        backup: PathBuf,
+        reason: String,
+    },
+    Backup {
+        workspace: PathBuf,
+        source: Arc<Error>,
+    },
+}
+
+struct State {
+    session: Option<Arc<WorkspaceSession>>,
+    failed_upgrade: Option<UpgradeFailure>,
+}
+
 pub(crate) struct Session {
-    session: Mutex<Option<Arc<WorkspaceSession>>>,
+    state: Mutex<State>,
 }
 
 impl Session {
     pub(crate) const fn new() -> Self {
         Self {
-            session: Mutex::new(None),
+            state: Mutex::new(State {
+                session: None,
+                failed_upgrade: None,
+            }),
         }
+    }
+
+    /// Forget a failed upgrade so the next caller opens the workspace again.
+    pub(crate) fn retry(&self) {
+        // A poisoned lock still guards a valid state: the retry must not be ignored, and
+        // it is the person's way out, so the next caller may take the lock again.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .failed_upgrade = None;
+        self.state.clear_poison();
     }
 
     /// The core session, initializing the workspace on first use.
@@ -22,15 +54,42 @@ impl Session {
     ) -> Result<Arc<WorkspaceSession>, Error> {
         // Hold the lock through first initialization so simultaneous startup commands
         // cannot initialize a second workspace after the first one has disappeared.
-        let mut session = self.session.lock().map_err(|_| {
+        let mut state = self.state.lock().map_err(|_| {
             Error::Path("workspace session is unavailable; restart ticketd and retry".into())
         })?;
-        if let Some(session) = session.as_ref() {
+        if let Some(session) = state.session.as_ref() {
             return Ok(Arc::clone(session));
         }
-        let path = initialize()?.workspace_info()?.path;
-        let found = WorkspaceSession::for_file(path)?;
-        *session = Some(Arc::clone(&found));
+        if let Some(failure) = state.failed_upgrade.as_ref() {
+            return Err(match failure {
+                UpgradeFailure::Migration { backup, reason } => Error::Migration {
+                    backup: backup.clone(),
+                    source: Box::new(Error::Path(reason.clone())),
+                },
+                UpgradeFailure::Backup { workspace, source } => Error::PreMigrationBackup {
+                    workspace: workspace.clone(),
+                    source: Arc::clone(source),
+                },
+            });
+        }
+        let workspace = initialize().inspect_err(|error| {
+            // Only a failed upgrade or its backup is kept: the next attempt would write
+            // another backup. Other failures, such as a folder that is not there yet,
+            // are cheap to try again.
+            state.failed_upgrade = match error {
+                Error::Migration { backup, source } => Some(UpgradeFailure::Migration {
+                    backup: backup.clone(),
+                    reason: source.to_string(),
+                }),
+                Error::PreMigrationBackup { workspace, source } => Some(UpgradeFailure::Backup {
+                    workspace: workspace.clone(),
+                    source: Arc::clone(source),
+                }),
+                _ => None,
+            };
+        })?;
+        let found = WorkspaceSession::for_file(workspace.workspace_info()?.path)?;
+        state.session = Some(Arc::clone(&found));
         Ok(found)
     }
 
@@ -47,6 +106,90 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_callers_of_a_failed_upgrade_initialize_once_until_retry() {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let failing = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(Error::Migration {
+                backup: "up.db.pre-migration.sqlite3".into(),
+                source: Box::new(Error::Path("step failed".into())),
+            })
+        };
+        let session = Session::new();
+        let messages: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| session.session(failing).err().unwrap().to_string()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(messages.iter().all(|m| m == &messages[0]));
+        assert!(messages[0].contains("step failed"), "{}", messages[0]);
+        assert!(messages[0].contains("up.db.pre-migration.sqlite3"));
+
+        session.retry();
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failed_backup_is_kept_until_retry() {
+        let calls = std::cell::Cell::new(0);
+        let failing = || {
+            calls.set(calls.get() + 1);
+            Err(Error::PreMigrationBackup {
+                workspace: "up.db".into(),
+                source: Arc::new(Error::Path("disk full".into())),
+            })
+        };
+        let session = Session::new();
+        let first = session.session(failing).err().unwrap().to_string();
+        let second = session.session(failing).err().unwrap().to_string();
+        assert_eq!((calls.get(), first), (1, second));
+        session.retry();
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn waiting_for_another_process_is_not_kept_as_a_failed_backup() {
+        let calls = std::cell::Cell::new(0);
+        let timed_out = || {
+            calls.set(calls.get() + 1);
+            Err(Error::Backup("another ticketd is migrating".into()))
+        };
+        let session = Session::new();
+        assert!(session.session(timed_out).is_err());
+        assert!(session.session(timed_out).is_err());
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn retry_after_a_panic_poisoned_the_lock_lets_the_open_run_again() {
+        let calls = std::cell::Cell::new(0);
+        let failing = || {
+            calls.set(calls.get() + 1);
+            Err(Error::PreMigrationBackup {
+                workspace: "up.db".into(),
+                source: Arc::new(Error::Path("disk full".into())),
+            })
+        };
+        let session = Session::new();
+        assert!(session.session(failing).is_err());
+        let _ = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = session.state.lock().unwrap();
+                    panic!("poison");
+                })
+                .join()
+        });
+        session.retry();
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.get(), 2);
+    }
 
     #[test]
     fn first_launch_can_retry_initialization() {

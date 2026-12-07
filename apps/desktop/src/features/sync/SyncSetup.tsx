@@ -19,6 +19,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { attachments } from "@/lib/api/attachments";
+import { toFailure } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
   syncApi,
@@ -27,6 +28,8 @@ import {
   type SyncStatus,
 } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
+import { useChatClient } from "@/features/chats/client";
+import { drainSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 import { S3Setup } from "./S3Setup";
 import { UseAnotherAccountDialog } from "./UseAnotherAccountDialog";
 import { SyncFailure as Failure } from "./SyncFailure";
@@ -338,12 +341,12 @@ export function Choose({
   status: SyncStatus;
   /** What step 1 said; unknown when the app was reopened here. */
   intent: SetupIntent | null;
-  /** Told where the safety backup of the replaced Workspace is. */
-  onDownloaded: (safetyBackup: string) => void;
+  onDownloaded: (safetyBackup: string, syncWarning?: string) => void;
   onReplaced: () => Promise<void>;
 }) {
   const now = useNow();
   const { busy, failure, run } = useCommand();
+  const chatClient = useChatClient();
   const [options, setOptions] = useState<SyncSetupOptions | null>(null);
   const [readFailure, setReadFailure] = useState<FailureDescription | null>(
     null,
@@ -634,10 +637,20 @@ export function Choose({
           onSubmit={() => {
             setConfirming(false);
             void run(async () => {
-              const replaced = await syncApi.downloadWorkspace(
-                download.folder_id,
-              );
-              onDownloaded(replaced.safety_backup);
+              await drainSubAgentLinkWrites(chatClient);
+              let replaced;
+              try {
+                replaced = await syncApi.downloadWorkspace(download.folder_id);
+              } catch (reason) {
+                // The replacement is installed even though it could not load,
+                // so nothing from the old Workspace may stay on screen.
+                if (
+                  toFailure(reason).code === "installed_workspace_unavailable"
+                )
+                  void onReplaced();
+                throw reason;
+              }
+              onDownloaded(replaced.safety_backup, replaced.sync_warning);
               void onReplaced();
               return replaced;
             }, "replace this Workspace");

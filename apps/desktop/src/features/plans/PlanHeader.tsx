@@ -294,7 +294,7 @@ export function PlanHeader({
         actions={
           <>
             {compact && viewSwitch}
-            {view && !loadError && compact && (
+            {view && !loadError && !current.archived && compact && (
               <IconButton
                 label="Start a chat with this plan"
                 onClick={startChat}
@@ -302,7 +302,7 @@ export function PlanHeader({
                 <MessageCircle />
               </IconButton>
             )}
-            {view && !loadError && !compact && (
+            {view && !loadError && !current.archived && !compact && (
               <span className="plan-start-chat">
                 <Tooltip content="Start a chat with this plan" side="bottom">
                   <Button

@@ -17,6 +17,7 @@ import {
   Tag,
   Terminal,
   Workflow,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -55,6 +56,13 @@ export const SETTINGS_SECTIONS = [
     group: "Preferences",
     icon: Bell,
     job: "What reaches your Inbox, and when ticketd notifies you.",
+  },
+  {
+    id: "quick-capture",
+    label: "Quick capture",
+    group: "Preferences",
+    icon: Zap,
+    job: "Create tickets and Documents from the menu bar or any app on this computer.",
   },
   {
     id: "workspace-sync",

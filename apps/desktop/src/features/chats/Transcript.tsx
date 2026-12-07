@@ -54,6 +54,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
+import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
+import { BackgroundTasksContext, useStepTask } from "./background-task-context";
+import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
 import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -78,6 +81,7 @@ import {
   type ItemOf,
   type LinkedRecord,
   type SubAgent,
+  type ViewResponse,
 } from "@/features/chats/client";
 import { NoteCaption } from "@/features/chats/SubAgentNotices";
 import {
@@ -159,7 +163,7 @@ export type ShowSubAgent = (agent: string, opener: string) => void;
 
 /** What transcript items can ask of the Chat that owns them. Keep the object stable. */
 export type TranscriptActions = {
-  saveAsDocument: (response: ItemOf<"response">) => void;
+  saveAsDocument: (response: ViewResponse) => void;
   /** Saves a plan its turn left unfinished, as a checklist. */
   savePlan: (plan: ItemOf<"plan">) => void;
   /** Opens a file the turn changed; rejects with the reason it could not. */
@@ -556,7 +560,7 @@ function ReplyActions({
   readOnly,
   actions,
 }: {
-  item: ItemOf<"response">;
+  item: ViewResponse;
   readOnly: boolean;
   actions: TranscriptActions;
 }) {
@@ -848,23 +852,34 @@ export const StepRow = memo(function StepRow({
   const clock =
     running && now - started >= 1000 ? duration(now - started) : undefined;
   const [failure, setFailure] = useState("");
+  // The first step of the item that started a background task carries its badge.
+  const task = useStepTask(
+    step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
+  );
+  const { preview: openFile } = useContext(ChatFilesContext);
   const detail =
-    Boolean(step.explored) ||
-    (step.kind === "run" && Boolean(step.command)) ||
-    Boolean(step.output) ||
-    (step.targets?.length ?? 0) > 2 ||
-    Boolean(step.omitted_files && step.targets?.length) ||
-    Boolean(words.detail || step.result || step.truncated);
+    !task &&
+    (Boolean(step.explored) ||
+      (step.kind === "run" && Boolean(step.command)) ||
+      Boolean(step.output) ||
+      (step.targets?.length ?? 0) > 2 ||
+      Boolean(step.omitted_files && step.targets?.length) ||
+      Boolean(words.detail || step.result || step.truncated));
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
-  const Icon = call
-    ? TICKETD_ICONS[call.verb]
-    : STEP_ICONS[step.explored ? "read" : step.kind];
+  // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
+  const Icon = task
+    ? KIND_ICONS[task.kind]
+    : call
+      ? TICKETD_ICONS[call.verb]
+      : STEP_ICONS[step.explored ? "read" : step.kind];
   const anchor = anchorGroup("step", step.sourceKeys ?? []);
   const line = (
     <RowLine
       line={
+        // The badge sits one 6px gap after the words, as the design's flex row does.
+        Boolean(task && openFile) ||
         words.parts.some((part) => part.command) ||
         // A file or a pattern the step named: its row keeps to one line, and the
         // names give way before the verb and the outcome do.
@@ -936,6 +951,21 @@ export const StepRow = memo(function StepRow({
         </span>
       ) : (
         clock && <span aria-hidden="true"> · {clock}</span>
+      )}
+      {task && openFile && (
+        <BackgroundTaskBadge
+          task={task}
+          onOpen={(opener) =>
+            openFile(
+              {
+                kind: "background-task",
+                taskId: task.id,
+                title: task.title || task.command || "Background task",
+              },
+              opener,
+            )
+          }
+        />
       )}
       {decision && (
         <span id={described} className="sr-only">
@@ -1346,8 +1376,8 @@ function StretchView({
 }
 
 /**
- * What a folded turn keeps visible under its work line, in order: receipts and
- * notes, and its sub-agents as one group, so delegated work is never hidden
+ * What a folded turn keeps visible under its work line, in order: receipts,
+ * notes and background task Steps, and its sub-agents as one group, so delegated work is never hidden
  * behind "Worked for 30s".
  */
 function KeptRows({
@@ -1357,10 +1387,18 @@ function KeptRows({
   rows: TurnRow[];
   children: (row: TurnRow) => ReactNode;
 }) {
+  // Sub-agents and background Steps are work, so they sit at the work's indent under
+  // the line; receipts and notes stay at the column's edge.
+  const indented = (row: TurnRow) =>
+    row.kind === "sub_agent" || row.kind === "step";
   const groups: TurnRow[][] = [];
   for (const row of rows) {
     const last = groups.at(-1);
-    if (last && (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent"))
+    if (
+      last &&
+      indented(last[0]!) === indented(row) &&
+      (last[0]?.kind === "sub_agent") === (row.kind === "sub_agent")
+    )
       last.push(row);
     else groups.push([row]);
   }
@@ -1375,7 +1413,14 @@ function KeptRows({
         {group.map(children)}
       </div>
     ) : (
-      <div key={group[0]?.key} className="chat-turn-rows">
+      <div
+        key={group[0]?.key}
+        className={
+          indented(group[0]!)
+            ? "chat-turn-rows chat-subagent-kept"
+            : "chat-turn-rows"
+        }
+      >
         {group.map(children)}
       </div>
     ),
@@ -1434,6 +1479,15 @@ const TurnView = memo(function TurnView({
   );
   // A turn seen running here fades its fold row in when it ends; history doesn't.
   const [endsHere] = useState(turn.live);
+  // A background task's Step row stays under the folded work line like a
+  // sub-agent row (design decision 10).
+  const { tasks: backgroundTasks } = useContext(BackgroundTasksContext);
+  const keeps = (each: TurnRow) =>
+    each.kept === true ||
+    (each.kind === "step" &&
+      Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
+      backgroundTasks.some((task) => task.tool_id === each.step.toolId));
+  // Their Steps still count as work the line folds; they just stay visible beneath it.
   const folds = turn.rows.some((row) => row.kept !== true);
   const showRow = !turn.live && folds;
   const open =
@@ -1469,7 +1523,8 @@ const TurnView = memo(function TurnView({
         readOnly={readOnly}
         actions={actions}
         live={rowLive}
-        open={turn.unconfirmed}
+        // A stretch of only background task Steps has nothing to summarise: they stay visible.
+        open={turn.unconfirmed || block.rows.every(keeps)}
         revealed={revealed}
         found={searched?.stretch === block.key}
       />
@@ -1532,10 +1587,8 @@ const TurnView = memo(function TurnView({
             </div>
           ) : (
             // Collapsed, receipts and notes sit under the turn row in order.
-            turn.rows.some((row) => row.kept === true) && (
-              <KeptRows rows={turn.rows.filter((each) => each.kept === true)}>
-                {row}
-              </KeptRows>
+            turn.rows.some(keeps) && (
+              <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
             )
           )}
         </div>

@@ -39,7 +39,7 @@ export function PlanOverviewFiles({
         <section aria-labelledby={heading}>
           <div className="plan-overview-files-heading">
             <h2 className="plan-overview-section-heading flex items-center gap-1.5">
-              <span id={heading}>Files</span>{" "}
+              <span id={heading}>Ticket files</span>{" "}
               {count > 0 && <Count>{count}</Count>}
             </h2>
             {count > 0 && (
@@ -56,6 +56,12 @@ export function PlanOverviewFiles({
           </div>
           {failure && (
             <FailureAlert size="compact" failure={failure} onRetry={retry} />
+          )}
+          {archived && count > 0 && (
+            <p className="plan-overview-fold-note">
+              Open <strong>Go through all</strong> to inspect member ticket
+              files.
+            </p>
           )}
           {!archived && count > 0 && (
             <>

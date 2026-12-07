@@ -95,10 +95,10 @@ Tags classify items in the graph. They do not create links between them.
 
 Connect GitHub Issues, Linear, or a local extension from **Settings › Ticket sources** once the provider is available. Preview the matches before saving the discovery rules. Imported issues stay available offline. The tracker owns their titles, descriptions and closure. For open issues you can manage Todo, In progress and In review in ticketd.
 
-When a connection supports publication, you can publish a locally owned open ticket after previewing what will be sent. Once publication is confirmed, the tracker becomes the source of record. Plan membership, Activities and dependencies stay in your Workspace. [Ticket source workflows](https://github.com/vantoan19/ticketd/blob/main/docs/product.md#ticket-sources)
+When a connection supports publication, you can publish a locally owned open ticket after previewing what will be sent. Once publication is confirmed, the tracker becomes the source of record. Plan membership, Activities and dependencies stay in your Workspace. See [Ticket sources](/docs/concepts/ticket-sources).
 
 ## Workspace sync
 
-Connect your own Google Drive to share workspace content and managed attachments between your desktops. Each desktop keeps a local database and can work offline. Sync reconciles changes through a Drive folder. An overlapping edit can require review. Agent execution folders, credentials and a device’s Automation runs stay local.
+Connect your own Google Drive or S3 bucket to share workspace content and managed attachments between your desktops. Each desktop keeps a local database and can work offline. Sync reconciles changes as one readable Markdown file per record, and overlapping same-field edits go to **Needs review**. Agent execution folders, credentials, Chats, and Automation runs stay local.
 
-Sync is separate from attaching a Drive file to a ticket or Document. A Drive reference points to the authorized file and uses the permissions of the account opening it. See the [workspace sync model](https://github.com/vantoan19/ticketd/blob/main/docs/product.md#workspace-sync).
+Sync is separate from attaching a Drive file to a ticket or Document. A Drive reference points to the authorized file and uses the permissions of the account opening it. See [Workspace sync](/docs/concepts/sync).

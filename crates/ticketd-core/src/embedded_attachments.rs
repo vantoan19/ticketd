@@ -36,6 +36,15 @@ pub(crate) fn workspace_id(tx: &Connection) -> Result<String, Error> {
     )?)
 }
 
+/// Assigns a fresh Workspace attachment identifier when cloning an empty Workspace template.
+pub(crate) fn renew_workspace_id(tx: &Connection) -> Result<(), Error> {
+    tx.execute(
+        "UPDATE attachment_workspace SET id = ?1 WHERE singleton = 1",
+        [Uuid::new_v4().to_string()],
+    )?;
+    Ok(())
+}
+
 /// All Markdown destinations, including image and reference-style syntax, but never code.
 pub(crate) fn destinations(markdown: &str) -> BTreeSet<String> {
     destinations_in_order(markdown).collect()

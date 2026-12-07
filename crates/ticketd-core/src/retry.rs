@@ -1,7 +1,8 @@
 use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
-    EvidenceInput, InstructionTopic, Plan, PlanTicketMove, Project, RelationshipKind, Status,
-    Ticket, TicketChange, TicketPatch, Workspace,
+    EvidenceInput, InstructionMode, InstructionTopic, Plan, PlanTicketMove, Project,
+    ProjectWorkflowGuideChoice, RelationshipKind, Status, Ticket, TicketChange, TicketPatch,
+    Workspace,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// strings. JSON serialization of this typed request defines equality: array order and exact
 /// strings matter; omitted optional fields deserialize to their defaults. IDs share one
 /// workspace-wide namespace across all operations.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum WriteRequest {
     RemoveRemoteAttachment {
@@ -57,8 +58,27 @@ pub enum WriteRequest {
     CreateTopicInstructions {
         topic: InstructionTopic,
     },
+    CreateProjectTopicInstructions {
+        project_id: String,
+        topic: InstructionTopic,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        mode: InstructionMode,
+    },
+    SetProjectTopicMode {
+        project_id: String,
+        topic: InstructionTopic,
+        mode: InstructionMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_document_id: Option<String>,
+    },
     ChooseWorkflowGuide {
         id: Option<String>,
+    },
+    ChooseProjectWorkflowGuide {
+        project_id: String,
+        choice: ProjectWorkflowGuideChoice,
     },
     StopWorkflowGuide {
         id: String,
@@ -72,6 +92,8 @@ pub enum WriteRequest {
     UndoTrashWorkflowGuide {
         id: String,
         was_active: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        project_ids: Vec<String>,
     },
     ChangeDocument {
         id: String,
@@ -99,6 +121,40 @@ pub enum WriteRequest {
     },
     RestoreDocument {
         id: String,
+    },
+    AddPlanUpdate {
+        plan_id: String,
+        brief: String,
+        agent: Option<String>,
+        details: Option<String>,
+        existing_document_id: Option<String>,
+    },
+    EditPlanUpdate {
+        plan_id: String,
+        id: String,
+        patch: ActivityPatch,
+    },
+    DeletePlanUpdate {
+        plan_id: String,
+        id: String,
+    },
+    AddPlanEvidence {
+        plan_id: String,
+        input: EvidenceInput,
+    },
+    EditPlanEvidence {
+        plan_id: String,
+        id: String,
+        input: EvidenceInput,
+    },
+    DeletePlanEvidence {
+        plan_id: String,
+        id: String,
+    },
+    SetPlanAttachment {
+        plan_id: String,
+        attachment_id: String,
+        present: bool,
     },
     AddEvidence {
         reference: String,
@@ -343,9 +399,12 @@ pub enum WriteResult {
     Attachment(crate::Attachment),
     Document(Document),
     WorkflowGuideChosen(Option<String>),
+    ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,
     WorkflowGuideTrashed {
         was_active: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        project_ids: Vec<String>,
     },
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
@@ -354,6 +413,7 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    PlanUpdate(crate::PlanUpdate),
     Evidence(Evidence),
     Project(Project),
     Plan(Plan),
@@ -442,7 +502,10 @@ impl Workspace {
             request,
             WriteRequest::CreateWorkflowGuide
                 | WriteRequest::CreateTopicInstructions { .. }
+                | WriteRequest::CreateProjectTopicInstructions { .. }
+                | WriteRequest::SetProjectTopicMode { .. }
                 | WriteRequest::ChooseWorkflowGuide { .. }
+                | WriteRequest::ChooseProjectWorkflowGuide { .. }
                 | WriteRequest::StopWorkflowGuide { .. }
                 | WriteRequest::DuplicateWorkflowGuide { .. }
                 | WriteRequest::TrashWorkflowGuide { .. }
@@ -586,7 +649,10 @@ impl Workspace {
             | WriteRequest::CreateDocument { .. }
             | WriteRequest::CreateWorkflowGuide
             | WriteRequest::CreateTopicInstructions { .. }
+            | WriteRequest::CreateProjectTopicInstructions { .. }
+            | WriteRequest::SetProjectTopicMode { .. }
             | WriteRequest::ChooseWorkflowGuide { .. }
+            | WriteRequest::ChooseProjectWorkflowGuide { .. }
             | WriteRequest::StopWorkflowGuide { .. }
             | WriteRequest::DuplicateWorkflowGuide { .. }
             | WriteRequest::TrashWorkflowGuide { .. }
@@ -597,6 +663,13 @@ impl Workspace {
             | WriteRequest::SetTicketDocument { .. }
             | WriteRequest::TrashDocument { .. }
             | WriteRequest::RestoreDocument { .. }
+            | WriteRequest::AddPlanUpdate { .. }
+            | WriteRequest::EditPlanUpdate { .. }
+            | WriteRequest::DeletePlanUpdate { .. }
+            | WriteRequest::AddPlanEvidence { .. }
+            | WriteRequest::EditPlanEvidence { .. }
+            | WriteRequest::DeletePlanEvidence { .. }
+            | WriteRequest::SetPlanAttachment { .. }
             | WriteRequest::AddEvidence { .. }
             | WriteRequest::EditEvidence { .. }
             | WriteRequest::DeleteEvidence { .. }
@@ -706,9 +779,35 @@ impl Workspace {
             WriteRequest::CreateTopicInstructions { topic } => {
                 WriteResult::Document(self.create_topic_instructions(topic)?)
             }
+            WriteRequest::CreateProjectTopicInstructions {
+                project_id,
+                topic,
+                body,
+                mode,
+            } => WriteResult::Document(self.create_project_topic_instructions(
+                &project_id,
+                topic,
+                &body,
+                mode,
+            )?),
+            WriteRequest::SetProjectTopicMode {
+                project_id,
+                topic,
+                mode,
+                expected_document_id,
+            } => WriteResult::Document(self.set_project_topic_mode_on(
+                &project_id,
+                topic,
+                mode,
+                expected_document_id.as_deref(),
+            )?),
             WriteRequest::ChooseWorkflowGuide { id } => {
                 self.choose_workflow_guide(id.as_deref())?;
                 WriteResult::WorkflowGuideChosen(id)
+            }
+            WriteRequest::ChooseProjectWorkflowGuide { project_id, choice } => {
+                self.choose_project_workflow_guide(&project_id, &choice)?;
+                WriteResult::ProjectWorkflowGuideChosen(choice)
             }
             WriteRequest::StopWorkflowGuide { id } => {
                 self.stop_workflow_guide(&id)?;
@@ -717,12 +816,22 @@ impl Workspace {
             WriteRequest::DuplicateWorkflowGuide { id } => {
                 WriteResult::Document(self.duplicate_workflow_guide(&id)?)
             }
-            WriteRequest::TrashWorkflowGuide { id } => WriteResult::WorkflowGuideTrashed {
-                was_active: self.trash_workflow_guide(&id)?,
-            },
-            WriteRequest::UndoTrashWorkflowGuide { id, was_active } => {
-                WriteResult::Document(self.undo_trash_workflow_guide(&id, was_active)?)
+            WriteRequest::TrashWorkflowGuide { id } => {
+                let (was_active, project_ids) = self.trash_workflow_guide(&id)?;
+                WriteResult::WorkflowGuideTrashed {
+                    was_active,
+                    project_ids,
+                }
             }
+            WriteRequest::UndoTrashWorkflowGuide {
+                id,
+                was_active,
+                project_ids,
+            } => WriteResult::Document(self.undo_trash_workflow_guide(
+                &id,
+                was_active,
+                &project_ids,
+            )?),
             WriteRequest::ChangeDocument { id, patch } => {
                 WriteResult::Document(self.change_document(&id, patch)?)
             }
@@ -748,6 +857,41 @@ impl Workspace {
             WriteRequest::RestoreDocument { id } => {
                 WriteResult::Document(self.set_document_trashed(&id, false)?)
             }
+            WriteRequest::AddPlanUpdate {
+                plan_id,
+                brief,
+                agent,
+                details,
+                existing_document_id,
+            } => WriteResult::PlanUpdate(self.add_plan_update(
+                &plan_id,
+                &brief,
+                agent.as_deref(),
+                details.as_deref(),
+                existing_document_id.as_deref(),
+            )?),
+            WriteRequest::EditPlanUpdate { plan_id, id, patch } => {
+                WriteResult::PlanUpdate(self.edit_plan_update(&plan_id, &id, patch)?)
+            }
+            WriteRequest::DeletePlanUpdate { plan_id, id } => {
+                self.delete_plan_update(&plan_id, &id)?;
+                WriteResult::Deleted
+            }
+            WriteRequest::AddPlanEvidence { plan_id, input } => {
+                WriteResult::Evidence(self.add_plan_evidence(&plan_id, input)?)
+            }
+            WriteRequest::EditPlanEvidence { plan_id, id, input } => {
+                WriteResult::Evidence(self.edit_plan_evidence(&plan_id, &id, input)?)
+            }
+            WriteRequest::DeletePlanEvidence { plan_id, id } => {
+                self.delete_plan_evidence(&plan_id, &id)?;
+                WriteResult::Deleted
+            }
+            WriteRequest::SetPlanAttachment {
+                plan_id,
+                attachment_id,
+                present,
+            } => WriteResult::Plan(self.set_plan_attachment(&plan_id, &attachment_id, present)?),
             WriteRequest::AddEvidence { reference, input } => {
                 WriteResult::Evidence(self.add_evidence(&reference, input)?)
             }

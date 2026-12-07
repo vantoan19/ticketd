@@ -18,28 +18,57 @@ and CLI must use the same OS user/environment to see the same data.
 
 `ticketd project list` discovers active project IDs and registered checkout paths.
 `ticketd project list --all` includes archived projects.
-Only direct `ticketd create` infers a project from the current directory.
-`list`, `search`, and JSON writes do not. Supply the intended project explicitly
-where supported. Tickets without a project are valid. Keep returned ticket
-references and entity IDs; names and directory names are not substitutes for IDs.
+Direct `ticketd create` and plain-text instructions reads can infer the Project
+from the current directory. Supply the Project explicitly when filtering tickets
+or making JSON writes. Tickets without a Project are valid. Use returned ticket
+references and entity IDs to identify records.
 
-## Read Workspace instructions
+## Read effective instructions
 
 Run `ticketd instructions` before ticketd work in your own terminal. In a
 ticketd Chat, use any workflow guide sent with the first message.
 
-Before a listed kind of work, run `ticketd instructions <topic>` for the latest
-instructions. Use `updates` for Activities and `files` for attachments. Topic
-instructions take precedence over the workflow guide for that work. A direct
-request in the task comes first.
+Before a listed kind of work, run `ticketd instructions <topic>`. Use `updates`
+for Activities and `files` for attachments. Plain-text reads infer an active
+Project from a registered checkout or managed worktree. Pass
+`--project PROJECT_ID` to choose a Project explicitly, including an archived
+Project, or `--workspace` to read only the Workspace. Choose one of those flags
+if the folder matches multiple Projects. In a Chat, use the Project ID in the
+context's topic commands.
+
+Follow the person's request first, then the Project topic instructions, then
+the Workspace topic instructions, then the effective workflow guide. Project
+topics in `append` mode include the Workspace text first. Topics in `replace`
+mode use only the Project text.
+
+## Manage saved instructions
 
 When asked to edit saved instructions, use `ticketd instructions --json` for
 the guide in use, `ticketd instructions <topic> --json` for a topic, or
 `ticketd instructions --guide DOCUMENT_ID --json` for a particular guide.
+JSON reads and `edit` default to Workspace scope. Pass `--project PROJECT_ID`
+to inspect the Project's configuration or target a Project topic. A Project
+topic JSON read returns the saved Document and revision or `null` for an empty
+slot. A trashed slot includes `trashed: true`. Restore that Document before
+editing.
+
 Read the full `body`, then use `ticketd instructions edit DOCUMENT_ID
 --expected-revision REVISION --body-file PATH`. Add `--topic TOPIC` for a topic
-or `--guide` for a particular guide. Pass `-` as the file to read stdin. If the
-target or revision changed, re-read and reconcile before retrying.
+or `--guide` for a particular guide. For a Project topic, also pass
+`--project PROJECT_ID` and optionally `--mode append` or `--mode replace`.
+Pass `-` as the file to read stdin. If the target or revision changed, re-read
+and reconcile before retrying.
+
+- Create a Project topic with `ticketd instructions create --topic TOPIC
+--project PROJECT_ID --body-file PATH`. Its default mode is `append`.
+- Change a Project topic's mode with `ticketd instructions mode --topic TOPIC
+--project PROJECT_ID --mode MODE`.
+- Set a Project's guide with `ticketd instructions set-guide --project PROJECT_ID`
+  and one of `--inherit`, `--guide DOCUMENT_ID`, or `--no-guide`.
+
+Reactivate an archived Project before changing its instructions. Give each
+intended `create`, `mode`, or `set-guide` operation a unique `--request-id`
+when it must survive a retry.
 
 ## Load a topic guide at its gate
 
@@ -67,7 +96,7 @@ returned values. Each example illustrates an operation, not a required sequence.
   latest authored update in a sibling `latest_update`; the wrapped ticket has no
   `latest_update` of its own. `document link` prints a Markdown link, and
   `skills get`, `instructions` and `instructions <topic>` print plain text by
-  default. Instructions reads with `--json` and `instructions edit` print JSON.
+  default. Instructions reads with `--json` and instructions writes print JSON.
   A write with no record to return, such as `evidence delete`,
   `activity delete`, `document tag` or `document pin`, prints `{"ok":true}`. Status counts
   always use the keys `todo`, `in_progress`, `in_review`, `done`, `canceled` and

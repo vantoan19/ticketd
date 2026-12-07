@@ -50,7 +50,3 @@
   width: 18px;
   height: 18px;
 }
-
-:where([data-width~="max-600"]) .plan-overview-file-thumbnails {
-  display: none;
-}

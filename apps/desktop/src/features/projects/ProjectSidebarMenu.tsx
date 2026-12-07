@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useContext, useRef, useState, type ReactElement } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
@@ -9,6 +9,7 @@ import type { Project } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ProjectActionRows } from "./ProjectActionRows";
 import { ProjectFormDialog } from "./ProjectFormDialog";
 import { useProjectLifecycle } from "./useProjectLifecycle";
@@ -40,6 +41,7 @@ export function ProjectSidebarMenu({
   const statusLine = useStatusLine();
   const { copy } = useCopy();
   const { requestChat } = useChatFeature();
+  const openSettings = useContext(SettingsNavigation);
   const lifecycle = useProjectLifecycle(onChange, onCommitted);
   const lastArchive = useRef(0);
   const [editing, setEditing] = useState(false);
@@ -94,6 +96,10 @@ export function ProjectSidebarMenu({
                     },
                   }),
                 edit: () => setEditing(true),
+                ...(openSettings && {
+                  instructions: () =>
+                    openSettings("instructions", { projectId: project.id }),
+                }),
               }),
               copyId: () =>
                 void copy("Project ID", project.id).then((done) =>

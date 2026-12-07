@@ -85,6 +85,29 @@ export function relativeDateTime(timestamp: string, now = Date.now()): string {
   return shortDate(then, now);
 }
 
+/** A record's age as a short sentence: "12m ago", "2h ago", "Yesterday", "3d ago", then "Nov 2". */
+export function agoSentence(timestamp: string, now = Date.now()): string {
+  const then = new Date(timestamp);
+  if (Number.isNaN(then.getTime())) return timestamp;
+  const minutes = Math.max(0, Math.floor((now - then.getTime()) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+  const days = Math.floor(minutes / 1440);
+  if (days === 1) {
+    // Yesterday means the calendar day before, not just 24 to 48 hours ago.
+    const today = new Date(now);
+    const yesterday = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - 1,
+    );
+    if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
+  }
+  if (days < 7) return `${days}d ago`;
+  return shortDate(then, now);
+}
+
 /** Shortest reading age for trailing columns: "now", "2m", "1h", "3d", then "Nov 2". */
 export function compactAgo(timestamp: string, now = Date.now()): string | null {
   const then = new Date(timestamp);

@@ -27,18 +27,34 @@ zip = { version = "=9.7.0", default-features = false, features = ["deflate"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt", "json", "env-filter", "smallvec", "tracing-log"] }
 tracing-log = "0.2"
 clap = { version = "4", features = ["derive"] }
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
 
 # Keep the desktop IPC isolation backports until an upstream release passes the native checks.
 [patch.crates-io]
 wry = { path = "vendor/wry-0.57.1" }
+
+# Optimize SQLite and hot compression/search/hash dependencies even in dev and test builds, and
+# omit debug info from third-party crates while keeping workspace line tables intact. Built once
+# per Cargo.lock and cached across CI runs.
+[profile.dev.package]
+"*" = { debug = false }
+libsqlite3-sys = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+png = { opt-level = 3 }
+regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }
+aho-corasick = { opt-level = 3 }
+memchr = { opt-level = 3 }
 
 # Smaller, faster release binaries at the cost of a longer release build. Panics keep
 # unwinding: the desktop relies on tokio containing a task panic, and Cargo does not

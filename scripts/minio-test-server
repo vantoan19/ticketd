@@ -2,7 +2,7 @@
 # Usage: scripts/minio-test-server start|stop|env
 #   start  run the pinned MinIO in a container and wait until it answers
 #   stop   remove the container
-#   env    print the variables the live S3 tests read (see docs/testing-s3.md)
+#   env    print the variables the live S3 tests read (see docs/operations/testing-s3.md)
 # Needs Docker. The server listens on 127.0.0.1 only, with throwaway credentials.
 set -euo pipefail
 

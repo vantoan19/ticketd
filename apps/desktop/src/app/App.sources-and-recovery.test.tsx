@@ -1,0 +1,1526 @@
+// @vitest-environment jsdom
+import { vi } from "vitest";
+
+vi.mock(
+  "@/lib/feature-availability",
+  async () => (await import("./app-test-mocks")).graphAvailability,
+);
+vi.mock(
+  "@tauri-apps/api/core",
+  async () => (await import("./app-test-mocks")).tauriCoreMock,
+);
+vi.mock("@/lib/sync-api", async (original) => ({
+  ...(await original<typeof import("@/lib/sync-api")>()),
+  onSyncStatus: (await import("./app-test-mocks")).onSyncStatusMock,
+}));
+vi.mock("@/features/tickets/DependencyGraph", () => ({ default: () => null }));
+vi.mock(
+  "@/components/layout/launch",
+  async () => (await import("./app-test-mocks")).launchMock,
+);
+vi.mock(
+  "@uiw/react-codemirror",
+  async () => (await import("./app-test-mocks")).codeMirrorMock,
+);
+
+import {
+  beaconIcon,
+  beaconSource,
+  githubIntegration,
+  githubSource,
+} from "@/test/source-fixtures";
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  screen,
+  within,
+} from "@testing-library/react";
+import { expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { App } from "@/app/App";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { planFlowFixture } from "@/test/plan-work-fixture";
+import {
+  bridge,
+  bulkTicket,
+  counted,
+  graphAvailability,
+  openMenu,
+  projectForRemote,
+  setupAppTestLifecycle,
+} from "./app-test-harness";
+
+setupAppTestLifecycle();
+
+async function renderReviewApp(handlers: Record<string, unknown>) {
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    const value = handlers[command];
+    if (typeof value === "function") return value(args);
+    return (
+      value ??
+      bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1])
+    );
+  });
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <App />
+    </ChatClientContext>,
+  );
+  await act(async () => {});
+}
+
+const reviewSource = {
+  provider: "github",
+  provider_name: "GitHub",
+  place: "acme/api",
+  number: "#98",
+  status_choices: ["Todo", "In progress", "In review"],
+  id: "98",
+  locator: "acme/api#98",
+  display: "acme/api#98",
+  url: "https://github.com/acme/api/issues/98",
+  origin: "imported",
+  ownership: "external",
+  state: { category: "open", name: "Open" },
+  closure_unrecognized: false,
+  last_refreshed_at: null,
+  last_attempt_at: null,
+  last_error: null,
+  content_locked: true,
+  status_locked: false,
+  duplicate_target: null,
+};
+
+const reviewSourceEntry = {
+  connector: {
+    provider: "github",
+    name: "GitHub",
+    contract_version: 1,
+    capabilities: ["discover", "fetch", "comments", "publish"],
+    schema: { fields: [] },
+  },
+  saved: {
+    provider: "github",
+    config: { repositories: ["acme/api"] },
+    account: "octo",
+    saved_at: "2026-02-01T00:00:00Z",
+  },
+};
+
+test("an archived Project's scope reflects reactivation even if the catalog refresh fails", async () => {
+  let archived = true;
+  const project = { id: "smoke", name: "Smoke project", path: "", paths: [] };
+  const listProjects = vi.fn(() => {
+    if (!archived) throw new Error("Project list unavailable");
+    return [{ ...project, archived }];
+  });
+  await renderReviewApp({
+    list_projects: listProjects,
+    set_project_archived: (args: { id: string; archived: boolean }) => {
+      expect(args.id).toBe(project.id);
+      archived = args.archived;
+      return { project: { ...project, archived }, change: "reactivated" };
+    },
+  });
+  const scopes = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  expect(scopes.queryByRole("button", { name: project.name })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Archived" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: `Open tickets of ${project.name}`,
+    }),
+  );
+
+  const list = within(
+    await screen.findByRole("region", { name: project.name }),
+  );
+  expect(list.getByText("Archived")).toBeTruthy();
+  expect(await list.findByText("No tickets in Smoke project")).toBeTruthy();
+  expect(list.queryByRole("button", { name: "New ticket" })).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "Reactivate" }));
+
+  const restored = await scopes.findByRole("button", { name: project.name });
+  expect(restored.getAttribute("aria-current")).toBe("page");
+  expect(list.queryByText("Archived")).toBeNull();
+  await waitFor(() =>
+    expect(listProjects.mock.results.some(({ type }) => type === "throw")).toBe(
+      true,
+    ),
+  );
+  expect(document.activeElement).toBe(
+    list.getByRole("button", { name: "Filters" }),
+  );
+});
+
+test("Settings renders the registered providers' display data as text and an isolated icon", async () => {
+  await renderReviewApp({
+    list_sources: [githubSource, beaconSource],
+    source_check_connection: () => {
+      throw { code: "unauthenticated", message: "Signed out", fields: [] };
+    },
+    source_configuration_summary: [
+      { text: "Imports issues for ", emphasis: false },
+      { text: "PLATFORM", emphasis: true },
+      { text: ".", emphasis: false },
+    ],
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+  );
+  const heading = await screen.findByRole("heading", {
+    name: "Beacon Tracker",
+  });
+  expect(
+    await screen.findByText("Open Beacon Console and sign in."),
+  ).toBeTruthy();
+  expect(screen.getByText("Use a Beacon team key.")).toBeTruthy();
+  expect(
+    screen.getByText("Routine sync only reads from Beacon Tracker."),
+  ).toBeTruthy();
+  expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
+    "value",
+    "PLATFORM",
+  );
+  expect((await screen.findByTestId("source-readback")).textContent).toBe(
+    "Imports issues for PLATFORM.",
+  );
+  const icon = heading.closest("header")?.querySelector("svg");
+  expect(icon?.querySelector("image")?.getAttribute("href")).toBe(
+    `data:image/svg+xml,${encodeURIComponent(beaconIcon)}`,
+  );
+  expect(icon?.querySelector("script")).toBeNull();
+});
+
+test("a new connection can be configured while the shared source list is refreshing", async () => {
+  const available = { ...beaconSource, saved: null, next_id: "beacon" };
+  const source = {
+    id: "beacon",
+    name: "Work tracker",
+    provider: "beacon",
+    account: "demo",
+    config: { team: "PLATFORM" },
+    saved_at: "2026-02-01T00:00:00Z",
+  };
+  const preview = {
+    provider: "beacon",
+    account: "demo",
+    matched: 0,
+    complete: true,
+    issues: [],
+  };
+  const readAfterSave = vi.fn(() => new Promise(() => {}));
+  let saved = false;
+  await renderReviewApp({
+    list_sources: () => (saved ? readAfterSave() : [available]),
+    source_check_connection: { account: "demo" },
+    source_preview: preview,
+    save_source: () => {
+      saved = true;
+      return { source, preview };
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  // A source with no connection yet is a row like any other; its page connects it.
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+  );
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: source.config.team },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByText(/No open issues match these rules/);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(readAfterSave).toHaveBeenCalled());
+  expect(await screen.findByText("Saved configuration")).toBeTruthy();
+});
+
+test("a legacy project offers the detected remote in its header and lets you dismiss it", async () => {
+  await renderReviewApp({
+    list_projects: [projectForRemote],
+    detect_project_remote: { suggested: "github.com/acme/api", candidates: [] },
+  });
+  const sidebar = within(
+    screen.getByRole("navigation", { name: "Project scopes" }),
+  );
+  fireEvent.click(await sidebar.findByRole("button", { name: "API repo" }));
+  await screen.findByText("Detected github.com/acme/api.");
+  fireEvent.click(screen.getByRole("button", { name: "Set as remote?" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Edit project" }),
+  );
+  expect(
+    dialog.getByRole("textbox", { name: "Project remote" }),
+  ).toHaveProperty("value", "github.com/acme/api");
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Dismiss Project remote note" }),
+  );
+  expect(screen.queryByRole("button", { name: "Set as remote?" })).toBeNull();
+});
+
+test("setting up the source from a project pre-fills discovery and resumes backfill review after save", async () => {
+  const project = { ...projectForRemote, remote: "github.com/acme/api" };
+  let saved = false;
+  let archived = false;
+  const rule = { repository: project.remote, assignee: null, labels: [] };
+  const available = githubIntegration();
+  const configured = {
+    ...available.repositories[0]!,
+    ...rule,
+    project: { id: project.id, name: project.name },
+  };
+  const discovery = {
+    provider: "github",
+    account: "octo",
+    matched: 1,
+    complete: true,
+    issues: [],
+  };
+  await renderReviewApp({
+    list_projects: () => [{ ...project, archived }],
+    list_sources: [githubSource],
+    get_github_integration: () => ({
+      ...available,
+      repositories: saved ? [configured] : [],
+    }),
+    project_source_candidates: [
+      {
+        source: "github",
+        provider: "github",
+        connection_id: null,
+        name: "GitHub",
+      },
+    ],
+    preview_connect_source: () => ({
+      project_id: project.id,
+      project_remote: project.remote,
+      provider: "github",
+      connection_id: null,
+      repository: "acme/api",
+      source: saved ? "already_listed" : "add_repository",
+      tickets: ["T-ABCDE"],
+      fingerprint: saved ? "backfill" : "setup",
+    }),
+    source_options: [],
+    preview_github_repository: discovery,
+    save_github_repository: () => {
+      saved = true;
+      return configured;
+    },
+  });
+  const sidebar = within(
+    screen.getByRole("navigation", { name: "Project scopes" }),
+  );
+  fireEvent.click(await sidebar.findByRole("button", { name: "API repo" }));
+  await screen.findByText("Issues from this repository aren't being imported.");
+  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add repository…" }),
+  );
+  const setup = within(
+    await screen.findByRole("dialog", { name: "Add a repository" }),
+  );
+  expect(setup.getByText(project.remote)).toBeTruthy();
+  fireEvent.click(setup.getByRole("button", { name: "Preview matches" }));
+  await setup.findByRole("region", { name: "Preview" });
+  fireEvent.click(setup.getByRole("button", { name: "Add repository" }));
+  const review = within(
+    await screen.findByRole("dialog", { name: "Connect project to GitHub" }),
+  );
+  expect(await review.findByText("Link 1 existing ticket")).toBeTruthy();
+  expect(review.queryByText(/Import issues from/)).toBeNull();
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command, args]) =>
+        command === "preview_connect_source" && args?.projectId === project.id,
+    ).length,
+  ).toBeGreaterThan(1);
+  expect(bridge.invoke).toHaveBeenCalledWith("preview_connect_source", {
+    source: "github",
+    projectId: project.id,
+  });
+  expect(bridge.invoke).toHaveBeenCalledWith("preview_github_repository", {
+    rule,
+  });
+  expect(bridge.invoke).toHaveBeenCalledWith("save_github_repository", {
+    rule,
+  });
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "connect_source"),
+  ).toBe(false);
+
+  archived = true;
+  await screen.findByRole("button", { name: "Reactivate" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Connect project to GitHub" }),
+    ).toBeNull(),
+  );
+  archived = false;
+  await sidebar.findByRole("button", { name: "API repo" });
+  expect(
+    screen.queryByRole("dialog", { name: "Connect project to GitHub" }),
+  ).toBeNull();
+});
+
+test("a known ticket keeps its saved wrapped title and body while a fresh detail read is pending", async () => {
+  const ticket = bulkTicket(1, {
+    title:
+      "A wrapped title from the existing list that needs several lines in a narrow document column",
+    body: "The saved body remains readable while the detail read is pending.",
+  });
+  let resolve!: (value: unknown) => void;
+  await renderReviewApp({
+    find_tickets: [ticket],
+    show_ticket: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /A wrapped title from the existing list/,
+    }),
+  );
+  const title = screen.getByRole("textbox", { name: "Title" });
+  expect(title).toHaveProperty("value", ticket.title);
+  expect(title).toHaveProperty("disabled", true);
+  expect(screen.getByText(ticket.body)).toBeTruthy();
+  const document = title.closest(".detail-content")!;
+  expect(document.hasAttribute("inert")).toBe(true);
+  expect(
+    screen.getByText("Loading the latest ticket. Showing its saved copy."),
+  ).toBeTruthy();
+  await act(async () => {
+    resolve(ticket);
+  });
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    ticket.title,
+  );
+  expect(
+    screen.getByRole("textbox", { name: "Title" }).closest(".detail-content"),
+  ).toBe(document);
+  expect(document.hasAttribute("inert")).toBe(false);
+});
+
+test("Source refresh and its persisted failure keep raw diagnostics behind Details", async () => {
+  const raw = "RAW-SOURCE-TRANSPORT-0xdead";
+  const ticket = bulkTicket(1, {
+    source: {
+      ...reviewSource,
+      last_error: { code: "unavailable", message: raw },
+    },
+  });
+  await renderReviewApp({
+    find_tickets: [ticket],
+    show_ticket: ticket,
+    list_sources: [reviewSourceEntry],
+    refresh_sources: {
+      imported: [],
+      updated: [],
+      unchanged: 0,
+      failures: [
+        {
+          provider: "github",
+          reference: "T-KQ1",
+          code: "unavailable",
+          message: raw,
+        },
+      ],
+      refreshed_at: "2026-02-02T00:00:00Z",
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Explain read-only description",
+    }),
+  );
+  expect(screen.queryByText(raw)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await act(async () => {});
+  const failure = screen.getByRole("alert");
+  expect(failure.textContent).toContain("Saved content is unchanged");
+  expect(failure.textContent).not.toContain(raw);
+  fireEvent.click(within(failure).getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+});
+
+test("Automation settings retain the known switch state while Details owns diagnostics", async () => {
+  const raw = "RAW-AUTOMATION-SETTING-0xdead";
+  await renderReviewApp({
+    start_at_login: true,
+    automation_list: [],
+    set_start_at_login: () => {
+      throw new Error(raw);
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("navigation", { name: "Settings sections" }),
+    ).getByRole("button", { name: /^Automations/ }),
+  );
+  const toggle = await screen.findByRole("switch", {
+    name: "Start ticketd when you sign in",
+  });
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+  fireEvent.click(toggle);
+  await act(async () => {});
+  // The refused change leaves the known state, and the raw text waits in Details.
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("alert").textContent).not.toContain(raw);
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+});
+
+test("a ticket run failure retains the run and retries its same action with raw text only in Details", async () => {
+  let fail = true;
+  const raw = "RAW-RUN-ACTION-0xdead";
+  const ticket = bulkTicket(1);
+  const run = {
+    id: "run-review",
+    automation_id: "automation-review",
+    automation_name: "Review changes",
+    status: "needs_attention",
+    reason: "Review the outcome",
+    needs_you: true,
+    answer: null,
+    automation_deleted: false,
+    ticket: { id: "1", reference: "T-KQ1", title: "First" },
+    created_at: "2026-11-16T00:00:00Z",
+  };
+  await renderReviewApp({
+    find_tickets: [ticket],
+    show_ticket: ticket,
+    automation_run_list_for_ticket: [run],
+    automation_run_dismiss: () => {
+      if (fail) throw new Error(raw);
+      return null;
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await act(async () => {});
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).not.toContain(raw);
+  fireEvent.click(within(alert).getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => {});
+  expect(
+    bridge.invoke.mock.calls
+      .filter(([cmd]) => cmd === "automation_run_dismiss")
+      .map(([, args]) => args),
+  ).toEqual([{ id: "run-review" }, { id: "run-review" }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an unconfirmed publication hides diagnostics and prevents a blind second publish", async () => {
+  const raw = "RAW-PUBLICATION-TRANSPORT-0xdead";
+  const ticket = bulkTicket(1);
+  await renderReviewApp({
+    find_tickets: [ticket],
+    show_ticket: ticket,
+    list_sources: [reviewSourceEntry],
+    preview_publication: {
+      reference: "T-KQ1",
+      provider: "github",
+      provider_name: "GitHub",
+      destination: "acme/api",
+      destinations: ["acme/api"],
+      title: "First",
+      body: "",
+      fingerprint: "00000000000000a1",
+      eligibility: { kind: "eligible" },
+      attempt: null,
+    },
+    publish_ticket: () => {
+      throw { code: "publication_unresolved", message: raw };
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  await screen.findByRole("textbox", { name: "Title" });
+  await screen.findByRole("button", { name: "Ticket actions" });
+  openMenu("Ticket actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Publish to GitHub…" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Publish T-KQ1 to GitHub",
+  });
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Publish issue" }),
+  );
+  await act(async () => {});
+  const failure = within(dialog).getByRole("alert");
+  expect(failure.textContent).toContain("The issue may already exist");
+  expect(failure.textContent).not.toContain(raw);
+  expect(
+    within(dialog).getByRole("button", { name: "Publish issue" }),
+  ).toHaveProperty("disabled", true);
+  expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(within(failure).getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+  expect(
+    bridge.invoke.mock.calls.filter(([cmd]) => cmd === "publish_ticket"),
+  ).toHaveLength(1);
+});
+
+test("a small Plan reaches a matching member after 250 workspace matches without an unbounded initial read", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  const plan = {
+    id: "late-match-plan",
+    name: "Late match Plan",
+    archived: false,
+  };
+  const member = bulkTicket(301, { title: "Needle member", plan_id: plan.id });
+  const flow = planFlowFixture([member], [[member.reference], [], []]);
+  const matches = Array.from({ length: 301 }, (_, index) => ({
+    id: index === 300 ? member.id : `outside-match-${index}`,
+    kind: "ticket",
+    label:
+      index === 300 ? "T-KQ301 · Needle member" : `Needle outside ${index}`,
+    state: "Todo",
+    trashed: false,
+    activity_detail: false,
+  }));
+  let searches = 0;
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [member];
+      if (command === "plan_flow") return flow;
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [member],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      if (command === "workspace_graph") {
+        const r = args.request as {
+          search: string | null;
+          hydrate_only: boolean;
+          visible_ids: string[];
+          cursor: string | null;
+        };
+        const offset = Number(r.cursor ?? 0);
+        if (r.search && !r.hydrate_only) searches++;
+        return {
+          nodes: r.hydrate_only
+            ? matches.filter((n) => r.visible_ids.includes(n.id))
+            : matches.slice(offset, offset + 50),
+          edges: [],
+          node_tags: {},
+          total: 301,
+          omitted: false,
+          omitted_groups: [],
+          next_cursor:
+            !r.hydrate_only && offset + 50 < matches.length
+              ? String(offset + 50)
+              : null,
+        };
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  // Paging is the only change in this test. Keep idle polls from replaying the search.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Late match Plan/ }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+    const card = await screen.findByRole("button", {
+      name: "T-KQ301 Needle member",
+    });
+    card.focus();
+    fireEvent.keyDown(card, { key: "G", shiftKey: true });
+    const graph = await screen.findByRole("region", {
+      name: "Workspace graph",
+    });
+    await within(graph).findByText("1 ticket, 0 Documents");
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.change(screen.getByLabelText("Search"), {
+      target: { value: "Needle" },
+    });
+    await within(graph).findByText(
+      /Some matching items are outside this search window/,
+    );
+    expect(searches).toBeLessThanOrEqual(5);
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+    await within(graph).findByText("1 ticket, 0 Documents");
+    expect(graph.querySelector('[data-id="301"]')).toBeTruthy();
+    fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+    expect(
+      within(graph).getByRole("button", { name: "T-KQ301 · Needle member" }),
+    ).toBeTruthy();
+    expect(searches).toBe(7);
+    expect(
+      within(graph).queryByRole("button", { name: "Load more" }),
+    ).toBeNull();
+  } finally {
+    token.mockRestore();
+  }
+});
+
+test.each(["Plan", "Workspace"])(
+  "%s graph refresh retains its later window, filter, selection and next continuation",
+  async (scope) => {
+    graphAvailability.workspaceGraphEnabled = true;
+    const plan = {
+      id: "revision-window",
+      name: "Revision window",
+      archived: false,
+    };
+    const members = Array.from({ length: 260 }, (_, index) =>
+      bulkTicket(index + 1, {
+        title: `Window member ${index + 1}`,
+        plan_id: plan.id,
+      }),
+    );
+    const flow = planFlowFixture(members, [
+      members.map((ticket) => ticket.reference),
+      [],
+      [],
+    ]);
+    const nodes = members.map((ticket) => ({
+      id: ticket.id,
+      kind: "ticket",
+      label: `${ticket.reference} · ${ticket.title}`,
+      state: "Todo",
+      trashed: false,
+      activity_detail: false,
+    }));
+    let version = 0;
+    const tokenBefore = bridge.token.next;
+    bridge.token.next = () => version;
+    let reads = 0;
+    bridge.invoke.mockImplementation(
+      (command: string, args: Record<string, unknown>) => {
+        if (command === "list_plans") return [plan];
+        if (command === "plan_flow") return flow;
+        if (command === "find_tickets") {
+          const f = args.filter as { offset: number; limit: number };
+          return members.slice(f.offset, f.offset + f.limit);
+        }
+        if (command === "show_plan") {
+          reads++;
+          return {
+            plan,
+            members: args.includeMembers === false ? [] : members,
+            documents: [],
+            counts: counted({ todo: members.length }),
+          };
+        }
+        if (command === "workspace_graph") {
+          const r = args.request as {
+            hydrate_only: boolean;
+            visible_ids: string[];
+            cursor: string | null;
+          };
+          return {
+            nodes: r.hydrate_only
+              ? nodes.filter((n) => r.visible_ids.includes(n.id))
+              : scope === "Workspace"
+                ? nodes.slice(Number(r.cursor ?? 0), Number(r.cursor ?? 0) + 50)
+                : [],
+            edges: [],
+            total: 260,
+            node_tags: {},
+            omitted: false,
+            omitted_groups: [],
+            next_cursor:
+              !r.hydrate_only &&
+              scope === "Workspace" &&
+              Number(r.cursor ?? 0) + 50 < nodes.length
+                ? String(Number(r.cursor ?? 0) + 50)
+                : null,
+          };
+        }
+        return bridgeDefault(command, args);
+      },
+    );
+    try {
+      render(<App />);
+      if (scope === "Plan") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: /^Revision window/ }),
+        );
+        fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Open the full graph" }),
+        );
+      } else
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Workspace graph" }),
+        );
+      const graph = await screen.findByRole("region", {
+        name: "Workspace graph",
+      });
+      await within(graph).findByText("119 tickets, 0 Documents");
+      fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Type: All" }), {
+        key: "Enter",
+      });
+      fireEvent.click(await screen.findByRole("option", { name: "Tickets" }));
+      fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+      await act(async () => {});
+
+      fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+      await waitFor(() =>
+        expect(graph.querySelector('[data-id="120"]')).toBeTruthy(),
+      );
+      fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+      const row = within(graph).getByRole("button", {
+        name: "T-KQ120 · Window member 120",
+      });
+      fireEvent.click(row);
+      row.focus();
+      const before = [
+        ...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
+      ].map((n) => n.textContent);
+      const readBefore = reads;
+      version++;
+      await vi.waitFor(() => expect(reads).toBeGreaterThan(readBefore), {
+        timeout: 4000,
+      });
+      await act(async () => {});
+      expect(
+        [...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li")].map(
+          (n) => n.textContent,
+        ),
+      ).toEqual(before);
+      expect(
+        within(graph).getByRole("button", {
+          name: "T-KQ120 · Window member 120",
+        }),
+      ).toBe(row);
+      expect(document.activeElement).toBe(row);
+      expect(
+        within(graph).getByRole("button", { name: "Center here" }),
+      ).toBeTruthy();
+      fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+      await within(graph).findByRole("button", {
+        name: "T-KQ239 · Window member 239",
+      });
+      expect(
+        within(graph).getByRole("button", {
+          name: "T-KQ260 · Window member 260",
+        }),
+      ).toBeTruthy();
+      expect(
+        within(graph).queryByRole("button", {
+          name: "T-KQ1 · Window member 1",
+        }),
+      ).toBeNull();
+    } finally {
+      bridge.token.next = tokenBefore;
+    }
+  },
+);
+
+test.each(["confirmed", "lost reply"])(
+  "publication %s keeps a failed read recoverable without sending another issue",
+  async (outcome) => {
+    const ticket = bulkTicket(1);
+    const raw = "RAW-PUBLISH-READ-OR-REPLY";
+    let published = false;
+    let failRead = true;
+    let writes = 0;
+    const attempt = {
+      id: "publication-followup",
+      reference: "T-KQ1",
+      provider: "github",
+      destination: "acme/api",
+      title: "First",
+      body: "",
+      state: "succeeded",
+      started_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      failure: null,
+      issue: null,
+    };
+    await renderReviewApp({
+      find_tickets: [ticket],
+      list_sources: [reviewSourceEntry],
+      show_ticket: () => {
+        if (published && failRead) throw new Error(raw);
+        return ticket;
+      },
+      preview_publication: {
+        reference: "T-KQ1",
+        provider: "github",
+        provider_name: "GitHub",
+        destination: "acme/api",
+        destinations: ["acme/api"],
+        title: "First",
+        body: "",
+        fingerprint: "00000000000000a1",
+        eligibility: { kind: "eligible" },
+        attempt: null,
+      },
+      publish_ticket: () => {
+        writes++;
+        published = true;
+        if (outcome === "lost reply") throw new Error(raw);
+        return { attempt, replayed: false };
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+    await screen.findByRole("button", { name: "Ticket actions" });
+    openMenu("Ticket actions");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Publish to GitHub…" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Publish T-KQ1 to GitHub",
+    });
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Publish issue" }),
+    );
+    await act(async () => {});
+    expect(
+      within(dialog)
+        .queryByRole("button", { name: "Publish issue" })
+        ?.hasAttribute("disabled") ?? true,
+    ).toBe(true);
+    expect(
+      within(dialog).getByText(
+        outcome === "confirmed"
+          ? "Publication confirmed."
+          : "The outcome is not known.",
+      ),
+    ).toBeTruthy();
+    const check = within(dialog).getByRole("button", {
+      name: "Check saved state",
+    });
+    fireEvent.click(check);
+    await act(async () => {});
+    const alerts = within(dialog).getAllByRole("alert");
+    expect(alerts.every((a) => !a.textContent?.includes(raw))).toBe(true);
+    fireEvent.click(
+      within(dialog).getAllByRole("button", { name: "Details" })[0]!,
+    );
+    expect(screen.getByText(raw)).toBeTruthy();
+    expect(writes).toBe(1);
+    fireEvent.keyDown(screen.getByText(raw), { key: "Escape" });
+    failRead = false;
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Publish T-KQ1 to GitHub" }),
+      ).toBeNull(),
+    );
+    expect(writes).toBe(1);
+  },
+);
+
+test("Run again remains blocked through pending and failed authoritative reads after a lost reply", async () => {
+  const ticket = bulkTicket(1);
+  const run = {
+    id: "uncertain-run",
+    automation_id: "review",
+    automation_name: "Review",
+    status: "needs_attention",
+    reason: "Review outcome",
+    needs_you: true,
+    answer: null,
+    automation_deleted: false,
+    ticket: { id: "1", reference: "T-KQ1", title: "First" },
+    created_at: "2026-11-16T00:00:00Z",
+  };
+  let writes = 0;
+  let rejectRead: ((reason: unknown) => void) | undefined;
+  let reconcile = false;
+  await renderReviewApp({
+    find_tickets: [ticket],
+    show_ticket: ticket,
+    automation_run_list_for_ticket: () => {
+      if (!writes) return [run];
+      if (reconcile) return [{ ...run, needs_you: false }];
+      return new Promise((_resolve, reject) => {
+        rejectRead = reject;
+      });
+    },
+    automation_run_again: () => {
+      writes++;
+      throw new Error("RAW-LOST-RUN-REPLY");
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1.*First/ }));
+  const again = await screen.findByRole("button", { name: "Run again" });
+  fireEvent.click(again);
+  await waitFor(() => expect(rejectRead).toBeTypeOf("function"));
+  expect(again).toHaveProperty("disabled", true);
+  fireEvent.click(again);
+  expect(writes).toBe(1);
+  await act(async () => {
+    rejectRead!(new Error("RAW-RUN-READ-FAILURE"));
+  });
+  expect(again).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  const check = screen.getByRole("button", { name: "Check saved runs" });
+  expect(
+    screen.getAllByRole("alert").every((a) => !a.textContent?.includes("RAW-")),
+  ).toBe(true);
+  reconcile = true;
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull(),
+  );
+  expect(writes).toBe(1);
+});
+
+test.each(["old first", "new first", "new focus"])(
+  "Document Trash restore handles %s deferred reads without losing or stealing focus",
+  async (order) => {
+    const rows = [
+      { id: "trash-alpha", heading: "Alpha" },
+      { id: "trash-beta", heading: "Beta" },
+    ];
+    const tokenBefore = bridge.token.next;
+    let version = 0;
+    bridge.token.next = () => version;
+    let reads = 0;
+    let resolveOld: ((rows: unknown) => void) | undefined;
+    let resolveNew: ((rows: unknown) => void) | undefined;
+    bridge.invoke.mockImplementation((command: string, args) => {
+      if (command === "trashed_documents") {
+        reads++;
+        if (reads === 1) return rows;
+        return new Promise((resolve) => {
+          if (reads === 2) resolveOld = resolve;
+          else resolveNew = resolve;
+        });
+      }
+      if (command === "set_document_trashed")
+        return {
+          id: "trash-alpha",
+          title: "Alpha",
+          body: "",
+          trashed: false,
+          created_at: "now",
+          updated_at: "now",
+        };
+      return bridgeDefault(command, args);
+    });
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      const nav = await screen.findByRole("button", { name: "Documents" });
+      await user.click(nav);
+      await user.click(await screen.findByRole("button", { name: "Display" }));
+      await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
+      await screen.findByRole("button", { name: "Restore Alpha" });
+      version++;
+      await vi.waitFor(() => expect(resolveOld).toBeTypeOf("function"), {
+        timeout: 4000,
+      });
+      await user.click(screen.getByRole("button", { name: "Restore Alpha" }));
+      await waitFor(() => expect(resolveNew).toBeTypeOf("function"));
+      if (order === "new focus") nav.focus();
+      if (order === "new first") {
+        await act(async () => {
+          resolveNew!([rows[1]]);
+        });
+        await act(async () => {
+          resolveOld!(rows);
+        });
+      } else {
+        await act(async () => {
+          resolveOld!(rows);
+        });
+        await act(async () => {
+          resolveNew!([rows[1]]);
+        });
+      }
+      expect(
+        screen.queryByRole("button", { name: "Restore Alpha" }),
+      ).toBeNull();
+      expect(document.activeElement).toBe(
+        order === "new focus"
+          ? nav
+          : screen.getByRole("button", { name: "Restore Beta" }),
+      );
+    } finally {
+      bridge.token.next = tokenBefore;
+    }
+  },
+);
+
+test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  onTestFinished(() => {
+    bridge.token.next = previousToken;
+  });
+  graphAvailability.workspaceGraphEnabled = true;
+  const plans = Array.from({ length: 12 }, (_, index) => ({
+    id: `late-plan-${index}`,
+    name: `Late Plan ${index}`,
+    archived: false,
+  }));
+  const members = plans.map((plan, index) =>
+    bulkTicket(index + 1, {
+      title: `Needle member ${index}`,
+      plan_id: plan.id,
+    }),
+  );
+  const all = [
+    ...Array.from({ length: 250 }, (_, index) => ({
+      id: `outside-${index}`,
+      kind: "document",
+      label: `Needle outside ${index}`,
+      state: null,
+      trashed: false,
+      activity_detail: false,
+    })),
+    ...members.map((ticket) => ({
+      id: ticket.id,
+      kind: "ticket",
+      label: `${ticket.reference} · ${ticket.title}`,
+      state: "Todo",
+      trashed: false,
+      activity_detail: false,
+    })),
+  ];
+  let planReads = 0;
+  let filterReads = 0;
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans")
+        return args.limit === undefined
+          ? plans
+          : plans.slice(
+              Number(args.offset),
+              Number(args.offset) + Number(args.limit),
+            );
+      if (command === "show_plan") {
+        planReads++;
+        return {
+          plan: plans.find((p) => p.id === args.id),
+          members: [],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      }
+      if (command === "find_tickets") {
+        const f = args.filter as {
+          plan: string | null;
+          offset: number;
+          limit: number;
+        };
+        return (
+          f.plan ? members.filter((t) => t.plan_id === f.plan) : members
+        ).slice(f.offset, f.offset + f.limit);
+      }
+      if (command === "workspace_graph") {
+        const r = args.request as {
+          search: string | null;
+          hydrate_only: boolean;
+          cursor: string | null;
+          visible_ids: string[];
+        };
+        const offset = Number(r.cursor ?? 0);
+        if (r.search && !r.hydrate_only) filterReads++;
+        return {
+          nodes: r.hydrate_only
+            ? all.filter((n) => r.visible_ids.includes(n.id))
+            : all.slice(offset, offset + 50),
+          edges: [],
+          node_tags: {},
+          total: 262,
+          omitted: false,
+          omitted_groups: [],
+          next_cursor:
+            !r.hydrate_only && offset + 50 < all.length
+              ? String(offset + 50)
+              : null,
+        };
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Workspace graph" }),
+  );
+  const graph = await screen.findByRole("region", { name: "Workspace graph" });
+  await within(graph).findByText("Late Plan 7");
+  planReads = 0;
+  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+  fireEvent.change(screen.getByLabelText("Search"), {
+    target: { value: "Needle" },
+  });
+  await within(graph).findByText(
+    /Some matching items are outside this search window/,
+  );
+  expect(planReads).toBeLessThanOrEqual(8);
+  expect(filterReads).toBeLessThanOrEqual(6);
+  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+  fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+  await within(graph).findByText("Late Plan 7");
+  await waitFor(() =>
+    expect(graph.querySelector('[data-id="8"]')).toBeTruthy(),
+  );
+  expect(within(graph).getAllByText("1 ticket, 0 Documents")).toHaveLength(8);
+  const drawn = [
+    ...graph.querySelectorAll(".react-flow__node-card[data-id]"),
+  ].map((n) => n.getAttribute("data-id"));
+  fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+  expect(
+    graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
+  ).toHaveLength(drawn.length);
+  for (let index = 0; index < 8; index++)
+    expect(
+      within(graph).getByRole("button", {
+        name: `T-KQ${index + 1} · Needle member ${index}`,
+      }),
+    ).toBeTruthy();
+  // Finish this filter window, advance to the remaining Plans, then continue
+  // their filter window. No omitted island is stranded behind a discarded cursor.
+  fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(planReads).toBeGreaterThanOrEqual(20));
+  fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+  await within(graph).findByRole("button", {
+    name: "T-KQ12 · Needle member 11",
+  });
+});
+
+test.each([false, true])(
+  "a saturated Workspace island keeps every candidate reachable with an opaque next page (%s)",
+  async (hasNextPage) => {
+    graphAvailability.workspaceGraphEnabled = true;
+    const plan = {
+      id: "saturated-plan",
+      name: "Saturated island",
+      archived: false,
+    };
+    const members = Array.from({ length: 119 }, (_, index) =>
+      bulkTicket(index + 1, {
+        title: `Island member ${index + 1}`,
+        plan_id: plan.id,
+      }),
+    );
+    const documents = Array.from({ length: 119 }, (_, index) => ({
+      id: `island-doc-${index}`,
+      heading: `Island Document ${index}`,
+      trashed: false,
+    }));
+    const islandNodes = [
+      ...members.map((t) => ({
+        id: t.id,
+        kind: "ticket",
+        label: `${t.reference} · ${t.title}`,
+        state: "Todo",
+        trashed: false,
+        activity_detail: false,
+      })),
+      ...documents.map((d) => ({
+        id: d.id,
+        kind: "document",
+        label: d.heading,
+        state: null,
+        trashed: false,
+        activity_detail: false,
+      })),
+    ];
+    const outside = Array.from(
+      { length: hasNextPage ? 90 : 40 },
+      (_, index) => ({
+        id: `candidate-${index}`,
+        kind: "document",
+        label: `Outside Document ${index}`,
+        state: null,
+        trashed: false,
+        activity_detail: false,
+      }),
+    );
+    // Ten current members precede distinct candidates; raw-page positions cannot
+    // be counted from just the identities newly inserted into the drawing.
+    const firstPage = [...islandNodes.slice(0, 10), ...outside.slice(0, 40)];
+    const all = [...islandNodes, ...outside];
+    let reads = 0;
+    let version = 0;
+    const tokenBefore = bridge.token.next;
+    bridge.token.next = () => version;
+    const candidateCursors: (string | null)[] = [];
+    bridge.invoke.mockImplementation(
+      (command: string, args: Record<string, unknown>) => {
+        if (command === "list_plans")
+          return args.limit === undefined || Number(args.offset) === 0
+            ? [plan]
+            : [];
+        if (command === "show_plan") {
+          reads++;
+          return {
+            plan,
+            members: [],
+            documents,
+            counts: counted({ todo: 119 }),
+          };
+        }
+        if (command === "find_tickets") {
+          const f = args.filter as {
+            offset: number;
+            limit: number;
+            plan: string | null;
+          };
+          return f.plan ? members.slice(f.offset, f.offset + f.limit) : [];
+        }
+        if (command === "workspace_graph") {
+          const r = args.request as {
+            hydrate_only: boolean;
+            visible_ids: string[];
+            cursor: string | null;
+          };
+          if (!r.hydrate_only) candidateCursors.push(r.cursor);
+          return {
+            nodes: r.hydrate_only
+              ? all.filter((n) => r.visible_ids.includes(n.id))
+              : r.cursor === "opaque|next:page%"
+                ? outside.slice(40)
+                : firstPage,
+            edges: [],
+            node_tags: {},
+            total: hasNextPage ? 329 : 279,
+            omitted: false,
+            omitted_groups: [],
+            next_cursor:
+              !r.hydrate_only && hasNextPage && r.cursor === null
+                ? "opaque|next:page%"
+                : null,
+          };
+        }
+        return bridgeDefault(command, args);
+      },
+    );
+    try {
+      render(<App />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Workspace graph" }),
+      );
+      const graph = await screen.findByRole("region", {
+        name: "Workspace graph",
+      });
+      await within(graph).findByText("119 tickets, 119 Documents");
+      expect(graph.textContent).toContain("250 items");
+      const reached = new Set<string>();
+      const allReached = new Set<string>();
+      for (let page = 0; page < 6; page++) {
+        const drawn = [...graph.querySelectorAll(".react-flow__node[data-id]")]
+          .map((n) => n.getAttribute("data-id")!)
+          .filter((id) => id === plan.id || all.some((n) => n.id === id));
+        fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+        const rows = [
+          ...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
+        ];
+        expect(rows).toHaveLength(drawn.length);
+        drawn.forEach((id) => allReached.add(id));
+        const visibleCandidates = outside.filter(({ id }) =>
+          drawn.includes(id),
+        );
+        const candidateRows = within(graph).queryAllByRole("button", {
+          name: /^Outside Document /,
+        });
+        expect(
+          candidateRows.map((row) => row.getAttribute("aria-label")).sort(),
+        ).toEqual(visibleCandidates.map(({ label }) => label).sort());
+        visibleCandidates.forEach(({ id }) => reached.add(id));
+        if (page === 1) {
+          const row = within(graph).getByRole("button", {
+            name: "Outside Document 11",
+          });
+          fireEvent.click(row);
+          row.focus();
+          const before = rows.map((r) => r.textContent);
+          const previousReads = reads;
+          version++;
+          await vi.waitFor(() => expect(reads).toBeGreaterThan(previousReads), {
+            timeout: 4000,
+          });
+          await act(async () => {});
+          expect(
+            [...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li")].map(
+              (r) => r.textContent,
+            ),
+          ).toEqual(before);
+          expect(document.activeElement).toBe(row);
+        }
+        const more = within(graph).queryByRole("button", { name: "Load more" });
+        if (!more) break;
+        fireEvent.click(within(graph).getByRole("radio", { name: "Graph" }));
+        fireEvent.click(
+          within(graph).getByRole("button", { name: "Load more" }),
+        );
+        await act(async () => {});
+      }
+      expect(reached.size).toBe(hasNextPage ? 90 : 40);
+      expect(allReached.size).toBe(hasNextPage ? 329 : 279);
+      expect(
+        within(graph).queryByRole("button", { name: "Load more" }),
+      ).toBeNull();
+      expect(
+        candidateCursors.every(
+          (value) => value === null || value === "opaque|next:page%",
+        ),
+      ).toBe(true);
+      expect(candidateCursors.includes("opaque|next:page%")).toBe(hasNextPage);
+      expect(reads).toBeLessThanOrEqual(6);
+    } finally {
+      bridge.token.next = tokenBefore;
+    }
+  },
+  // Rendering full 250-node windows in both modes can take longer on a busy runner.
+  120_000,
+);
+
+test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
+  const due = "2020-01-01T00:00:00Z";
+  await renderReviewApp({
+    inbox: [1, 2].map((id) => ({
+      id,
+      reference: `T-KQ${id}`,
+      title: `Scroll reminder ${id}`,
+      kind: "reminder",
+      from_value: "",
+      to_value: due,
+      timestamp: due,
+      read: false,
+      editing_agent: null,
+    })),
+    reminder: due,
+    set_inbox_read: () => null,
+    find_tickets: [bulkTicket(1), bulkTicket(2)],
+    show_ticket: ({ reference }: { reference: string }) =>
+      bulkTicket(reference === "T-KQ1" ? 1 : 2),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  const first = await screen.findByRole("button", {
+    name: /T-KQ1.*Scroll reminder 1.*Your reminder/,
+  });
+  const second = screen.getByRole("button", {
+    name: /T-KQ2.*Scroll reminder 2.*Your reminder/,
+  });
+  fireEvent.click(first);
+  first.focus();
+  const heading = screen.getByRole("heading", { name: /Needs you/ });
+  const scroller = first.closest(".inbox-body")!;
+  let sectionTop = 4;
+  const geometry = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return {
+        x: 0,
+        y: 0,
+        top: this.tagName === "SECTION" ? sectionTop : 0,
+        left: 0,
+        bottom: 36,
+        right: 392,
+        width: 392,
+        height: 36,
+        toJSON: () => ({}),
+      };
+    });
+  try {
+    for (const position of [-20, 4]) {
+      sectionTop = position;
+      fireEvent.scroll(scroller);
+      expect(document.activeElement).toBe(first);
+      expect(screen.getByRole("heading", { name: /Needs you/ })).toBe(heading);
+      expect(first.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+        "true",
+      );
+    }
+    fireEvent.keyDown(first, { key: "j" });
+    await waitFor(() =>
+      expect(second.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+        "true",
+      ),
+    );
+    expect(document.activeElement).toBe(first);
+  } finally {
+    geometry.mockRestore();
+  }
+});
+
+test.each(["unavailable", "mixed", "none"])(
+  "Plan rows describe %s Ready work using Core availability",
+  async (state) => {
+    const plan = {
+      id: "source-next-plan",
+      name: "Source availability",
+      archived: false,
+    };
+    const unavailable = bulkTicket(3, {
+      title: "Unavailable Ready work",
+      plan_id: plan.id,
+      availability: state === "none" ? "Blocked" : "Ready",
+      source: {
+        ...reviewSource,
+        unavailable: {
+          code: "offline",
+          message: "The source is offline.",
+          since: "2026-11-16T00:00:00Z",
+        },
+      },
+    });
+    const usable = bulkTicket(2, {
+      title: "Available Ready work",
+      plan_id: plan.id,
+      availability: "Ready",
+    });
+    const members = state === "mixed" ? [unavailable, usable] : [unavailable];
+    await renderReviewApp({
+      list_plans: [plan],
+      find_tickets: members,
+      show_plan: {
+        plan,
+        members: [],
+        documents: [],
+        counts: counted({ todo: members.length }),
+        work_summary: {
+          ready: state === "none" ? 0 : members.length,
+          blocked: state === "none" ? 1 : 0,
+          wrap_up: false,
+          updated_at: null,
+          latest_activity_at: null,
+        },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Plans" }));
+    const cards = await screen.findByRole("list", { name: "Active Plans" });
+    expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
+    const stateLabel =
+      state === "none" ? "1 blocked" : `${members.length} ready`;
+    expect(await within(cards).findByText(stateLabel)).toBeTruthy();
+    expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
+  },
+);

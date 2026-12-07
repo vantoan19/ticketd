@@ -23,6 +23,9 @@
 .plan-overview-title {
   font-weight: 500;
 }
+.plan-overview-title[data-archived] {
+  color: var(--muted-foreground);
+}
 :where([data-width~="max-600"]) .plan-overview-title {
   font-size: var(--text-title);
   line-height: var(--text-title-line);
@@ -33,8 +36,8 @@
   box-shadow: none;
 }
 .plan-overview-progress-line {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
 }
 .plan-overview-progress-count {

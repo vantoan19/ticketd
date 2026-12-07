@@ -2,6 +2,18 @@
 # uses the default profile. The tests are IO-bound (they create temporary Workspaces and
 # processes), so the CI profile is tuned from measured runs; see docs/agents/quality.md.
 
+experimental = ["setup-scripts"]
+
+[scripts.setup.workspace-template]
+# Allocates a unique per-run temp path for TICKETD_TEST_TEMPLATE_DB via $NEXTEST_ENV.
+# The first test process builds the empty Workspace from format::LADDER into that file once;
+# every other process in the run clones it instead of replaying all migration steps.
+command = ["node", "scripts/nextest-workspace-template.mjs"]
+
+[[profile.default.scripts]]
+filter = 'rdeps(ticketd-core)'
+setup = 'workspace-template'
+
 [profile.ci]
 # A flaky test must stay visible (#533), so a failure is never retried into a pass.
 retries = 0
@@ -13,8 +25,13 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 junit.path = "junit.xml"
 
 [[profile.ci.overrides]]
+# Start the 32-second workspace-lock drain tests at t=0 so they never form a late shard tail.
+filter = 'package(=ticketd-chat-host) & test(/drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock/)'
+priority = 100
+
+[[profile.ci.overrides]]
 # These Windows fixtures launch gh or Node subprocesses with fixed deadlines.
 # Reserve all test slots while each fixture runs to avoid contention from other tests.
 platform = 'cfg(windows)'
-filter = 'package(=ticketd-cli) & (binary(=source_command) | binary(=source_extension) | binary(=pull_request_context))'
+filter = 'package(=ticketd-cli) & (test(/^source_command::/) | test(/^source_extension::/) | test(/^pull_request_context::/))'
 threads-required = "num-test-threads"

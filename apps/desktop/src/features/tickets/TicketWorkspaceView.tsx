@@ -70,6 +70,8 @@ const DETAIL_PANEL_STYLE = {
 const STACK_MIN_WIDTH = 880;
 /** The width that fits the list and two tickets (300 + 2 x 440); narrower, the list steps aside. */
 const BESIDE_THREE_MIN_WIDTH = 1180;
+/** The Plan Overview keeps its two columns down to a 1080px window's panel (a 326px rail leaves the record 480px). */
+const PLAN_SPLIT_MIN_WIDTH = 800;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
 
 /**
@@ -149,6 +151,7 @@ export function TicketWorkspaceView({
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const roomForThree = !useNarrowPane(workspaceRef, BESIDE_THREE_MIN_WIDTH);
+  const overviewNarrow = useNarrowPane(workspaceRef, PLAN_SPLIT_MIN_WIDTH);
   // Overview and Flow are scoped to one visit. List and Board use the layout
   // the Plan was given, else the shared preference.
   const planScope = workspace.trash ? "" : workspace.navigation.plan;
@@ -868,6 +871,7 @@ export function TicketWorkspaceView({
                       activityVisible={!expanded && !(narrow && narrowDetail)}
                       onActivitySeen={reportPlanActivity}
                       header={besideList ? planHeader : null}
+                      narrow={overviewNarrow}
                       onScroll={workspace.rememberOverview}
                       selected={selected}
                       onOpen={(reference, trigger) => {

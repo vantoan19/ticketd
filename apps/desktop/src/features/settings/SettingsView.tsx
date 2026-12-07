@@ -23,6 +23,7 @@ import { AgentsPage } from "@/features/settings/pages/AgentsPage";
 import { AgentSkillsPage } from "@/features/settings/pages/AgentSkillsPage";
 import { AppearancePage } from "@/features/settings/pages/AppearancePage";
 import { AttentionPage } from "@/features/settings/pages/AttentionPage";
+import { QuickCapturePage } from "@/features/settings/pages/QuickCapturePage";
 import { AutomationsPage } from "@/features/settings/pages/AutomationsPage";
 import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
 import { CommandLinePage } from "@/features/settings/pages/CommandLinePage";
@@ -72,6 +73,7 @@ export function SettingsView({
   onProjectLinked,
   syncSetupProvider,
   sourceControlTarget,
+  instructionProjectId,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -79,6 +81,7 @@ export function SettingsView({
   /** Preselects storage when Settings was opened from Workspace sync setup. */
   syncSetupProvider?: SyncProvider | undefined;
   sourceControlTarget?: SourceControlTarget | undefined;
+  instructionProjectId?: string | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -180,6 +183,7 @@ export function SettingsView({
       {selected === "setup" && <SetupPage />}
       {selected === "appearance" && <AppearancePage />}
       {selected === "attention" && <AttentionPage />}
+      {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}
       {selected === "backups-export" && (
@@ -195,7 +199,10 @@ export function SettingsView({
         <AgentsPage onOpen={(id) => onSelect?.(agentPageId(id))} />
       )}
       {selected === "instructions" && (
-        <InstructionsPage key={recoveryGeneration} />
+        <InstructionsPage
+          key={`${recoveryGeneration}:${instructionProjectId ?? ""}`}
+          initialProjectId={instructionProjectId}
+        />
       )}
       {selected.startsWith("agent:") && (
         <AgentPage

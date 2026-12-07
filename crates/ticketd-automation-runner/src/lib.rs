@@ -349,6 +349,17 @@ impl Runner {
     /// the outcome its turn reports afterwards is refused, so nothing waits for it.
     /// With Chat off there is no agent to close, and only the record changes.
     pub async fn stop_run(&self, run_id: &str) -> Result<AutomationRun, Error> {
+        if let Ok(host) = (self.inner.host)()
+            && let Some(run) = host
+                .stop_live_automation_run(run_id)
+                .await
+                .map_err(|error| match error {
+                    HostError::Core(error) => error,
+                    error => Error::AutomationRun(error.to_string()),
+                })?
+        {
+            return Ok(run);
+        }
         let (run, chats) = (self.inner.open_workspace)()?.stop_automation_run(run_id)?;
         self.interrupt(&chats).await;
         Ok(run)

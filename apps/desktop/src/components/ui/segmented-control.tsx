@@ -13,6 +13,8 @@ export type SegmentedOption<T extends string> = {
   count?: number;
   /** Marks the option with an attention dot; these words say why to a screen reader. */
   attention?: string;
+  /** Marks the option with the 6px unread dot, the way a New update is marked; these words say why to a screen reader. */
+  unread?: string;
   disabled?: boolean;
   title?: string;
 };
@@ -116,6 +118,12 @@ export function SegmentedControl<T extends string>({
           {option.icon}
           <span className="truncate">{option.label}</span>{" "}
           {option.count !== undefined && <Count>{option.count}</Count>}
+          {option.unread && (
+            <>
+              <StatusDot tone="unread" size={6} />
+              <span className="sr-only">, {option.unread}</span>
+            </>
+          )}
           {option.attention && (
             <>
               <StatusDot tone="attention" size={6} />

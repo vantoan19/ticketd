@@ -7,6 +7,7 @@ import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
@@ -105,9 +106,12 @@ const failureSchema = z.object({
     "stale",
     "gone",
     "failed",
+    "workspace_locked",
     "project_archived",
     "worktree_selection_required",
+    "document_source_not_saved",
     "contact_lost",
+    "unconfirmed",
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema
@@ -470,6 +474,16 @@ export function createHostChatClient(
     stop: (id) => run("chat_stop", { chatId: id }),
     stopSubAgent: (id, subAgent) =>
       run("chat_stop_sub_agent", { chatId: id, subAgent }),
+    stopBackgroundTask: (id, task) =>
+      run("chat_stop_background_task", { chatId: id, taskId: task }),
+    backgroundTaskOutput: async (id, task, offset) =>
+      backgroundTaskOutputSchema.parse(
+        await call("chat_background_task_output", {
+          chatId: id,
+          taskId: task,
+          offset: offset ?? null,
+        }),
+      ),
     sendSubAgent: (id, subAgent, text) =>
       run("chat_send_sub_agent", { chatId: id, subAgent, text }),
     answer: (id, requestId, answer) =>
@@ -508,6 +522,13 @@ export function createHostChatClient(
       run("chat_set_link", { chatId: id, link, present: true }),
     removeLink: (id, link) =>
       run("chat_set_link", { chatId: id, link, present: false }),
+    setSubAgentTicketLink: (chatId, subAgentId, ticketId, present) =>
+      run("chat_set_sub_agent_ticket_link", {
+        chatId,
+        subAgentId,
+        ticketId,
+        present,
+      }),
     resume: (id, history) => run("chat_resume", { chatId: id, history }),
     changeSetting: async (id, setting, value) =>
       settingChangeSchema.parse(
@@ -532,12 +553,26 @@ export function createHostChatClient(
         .nullable()
         .parse(await call("chat_step_output", { chatId: id, toolId })),
     openFolder: (id) => run("chat_open_folder", { chatId: id }),
-    saveAsDocument: async (id, responseId, title) =>
+    saveAsDocument: async (id, itemId, title, selection) =>
       z.string().parse(
         await call("chat_save_as_document", {
           chatId: id,
-          responseId,
+          itemId,
           title,
+          selection:
+            selection.kind === "response"
+              ? {
+                  kind: selection.kind,
+                  text: selection.text,
+                  ...(selection.sourceIds && {
+                    source_ids: [...selection.sourceIds],
+                  }),
+                }
+              : {
+                  kind: selection.kind,
+                  steps: selection.steps,
+                  explanation: selection.explanation,
+                },
         }),
       ),
     suggestions: async (folder, linked) =>

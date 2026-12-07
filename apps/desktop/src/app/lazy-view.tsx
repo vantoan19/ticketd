@@ -9,6 +9,13 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { describeFailure } from "@/lib/api/describe-failure";
 
+const registeredPreloads: Array<() => Promise<void>> = [];
+
+/** Preloads every `lazyView` registered in this module graph (used by App integration tests). */
+export async function preloadAllLazyViews(): Promise<void> {
+  await Promise.all(registeredPreloads.map((preload) => preload()));
+}
+
 /**
  * A view whose module loads when it first renders, or earlier through
  * `preload`. A loaded view renders at once, without suspending; until then
@@ -23,6 +30,7 @@ export function lazyView<P extends object>(
     load().then((view) => {
       loaded = view;
     });
+  registeredPreloads.push(preload);
   const Pending = lazy(async () => {
     await preload();
     return { default: loaded as ComponentType<P> };

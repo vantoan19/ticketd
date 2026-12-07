@@ -64,7 +64,8 @@
           "stop": true,
           "resume": false,
           "direct_message": false
-        }
+        },
+        "linked_tickets": []
       }
     ]
   },

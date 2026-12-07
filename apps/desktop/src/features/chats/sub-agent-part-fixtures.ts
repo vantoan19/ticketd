@@ -299,6 +299,7 @@ export function subAgentPartFixtures(now = Date.now()) {
       chat: {
         restart_notice: {
           sub_agents: [agentOf("bypass"), agentOf("tests")],
+          background_tasks: [],
           resume: true,
         },
       },
@@ -313,6 +314,7 @@ export function subAgentPartFixtures(now = Date.now()) {
               note: {
                 kind: "lost_sub_agents",
                 sub_agents: [agentOf("bypass"), agentOf("tests")],
+                background_tasks: [],
                 text: "From ticketd: these sub-agents were running when ticketd quit and are not running now: Find limiter bypasses, Check limiter test coverage. You can resume them.",
               },
             }

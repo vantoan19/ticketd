@@ -53,17 +53,44 @@ const platforms = (version) => [
 const documents = [
   ["LICENSE", "LICENSE"],
   ["THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"],
-  ["docs/install.md", "INSTALL.md"],
 ];
+
+const installSource = "apps/docs/content/docs/install.mdx";
+const installOutput = "INSTALL.md";
+const docsOrigin = "https://ticketd.dev";
 
 export const checksumFile = "SHA256SUMS";
 
 // Byte order, as `sort` in the C locale and `shasum` listings use.
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Converts apps/docs/content/docs/install.mdx into standalone Markdown for release bundles. */
+export function renderInstallDoc(mdx) {
+  const match = mdx.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n+/);
+  let title = "Install ticketd";
+  let body = mdx;
+  if (match) {
+    const titleMatch = match[1].match(/^title:\s*(.+?)\s*$/m);
+    if (titleMatch) title = titleMatch[1].replace(/^["']|["']$/g, "");
+    body = mdx.slice(match[0].length);
+  }
+  const rewritten = body.replace(
+    /\]\((\/(?:docs(?:\/[^)]*)?|download(?:\/[^)]*)?))\)/g,
+    (_, path) => `](${docsOrigin}${path})`,
+  );
+  return `# ${title}\n\n${rewritten.trimStart()}`;
+}
+
+export function writeInstallDoc(source, outPath) {
+  const from = join(source, installSource);
+  if (!existsSync(from)) throw new Error(`Missing ${from}`);
+  writeFileSync(outPath, renderInstallDoc(readFileSync(from, "utf8")));
+}
+
 export function releaseAssetNames(version) {
   const names = [
     ...documents.map(([, name]) => name),
+    installOutput,
     "latest.json",
     checksumFile,
   ];
@@ -160,6 +187,7 @@ export function assemble({ version, artifacts, source, out, pubDate }) {
   }
   for (const [from, to] of documents)
     copyRequired(join(source, from), join(out, to));
+  writeInstallDoc(source, join(out, installOutput));
 
   run(process.execPath, [
     join(source, "scripts/generate-latest.mjs"),

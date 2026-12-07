@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { releaseAssetNames } from "./assemble-release.mjs";
+import { releaseAssetNames, renderInstallDoc } from "./assemble-release.mjs";
 
 const script = fileURLToPath(
   new URL("./assemble-release.mjs", import.meta.url),
@@ -102,7 +102,18 @@ test("assembles the release files the v0.1.0 draft had, with matching checksums"
   );
   assert.equal(
     readFileSync(join(out, "INSTALL.md"), "utf8"),
-    readFileSync(join(source, "docs/install.md"), "utf8"),
+    renderInstallDoc(
+      readFileSync(join(source, "apps/docs/content/docs/install.mdx"), "utf8"),
+    ),
+  );
+  assert.doesNotMatch(readFileSync(join(out, "INSTALL.md"), "utf8"), /^---\n/);
+  assert.match(
+    readFileSync(join(out, "INSTALL.md"), "utf8"),
+    /^# Install and update\n\n/,
+  );
+  assert.match(
+    readFileSync(join(out, "INSTALL.md"), "utf8"),
+    /https:\/\/ticketd\.dev\/docs\/concepts\/sync/,
   );
 
   const sums = names

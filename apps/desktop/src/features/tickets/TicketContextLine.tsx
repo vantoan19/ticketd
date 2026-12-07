@@ -57,6 +57,8 @@ import type { Plan } from "@/lib/api/plans";
 import { RailRow } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
+import { LinkedChats } from "@/features/chats/LinkedChats";
+import { useLinkedChats } from "@/features/chats/use-chats";
 import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
@@ -254,6 +256,11 @@ export function TicketContextLine({
     ? `${plan.name}${plan.archived ? " (archived)" : ""}`
     : ticket.plan_id;
   const assignmentName = [projectName, planName].filter(Boolean).join(" / ");
+  const projectFolder = project && !project.archived ? project.path : null;
+  const linkedChats = useLinkedChats({
+    kind: "ticket",
+    id: ticket.id,
+  });
   const blockers = orderBlockers(work);
   const unresolved = blockers.filter((row) => row.unresolved);
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
@@ -370,6 +377,24 @@ export function TicketContextLine({
       ) : (
         <TicketCommandPicker {...picker} scope={scope} trigger={trigger} />
       ),
+    );
+  }
+  if ((linkedChats.list?.chats.length ?? 0) > 0 || linkedChats.list?.error) {
+    addRow(
+      "Chats",
+      <LinkedChats
+        ticket={{
+          id: ticket.id,
+          reference: ticket.reference,
+          title: ticket.title,
+          status: ticket.status,
+          trashed: ticket.trashed,
+        }}
+        folder={projectFolder}
+        chip
+        hideEmpty
+        linked={linkedChats}
+      />,
     );
   }
   if (firstBlocker) {

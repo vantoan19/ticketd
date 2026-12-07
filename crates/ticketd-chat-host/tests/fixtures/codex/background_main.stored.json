@@ -1,0 +1,145 @@
+{
+  "chat": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": null,
+    "harness": "codex",
+    "execution_folder": "/work/chat-1",
+    "folder_managed": false,
+    "archived": false,
+    "trashed": false,
+    "queue_paused": false,
+    "effective_settings": "{\"cliVersion\":\"0.163.0\",\"model\":\"gpt-test\",\"modelProvider\":\"openai\",\"reasoningEffort\":null,\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"user\",\"sandbox\":{\"type\":\"workspaceWrite\"},\"cwd\":\"/work/chat-1\",\"instructionSources\":[\"/work/chat-1/AGENTS.md\"],\"own\":{\"approvalPolicy\":\"on-request\",\"sandboxPolicy\":{\"type\":\"workspaceWrite\"}},\"reopen_with\":{\"permission\":\"own\"}}",
+    "native_session_id": "thr_1",
+    "links": [],
+    "active_turn": null,
+    "seen_through": 0,
+    "read_through": null,
+    "marked_unread": false,
+    "muted": false,
+    "created_at": "2026-11-27T10:00:00.000Z"
+  },
+  "sequence": 16,
+  "items": [
+    {
+      "kind": "message",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "position": 1,
+        "role": "user",
+        "text": "Start a slow command and carry on",
+        "attachments": [],
+        "complete": true,
+        "turn_id": null,
+        "owner": {
+          "kind": "main"
+        },
+        "queued": false,
+        "editing": false,
+        "requires_link_context": false,
+        "attempts": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "intent": "new_turn",
+            "delivery": "acknowledged",
+            "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+            "detail": null,
+            "decision": null,
+            "recorded_at": "2026-11-27T10:00:00.000Z"
+          }
+        ],
+        "created_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "session",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "position": 2,
+        "native_session_id": "thr_1",
+        "origin": "new",
+        "started_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "turn",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+        "position": 3,
+        "native_turn_id": "00000000-0000-4000-8000-000000000005",
+        "state": "completed",
+        "detail": null,
+        "problem": null,
+        "problem_resets_at": null,
+        "ending": "completed",
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "ended_at": "2026-11-27T10:00:00.000Z",
+        "origin": null
+      }
+    },
+    {
+      "kind": "tool",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:exec1",
+        "position": 4,
+        "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+        "owner": {
+          "kind": "main"
+        },
+        "name": "sleep 60; echo ready",
+        "input": "{\"type\":\"commandExecution\",\"id\":\"exec1\",\"pluginId\":null,\"scriptPath\":null,\"command\":\"sleep 60; echo ready\",\"cwd\":\"/work/chat-1\",\"processId\":\"p1\",\"source\":\"unifiedExecStartup\",\"status\":\"inProgress\",\"commandActions\":[]}",
+        "state": "running",
+        "output": "ready\n",
+        "output_truncated": false,
+        "started_at": "2026-11-27T10:00:00.000Z"
+      }
+    },
+    {
+      "kind": "message",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004:msg_01",
+        "position": 5,
+        "role": "assistant",
+        "text": "Started it in the background.",
+        "attachments": [],
+        "complete": true,
+        "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+        "owner": {
+          "kind": "main"
+        },
+        "queued": false,
+        "editing": false,
+        "requires_link_context": false,
+        "attempts": [],
+        "created_at": "2026-11-27T10:00:00.000Z"
+      }
+    }
+  ],
+  "earlier": false,
+  "sub_agents": [],
+  "background_tasks": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001:background-task:thr_1:exec1",
+      "native_id": "thr_1:exec1",
+      "run_id": null,
+      "kind": "command",
+      "owner": null,
+      "tool_id": "00000000-0000-4000-8000-000000000004:exec1",
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+      "state": "running",
+      "stopped_by": null,
+      "stop_reason": null,
+      "title": "sleep 60; echo ready",
+      "command": "sleep 60; echo ready",
+      "summary": null,
+      "output_file": null,
+      "output_preview": "ready\n",
+      "detail": null,
+      "exit_code": null,
+      "payload": "{\"output_bytes\":6}",
+      "position": 6,
+      "started_at": "2026-11-27T10:00:00.000Z",
+      "ended_at": null,
+      "updated_at": "2026-11-27T10:00:00.000Z"
+    }
+  ]
+}

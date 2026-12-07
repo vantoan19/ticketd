@@ -49,12 +49,12 @@ Omit `--parent` to remove the parent.
 
 ## Tags
 
-Tags come from one vocabulary shared across the workspace. They are trimmed and
-lowercased, and adding a tag twice has no effect.
+Tags come from one vocabulary shared across tickets, Documents, and Attachments. They are trimmed and lowercased, and adding a tag twice has no effect. **Tag groups** (such as `Type`) enforce at most one selected tag per item within their scoped collections while staying freely assignable elsewhere (`ticketd tag-groups`).
 
 ```sh
 ticketd add-tag T-RL12 security
 ticketd list --tag security
+ticketd list --tag-group Type bug --tag-group Type design
 ```
 
 ## Projects
@@ -71,7 +71,7 @@ When two tickets describe the same outcome, the canonical ticket carries the wor
 ticketd preview-duplicate T-RL15 T-RL12
 ```
 
-If the preview lists no blocking dependencies, run `ticketd mark-duplicate T-RL15 T-RL12`. When it lists dependencies, review each one. You can move the edge to the canonical ticket, remove it, or keep it on the duplicate. Apply those decisions together in the desktop app or through a [reviewed CLI request](https://github.com/vantoan19/ticketd/blob/main/docs/cli.md#duplicates). A retained Duplicate blocker keeps its dependent waiting.
+If the preview lists no blocking dependencies, run `ticketd mark-duplicate T-RL15 T-RL12`. When it lists dependencies, review each one. You can move the edge to the canonical ticket, remove it, or keep it on the duplicate. Apply those decisions together in the desktop app or through a [reviewed CLI request](/docs/reference/cli#duplicates). A retained Duplicate blocker keeps its dependent waiting.
 
 ## Trash
 

@@ -264,6 +264,8 @@ beforeEach(() => {
         return [];
       case "count_tickets":
       case "plan_flow":
+      case "plan_record":
+      case "plan_record_feed":
         return bridgeDefault(command);
       default:
         return [];
@@ -451,6 +453,14 @@ test.each([
       );
     } else {
       fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
+    }
+    if (archived) {
+      // An archived Plan keeps Reactivate as its one action: no chat starts from it.
+      await screen.findByRole("button", { name: "Reactivate" });
+      expect(
+        screen.queryByRole("button", { name: "Start a chat with this plan" }),
+      ).toBeNull();
+      return;
     }
     const start = await screen.findByRole("button", {
       name: "Start a chat with this plan",
@@ -739,11 +749,13 @@ test("the progress strip has one Tab stop and opens the focused ticket beside it
     name: /T-KQ2.*In review/,
   });
   const ready = within(strip).getByRole("button", { name: /T-KQ3.*Ready/ });
-  const purpose = within(context()).getByRole("button", {
-    name: "Add purpose",
-  });
 
-  act(() => purpose.focus());
+  // The Plan record column now precedes the rail, so enter the strip from
+  // the stop just before it instead of from the Purpose editor.
+  act(() => done.focus());
+  await user.tab({ shift: true });
+  const before = document.activeElement;
+  expect(strip.contains(before)).toBe(false);
   await user.tab();
   expect(document.activeElement).toBe(done);
   await user.tab();
@@ -764,7 +776,7 @@ test("the progress strip has one Tab stop and opens the focused ticket beside it
   expect(document.activeElement).toBe(done);
   await user.keyboard("{End}");
   await user.tab({ shift: true });
-  expect(document.activeElement).toBe(purpose);
+  expect(document.activeElement).toBe(before);
   await user.tab();
   expect(document.activeElement).toBe(done);
   await user.keyboard("{ArrowRight}{Enter}");
@@ -997,6 +1009,18 @@ test("edits the purpose in place in the context line", async () => {
   ]);
 });
 
+/** The control Tab reaches after `from`, in document order. */
+function nextTabbable(from: HTMLElement) {
+  const tabbable = [
+    ...document.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), textarea, select, [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((node) => !node.closest("[hidden], [inert]"));
+  const next = tabbable[tabbable.indexOf(from) + 1];
+  if (!next) throw new Error("nothing follows the Purpose to tab to");
+  return next;
+}
+
 test.each([false, true])(
   "tabbing away from Purpose keeps focus on the next control (edited: %s)",
   async (edited) => {
@@ -1005,11 +1029,10 @@ test.each([false, true])(
     ];
     await openLaunch();
     const overview = within(context());
-    const next = overview.getByRole("button", {
-      name: "Spec: Release specification",
-    });
+    const add = overview.getByRole("button", { name: "Add purpose" });
+    const next = nextTabbable(add);
     const user = userEvent.setup();
-    await user.click(overview.getByRole("button", { name: "Add purpose" }));
+    await user.click(add);
     const field = overview.getByRole("textbox", { name: "Purpose" });
     if (edited) await user.type(field, "Ship safely");
     await user.tab();
@@ -1039,11 +1062,10 @@ test("Purpose keeps Tab focus when an Enter save finishes later", async () => {
 
   await openLaunch();
   const overview = within(context());
-  const next = overview.getByRole("button", {
-    name: "Spec: Release specification",
-  });
+  const add = overview.getByRole("button", { name: "Add purpose" });
+  const next = nextTabbable(add);
   const user = userEvent.setup();
-  await user.click(overview.getByRole("button", { name: "Add purpose" }));
+  await user.click(add);
   await user.type(
     overview.getByRole("textbox", { name: "Purpose" }),
     "Ship safely",
@@ -1275,42 +1297,13 @@ test("a failed Overview refresh retains work and Retry reads the Plan again", as
   expect(overview.getByText("Ship the release")).toBeTruthy();
 });
 
-test("a long purpose expands and the spec opens with a route back to its Plan", async () => {
+test("a long purpose is shown whole, with no fold control", async () => {
   plans[0]!.purpose = "Make the launch safe and easy to verify. ".repeat(4);
-  documents = [
-    { id: "spec", heading: "Release specification", trashed: false },
-  ];
-  const respond = bridge.invoke.getMockImplementation()!;
-  bridge.invoke.mockImplementation((command, args) =>
-    command === "document_row"
-      ? {
-          id: "spec",
-          heading: "Release specification",
-          plans: [{ id: "e1", name: "Launch", archived: false, spec: true }],
-          tickets: [],
-          tags: [],
-        }
-      : respond(command, args),
-  );
-  setPreference("openDocuments", "expanded");
   await openLaunch();
-  const more = within(context()).getByRole("button", { name: "Show more" });
-  expect(more.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(more);
-  const less = within(context()).getByRole("button", { name: "Show less" });
-  expect(less.getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(
-    within(context()).getByRole("button", {
-      name: "Spec: Release specification",
-    }),
-  );
-  await screen.findByRole("heading", { name: "Release specification" });
-  expect(screen.queryByRole("button", { name: "Open Plan Launch" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back to Launch" }));
-  const overview = await screen.findByRole("region", { name: "Launch" });
   expect(
-    within(overview).getByRole("button", { name: "Show less" }),
-  ).toBeTruthy();
+    within(context()).queryByRole("button", { name: "Show more" }),
+  ).toBeNull();
+  expect(within(context()).getByText(plans[0]!.purpose.trim())).toBeTruthy();
 });
 
 test("a first visit records a last look only after leaving the Plan", async () => {

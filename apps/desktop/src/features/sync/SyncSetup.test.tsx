@@ -368,13 +368,14 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   expect(api.reconnect).not.toHaveBeenCalled();
 });
 
-test("a download that replaces the Workspace asks once first and tells the app after it finished", async () => {
+test("a download that replaces the Workspace asks once and reports any replacement warning during first sync", async () => {
   api.status.mockResolvedValue(choosing());
   api.downloadWorkspace.mockResolvedValue({
     ...syncStatus({
       first_sync: { direction: "download", done: 0, total: 245 },
     }),
     safety_backup: "/ticketd/workspace.sqlite3.safety-1.sqlite3",
+    sync_warning: "The final Workspace directory sync failed.",
   });
   const onReplaced = vi.fn(async () => {});
   show(onReplaced);
@@ -405,8 +406,84 @@ test("a download that replaces the Workspace asks once first and tells the app a
     within(dialog).getByRole("button", { name: "Replace Workspace" }),
   );
   await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
+  expect(
+    screen.getByText("The final save to disk could not be confirmed."),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText("The final Workspace directory sync failed."),
+  ).toBeNull();
+  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
+  await revealFailureDetails();
+  expect(
+    screen.getByText("The final Workspace directory sync failed."),
+  ).toBeTruthy();
   expect(api.downloadWorkspace).toHaveBeenCalledWith("folder-1");
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
+});
+
+test("a replacement that cannot load offers its safety backup and keeps the underlying error in Details", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.downloadWorkspace.mockImplementation(real.downloadWorkspace);
+  const safetyBackup = "/ticketd/workspace.sqlite3.safety-1.sqlite3";
+  vi.mocked(invoke).mockRejectedValue({
+    code: "installed_workspace_unavailable",
+    index: null,
+    message: `The replacement Workspace was installed. Accessing it failed (disk error). Safety backup at ${safetyBackup}.`,
+    safety_backup: safetyBackup,
+  });
+  vi.mocked(workspaceClient.reveal).mockResolvedValue(undefined);
+  const onReplaced = vi.fn(async () => {});
+  show(onReplaced);
+
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain(
+    "Couldn't load the replacement Workspace",
+  );
+  expect(failure.textContent).toContain(
+    "This Workspace was replaced. Its safety backup is available.",
+  );
+  expect(failure.textContent).not.toContain("disk error");
+  expect(failure.textContent).not.toContain(safetyBackup);
+  fireEvent.click(
+    within(failure).getByRole("button", { name: /Show in .*: safety backup/ }),
+  );
+  expect(workspaceClient.reveal).toHaveBeenCalledWith(safetyBackup);
+  await revealFailureDetails(failure);
+  expect(failure.textContent).toContain("disk error");
+  expect(failure.textContent).toContain(safetyBackup);
+  // The old Workspace is gone, so its view resets as after any replacement.
+  expect(onReplaced).toHaveBeenCalledTimes(1);
+});
+
+test("a download that fails before installing leaves the Workspace view alone", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.downloadWorkspace.mockImplementation(real.downloadWorkspace);
+  vi.mocked(invoke).mockRejectedValue({
+    code: "workspace_locked",
+    index: null,
+    message: "The Workspace is busy.",
+  });
+  const onReplaced = vi.fn(async () => {});
+  show(onReplaced);
+
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+
+  await screen.findByRole("alert");
+  expect(onReplaced).not.toHaveBeenCalled();
 });
 
 test("Start a separate Workspace is chosen on purpose and uploads this one without replacing it", async () => {

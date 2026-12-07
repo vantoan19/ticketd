@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { FieldError } from "@/components/ui/field";
+import { RevealButton } from "@/components/ui/reveal-button";
 import type { FailureDescription } from "@/lib/api/describe-failure";
+import { withoutVerbatim } from "@/lib/paths";
 
 /**
  * A command that failed (compact error Alert with Details), or a value that
@@ -26,7 +28,17 @@ export function SyncFailure({
       failure={children}
       className="mt-3"
       {...(onRetry && { onRetry })}
-      {...(actions && { actions })}
+      actions={
+        <>
+          {children.safetyBackup && (
+            <RevealButton
+              path={withoutVerbatim(children.safetyBackup)}
+              subject="safety backup"
+            />
+          )}
+          {actions}
+        </>
+      }
     />
   );
 }

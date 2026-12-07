@@ -2,8 +2,12 @@
 
 use super::{Builder, Fixture, HostScript, fixture};
 use crate::attention::Rank;
-use crate::{InteractionAnswer, QuestionAnswer};
-use ticketd_core::{ChatTurnState, DocumentPatch, WriteRequest, WriteResult};
+use crate::{ChatUpdate, InteractionAnswer, QuestionAnswer, Subscription};
+use std::time::Duration;
+use ticketd_core::{
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatRecord, ChatRole, ChatTurnState,
+    DocumentPatch, WriteRequest, WriteResult,
+};
 
 #[tokio::test(start_paused = true)]
 async fn claude_receives_the_guide_in_the_first_user_message() {
@@ -74,8 +78,14 @@ async fn claude_asks_for_a_permission_then_a_question_and_records_both_answers()
         .start();
 
     h.send("Change it").await;
+    let (_, mut subscription) = h.host().attach(h.chat_id()).await.unwrap();
     h.play_to("a permission is pending while output continues")
         .await;
+    wait_for_saved_item(&mut subscription, "streaming text checkpoint", |item| {
+        matches!(item, ChatItem::Message(message)
+            if message.role == ChatRole::Assistant && !message.complete && message.text == "Waiting")
+    })
+    .await;
 
     assert_eq!(h.attention().await.rank, Rank::Approval);
     assert_eq!(
@@ -93,6 +103,12 @@ async fn claude_asks_for_a_permission_then_a_question_and_records_both_answers()
     h.approve().await;
     h.play_to("the permission was answered and a question asked")
         .await;
+    wait_for_saved_item(&mut subscription, "pending question", |item| {
+        matches!(item, ChatItem::Interaction(request)
+            if request.kind == ChatInteractionKind::Question
+                && request.state == ChatInteractionState::Pending)
+    })
+    .await;
 
     assert_eq!(h.attention().await.rank, Rank::Question);
     let history = h.transcript();
@@ -114,12 +130,39 @@ async fn claude_asks_for_a_permission_then_a_question_and_records_both_answers()
     .await;
     h.play_all().await;
     h.finish().await;
+    wait_for_saved_item(&mut subscription, "answered question", |item| {
+        matches!(item, ChatItem::Interaction(request)
+            if request.kind == ChatInteractionKind::Question
+                && request.state == ChatInteractionState::Answered)
+    })
+    .await;
     assert!(
         h.transcript()
             .contains(&"question \"Which scope?\\nWhich files?\" answered".to_owned()),
         "{:?}",
         h.transcript()
     );
+}
+
+async fn wait_for_saved_item(
+    subscription: &mut Subscription,
+    expected: &str,
+    matches: impl Fn(&ChatItem) -> bool,
+) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let update = subscription.next().await.expect("the Chat subscription");
+            if let ChatUpdate::Changes(changes) = update
+                && changes
+                    .iter()
+                    .any(|change| matches!(&change.record, ChatRecord::Item(item) if matches(item)))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the Workspace did not save the {expected}"));
 }
 
 #[tokio::test(start_paused = true)]

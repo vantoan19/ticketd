@@ -53,10 +53,10 @@ const rules = [
   // skills/ticketd/SKILL.md is embedded by ticketd-core (agent_skills.rs).
   { match: startsWith("skills/"), ...RUST },
   // A Rust test parses the examples in this document (tests/sync_files.rs).
-  { match: oneOf("docs/sync-file-format.md"), ...RUST },
+  { match: oneOf("docs/contracts/sync-file-format.md"), ...RUST },
   // The source extension tests compare this schema with the generated contract.
   {
-    match: oneOf("docs/source-extensions/contract-2.schema.json"),
+    match: oneOf("docs/contracts/source-extensions/contract-2.schema.json"),
     ...RUST,
   },
   // The docs site includes this file (apps/docs/content/docs/reference/glossary.mdx).

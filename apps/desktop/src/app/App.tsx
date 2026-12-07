@@ -44,6 +44,7 @@ import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
 import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
+import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
 import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
 import {
@@ -71,7 +72,6 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { WindowBar } from "@/components/layout/WindowBar";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { UpdatePrompt } from "@/features/updates/UpdatePrompt";
 import {
@@ -106,6 +106,7 @@ import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   SettingsNavigation,
   type NavigateSettings,
+  type SettingsTarget,
   type SourceControlTarget,
 } from "@/lib/settings-navigation";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -335,17 +336,20 @@ function AppContent() {
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
+  const [instructionProjectId, setInstructionProjectId] = useState<string>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (
-      page: SettingsPageId | LegacySettingsPageId,
-      target?: SourceControlTarget,
-    ) => {
+    (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
       const nextPage = resolveSettingsPage(page);
       setSettingsPage(nextPage);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
-        nextPage === "source-control" ? target : undefined,
+        nextPage === "source-control" && target && "githubHost" in target
+          ? target
+          : undefined,
+      );
+      setInstructionProjectId(
+        nextPage === "instructions" ? target?.projectId : undefined,
       );
     },
     [],
@@ -902,6 +906,27 @@ function AppContent() {
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
+  useQuickCaptureBridge({
+    activeProjectId:
+      scopedProject && !scopedProject.archived ? scopedProject.id : null,
+    onOpenTicket: (ref) => {
+      void reportChange();
+      openExternal(ref);
+      nav.openRecord("tickets", { key: ticketsKey, record: ref });
+    },
+    onOpenDocument: (id) => {
+      void reportChange();
+      setDocumentTarget({ id, key: ++documentTargetKey.current });
+      nav.openRecord("documents", { record: id });
+    },
+    onOpenChats: () => {
+      openView("chats");
+    },
+    onOpenSettings: (section) => {
+      openView("settings");
+      setSettingsSection(resolveSettingsPage(section));
+    },
+  });
   const sourceProject = projects.find(
     (item) => item.id === projectSource?.projectId,
   );
@@ -1180,7 +1205,6 @@ function AppContent() {
                         >
                           Skip to content
                         </a>
-                        <WindowBar />
                         <StatusLineRegion host={{ current: contentPanel }}>
                           <UpdatePrompt
                             // About already shows the update inline.
@@ -1641,6 +1665,9 @@ function AppContent() {
                                       graphOrigin === null && (
                                         <SettingsView
                                           selected={settingsSection}
+                                          instructionProjectId={
+                                            instructionProjectId
+                                          }
                                           syncSetupProvider={syncSetupProvider}
                                           sourceControlTarget={
                                             sourceControlTarget

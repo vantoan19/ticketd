@@ -23,9 +23,11 @@ proof of concept is more useful than a full database or backup.
 ## Scope
 
 Relevant areas include the desktop's native command boundary, local file and
-attachment access, Markdown rendering, imports/restores, credential handling,
-and GitHub/Google Drive integrations. Report ways untrusted content can cross
-those boundaries or disclose data without the user's intended action.
+attachment access, isolated HTML/PDF previews, Markdown rendering,
+imports/restores, credential handling, GitHub/Linear and out-of-process ticket
+source extensions, Google Drive and S3 Workspace sync, and Native Chat /
+Automation harness supervision. Report ways untrusted content can cross those
+boundaries or disclose data without the user's intended action.
 
 For a third-party vulnerability, notify the upstream maintainer as well when
 appropriate. Explain how ticketd's use of that dependency is affected.

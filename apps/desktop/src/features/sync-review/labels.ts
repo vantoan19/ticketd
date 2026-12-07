@@ -12,6 +12,9 @@ const BODY_LABELS: Partial<Record<RecordKind, string>> = {
 export function fieldLabel(kind: RecordKind, field: string): string {
   if (kind === "workspace_instructions" && field === "guide")
     return "Guide in use";
+  if (kind === "project" && field === "workflow_guide") return "Workflow guide";
+  if (kind === "document" && field === "instruction_mode")
+    return "How it applies";
   if (field === "body") return BODY_LABELS[kind] ?? "Text";
   const words = field.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -63,5 +66,6 @@ export function conflictLabel(
   const what = inner === "body" ? "text" : inner.replaceAll("_", " ");
   if (section.kind === "evidence")
     return `Implementation evidence${section.name ? ` “${section.name}”` : ""}: ${what}`;
+  if (section.kind === "plan_event") return `Plan event: ${what}`;
   return `Activity${section.reported_at ? ` from ${dayLabel(section.reported_at, now)}` : ""}: ${what}`;
 }

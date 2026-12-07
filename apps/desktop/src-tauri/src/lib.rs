@@ -4,6 +4,7 @@ mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
 mod automation_runner;
+mod background_task_output;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
@@ -18,23 +19,34 @@ mod drive_commands;
 mod folder_probe;
 mod github_commands;
 mod html_preview;
+mod instruction_commands;
 mod notification_permission;
+mod plan_record_commands;
 mod pull_request_refresh;
+mod quick_capture;
+mod quick_capture_prefs;
+mod quick_capture_uploads;
 mod restore_points;
 #[cfg(test)]
 mod runtime_trace;
 mod s3_commands;
 mod s3_storage;
+mod screen_capture;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
 mod ticket_agents;
 mod ticket_credit;
+mod tray;
 mod updates;
+mod upgrade_progress;
 mod usage_scheduler;
 mod wake;
 mod webview_report;
 mod workspace_session;
+#[cfg(test)]
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
 mod worktree_storage_commands;
 
 use ticketd_core::{
@@ -61,6 +73,8 @@ pub(crate) struct BridgeFailure {
     /// For `batch_operation`, the kind of the rejected operation's failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safety_backup: Option<String>,
     message: String,
 }
 
@@ -74,6 +88,7 @@ impl BridgeFailure {
             code,
             index: None,
             cause: None,
+            safety_backup: None,
             message,
         }
     }
@@ -135,7 +150,12 @@ impl From<ticketd_core::Error> for BridgeFailure {
                 code: "batch_operation",
                 index: Some(index),
                 cause: Some(source.kind().code()),
+                safety_backup: None,
                 message: source.to_string(),
+            },
+            ticketd_core::Error::InstalledWorkspaceUnavailable { ref safety, .. } => Self {
+                safety_backup: Some(safety.display().to_string()),
+                ..Self::coded(error.kind().code(), error.to_string())
             },
             ticketd_core::Error::DependencyReviewChanged
             | ticketd_core::Error::SyncReviewChanged
@@ -174,17 +194,34 @@ impl From<ticketd_core::Error> for BridgeFailure {
 }
 
 static SESSION: workspace_session::Session = workspace_session::Session::new();
+static UPGRADE: upgrade_progress::UpgradeStore = upgrade_progress::UpgradeStore::new();
+
+/// Opens the workspace, telling the window how an upgrade goes (see `upgrade_progress`).
+fn open_default_observed() -> Result<Workspace, ticketd_core::Error> {
+    let opened = Workspace::open_default_observed(&|state| UPGRADE.observe(state));
+    UPGRADE.opened(&opened);
+    opened
+}
 
 /// The workspace for one command, as the person using the desktop: their own changes
 /// do not notify them.
 fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> {
-    SESSION.open(Workspace::open_default)
+    SESSION.open(open_default_observed)
+}
+
+/// The startup recovery screen's Retry: open the workspace again after a failed upgrade.
+#[tauri::command(async)]
+fn retry_workspace_open() {
+    // Reset first: once the failure is released a command may start the open, and a later
+    // reset would overwrite its live progress.
+    UPGRADE.reset();
+    SESSION.retry();
 }
 
 /// The desktop's warm session, for work that replaces the workspace file.
 fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>
 {
-    SESSION.session(Workspace::open_default)
+    SESSION.session(open_default_observed)
 }
 
 #[tauri::command(async)]
@@ -249,12 +286,27 @@ fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, 
     }
 }
 
+#[derive(serde::Serialize)]
+struct TrashedWorkflowGuide {
+    was_active: bool,
+    project_ids: Vec<String>,
+}
+
 #[tauri::command(async)]
-fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFailure> {
+fn trash_workflow_guide(
+    id: String,
+    request_id: String,
+) -> Result<TrashedWorkflowGuide, BridgeFailure> {
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
     {
-        WriteResult::WorkflowGuideTrashed { was_active } => Ok(was_active),
+        WriteResult::WorkflowGuideTrashed {
+            was_active,
+            project_ids,
+        } => Ok(TrashedWorkflowGuide {
+            was_active,
+            project_ids,
+        }),
         _ => Err("Unexpected workflow guide Trash result".into()),
     }
 }
@@ -263,13 +315,18 @@ fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFa
 fn undo_trash_workflow_guide(
     id: String,
     was_active: bool,
+    project_ids: Vec<String>,
     request_id: String,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::UndoTrashWorkflowGuide { id, was_active },
+                WriteRequest::UndoTrashWorkflowGuide {
+                    id,
+                    was_active,
+                    project_ids,
+                },
             )
         })
         .map(|_| ())
@@ -2959,6 +3016,7 @@ fn request_quit(app: &tauri::AppHandle) {
     if chat_commands::confirms_quit(app) {
         return;
     }
+    chat_commands::mark_quit_confirmed(app);
     match app.get_webview_window("main") {
         Some(window) => {
             if let Err(error) = window.close() {
@@ -3187,6 +3245,10 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
+            quick_capture_prefs::start(app.handle());
+            screen_capture::start(app.handle());
+            quick_capture::start(app.handle());
+            tray::start(app.handle());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
             usage_scheduler::start(app.handle());
@@ -3196,6 +3258,14 @@ pub fn run() -> Result<(), tauri::Error> {
             start_periodic_refresh(coordinator, refresh_registry);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
+            let handle = app.handle().clone();
+            UPGRADE.attach(move |snapshot| {
+                if let Err(error) =
+                    tauri::Emitter::emit(&handle, upgrade_progress::UPGRADE_EVENT, snapshot)
+                {
+                    tracing::warn!(%error, "could not publish workspace upgrade state");
+                }
+            });
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
@@ -3251,6 +3321,7 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(traced(tauri::generate_handler![
             drive_commands::drive_configuration,
             drive_commands::drive_reference,
@@ -3348,6 +3419,12 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_from_document,
             create_topic_instructions,
             workspace_instructions,
+            instruction_commands::project_instructions,
+            instruction_commands::project_instructions_summaries,
+            instruction_commands::create_project_topic_instructions,
+            instruction_commands::set_project_topic_mode,
+            instruction_commands::choose_project_workflow_guide,
+            instruction_commands::preview_chat_workflow_guide,
             create_workflow_guide,
             choose_workflow_guide,
             stop_workflow_guide,
@@ -3379,6 +3456,7 @@ pub fn run() -> Result<(), tauri::Error> {
             save_document,
             restore_points::restore_points,
             restore_points::daily_restore_point_status,
+            upgrade_progress::workspace_upgrade_state,
             restore_points::save_restore_point,
             list_sources,
             source_extension_prepare,
@@ -3482,6 +3560,7 @@ pub fn run() -> Result<(), tauri::Error> {
             set_following,
             set_inbox_read,
             sidebar_counts,
+            retry_workspace_open,
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,
@@ -3490,6 +3569,18 @@ pub fn run() -> Result<(), tauri::Error> {
             pull_request_refresh::ticket_pull_requests,
             pull_request_refresh::set_foreground_pull_request_ticket,
             add_evidence,
+            plan_record_commands::plan_record,
+            plan_record_commands::plan_record_feed,
+            plan_record_commands::plan_evidence_page,
+            plan_record_commands::get_plan_update,
+            plan_record_commands::add_plan_update,
+            plan_record_commands::edit_plan_update,
+            plan_record_commands::delete_plan_update,
+            plan_record_commands::add_plan_evidence,
+            plan_record_commands::edit_plan_evidence,
+            plan_record_commands::delete_plan_evidence,
+            plan_record_commands::set_plan_attachment,
+            plan_record_commands::mark_plan_updates_read,
             edit_evidence,
             delete_evidence,
             ticket_backlinks,
@@ -3576,6 +3667,8 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_send_queued_now,
             chat_commands::chat_stop,
             chat_commands::chat_stop_sub_agent,
+            chat_commands::chat_background_task_output,
+            chat_commands::chat_stop_background_task,
             chat_commands::chat_send_sub_agent,
             chat_commands::chat_answer,
             chat_commands::chat_resolve_uncertain,
@@ -3585,6 +3678,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_set_retention,
             chat_commands::chat_search_records,
             chat_commands::chat_set_link,
+            chat_commands::chat_set_sub_agent_ticket_link,
             chat_commands::chat_resume,
             chat_commands::chat_save_as_document,
             chat_commands::chat_change_setting,
@@ -3601,6 +3695,19 @@ pub fn run() -> Result<(), tauri::Error> {
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,
+            quick_capture_prefs::quick_capture_settings,
+            quick_capture_prefs::set_quick_capture_settings,
+            quick_capture::set_active_project_context,
+            quick_capture::quick_capture_context,
+            quick_capture::quick_capture_take_pending_open,
+            quick_capture::quick_capture_shortcut_status,
+            quick_capture::quick_capture_hide,
+            quick_capture::quick_capture_set_blur_guard,
+            quick_capture::quick_capture_resize,
+            quick_capture::quick_capture_submit,
+            screen_capture::quick_capture_screenshot,
+            screen_capture::quick_capture_screen_permission,
+            screen_capture::quick_capture_open_screen_settings,
             webview_report::report_webview_error,
             sync_commands::sync_conflicts,
             sync_commands::sync_conflict,
@@ -3692,6 +3799,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 return;
             }
         }
+        quick_capture::on_run_event(app, &event);
         chat_commands::on_run_event(app, &event);
     });
     Ok(())

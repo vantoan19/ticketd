@@ -553,7 +553,10 @@ pub(crate) fn local_worktree_folder_filter(
 }
 
 impl Workspace {
-    fn registered_worktree_source(&self, path: &Path) -> Result<Option<(Project, PathBuf)>, Error> {
+    pub(crate) fn registered_worktree_source(
+        &self,
+        path: &Path,
+    ) -> Result<Option<(Project, PathBuf)>, Error> {
         let Ok(source) = path.canonicalize() else {
             return Ok(None);
         };
@@ -1029,6 +1032,70 @@ pub(crate) fn chat_worktree_id(
         .optional()?;
     id.map(|id| Uuid::parse_str(&id).map_err(|_| error("the saved worktree ID is invalid")))
         .transpose()
+}
+
+/// Distinct `project_id`s of ready, non-removed managed worktrees that contain `folder`.
+pub(crate) fn ready_worktree_projects_for_folder(
+    connection: &Connection,
+    folder: &Path,
+) -> Result<Vec<String>, Error> {
+    let folder = crate::projects::canonicalize_for_matching(folder);
+    let mut query = connection.prepare(&format!("{RECORDS} WHERE ready = 1 ORDER BY id"))?;
+    let mut project_ids = Vec::new();
+    for row in query.query_map([], StoredWorktree::read)? {
+        let stored = StoredWorktree::decode(row?)?;
+        if stored.creation.removed_branch.is_some() {
+            continue;
+        }
+        let root = stored
+            .worktree
+            .path
+            .canonicalize()
+            .unwrap_or(stored.worktree.path);
+        if folder.starts_with(root)
+            && !project_ids
+                .iter()
+                .any(|existing| existing == &stored.worktree.project_id)
+        {
+            project_ids.push(stored.worktree.project_id);
+        }
+    }
+    Ok(project_ids)
+}
+
+/// The `project_id` of a ready, non-removed managed worktree when `folder` is omitted
+/// or still sits inside that worktree's path.
+pub(crate) fn ready_worktree_project_if_folder_matches(
+    connection: &Connection,
+    worktree_id: Uuid,
+    folder: Option<&Path>,
+) -> Result<Option<String>, Error> {
+    let Some(row) = connection
+        .query_row(
+            &format!("{RECORDS} WHERE id = ?1 AND ready = 1"),
+            [worktree_id.to_string()],
+            StoredWorktree::read,
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let stored = StoredWorktree::decode(row)?;
+    if stored.creation.removed_branch.is_some() {
+        return Ok(None);
+    }
+    if let Some(folder) = folder {
+        let folder = crate::projects::canonicalize_for_matching(folder);
+        let root = stored
+            .worktree
+            .path
+            .canonicalize()
+            .unwrap_or(stored.worktree.path);
+        if !folder.starts_with(root) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(stored.worktree.project_id))
 }
 
 pub(crate) fn attach_chat(connection: &Connection, chat: &Chat, id: Uuid) -> Result<(), Error> {

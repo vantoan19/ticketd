@@ -1,4 +1,6 @@
 //! A person's Chat on their installed Antigravity ACP server.
+mod background;
+mod brain;
 mod models;
 mod runtime;
 mod settings;

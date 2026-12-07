@@ -54,9 +54,9 @@ Tell your agent which ticket to pick up and when you want a review. Give it the 
 
 ## Work with an agent inside ticketd
 
-Open **Chats → New Chat**, choose an agent and a folder to work in, and link the ticket or Document the agent needs. Check installation and sign-in in **Settings › Agents**. The agent can write its update and evidence back to the ticket through the same CLI.
+Open **Chats → New Chat**, choose an installed agent (**Claude Code**, **Codex**, or **Antigravity**) and a working folder, and link the ticket, Document, or Plan the agent needs. Check installation and sign-in in **Settings › Agents**. The agent writes updates, evidence, and record links back through the same CLI.
 
-To get a notification when a ticket is ready for review, open **Automations → New Automation**. Choose **Status changed**, set the destination status to **In review**, and add a **Notify me** step that opens the ticket. Save and switch on the Automation on the computer that should run it. You can inspect its runs there.
+To automate notifications or agent steps when tickets change, open **Automations → New Automation**, choose a trigger such as **Status changed → In review**, and add steps such as **Notify me** or **Run agent**. See [Native Chats and Automations](/docs/agents/chats-and-automations).
 
 ## What the agent can rely on
 
@@ -73,6 +73,12 @@ To get a notification when a ticket is ready for review, open **Automations → 
 ## Next
 
 <Cards>
+  <Card
+    title="Native Chats and Automations"
+    href="/docs/agents/chats-and-automations"
+  >
+    Run Claude Code, Codex, or Antigravity directly inside ticketd.
+  </Card>
   <Card title="Bounded context" href="/docs/agents/bounded-context">
     What an agent reads before it starts.
   </Card>

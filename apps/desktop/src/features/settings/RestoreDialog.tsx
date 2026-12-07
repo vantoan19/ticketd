@@ -29,6 +29,8 @@ import {
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useDraftRecovery } from "@/lib/draft-recovery-context";
+import { useChatClient } from "@/features/chats/client";
+import { drainSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 import "@/features/settings/restore-review.css";
 import "@/features/sync/sync.css";
 
@@ -310,6 +312,7 @@ export function RestoreDialog({
   );
   const latest = useRef(0);
   const recovery = useDraftRecovery();
+  const chatClient = useChatClient();
   const attachmentDetails = useRef<HTMLDivElement>(null);
 
   const check = useCallback(async (next: string) => {
@@ -359,6 +362,7 @@ export function RestoreDialog({
     let warning: string;
     try {
       await recovery.flush();
+      await drainSubAgentLinkWrites(chatClient);
       const restored = await client.restoreWorkspace(file);
       safetyPath = restored.safety_path;
       warning = restored.warning ?? "";

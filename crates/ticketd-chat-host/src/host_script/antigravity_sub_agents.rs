@@ -525,3 +525,132 @@ async fn the_stored_history_of_an_ended_antigravity_sub_agent_is_the_file_the_de
         "the stored history changed; if that is intended, regenerate {STORED} with TICKETD_UPDATE_VIEW_FIXTURES=1"
     );
 }
+
+fn run_antigravity_ticketd(
+    h: &HostScript,
+    call: Option<(&str, &str)>,
+    arguments: &[&str],
+) -> std::process::Output {
+    let path = h.workspace_path();
+    let test = std::env::current_exe().expect("the test executable");
+    let binary = test
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("target/debug")
+        .join(if cfg!(windows) {
+            "ticketd.exe"
+        } else {
+            "ticketd"
+        });
+    assert!(
+        binary.exists(),
+        "{} is missing: run `cargo build -p ticketd-cli` first",
+        binary.display()
+    );
+    let mut command = std::process::Command::new(binary);
+    command
+        .args(arguments)
+        .env("TICKETD_TEST_WORKSPACE", path)
+        .env("XDG_DATA_HOME", path.parent().expect("a folder"))
+        .env(ticketd_core::CHAT_ID_VARIABLE, h.chat_id())
+        .env_remove("CODEX_TOOL_CALL_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA");
+    if let Some((conversation, id)) = call {
+        let metadata = serde_json::json!({"tool": {
+            "conversationId": conversation,
+            "stepIndex": 3,
+            "toolCall": {"id": id, "name": "run_command", "argumentsJson": "{}"},
+        }});
+        command.env("ANTIGRAVITY_SOURCE_METADATA", metadata.to_string());
+    }
+    command.output().expect("ticketd runs")
+}
+
+#[tokio::test(start_paused = true)]
+async fn antigravity_overlapping_sub_agents_isolate_links_via_source_metadata() {
+    let mut h = HostScript::antigravity()
+        .process([fixture!("antigravity", "sub_agent_two")])
+        .start();
+    let mut core = h.core();
+    let t_first = core.create_ticket("First sub-agent ticket").unwrap();
+    let t_second = core.create_ticket("Second sub-agent ticket").unwrap();
+    let t_show = core.create_ticket("Read-only ticket").unwrap();
+    let plan = core.create_plan("Agy Plan").unwrap();
+
+    h.send("Check the tests and the docs with two sub-agents")
+        .await;
+    h.play_to("the prompt was written").await;
+    h.play_to("the main agent launched two sub-agents").await;
+    h.play_to("the first sub-agent's command asks to run").await;
+    allow(&mut h).await;
+    h.play_to("the second sub-agent's command asks to run")
+        .await;
+    allow(&mut h).await;
+    h.play_to("both sub-agents' commands run").await;
+
+    // Non-Ticket target refused with exit 2.
+    assert_eq!(
+        run_antigravity_ticketd(
+            &h,
+            Some((FIRST, "call_3")),
+            &["chat", "link", "--plan", &plan.id],
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+
+    // First sub-agent links t_first via non-status change, ignores read-only show.
+    assert!(
+        run_antigravity_ticketd(
+            &h,
+            Some((FIRST, "call_3")),
+            &["change", &t_first.reference, "--body", "Checked tests"],
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run_antigravity_ticketd(&h, Some((FIRST, "call_3")), &["show", &t_show.reference])
+            .status
+            .success()
+    );
+
+    // Second sub-agent explicitly links, inspects, unlinks, and re-links t_second.
+    let link_out = run_antigravity_ticketd(
+        &h,
+        Some((SECOND, "call_4")),
+        &["chat", "link", &t_second.reference],
+    );
+    assert!(link_out.status.success());
+    let link_json: serde_json::Value = serde_json::from_slice(&link_out.stdout).unwrap();
+    assert_eq!(link_json["scope"], "sub_agent");
+    assert_eq!(link_json["sub_agent_id"], SECOND);
+
+    let list_out = run_antigravity_ticketd(&h, Some((SECOND, "call_4")), &["chat", "links"]);
+    assert!(list_out.status.success());
+    let list_json: serde_json::Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    assert_eq!(list_json["scope"], "sub_agent");
+    assert_eq!(list_json["links"].as_array().unwrap().len(), 1);
+    assert_eq!(list_json["links"][0]["id"], t_second.id);
+
+    h.play_all().await;
+    h.finish().await;
+
+    assert!(core.chat(h.chat_id()).unwrap().links.is_empty());
+    let by_agent = core.sub_agent_linked_tickets(h.chat_id()).unwrap();
+    assert_eq!(
+        by_agent[FIRST]
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t_first.id.as_str()]
+    );
+    assert_eq!(
+        by_agent[SECOND]
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t_second.id.as_str()]
+    );
+}

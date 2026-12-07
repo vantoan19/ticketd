@@ -1,5 +1,5 @@
 //! The sub-agent a ticket's Activity or status change is credited to, for the ticket's feed
-//! and history (`credited_to`, see `docs/architecture.md`).
+//! and history (`credited_to`, see `docs/internals/chats-automations.md`).
 //!
 //! Credit is kept in the Workspace of the computer the Chat ran on and never synced, so the
 //! field is filled only where the writing Chat is on this computer, and only for a

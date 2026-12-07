@@ -1,1 +1,10 @@
-{ "pages": ["tickets", "readiness", "context", "activity-and-evidence"] }
+{
+  "pages": [
+    "tickets",
+    "readiness",
+    "context",
+    "activity-and-evidence",
+    "ticket-sources",
+    "sync"
+  ]
+}

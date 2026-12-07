@@ -79,7 +79,7 @@ function usePlanDocumentActions(view: View, state: Actions) {
  * A linked Document's actions on the Plan's Overview, written once for its ⋯
  * menu and its right-click menu. Spec and Remove stay out of an archived Plan.
  */
-function PlanDocumentRows({
+export function PlanDocumentRows({
   doc,
   view,
   state,

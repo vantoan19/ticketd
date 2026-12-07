@@ -155,6 +155,7 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
     expect(screen.queryByRole("button", { name: /1 of 2 done/ })).toBeNull(),
   );
 
+  const save = vi.spyOn(client, "saveAsDocument");
   const saveButton = within(card).getByRole("button", {
     name: "Save as Document",
   });
@@ -167,6 +168,12 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   expect(dialog.textContent).toContain("only finished steps are checked");
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.savedDocuments).toHaveLength(1));
+  expect(save).toHaveBeenCalledWith(
+    "c1",
+    "plan-1",
+    "Plan: Read the handler",
+    expect.objectContaining({ kind: "plan", steps }),
+  );
 });
 
 test("a finished plan is one row in its turn", async () => {
@@ -346,4 +353,43 @@ test("while reasoning runs it is the turn's one spinner: no working line under i
   });
   expect(screen.getByText(/^Thinking/)).toBeTruthy();
   expect(document.querySelector(".chat-working")).toBeNull();
+});
+
+test("saving a merged final response sends all source IDs and joined text", async () => {
+  const first: TranscriptItem = {
+    id: "r1",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "First paragraph.",
+    state: "complete",
+  };
+  const second: TranscriptItem = {
+    id: "r2",
+    at,
+    kind: "response",
+    turn_id: "turn-1",
+    text: "Second paragraph.",
+    state: "complete",
+  };
+  const client = await open({
+    chat: chatState({ id: "c1", title: "Limiter" }),
+    items: [{ ...you, turn_id: "turn-1" }, first, second],
+  });
+  const save = vi.spyOn(client, "saveAsDocument");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save as Document" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(client.savedDocuments).toHaveLength(1));
+  expect(save).toHaveBeenCalledWith(
+    "c1",
+    "r1",
+    "First paragraph.",
+    expect.objectContaining({
+      kind: "response",
+      text: "First paragraph.\n\nSecond paragraph.",
+      sourceIds: ["r1", "r2"],
+    }),
+  );
 });

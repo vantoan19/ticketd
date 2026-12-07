@@ -1,0 +1,61 @@
+/* The Dual-Column Split: both panes on --surface, one hairline between them. */
+.plan-overview-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+}
+.plan-overview-switch {
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px;
+}
+.plan-overview-record,
+.plan-overview-rail {
+  min-width: 0;
+  min-height: 0;
+}
+.plan-overview-record[hidden],
+.plan-overview-rail[hidden] {
+  display: none;
+}
+.plan-overview-record {
+  flex: 1;
+}
+.plan-overview-rail {
+  display: flex;
+  flex: 0 0 372px;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--border);
+  contain: inline-size layout style;
+}
+.plan-overview[data-width~="max-999"] .plan-overview-rail {
+  flex-basis: 326px;
+}
+/* Beside an open ticket the rail is the navigator, and narrow it is a page. */
+.plan-overview-split:is([data-layout="navigator"], [data-layout="narrow"])
+  .plan-overview-rail {
+  flex: 1;
+  border-inline-start: 0;
+}
+.plan-overview-rail-scroll {
+  flex: 1;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.plan-overview-rail-column {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 28px 20px 48px;
+}
+.plan-overview[data-width~="max-999"] .plan-overview-rail-column {
+  gap: 24px;
+  padding: 24px 18px 48px;
+}
+.plan-overview[data-width~="max-599"] .plan-overview-rail-column {
+  padding: 20px 16px 48px;
+}
+.plan-overview-rail-column > [data-slot="empty-state"] {
+  padding-top: 0;
+}

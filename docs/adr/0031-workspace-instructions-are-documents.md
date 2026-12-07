@@ -1,5 +1,8 @@
 # Workspace instructions are Documents
 
+[ADR 0047](0047-scope-instructions-to-projects.md) extends this decision to
+Project guide choices and scoped topic Documents.
+
 ## Decision
 
 A workflow guide and each topic's instructions are Documents with a role. They

@@ -37,8 +37,7 @@ import {
 } from "@/features/settings/command-line-state";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 
-const INSTALL_GUIDE_URL =
-  "https://github.com/vantoan19/ticketd/blob/main/docs/install.md";
+const INSTALL_GUIDE_URL = "https://ticketd.dev/docs/install";
 
 /** Commands use the CLI's real flags; the capitalized words are placeholders. */
 const QUICK_REFERENCE = [

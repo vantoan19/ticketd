@@ -50,6 +50,13 @@
 .chat-pane > .detail-header {
   flex: none;
 }
+.chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
+  padding-inline-start: 8px;
+}
+.chat-list-filters {
+  flex: none;
+  padding: 8px;
+}
 .chat-rows {
   flex: 1;
   min-height: 0;
@@ -152,6 +159,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The quiet count of monitors and long-running tasks beside a Done or Idle Chat. */
+.chat-row-sub > .chat-row-quiet {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  max-width: none;
+  font-family: var(--font-mono);
+}
 /* The harness's official mark, 14px in a 16px box (#368). */
 .harness-mark {
   display: inline-flex;
@@ -168,6 +184,7 @@
 }
 .chat-status > [data-slot="status-dot"],
 .chat-status > svg {
+  flex: none;
   margin-right: 6px;
 }
 /* The status word is never cut ("Question", "Approval needed"); only the
@@ -295,6 +312,17 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+/* Quiet centered spinner while opening a Chat; waits 300ms so fast opens never flash. */
+.chat-opening {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 24px;
+  animation: chat-history-reveal var(--dur-2) var(--ease-out)
+    var(--dur-loading-delay) both;
 }
 /* The reading position is held in code (useTranscriptScroll): WebKit has no
    CSS scroll anchoring. The spacer seats a short transcript at the bottom. */
@@ -1479,6 +1507,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-chip-trashed {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-chip[data-trashed] > button:first-child {
+  padding-right: 26px;
+}
+@media (hover: none), (pointer: coarse) {
+  .chat-chip > button:first-child {
+    padding-right: 26px;
+  }
+}
+.chat-subagent-linked > .chat-subagent-linked-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.chat-subagent-linked-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chat-subagent-undo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+}
 /* The Chat context popover body groups folder, harness, guide, and context.
    Destinations use the shared footer. */
 .chat-pop {
@@ -1793,8 +1853,74 @@
   }
 }
 
-/* Sub-agents (#609). A sub-agent's row is a step row: [bot] Title · suffix ›.
+/* Sub-agents (#609). A sub-agent's row is a stripe-free container holding the
+   primary step button (`[bot] Title · suffix ›`) and right-aligned sibling Ticket anchors.
    The title gives way with an ellipsis; the clock or outcome never does. */
+.chat-subagent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  border-left: none;
+}
+.chat-subagent-row > .chat-subagent {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.chat-subagent-refs {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+:where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
+  .chat-subagent-row
+  > .chat-subagent {
+  flex-basis: 100%;
+}
+:where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
+  .chat-subagent-refs {
+  margin-left: 24px;
+}
+.chat-quiet-ref {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.chat-subagent-overflow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-subagent-overflow-head {
+  padding: 4px 8px;
+}
+.chat-subagent-overflow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+}
+.chat-subagent-overflow-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-subagent-trashed-tag {
+  flex: none;
+  white-space: nowrap;
+}
 .chat-subagent-lines {
   min-width: 0;
   display: flex;
@@ -1994,6 +2120,18 @@
   margin-left: auto;
   padding-left: 12px;
 }
+.chat-subagent-list .chat-subagent-refs {
+  margin-left: 0;
+}
+.chat-subagent-pill-ref {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+:where(.chat-pane[data-width~="max-460"]) .chat-subagent-pill-ref {
+  display: none;
+}
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,
    16px above the work line it starts, as a message is. */
@@ -2110,6 +2248,7 @@
   display: flex;
   flex: 0 0 288px;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -2126,13 +2265,28 @@
 }
 
 .chat-tree-header {
-  display: grid;
-  gap: 4px;
-  padding: 8px 12px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding-inline: 16px 10px;
+}
+
+.chat-tree-header [data-slot="segmented-control"] {
+  height: 24px;
+  margin-inline-start: auto;
+  gap: 2px;
+  padding: 0;
 }
 
 .chat-tree-header [data-slot="segmented-control"] > button {
-  padding-inline: 6px;
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: var(--radius);
+}
+
+.chat-tree-header [data-slot="count"] {
+  font-family: var(--font-mono);
 }
 
 .chat-tree-scroll {
@@ -2150,8 +2304,8 @@
 }
 
 .chat-tree-children:not([data-flat]) {
-  margin-inline-start: 10px;
-  padding-inline-start: 1px;
+  margin-inline-start: 7px;
+  padding-inline-start: 7px;
 }
 
 .chat-tree-row {
@@ -2291,4 +2445,225 @@
 
 .chat-tree-row-detail {
   display: block;
+}
+
+/* Task leaves: one 28px line under the agent that started them. */
+.chat-tree-leaf {
+  position: relative;
+}
+
+[data-chat-tree-select="task"] {
+  gap: 6px;
+  padding-inline: 0 8px;
+}
+
+/* The 16px icon column every row keeps, so leaf titles line up with agents'. */
+.chat-tree-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--muted-foreground);
+}
+
+.chat-tree-slot > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-tree-slot > svg.chat-spin {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-tree-leaf-title {
+  /* Basis 0: a long title ellipsizes inside the 288px rail instead of widening it. */
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: start;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.chat-tree-leaf-title[data-command] {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.chat-tree-suffix {
+  flex: none;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-tree-suffix[data-clock] {
+  font-family: var(--font-mono);
+}
+
+.chat-tree-suffix[data-outcome] {
+  font-weight: 500;
+}
+
+[data-chat-tree-stop] {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 4px;
+  visibility: hidden;
+}
+
+[data-chat-tree-stop] .chat-stop-mark {
+  width: 10px;
+  height: 10px;
+}
+
+.chat-tree-leaf:hover > [data-chat-tree-stop],
+.chat-tree-leaf:focus-within > [data-chat-tree-stop] {
+  visibility: visible;
+}
+
+.chat-tree-leaf[data-can-stop]:hover .chat-tree-suffix,
+.chat-tree-leaf[data-can-stop]:focus-within .chat-tree-suffix {
+  visibility: hidden;
+}
+
+@media (hover: none) {
+  [data-chat-tree-stop] {
+    visibility: visible;
+  }
+  .chat-tree-leaf[data-can-stop] .chat-tree-suffix {
+    visibility: hidden;
+  }
+}
+
+.chat-tree-leaf-failure {
+  margin: 0;
+  padding-inline: 38px 8px;
+}
+
+[data-chat-tree-more] {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline-start: 22px;
+}
+
+.chat-tree-empty {
+  margin: 0;
+  padding: 12px 8px 0 38px;
+}
+
+.chat-tree-owners,
+.chat-tree-flat {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-tree-owner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-top: 8px;
+  padding-inline: 4px 8px;
+}
+
+.chat-tree-owners > li:first-child > .chat-tree-owner {
+  margin-top: 0;
+}
+
+.chat-tree-owner svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-tree-pill {
+  flex: none;
+  height: 16px;
+  padding-inline: 4px;
+  border-radius: var(--radius-segment);
+  font-family: var(--font-mono);
+}
+
+/* Rows in the scroller draw the focus ring inside, so the edge never clips it. */
+.chat-tree-scroll :focus-visible {
+  outline-offset: -2px;
+}
+
+/* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
+   sub-agent list's 32px rows. */
+/* The design's popover: 4px inset and the menu shadow, rows 352px wide. */
+.ui-popover[data-variant]:has(> .chat-task-head) {
+  padding: 4px;
+  box-shadow: var(--shadow-menu);
+}
+.chat-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+}
+.chat-task-total {
+  margin-left: auto;
+}
+.chat-task-groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-task-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 4px 0 0;
+  padding: 0 8px;
+}
+.chat-task-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-task-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.chat-task-depth {
+  flex: none;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-segment);
+}
+.chat-task-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-subagent-item .chat-task-name {
+  flex: 1 1 auto;
+}
+.chat-task-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px -4px -4px;
+  padding: 10px 12px;
+}
+.chat-task-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* A single task's long title gives way before its clock. */
+.chat-task-pill .chat-plan-pill-count.chat-task-name {
+  flex: 0 1 auto;
 }

@@ -135,6 +135,10 @@ Undo restores In review and removes the decision's update together. The decision
 
 ## Replay and failure handling
 
+Writes with an atomic request outcome automatically retry temporary Workspace
+lock contention with the same request ID. If contention persists, the CLI
+reports the Workspace error.
+
 After a timeout, lost response, or output failure, retry with the same ID and
 identical request. Successful outcomes are retained and returned without applying
 the write again. Replays return the original result, not current state. Re-read

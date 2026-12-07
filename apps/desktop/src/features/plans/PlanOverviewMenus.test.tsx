@@ -4,7 +4,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -180,23 +179,4 @@ test("Shift+F10 on a focused ticket row opens its menu", async () => {
   expect(
     await screen.findByRole("menu", { name: "T-32 actions" }),
   ).toBeTruthy();
-});
-
-test("right-clicking the pull request link offers Open link and Copy link address", async () => {
-  const { overview } = await openPlan(
-    [member(33, "Ship it", "In progress")],
-    {},
-    { pull_request: "https://github.com/acme/app/pull/42" },
-  );
-  fireEvent.contextMenu(
-    within(overview).getByRole("button", { name: "Pull request #42" }),
-  );
-  const menu = await screen.findByRole("menu", { name: "Link actions" });
-  fireEvent.click(within(menu).getByRole("menuitem", { name: /Open link/ }));
-  await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith(
-      "open_plan_pull_request",
-      expect.anything(),
-    ),
-  );
 });

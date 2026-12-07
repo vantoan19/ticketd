@@ -256,7 +256,11 @@ export function TicketDecisionCard({
       reference={reference}
       active={active}
       compact={alongsideReview}
-      report={review || agentState.kind === "interrupted" ? update : null}
+      report={
+        (!alongsideReview && review) || agentState.kind === "interrupted"
+          ? update
+          : null
+      }
       onOpenUpdate={onOpenUpdate}
       onDismiss={async (id) => {
         restoreWorkFocus.current = true;
@@ -298,6 +302,7 @@ export function TicketDecisionCard({
       <DecisionPanel
         state={agentCardName(agentState)}
         stateKey={agentState.kind}
+        working={agentState.kind === "working"}
         cardRef={card}
       >
         {agentContent}
@@ -310,6 +315,15 @@ export function TicketDecisionCard({
         variant={review ? "summary" : "well"}
         cardRef={card}
       >
+        {alongsideReview && agentState && (
+          <div
+            className="ticket-review-ribbon"
+            role="region"
+            aria-label={agentCardName(agentState)}
+          >
+            {agentContent}
+          </div>
+        )}
         <TicketReport
           review={review}
           select={select}
@@ -413,22 +427,15 @@ export function TicketDecisionCard({
       {ticket.status === "Done" && !decided && !ticket.trashed && doneFallback}
       {panel}
       {reportHost && (
-        <RecordOriginLine
-          parts={[
-            reportOrigin.checkout_label
-              ? `Chat on ${reportHost}`
-              : `Recorded on ${reportHost}`,
-            reportOrigin.checkout_label,
-          ]}
-        />
-      )}
-      {alongsideReview && agentState && (
-        <div
-          className="ticket-review-work"
-          role="region"
-          aria-label={agentCardName(agentState)}
-        >
-          {agentContent}
+        <div className="ticket-decision-origin">
+          <RecordOriginLine
+            parts={[
+              reportOrigin.checkout_label
+                ? `Chat on ${reportHost}`
+                : `Recorded on ${reportHost}`,
+              reportOrigin.checkout_label,
+            ]}
+          />
         </div>
       )}
     </>
@@ -655,12 +662,14 @@ function ReviewHandoffNote({
 export function DecisionPanel({
   state,
   stateKey = state,
+  working = false,
   variant = "well",
   cardRef,
   children,
 }: {
   state: string;
   stateKey?: string;
+  working?: boolean;
   variant?: "summary" | "well";
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
@@ -669,6 +678,7 @@ export function DecisionPanel({
     <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
+        data-working={working ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
         aria-label={state}

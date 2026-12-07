@@ -140,4 +140,4 @@ Before distributing binaries, collect the applicable license and notice texts
 from the exact packages and assets shipped, including transitive dependencies.
 Verify application-icon provenance and any newly copied code separately from package
 metadata. Retain existing attribution when adapting third-party material.
-See [the release guide](docs/releasing.md) for the distribution verification step.
+See [the release guide](docs/operations/releasing.md) for the distribution verification step.

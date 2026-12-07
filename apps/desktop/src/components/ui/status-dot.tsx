@@ -10,7 +10,8 @@ export type StatusDotTone =
   | "checked"
   | "neutral"
   | "positive"
-  | "attention";
+  | "attention"
+  | "monitoring";
 
 const TONE_COLOR: Record<StatusDotTone, string> = {
   ready: "bg-status-ready",
@@ -20,6 +21,8 @@ const TONE_COLOR: Record<StatusDotTone, string> = {
   neutral: "bg-status-neutral",
   positive: "bg-status-ready",
   attention: "bg-status-blocked",
+  /** Background tasks keep running: the existing --teal token, as a quiet dot. */
+  monitoring: "bg-(--teal)",
 };
 
 /** A small colored dot. Always place it beside a word; color alone carries no meaning. */

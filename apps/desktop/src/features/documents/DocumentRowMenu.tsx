@@ -17,6 +17,7 @@ export function DocumentRowMenu({
   trashed,
   pinned,
   canTrash,
+  canPin = true,
   selected,
   onOpen,
   onOpenGraph,
@@ -33,6 +34,8 @@ export function DocumentRowMenu({
   pinned: boolean;
   /** Workflow guides leave through their own reader. */
   canTrash: boolean;
+  /** An archived Project's instructions stay as they are. */
+  canPin?: boolean;
   selected: boolean;
   onOpen: () => void;
   onOpenGraph?: (() => void) | undefined;
@@ -78,7 +81,7 @@ export function DocumentRowMenu({
               ...(onOpenGraph && { onOpenGraph }),
               onHistory: () => setHistoryOpen(true),
               ...(!trashed && {
-                pin: { pinned, toggle: onTogglePin },
+                ...(canPin && { pin: { pinned, toggle: onTogglePin } }),
                 onCreateTicket: () => {
                   const create = () =>
                     documents

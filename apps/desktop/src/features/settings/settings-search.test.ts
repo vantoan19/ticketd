@@ -213,6 +213,14 @@ test("splitMatch marks a word start, not the middle of a word", () => {
   ]);
 });
 
+test("Quick capture tray settings are searchable", () => {
+  const trayHits = searchSettings("tray", SETTINGS_ENTRIES);
+  expect(trayHits.some((hit) => hit.section === "quick-capture")).toBe(true);
+  const captureHits = searchSettings("quick capture", SETTINGS_ENTRIES);
+  expect(captureHits.some((hit) => hit.title === "Open Quick Capture")).toBe(
+    true,
+  );
+});
 test("About's Support cards are found by what they are for", () => {
   for (const query of ["star", "support", "sponsor", "donate", "github"]) {
     const titles = searchSettings(query, SETTINGS_ENTRIES).map(

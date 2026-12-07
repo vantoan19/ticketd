@@ -106,7 +106,8 @@ export function useOpenTicketAgentChat(
           state?.kind === "request" ||
             state?.kind === "interrupted" ||
             (state?.kind === "working" &&
-              state.agents.some((agent) => agent.work)),
+              (state.agents.some((agent) => agent.work) ||
+                Boolean(target.subAgent))),
         ),
       );
   };

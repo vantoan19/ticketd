@@ -12,6 +12,7 @@ import {
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
+  Activity,
   Archive,
   ArrowLeft,
   BellOff,
@@ -19,8 +20,10 @@ import {
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   SquarePen,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
@@ -46,8 +49,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
-import { SearchInput } from "@/components/ui/search-input";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import { NavigatorSearch } from "@/components/ui/navigator";
+import {
+  SegmentedControl,
+  type SegmentedOption,
+} from "@/components/ui/segmented-control";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -66,6 +72,8 @@ import { ChatActionRows, ChatMoreMenu } from "@/features/chats/ChatActionsMenu";
 import { useChatActions } from "@/features/chats/use-chat-actions";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { LinkPicker } from "@/features/chats/LinkPicker";
+import { Tooltip } from "@/components/ui/tooltip";
+import { tasksWords } from "@/features/chats/background-tasks";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
@@ -96,15 +104,13 @@ const PANEL_STYLE = {
   overflow: "hidden",
 } as const;
 type ChatFilter = "all" | "working" | "unread";
-const FILTERS: { value: ChatFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "working", label: "Working" },
-  { value: "unread", label: "Unread" },
-];
 
 function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
   if (
-    (filter === "working" && !isLive(chat)) ||
+    // Monitoring Chats are under Working too; their row says Monitoring.
+    (filter === "working" &&
+      !isLive(chat) &&
+      chat.status.rank !== "monitoring") ||
     (filter === "unread" && !chat.status.unseen)
   )
     return false;
@@ -114,6 +120,27 @@ function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
     chat.first_ticket,
     ...chat.tickets.map((ticket) => ticket.reference),
   ].some((text) => text?.toLowerCase().includes(query));
+}
+
+/**
+ * Monitors and long-running tasks keep running beside a Done or Idle Chat: a
+ * quiet count, never a status word, since they hold nothing.
+ */
+function QuietTasks({ chat }: { chat: ChatSummary }) {
+  const n = chat.quiet_tasks ?? 0;
+  if (n === 0 || (chat.status.rank !== "done" && chat.status.rank !== "idle"))
+    return null;
+  return (
+    <Tooltip
+      content={`${tasksWords(n)} running. ${n === 1 ? "It doesn't" : "They don't"} hold Done.`}
+    >
+      <span className="chat-row-quiet">
+        <Activity size={12} aria-hidden="true" />
+        <span aria-hidden="true">{n}</span>
+        <span className="sr-only">{`, ${tasksWords(n)} running`}</span>
+      </span>
+    </Tooltip>
+  );
 }
 
 /**
@@ -262,6 +289,7 @@ function ChatRow({
                 activity={chat.activity}
                 spinner
               />
+              <QuietTasks chat={chat} />
               <RowContext chat={chat} />
             </span>
             {chat.status.unseen && <span className="sr-only">, unread</span>}
@@ -380,9 +408,12 @@ export function ChatsView({
 }) {
   const [scope, setScope] = useState<Retention>("active");
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [filter, setFilter] = useState<ChatFilter>("all");
   const [listCollapsed, setListCollapsed] = useState(false);
   const listId = useId();
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const restoreSearchFocus = useRef(false);
   const collapseButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<Open>(null);
@@ -589,6 +620,36 @@ export function ChatsView({
       ?.focus();
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!restoreSearchFocus.current || searchOpen) return;
+    restoreSearchFocus.current = false;
+    searchButton.current?.focus();
+  }, [searchOpen]);
+  const closeSearch = () => {
+    restoreSearchFocus.current = true;
+    setQuery("");
+    setSearchOpen(false);
+  };
+  const workingCount = (list?.chats ?? []).filter(
+    (chat) => isLive(chat) || chat.status.rank === "monitoring",
+  ).length;
+  const unreadCount = (list?.chats ?? []).filter(
+    (chat) => chat.status.unseen,
+  ).length;
+  const filterOptions: SegmentedOption<ChatFilter>[] = [
+    { value: "all", label: "All" },
+    {
+      value: "working",
+      label: "Working",
+      ...(workingCount > 0 && { count: workingCount }),
+    },
+    {
+      value: "unread",
+      label: "Unread",
+      ...(unreadCount > 0 && { unread: `${unreadCount} unread` }),
+    },
+  ];
+
   const listPane = (
     <section
       id={listId}
@@ -600,7 +661,7 @@ export function ChatsView({
         titleControl={(title) => (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="-ml-1.5">
+              <Button variant="ghost" size="sm">
                 <span className="truncate">{title}</span>
                 <ChevronDown aria-hidden />
               </Button>
@@ -632,7 +693,25 @@ export function ChatsView({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        titleEditor={
+          searchOpen ? (
+            <NavigatorSearch
+              clearable={false}
+              aria-label="Search Chats"
+              placeholder="Search Chats…"
+              value={query}
+              onValueChange={setQuery}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  closeSearch();
+                }
+              }}
+            />
+          ) : undefined
+        }
         count={
+          !searchOpen &&
           list?.known && (
             <>
               {/* One child, so the number crossfades; the noun is for readers. */}
@@ -643,6 +722,19 @@ export function ChatsView({
         }
         actions={
           <>
+            {searchOpen ? (
+              <IconButton label="Close search" onClick={closeSearch}>
+                <X aria-hidden />
+              </IconButton>
+            ) : (
+              <IconButton
+                ref={searchButton}
+                label="Search Chats"
+                onClick={() => setSearchOpen(true)}
+              >
+                <Search aria-hidden />
+              </IconButton>
+            )}
             {!single && !beside && (
               <IconButton
                 ref={collapseButton}
@@ -654,27 +746,25 @@ export function ChatsView({
                 <PanelLeftClose aria-hidden />
               </IconButton>
             )}
-            <IconButton label="New Chat" onClick={startNew}>
-              <SquarePen aria-hidden />
-            </IconButton>
+            {!searchOpen && (
+              <IconButton label="New Chat" onClick={startNew}>
+                <SquarePen aria-hidden />
+              </IconButton>
+            )}
           </>
         }
       />
-      <div className="flex flex-col items-start gap-2 px-3 pb-2">
-        <SearchInput
-          fill
-          aria-label="Search Chats"
-          placeholder="Search Chats…"
-          value={query}
-          onValueChange={setQuery}
-        />
-        <SegmentedControl
-          aria-label="Filter Chats"
-          options={FILTERS}
-          value={filter}
-          onValueChange={setFilter}
-        />
-      </div>
+      {scope === "active" && (
+        <div className="chat-list-filters">
+          <SegmentedControl
+            className="w-full"
+            aria-label="Filter Chats"
+            options={filterOptions}
+            value={filter}
+            onValueChange={setFilter}
+          />
+        </div>
+      )}
       {failure && (
         <div className="chat-list-alert">
           <FailureAlert
@@ -769,6 +859,7 @@ export function ChatsView({
       <ChatDetail
         key={open.id}
         id={open.id}
+        title={list?.chats.find((item) => item.id === open.id)?.title}
         notice={takenOver}
         visible={active}
         {...paneProps}

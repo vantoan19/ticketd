@@ -20,12 +20,12 @@ use super::{host::Limits, *};
 fn the_published_schema_matches_the_source_contract() {
     let published = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/source-extensions/contract-2.schema.json"
+        "/../../docs/contracts/source-extensions/contract-2.schema.json"
     ));
     let generated = serde_json::to_string_pretty(&contract_schema()).unwrap() + "\n";
     assert!(
         published == generated,
-        "regenerate the Contract 2 schema as described in docs/source-extensions/README.md"
+        "regenerate the Contract 2 schema as described in docs/contracts/source-extensions/README.md"
     );
 }
 

@@ -264,13 +264,18 @@ export const syncApi = {
   /**
    * `sync_download_workspace`: saves a safety backup, replaces this desktop's
    * Workspace with the one in `folderId` and starts the first download. Answers
-   * with the new status and the path of the safety backup.
+   * with the new status, the path of the safety backup and any restore warning.
    */
   async downloadWorkspace(
     folderId: string,
-  ): Promise<SyncStatus & { safety_backup: string }> {
+  ): Promise<
+    SyncStatus & { safety_backup: string; sync_warning?: string | undefined }
+  > {
     return statusSchema
-      .extend({ safety_backup: z.string() })
+      .extend({
+        safety_backup: z.string(),
+        sync_warning: z.string().optional(),
+      })
       .parse(await invoke("sync_download_workspace", { folderId }));
   },
 

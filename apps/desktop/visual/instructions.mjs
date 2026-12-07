@@ -17,9 +17,13 @@ const { values } = parseArgs({
   },
 });
 const width = Number(values.width);
+const narrow = width <= 480;
 const browserType = { chromium, webkit }[values.browser];
 assert(browserType, "Choose chromium or webkit");
-assert([1280, 480].includes(width), "Choose a 1280px or 480px viewport");
+assert(
+  [1280, 480, 390].includes(width),
+  "Choose a 1280px, 480px or 390px viewport",
+);
 
 const named = (scope, role, name) =>
   scope.getByRole(role, { name, exact: true });
@@ -247,7 +251,7 @@ async function fontSmoothing(locator) {
 }
 
 async function settings(page, section) {
-  if (width === 480) {
+  if (narrow) {
     await page.getByRole("button", { name: /, Settings sections/ }).click();
   }
   const nav = named(page, "navigation", "Settings sections");
@@ -311,7 +315,7 @@ async function instructionsLayout(page, guideRowHeight) {
 }
 
 async function openNavigation(page) {
-  if (width === 480)
+  if (narrow)
     await page.getByRole("button", { name: /^Open navigation/ }).click();
 }
 
@@ -577,6 +581,7 @@ async function currentInstructions(page, capture, release) {
     topic,
     "Attach before and after screenshots for UI changes.",
   ).waitFor();
+  await assertCaptureGuidance(topic);
   await capture("I-Topic-new");
   await editor(page, "Instructions");
   await text(
@@ -640,13 +645,13 @@ async function documentsAndChat(page, capture) {
   }
   await dot(meta);
 
-  if (width === 480) await button(page, "Back to Documents").click();
+  if (narrow) await button(page, "Back to Documents").click();
   await openNavigation(page);
   await page
     .getByRole("navigation", { name: "Workspace views" })
     .getByRole("button", { name: /^Chats\b/ })
     .click();
-  if (width === 480) await button(page, "New Chat").click();
+  if (narrow) await button(page, "New Chat").click();
   const guideChip = button(page, "Guide: Everyday workflow");
   await guideChip.click();
   const popup = named(page, "dialog", "Workflow guide");
@@ -688,7 +693,7 @@ async function documentsAndChat(page, capture) {
   await button(popup, "Close").click();
   await popup.waitFor({ state: "hidden" });
 
-  if (width === 480) await button(page, "Back to Chats").click();
+  if (narrow) await button(page, "Back to Chats").click();
   await page
     .getByRole("button", { name: /^The session expires while/ })
     .click();
@@ -705,6 +710,377 @@ async function documentsAndChat(page, capture) {
   const folder = actions.findIndex((label) => label.startsWith("Open in "));
   assert(folder >= 0);
   assert.equal(actions[folder + 1], "Open guide");
+}
+
+async function assertCaptureGuidance(topic) {
+  const sourceControl = button(topic, "Edit Markdown source");
+  await sourceControl.waitFor();
+  await topic.page().evaluate(() => document.fonts.ready);
+  const title = await box(heading(topic, "Instructions"));
+  const guidance = text(topic, "Start writing. We’ll save as you go.");
+  const bounds = await box(guidance);
+  assert(
+    title.x + title.width <= bounds.x || title.y + title.height <= bounds.y,
+    "The Instructions heading and save guidance do not overlap",
+  );
+  const source = await box(sourceControl);
+  assert(
+    bounds.x + bounds.width <= source.x,
+    "The guidance fits before the editor controls",
+  );
+  assert(
+    await guidance.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      return (
+        text.width > 0 && text.left >= bounds.left && text.right <= bounds.right
+      );
+    }),
+    "The complete save guidance fits inside its visible bounds",
+  );
+}
+
+async function assertInstructionActions(scope, description, actions) {
+  const bounds = await box(scope);
+  const copy = await box(description);
+  for (const control of actions) {
+    const action = await box(control);
+    assert(
+      action.x >= bounds.x &&
+        action.x + action.width <= bounds.x + bounds.width,
+      `${control} fits horizontally in its section`,
+    );
+    assert(
+      narrow
+        ? action.y >= copy.y + copy.height
+        : action.y < copy.y + copy.height && action.x >= copy.x + copy.width,
+      `${control} appears ${narrow ? "below" : "beside"} its text`,
+    );
+  }
+}
+
+async function assertProjectTopics(scope, preview, modeButton, editButton) {
+  assert.deepEqual(
+    await scope
+      .locator(
+        ".settings-list-row-title .project-topic-title > span:first-child",
+      )
+      .allTextContents(),
+    ["Tickets", "Updates", "Documents", "Files", "Evidence", "Plans"],
+    "Project topics keep their order",
+  );
+  const copy = await box(text(scope, preview));
+  const mode = await box(button(scope, modeButton));
+  const edit = await box(button(scope, editButton));
+  const name = await box(text(scope, "Tickets"));
+  pixels(copy.x, name.x, "The topic preview starts at the title");
+  pixels(
+    copy.x + copy.width,
+    edit.x + edit.width,
+    "The topic preview spans the row",
+  );
+  assert(
+    mode.x + mode.width <= edit.x &&
+      copy.y >= Math.max(mode.y + mode.height, edit.y + edit.height),
+    "The mode stays beside or below the topic name, with Edit on the right and the preview below both",
+  );
+}
+
+async function projectInstructions(page, capture) {
+  const ticketPreview = "Link the public issue URL before starting.";
+  const modeButton = "How Tickets instructions apply: Adds to Workspace";
+  const editButton = "Edit instructions for tickets";
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Settings\b/ }).click();
+  await settings(page, "Instructions");
+  const byProject = named(page, "region", "By Project");
+  const listHeading = heading(byProject, "By Project");
+  const shortcut = button(page, "By Project");
+  assert((await box(shortcut)).y < 800, "The shortcut is visible at the top");
+  await capture("Project-Settings-shortcut");
+  await shortcut.click();
+  await listHeading.and(page.locator(":focus")).waitFor();
+  await capture("Project-Settings-list");
+  const billing = button(byProject, "Open instructions for Billing");
+  await billing.click();
+  await heading(page, "Billing").waitFor();
+  await button(page, "Back to Instructions").click();
+  await billing.and(page.locator(":focus")).waitFor();
+  await billing.press("Enter");
+  await heading(page, "Billing").waitFor();
+  await page.keyboard.press("Escape");
+  await billing.and(page.locator(":focus")).waitFor();
+  await billing.press("Enter");
+
+  const guide = named(page, "region", "Workflow guide");
+  const change = button(guide, "Change Workflow guide");
+  const topicRows = named(page, "region", "Topic instructions");
+  await guide.getByText(/^Selected for this Project/).waitFor();
+  await text(topicRows, ticketPreview).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await assertInstructionActions(
+    guide,
+    guide.getByText(/^Selected for this Project/),
+    [button(guide, "Open"), change],
+  );
+  await assertProjectTopics(topicRows, ticketPreview, modeButton, editButton);
+  const panelBar = await box(
+    page.locator(".settings-shell:not([hidden]) .settings-panel-bar"),
+  );
+  assert(
+    (await box(heading(page, "Billing"))).y > panelBar.y + panelBar.height,
+    "The Project title stays in view after opening from the scrolled list",
+  );
+  await capture("Project-Settings-editor");
+
+  await change.click();
+  const menu = page.getByRole("menu");
+  const selected = named(menu, "menuitemradio", "Revised workflow");
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-checked"), "true");
+  const defaultChoice = menu.getByRole("menuitemradio", {
+    name: /^Use Workspace default/,
+  });
+  await text(defaultChoice, "Everyday workflow").waitFor();
+  await capture("Project-Guide-picker");
+  await page.keyboard.press("Escape");
+  await change.and(page.locator(":focus")).waitFor();
+  await change.click();
+  await defaultChoice.click();
+  await guide.getByText(/^Uses Workspace default/).waitFor();
+  await text(guide, "Everyday workflow").waitFor();
+  await change.click();
+  await selected.click();
+  await text(guide, "Revised workflow").waitFor();
+
+  async function trashProjectGuide() {
+    await button(guide, "Open").click();
+    const capture = await editor(page, "Workflow guide");
+    await button(capture, "Workflow guide actions").click();
+    await named(menu, "menuitem", "Move to Trash").click();
+    await capture.waitFor({ state: "hidden" });
+    await text(guide, "Off for this Project").waitFor();
+    return button(guide, "Restore");
+  }
+
+  await (await trashProjectGuide()).waitFor();
+  await capture("Project-Guide-trashed");
+  await button(page, "Undo").click();
+  await text(guide, "Revised workflow").waitFor();
+  await (await trashProjectGuide()).click();
+  await button(
+    page.getByRole("status").filter({ hasText: "Restored Revised workflow" }),
+    "Dismiss",
+  ).click();
+  await change.click();
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-checked"), "false");
+  const noGuide = menu.getByRole("menuitemradio", { name: /^No guide/ });
+  assert.equal(await noGuide.getAttribute("aria-checked"), "true");
+  await page.keyboard.press("Escape");
+
+  await button(page, "Add instructions for updates").click();
+  const topic = await editor(page, "Instructions");
+  await assertCaptureGuidance(topic);
+  await heading(topic, "Instructions for updates").waitFor();
+  await named(topic, "radio", "Add to Workspace").waitFor();
+  const placeholder = topic.locator(
+    '[aria-placeholder^="Add instructions for Billing."]',
+  );
+  await placeholder.waitFor();
+  assert(
+    await placeholder.evaluate((node) => {
+      const height = parseFloat(
+        getComputedStyle(node.firstElementChild, "::before").height,
+      );
+      return height > 0 && height <= node.clientHeight;
+    }),
+    "Project topic placeholder fits inside the empty editor",
+  );
+  await capture("Project-Topic-editor");
+  await button(topic, "Close").click();
+  await topic.waitFor({ state: "hidden" });
+  await button(topicRows, "Edit instructions for updates")
+    .and(page.locator(":focus"))
+    .waitFor();
+  await text(topicRows, "No text yet").waitFor();
+
+  if (narrow)
+    await page.getByRole("button", { name: /, Settings sections/ }).click();
+  await button(page, "Back to All tickets").click();
+  await openNavigation(page);
+  await button(page, "Projects").click();
+  const projects = named(page, "list", "Projects");
+  await projects.getByRole("button", { name: /^Billing/ }).click();
+  const instructions = named(page, "region", "Instructions");
+  const projectGuide = named(instructions, "region", "Workflow guide");
+  const projectTopics = named(instructions, "region", "Topic instructions");
+  await text(projectGuide, "Off for this Project").waitFor();
+  await assertInstructionActions(
+    projectGuide,
+    text(projectGuide, "Off for this Project"),
+    [button(projectGuide, "Change Workflow guide")],
+  );
+  await text(projectTopics, ticketPreview).waitFor();
+  await assertProjectTopics(
+    projectTopics,
+    ticketPreview,
+    modeButton,
+    editButton,
+  );
+  const checkouts = named(page, "list", "Checkouts of Billing");
+  await checkouts.getByRole("listitem").hover();
+  const removeCheckout = await box(button(checkouts, "Remove checkout"));
+  const projectList = await box(projects);
+  assert(
+    removeCheckout.x + removeCheckout.width <=
+      projectList.x + projectList.width,
+    "Checkout actions stay inside the Projects list",
+  );
+  await capture("Project-Active");
+  if (narrow) {
+    await instructions.evaluate((section) =>
+      section.scrollIntoView({ block: "start" }),
+    );
+    await capture("Project-Active-instructions");
+  }
+
+  const open = button(projectTopics, editButton);
+  assert.equal(await open.textContent(), "Edit");
+  await button(instructions, modeButton).click();
+  const replace = menu.getByRole("menuitemradio", {
+    name: /^Replace Workspace/,
+  });
+  await replace.waitFor();
+  await capture("Project-Topic-mode");
+  await replace.click();
+  const replacement = button(
+    instructions,
+    "How Tickets instructions apply: Replaces Workspace",
+  );
+  await replacement.waitFor();
+  assert.equal(await named(page, "dialog", "Instructions").count(), 0);
+  await replacement.click();
+  await menu.getByRole("menuitemradio", { name: /^Add to Workspace/ }).click();
+  await button(instructions, modeButton).waitFor();
+  await open.press("Enter");
+  const existing = await editor(page, "Instructions");
+  await heading(existing, "Instructions for tickets").waitFor();
+  await button(existing, "Close").click();
+  await existing.waitFor({ state: "hidden" });
+  await open.and(page.locator(":focus")).waitFor();
+  await open.click();
+  const topicToTrash = await editor(page, "Instructions");
+  await button(topicToTrash, "Instructions actions").click();
+  await named(menu, "menuitem", "Move to Trash").click();
+  await topicToTrash.waitFor({ state: "hidden" });
+  await text(
+    projectTopics,
+    "In Trash · Uses Workspace until restored",
+  ).waitFor();
+  await capture("Project-Topic-trashed");
+  await button(projectTopics, "Restore instructions for tickets").click();
+  await open.waitFor();
+  await button(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Restored Instructions for tickets" }),
+    "Dismiss",
+  ).click();
+
+  await button(instructions, "Add instructions for plans").click();
+  const projectTopic = await editor(page, "Instructions");
+  await heading(projectTopic, "Instructions for plans").waitFor();
+  await assertCaptureGuidance(projectTopic);
+  await capture("Project-Topic-editor-from-Projects");
+  await button(projectTopic, "Close").click();
+  await projectTopic.waitFor({ state: "hidden" });
+
+  await named(page, "radio", "Archived").click();
+  await named(page, "list", "Projects")
+    .getByRole("button", { name: /^Legacy API/ })
+    .click();
+  await text(instructions, "Reference the v1 deprecation checklist.").waitFor();
+  assert(
+    await text(page, "Legacy API").evaluate(
+      (title) => title.scrollWidth <= title.clientWidth,
+    ),
+    "The archived Project name fits beside or above its actions",
+  );
+  assert.equal(await button(instructions, "Change Workflow guide").count(), 0);
+  await text(projectTopics, "Replaces Workspace").waitFor();
+  await text(
+    projectTopics,
+    "5 other topics have no Project instructions.",
+  ).scrollIntoViewIfNeeded();
+  const openArchivedTopic = button(
+    projectTopics,
+    "Open instructions for tickets",
+  );
+  await openArchivedTopic.waitFor();
+  await capture("Project-Archived");
+
+  await button(projectGuide, "Open").click();
+  const archivedGuide = named(page, "dialog", "Revised workflow");
+  await archivedGuide.waitFor();
+  assert.equal(
+    await button(archivedGuide, "Workflow guide actions").count(),
+    0,
+  );
+  await button(archivedGuide, "Close").click();
+  await archivedGuide.waitFor({ state: "hidden" });
+
+  await openArchivedTopic.click();
+  await heading(page, "Instructions for tickets").waitFor();
+  await page.getByText(/^Legacy API is archived/).waitFor();
+  assert.equal(await button(page, "Edit").count(), 0);
+  await capture("Project-Archived-topic");
+
+  if (narrow) {
+    await button(page, "Back to Documents").click();
+    await openNavigation(page);
+    await button(page, "Documents").click();
+  }
+  const currentWork = named(page, "region", "Current work");
+  const archived = currentWork.getByRole("button", {
+    name: /^Finished work\s*1$/,
+  });
+  if ((await archived.getAttribute("aria-expanded")) !== "true")
+    await archived.click();
+  await text(
+    currentWork,
+    "Legacy API (archived) · Replaces Workspace",
+  ).waitFor();
+  const billingTopic = page
+    .locator("li")
+    .filter({ has: text(page, "Billing · Adds to Workspace") })
+    .getByRole("button", { name: "Instructions for tickets", exact: true });
+  await billingTopic.click();
+  await page.getByRole("region", { name: "Needs review" }).waitFor();
+  await capture("Project-Documents");
+  await button(page, "Review changes").click();
+  const review = named(page, "dialog", "Review changes");
+  await named(review, "radiogroup", "How it applies").waitFor();
+  await text(review, "Instructions for tickets · Billing").waitFor();
+  await capture("Project-Conflict");
+  await button(review, "Later").click();
+  await review.waitFor({ state: "hidden" });
+
+  if (narrow) await button(page, "Back to Documents").click();
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (narrow) await button(page, "New Chat").click();
+  await button(page, "Link a record").click();
+  await page.getByRole("option", { name: /Billing/ }).click();
+  await button(page, "Guide: None · Billing").click();
+  const popover = named(page, "dialog", "Workflow guide");
+  await text(popover, "Set for Billing (from linked Project)").waitFor();
+  await capture("Project-New-chat");
 }
 
 /** Header lines meet and the divider runs the full height (DESIGN.md section 5). */
@@ -752,7 +1128,7 @@ async function planHeaders(page, capture) {
 
   await openTicketFromList(page);
   await capture("H-Plan-list-ticket");
-  if (width === 480) return stackedWayBack(page, "Header lanes");
+  if (narrow) return stackedWayBack(page, "Header lanes");
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -798,7 +1174,7 @@ async function filteredList(page, capture) {
   await capture("H-Filtered");
   await openTicketFromList(page);
   await capture("H-Filtered-ticket");
-  if (width === 480) return stackedWayBack(page, "All tickets");
+  if (narrow) return stackedWayBack(page, "All tickets");
   await sameLine(
     header,
     page.locator("#detail .detail-header"),
@@ -818,7 +1194,7 @@ async function flowWithTicket(page, capture) {
   await page.keyboard.press("Enter");
   await heading(page, "T-HL1").waitFor();
   await capture("H-Flow-ticket");
-  if (width === 480) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
+  if (narrow) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -865,10 +1241,15 @@ async function planOverviewTicket(page, capture) {
   // A Plan opens on its Overview, with its full header over the panel.
   await named(page, "radiogroup", "Plan view").waitFor();
   await capture("H-Overview");
+  if (narrow) {
+    await named(page, "radiogroup", "Show")
+      .getByRole("radio", { name: /^Tickets/ })
+      .click();
+  }
   await page.locator('[data-overview-reference="T-HL1"]').first().click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Overview-ticket");
-  if (width === 480) return stackedWayBack(page, "Header lanes");
+  if (narrow) return stackedWayBack(page, "Header lanes");
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -900,12 +1281,12 @@ async function planOverviewTicket(page, capture) {
 async function chatWithTicket(page, capture) {
   await openNavigation(page);
   await page.getByText("Chats", { exact: true }).click();
-  if (width === 480) await button(page, "New Chat").waitFor();
+  if (narrow) await button(page, "New Chat").waitFor();
   await page.getByRole("button", { name: /^Discuss the first ticket/ }).click();
   await button(page, "Open T-HL1 First").click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Chat-ticket");
-  if (width === 480) {
+  if (narrow) {
     assert.equal(
       await button(page, "Expand ticket")
         .isVisible()
@@ -990,6 +1371,7 @@ try {
       emptyInstructions,
       currentInstructions,
       documentsAndChat,
+      projectInstructions,
       planHeaders,
       filteredList,
       flowWithTicket,
@@ -1028,7 +1410,7 @@ try {
           await page.clock.install({ time });
         else await page.clock.setFixedTime(time);
         await context.addInitScript(
-          ({ theme, empty, plan }) => {
+          ({ theme, empty, projects, plan }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({
@@ -1037,11 +1419,12 @@ try {
                 firstRunComplete: true,
               }),
             );
-            window.instructionsFixture = { empty, plan };
+            window.instructionsFixture = { empty, projects, plan };
           },
           {
             theme,
             empty: scenario === emptyInstructions,
+            projects: scenario === projectInstructions,
             plan: [
               planHeaders,
               filteredList,

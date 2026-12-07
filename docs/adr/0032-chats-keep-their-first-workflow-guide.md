@@ -1,5 +1,8 @@
 # Chats keep their first workflow guide
 
+[ADR 0047](0047-scope-instructions-to-projects.md) adds Project scope to guide
+selection and topic reads.
+
 ## Decision
 
 When the core records the first submission of a Chat, it saves the

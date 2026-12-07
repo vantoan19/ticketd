@@ -20,6 +20,7 @@ import {
   type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
+  type LinkRef,
   type Step,
   type TranscriptItem,
   type WorktreeFolder,
@@ -46,6 +47,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   chatState,
   createMockChatClient,
+  hostProblem,
   type MockChat,
 } from "@/features/chats/mock-client";
 
@@ -480,6 +482,52 @@ test("a harness that cannot be steered reads Queue, with no caret", async () => 
   expect(within(queue).getByText("then update the docs")).toBeTruthy();
   // Send now cannot reach a turn that cannot be steered.
   noButton("Send now");
+});
+
+test("a queue failure leaves the pending Chat history status visible", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      saving_history: true,
+      steering: { available: false },
+    }),
+    undefined,
+    {
+      wrapClient: (client) => {
+        vi.spyOn(client, "queue").mockRejectedValueOnce(
+          new ChatError("workspace_locked", "The Workspace is busy."),
+        );
+        return client;
+      },
+    },
+  );
+
+  type("then update the docs", "Queue for Codex");
+  fireEvent.click(button("Queue"));
+
+  expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
+  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+});
+
+test("a storage failure and the uncertain delivery decision are both visible", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      problem: { kind: "uncertain_delivery", message_id: "u1" },
+      storage_problem: hostProblem(
+        { kind: "failed", message: "Chat storage failed." },
+        "Codex",
+      ),
+    }),
+  );
+
+  expect(screen.getByText(/^Chat storage failed\./)).toBeTruthy();
+  expect(button("Check again")).toBeTruthy();
+  expect(button("Send again")).toBeTruthy();
+  expect(button("Don't send")).toBeTruthy();
 });
 
 test("a steer the harness refused is a queue card that says so and why", async () => {
@@ -1733,6 +1781,30 @@ test("an approval is answered from the dock and leaves no receipt row of its own
   expect(screen.queryByText(/Allowed ·/)).toBeNull();
   // Answering returns focus to the message box.
   expect(document.activeElement).toBe(composer("Steer Codex"));
+});
+
+test("an approval names an unsaved sub-agent without linking to its missing view", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        owner: "unsaved-agent",
+        title: "wants to run",
+      },
+    ]),
+  );
+  const request = await screen.findByRole("group", {
+    name: /Sub-agent wants to run/,
+  });
+  expect(
+    within(request).queryByRole("button", { name: "Sub-agent" }),
+  ).toBeNull();
+  fireEvent.click(within(request).getByRole("button", { name: "Allow once" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("group", { name: /Sub-agent wants to run/ }),
+    ).toBeNull(),
+  );
 });
 
 test("Antigravity approval warnings stay with their choices when an answer needs retry", async () => {
@@ -3448,6 +3520,96 @@ const readFile = (id: string): TranscriptItem =>
     ],
   });
 
+test("a folded turn keeps its background task's Step row, with the badge, under the work line", async () => {
+  const task = {
+    id: "bt-1",
+    native_id: "native-bt-1",
+    kind: "monitor" as const,
+    state: "running" as const,
+    title: "Watch the limiter log",
+    tool_id: "bg1",
+    started_at: at,
+    stoppable: false,
+    output_available: true,
+    output_source: "rpc" as const,
+  };
+  await open(
+    one({ id: "c-bg", title: "Limiter", background_tasks: [task] }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      readFile("s1"),
+      inTurn({
+        id: "bg1",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "tail -f logs/limiter.log",
+            command: "tail -f logs/limiter.log",
+            state: "done",
+          },
+        ],
+      }),
+      inTurn(reply("r1", "The limiter is in.")),
+    ]),
+  );
+  // The work is folded: the plain read is out of sight, the task's row is not.
+  expect(screen.queryByText(/src\/auth\/limiter\.ts/)).toBeNull();
+  const badge = button(/^Background task, monitoring/);
+  const row = badge.closest(".chat-steps")!;
+  expect(row.textContent).toContain("tail -f logs/limiter.log");
+  // A monitor wears the Activity icon, not the terminal's.
+  expect(row.querySelector(".lucide-activity")).toBeTruthy();
+  expect(row.querySelector(".lucide-terminal")).toBeNull();
+});
+
+test("a turn whose only work started background tasks keeps its work line, with the Step visible beneath it", async () => {
+  const task = {
+    id: "bt-1",
+    native_id: "native-bt-1",
+    kind: "command" as const,
+    state: "completed" as const,
+    title: "Run the tests",
+    tool_id: "bg1",
+    started_at: at,
+    ended_at: at,
+    elapsed_ms: 50_000,
+    stoppable: false,
+    output_available: true,
+    output_source: "rpc" as const,
+  };
+  await open(
+    one({ id: "c-bg2", title: "Limiter", background_tasks: [task] }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn({
+        id: "bg1",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      }),
+      inTurn(reply("r1", "Started.")),
+    ]),
+  );
+  expect(button("Worked for 2m 13s").getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  expect(button(/^Background task, completed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
+  fireEvent.click(button("Worked for 2m 13s"));
+  expect(button(/^Background task, completed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+});
+
 test("a finished turn with only an answer still shows its time, on a quiet line where a work line would be", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 20, 12));
@@ -4490,7 +4652,18 @@ test.each([
   {
     case: "no guide",
     guide: null,
+    source: undefined,
     text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "a Project No guide override",
+    guide: null,
+    source: {
+      kind: "project_none" as const,
+      project_id: "p1",
+      project_name: "Billing",
+    },
+    text: "No workflow guide was sent (turned off for Billing).",
   },
   {
     case: "an unavailable guide",
@@ -4500,12 +4673,20 @@ test.each([
       changed: false,
       available: false,
     },
+    source: undefined,
     text: "Everyday workflow",
   },
 ])(
   "the Chat context reports $case without an Open guide action",
-  async ({ guide, text }) => {
-    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+  async ({ guide, source, text }) => {
+    await open(
+      one({
+        id: "c1",
+        title: "Limiter",
+        workflow_guide: guide,
+        ...(source && { workflow_guide_source: source }),
+      }),
+    );
     fireEvent.click(button(/^Folder web-app/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
@@ -4518,6 +4699,37 @@ test.each([
     expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
   },
 );
+
+test("the Chat context labels a frozen Project workflow guide with its Project", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-2",
+        title: "Billing workflow",
+        changed: false,
+        available: true,
+        project_id: "p1",
+        project_name: "Billing",
+      },
+      workflow_guide_source: {
+        kind: "project",
+        project_id: "p1",
+        project_name: "Billing",
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = within(panel.getByRole("region", { name: "Workflow guide" }));
+  expect(guide.getByText("Billing workflow")).toBeTruthy();
+  expect(
+    guide.getByText("Workflow guide for Billing, sent with the first message."),
+  ).toBeTruthy();
+});
 
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
@@ -6069,6 +6281,17 @@ function mockWorkflowGuide(
 ) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
+      case "preview_chat_workflow_guide": {
+        const guide = [workflowGuide, anotherWorkflowGuide].find(
+          ({ id }) => id === active(),
+        );
+        return {
+          guide: guide ? { id: guide.id, title: guide.title } : null,
+          source: { kind: "workspace" },
+          project: null,
+          workspace_guide_title: guide?.title ?? null,
+        };
+      }
       case "workspace_instructions":
         return {
           active_guide_id: active(),
@@ -6553,6 +6776,66 @@ test("between steps, while words stream, the one live line says Writing", async 
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
 });
 
+test("New Chat resolves the first-message guide again as Project links change", async () => {
+  const openSettings = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "preview_chat_workflow_guide") {
+      const linked =
+        args &&
+        "links" in args &&
+        Array.isArray(args.links) &&
+        args.links.some(
+          (link: LinkRef) => link.kind === "project" && link.id === "p1",
+        );
+      return linked
+        ? {
+            guide: null,
+            source: {
+              kind: "project_none",
+              project_id: "p1",
+              project_name: "Storefront",
+            },
+            project: {
+              id: "p1",
+              name: "Storefront",
+              matched_by: "linked_project",
+            },
+            workspace_guide_title: workflowGuide.title,
+          }
+        : {
+            guide: { id: workflowGuide.id, title: workflowGuide.title },
+            source: { kind: "workspace" },
+            project: null,
+            workspace_guide_title: workflowGuide.title,
+          };
+    }
+    return [];
+  });
+  await open([], undefined, { openSettings });
+  const user = userEvent.setup();
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
+  await user.click(screen.getByRole("button", { name: "Link a record" }));
+  await user.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Guide: None · Storefront" }),
+  );
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(
+    within(popover).getByText("Set for Storefront (from linked Project)"),
+  ).toBeTruthy();
+  expect(
+    within(popover).queryByRole("button", { name: "Open guide" }),
+  ).toBeNull();
+  await user.click(
+    within(popover).getByRole("button", { name: "Project instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions", {
+    projectId: "p1",
+  });
+  await user.click(screen.getByRole("button", { name: /Remove.*Storefront/ }));
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
+});
+
 test("searches linked ticket references and projects and filters visible Chats", async () => {
   await open([
     { chat: chatState({ id: "first", title: "Release notes" }) },
@@ -6584,6 +6867,7 @@ test("searches linked ticket references and projects and filters visible Chats",
     { chat: chatState({ id: "third", title: "Storefront backlog" }) },
   ]);
   const list = within(screen.getByRole("list", { name: "Chats" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: " t-83 " } });
   expect(list.getByRole("button", { name: /^Verify checkout/ }).tabIndex).toBe(
@@ -6595,14 +6879,18 @@ test("searches linked ticket references and projects and filters visible Chats",
     list.getByRole("button", { name: /^Storefront backlog/ }),
   ).toBeTruthy();
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Working" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Working/ }));
   expect(
     list.queryByRole("button", { name: /^Storefront backlog/ }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Unread/ }));
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
   fireEvent.change(search, { target: { value: "missing" } });
   expect(screen.getByText("No matching Chats")).toBeTruthy();
+  fireEvent.click(button("Close search"));
+  expect(screen.queryByRole("searchbox", { name: "Search Chats" })).toBeNull();
+  expect(document.activeElement).toBe(button("Search Chats"));
+  expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
 });
 
 test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
@@ -6786,6 +7074,7 @@ test("preserves the conversation search below the file tabs when a preview takes
       }),
     },
   );
+  fireEvent.click(button("Search Chats"));
   fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search Chats" }), {
     key: "f",
     ctrlKey: true,
@@ -6847,6 +7136,7 @@ test("drops a screenshot from the transcript into the current draft", async () =
 
 test("folds the desktop Chat list to a rail without losing its search or the draft", async () => {
   await open(one({ id: "c1", title: "Release notes" }));
+  fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: "release" } });
   type("Keep this draft");
@@ -6857,4 +7147,46 @@ test("folds the desktop Chat list to a rail without losing its search or the dra
   fireEvent.click(rail);
   expect(document.activeElement).toBe(button("Collapse Chat list"));
   expect(search).toHaveProperty("value", "release");
+});
+
+test("opening a Chat shows its known title and a quiet centered spinner until it loads", async () => {
+  const reading = deferred<ChatSnapshot>();
+  const client = createMockChatClient({
+    chats: one({ id: "c1", title: "Release checklist" }, [
+      reply("r1", "Checklist ready."),
+    ]),
+  });
+  const snapshot = await client.openChat("c1");
+  vi.spyOn(client, "openChat").mockReturnValueOnce(reading.promise);
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Release checklist/ }),
+  );
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Release checklist",
+  );
+  const opening = screen.getByRole("status", { name: "Opening the Chat" });
+  expect(opening.getAttribute("aria-busy")).toBe("true");
+  expect(within(opening).getByText("Opening the Chat…")).toBeTruthy();
+  expect(opening.querySelector(".chat-spin")).not.toBeNull();
+
+  await act(async () => reading.resolve(snapshot));
+
+  await waitFor(() =>
+    expect(conversation().getByText("Checklist ready.")).toBeTruthy(),
+  );
+  expect(screen.queryByRole("status", { name: "Opening the Chat" })).toBeNull();
 });

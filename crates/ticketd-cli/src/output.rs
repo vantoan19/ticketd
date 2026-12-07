@@ -32,6 +32,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::TicketTagMove(value) => serde_json::to_string(&value)?,
         WriteResult::Activity(value) => serde_json::to_string(&value)?,
         WriteResult::Evidence(value) => serde_json::to_string(&value)?,
+        WriteResult::PlanUpdate(value) => serde_json::to_string(&value)?,
         WriteResult::Project(value) => serde_json::to_string(&value)?,
         WriteResult::Plan(value) => serde_json::to_string(&value)?,
         WriteResult::Reminder(Some(value)) => serde_json::to_string(&value)?,
@@ -39,7 +40,8 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
             serde_json::to_string(&value)?
         }
         WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
-        WriteResult::WorkflowGuideTrashed { was_active } => serde_json::to_string(&was_active)?,
+        WriteResult::ProjectWorkflowGuideChosen(value) => serde_json::to_string(&value)?,
+        WriteResult::WorkflowGuideTrashed { was_active, .. } => serde_json::to_string(&was_active)?,
         WriteResult::Reminder(None) | WriteResult::Deleted | WriteResult::WorkflowGuideStopped => {
             ok()
         }
@@ -204,4 +206,6 @@ pub struct BackupSaved {
 pub struct Restored {
     pub restored: std::path::PathBuf,
     pub safety_backup: std::path::PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_warning: Option<String>,
 }

@@ -22,6 +22,8 @@ mod host_script;
 mod install;
 mod json_rpc;
 mod outcome;
+mod persistence;
+mod preview;
 #[cfg(all(debug_assertions, unix))]
 mod recording;
 pub mod records;

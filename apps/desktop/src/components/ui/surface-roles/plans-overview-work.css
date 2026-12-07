@@ -51,11 +51,3 @@
     pointer-events: none;
   }
 }
-
-:where([data-width~="max-600"]) .plan-overview-row-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}

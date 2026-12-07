@@ -1,0 +1,119 @@
+{
+  "chat": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": "Untitled Chat",
+    "harness": {
+      "id": "codex",
+      "name": "Codex",
+      "permissions": "Uses your own Codex settings and permissions. ticketd changes none of them. Codex reported: cliVersion 0.163.0, model gpt-test, modelProvider openai, approvalPolicy on-request, approvalsReviewer user, cwd /work/chat-1."
+    },
+    "folder": {
+      "path": "/work/chat-1",
+      "name": "chat-1",
+      "managed": false,
+      "missing": false,
+      "shared_with": [],
+      "branch": null,
+      "project": null
+    },
+    "retention": "active",
+    "activity": "idle",
+    "problem": null,
+    "doing": null,
+    "opening": null,
+    "catching_up": false,
+    "steering": {
+      "available": false,
+      "images_refused": false,
+      "effect": null
+    },
+    "stopping": false,
+    "links": [],
+    "queue": [],
+    "queue_paused": false,
+    "context": null,
+    "settings": null,
+    "unseen": true,
+    "muted": false,
+    "has_composer": true,
+    "read_through": null,
+    "trashed_links": [],
+    "commands": [],
+    "sub_agents": [],
+    "background_tasks": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001:background-task:thr_1:exec1",
+        "native_id": "thr_1:exec1",
+        "kind": "command",
+        "state": "running",
+        "tool_id": "00000000-0000-4000-8000-000000000004:exec1",
+        "title": "sleep 60; echo ready",
+        "command": "sleep 60; echo ready",
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "elapsed_ms": 90000,
+        "stoppable": true,
+        "output_available": true,
+        "output_source": "rpc"
+      }
+    ]
+  },
+  "items": [
+    {
+      "kind": "user",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "at": "2026-11-27T10:00:00.000Z",
+      "text": "Start a slow command and carry on",
+      "delivery": "delivered",
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+      "steer": false
+    },
+    {
+      "kind": "turn",
+      "id": "turn:00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+      "at": "2026-11-27T10:00:00.000Z",
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+      "started_at": "2026-11-27T10:00:00.000Z",
+      "ended_at": "2026-11-27T10:00:00.000Z",
+      "outcome": "completed"
+    },
+    {
+      "kind": "steps",
+      "id": "00000000-0000-4000-8000-000000000004:exec1",
+      "at": "",
+      "steps": [
+        {
+          "kind": "run",
+          "variant": null,
+          "target": "sleep 60; echo ready",
+          "targets": [],
+          "command": "sleep 60; echo ready",
+          "exit_code": null,
+          "folder": null,
+          "timed_out": false,
+          "duration_ms": null,
+          "no_matches": false,
+          "state": "not_finished",
+          "result": null,
+          "output": "ready\n",
+          "full_output": null,
+          "started_at": "2026-11-27T10:00:00.000Z",
+          "added_lines": null,
+          "removed_lines": null,
+          "decision": null,
+          "ticketd": null,
+          "awaiting": false
+        }
+      ],
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005"
+    },
+    {
+      "kind": "response",
+      "id": "00000000-0000-4000-8000-000000000004:msg_01",
+      "at": "2026-11-27T10:00:00.000Z",
+      "text": "Started it in the background.",
+      "state": "complete",
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005"
+    }
+  ],
+  "cursor": 0
+}

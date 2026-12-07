@@ -498,6 +498,9 @@ export function WorkspaceSidebar({
           <div className="sidebar-top" data-tauri-drag-region>
             <strong className="sidebar-wordmark" data-tauri-drag-region>
               ticketd
+              <span className="sidebar-wordmark-cursor" aria-hidden="true">
+                _
+              </span>
             </strong>
             {!isMobile && (
               <IconButton

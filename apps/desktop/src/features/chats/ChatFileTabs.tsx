@@ -1,16 +1,19 @@
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { File, FileDiff, Image, Terminal, X } from "lucide-react";
+import { File, FileDiff, Image, LoaderCircle, Terminal, X } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { FileTabRows } from "./chat-menus";
 import { absolutePath, useChatMenuActions } from "./chat-menu-actions";
 import { ChatFileStage } from "./ChatFileStage";
+import { BackgroundTasksContext } from "./background-task-context";
+import { isPersistent, KIND_ICONS } from "./background-task-words";
 import {
   focusChatFilePreview,
   type ChatFileTabStore,
@@ -24,9 +27,11 @@ const icons = {
   diff: FileDiff,
   image: Image,
   output: Terminal,
+  "background-task": Terminal,
 } satisfies Record<ChatFileTarget["kind"], typeof File>;
+// The tab bar is 40px with a 2px underline under the current tab (T-UB609 r2).
 const tabClass =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-sm px-2 text-muted-foreground hover:text-foreground data-[state=active]:bg-(--surface) data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-(--ring)";
+  "inline-flex h-full min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground data-[state=active]:font-medium data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-(--ring)";
 
 /** The conversation has one return control, whatever agent it currently shows. */
 export function ChatFileTabs({
@@ -53,6 +58,7 @@ export function ChatFileTabs({
     store.subscribe,
     store.snapshot,
   );
+  const { tasks } = useContext(BackgroundTasksContext);
   const stage = useRef<HTMLDivElement>(null);
   const conversationTab = useRef<HTMLButtonElement>(null);
   const prior = useRef(active);
@@ -82,10 +88,7 @@ export function ChatFileTabs({
       }
     >
       {!!open.length && (
-        <Tabs.List
-          aria-label="Chat file previews"
-          className="flex shrink-0 items-center gap-1 overflow-auto border-b border-(--group-hairline) px-3 py-1"
-        >
+        <Tabs.List aria-label="Chat file previews" className="chat-file-tabs">
           <ContextMenuTarget
             label={`${conversation} tab actions`}
             ring="chip"
@@ -108,7 +111,8 @@ export function ChatFileTabs({
             )}
           >
             <Tabs.Trigger
-              className={tabClass}
+              className={`${tabClass} relative`}
+              data-underline={active === null ? "" : undefined}
               ref={conversationTab}
               value={CONVERSATION}
               onClick={() => store.select(null)}
@@ -117,7 +121,12 @@ export function ChatFileTabs({
             </Tabs.Trigger>
           </ContextMenuTarget>
           {open.map((tab, index) => {
-            const Icon = icons[tab.kind];
+            const task =
+              tab.kind === "background-task"
+                ? tasks.find((one) => one.id === tab.taskId)
+                : undefined;
+            const Icon = task ? KIND_ICONS[task.kind] : icons[tab.kind];
+            const spinning = task?.state === "running" && !isPersistent(task);
             const path =
               tab.kind === "diff" || tab.kind === "image"
                 ? absolutePath(folder, tab.path)
@@ -125,7 +134,8 @@ export function ChatFileTabs({
             return (
               <div
                 key={tab.key}
-                className="flex max-w-56 shrink-0 items-center rounded-sm data-[active]:bg-(--surface)"
+                className="group relative flex max-w-56 shrink-0 items-center"
+                data-underline={active === tab.key ? "" : undefined}
                 data-active={active === tab.key ? "" : undefined}
               >
                 <ContextMenuTarget
@@ -156,13 +166,21 @@ export function ChatFileTabs({
                       }
                     }}
                   >
-                    <Icon className="size-4 shrink-0" aria-hidden />
+                    {spinning ? (
+                      <LoaderCircle
+                        className="chat-spin size-3 shrink-0"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Icon className="size-4 shrink-0" aria-hidden />
+                    )}
                     <span className="truncate">{tab.title}</span>
                   </Tabs.Trigger>
                 </ContextMenuTarget>
                 <IconButton
                   label={`Close ${tab.title}`}
-                  size="icon-xs"
+                  size="icon-card"
+                  className="size-5 invisible group-hover:visible group-data-[active]:visible group-focus-within:visible"
                   tabIndex={-1}
                   onClick={() => close(tab.key)}
                 >

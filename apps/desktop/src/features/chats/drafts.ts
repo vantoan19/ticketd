@@ -17,6 +17,7 @@ import {
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
 import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
+import { discardSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 
 type Action = "send" | "queue";
 export type SaveResult = void | "keep_draft";
@@ -383,6 +384,7 @@ export function discardChatDrafts(client: ChatClient) {
   for (const draft of drafts.get(client)?.values() ?? []) draft.discard();
   drafts.delete(client);
   discardSubAgentDrafts(client);
+  discardSubAgentLinkWrites(client);
   arrivals.clear();
   clearQuoteDrafts();
 }

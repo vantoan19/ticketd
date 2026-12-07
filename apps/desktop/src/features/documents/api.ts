@@ -15,6 +15,9 @@ export const instructionTopicSchema = z.enum([
 ]);
 export type InstructionTopic = z.infer<typeof instructionTopicSchema>;
 
+export const instructionModeSchema = z.enum(["append", "replace"]);
+export type InstructionMode = z.infer<typeof instructionModeSchema>;
+
 const documentRoleSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("workflow_guide") }),
   z.object({ kind: z.literal("instructions"), topic: instructionTopicSchema }),
@@ -35,6 +38,8 @@ export const documentSchema = z.object({
   /** The author's one-line summary; absent when there is none. */
   summary: z.string().nullable().optional(),
   role: documentRoleSchema.optional(),
+  project_id: z.string().optional(),
+  instruction_mode: instructionModeSchema.optional(),
 });
 export type Document = z.infer<typeof documentSchema>;
 const linkSchema = z.object({
@@ -121,6 +126,10 @@ export const documentSummarySchema = z.object({
   pinned: z.boolean().optional(),
   role: documentRoleSchema.optional(),
   active_workflow_guide: z.boolean().optional(),
+  instruction_project: z
+    .object({ id: z.string(), name: z.string(), archived: z.boolean() })
+    .optional(),
+  instruction_mode: instructionModeSchema.optional(),
 });
 const summary = documentSummarySchema;
 const searchResult = summary;

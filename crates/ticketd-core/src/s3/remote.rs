@@ -40,7 +40,7 @@ const FIRST_FILE_TIME: &str = "1970-01-01T00:00:00.000Z";
 /// How often a write starts over from reading the file, after S3 says it changed meanwhile.
 const WRITE_ATTEMPTS: u32 = 5;
 
-/// `docs/sync-file-format.md` names these folders; the device registry sits beside them.
+/// `docs/contracts/sync-file-format.md` names these folders; the device registry sits beside them.
 fn subfolder(kind: RemoteKind) -> &'static str {
     match kind {
         RemoteKind::Ticket => "tickets",

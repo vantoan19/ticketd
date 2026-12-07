@@ -10,6 +10,7 @@
 //! never reads credentials. It asks for permissions to be skipped (Full access) only
 //! when the person picked that for their Chat, never for an unattended session.
 
+mod background;
 mod report;
 mod runtime;
 mod session;

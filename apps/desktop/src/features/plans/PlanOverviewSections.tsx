@@ -139,6 +139,10 @@ export function PlanOverviewSections({
     </ul>
   );
 
+  const everyTicketDone =
+    done.length > 0 &&
+    [inReview, inProgress, ready, blocked, held].every((g) => !g.length) &&
+    !pending.length;
   return sections.map(({ label, items, attention, folded, extra }) => {
     if (!items.length && !extra?.length) return null;
     const content = (
@@ -158,6 +162,11 @@ export function PlanOverviewSections({
           )
             ? selected
             : null
+        }
+        note={
+          label === "Done" && everyTicketDone
+            ? "Every ticket in this Plan is done."
+            : undefined
         }
       >
         {content}
@@ -203,11 +212,14 @@ function FoldedWorkSection({
   label,
   count,
   selection,
+  note,
   children,
 }: {
   label: string;
   count: number;
   selection: string | null;
+  /** Said under the closed fold, so a Plan with nothing left reads as finished. */
+  note?: string | undefined;
   children: ReactNode;
 }) {
   const title = useId();
@@ -221,7 +233,6 @@ function FoldedWorkSection({
   return (
     <section aria-labelledby={title} className="plan-overview-folded-section">
       <Disclosure
-        variant="gutter"
         label={<span id={title}>{label}</span>}
         aria-label={`${label} ${count}`}
         count={count}
@@ -232,6 +243,7 @@ function FoldedWorkSection({
           {children}
         </div>
       </Disclosure>
+      {note && !open && <p className="plan-overview-fold-note">{note}</p>}
     </section>
   );
 }

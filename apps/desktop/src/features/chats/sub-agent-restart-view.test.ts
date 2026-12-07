@@ -24,6 +24,7 @@ describe("the host's view after a restart", () => {
     const { chat } = view("restart");
     expect(chat.restart_notice).toEqual({
       sub_agents: ["task_a", "task_b"],
+      background_tasks: [],
       resume: true,
     });
     expect(chat.sub_agents.map((agent) => [agent.id, agent.status])).toEqual([

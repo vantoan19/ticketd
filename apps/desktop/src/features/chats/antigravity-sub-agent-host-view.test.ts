@@ -21,7 +21,7 @@ describe("the host's view of an Antigravity sub-agent", () => {
   const { chat, items } = chatSnapshotSchema.parse(sent);
   const agent = chat.sub_agents[0]!;
 
-  it("parses with the interface's own schemas and says what Antigravity does not report", () => {
+  it("parses with the interface's own schemas and reflects full sub-agent capabilities", () => {
     expect(chat.sub_agents).toHaveLength(1);
     expect(agent).toMatchObject({
       title: "Session Auditor",
@@ -29,8 +29,10 @@ describe("the host's view of an Antigravity sub-agent", () => {
       brief: { source: "main_agent" },
       capabilities: {
         brief: true,
-        text: false,
-        end: false,
+        text: true,
+        reasoning: true,
+        model: true,
+        end: true,
         stop: false,
         resume: false,
       },
@@ -45,7 +47,7 @@ describe("the host's view of an Antigravity sub-agent", () => {
       items.filter((item) => item.owner === agent.id && item.kind === "steps"),
     ).toHaveLength(1);
     const view = subAgentView(chat, items, agent.id, Date.now());
-    expect(view?.limits).toBe(true);
+    expect(view?.limits).toBe(false);
     expect(view?.brief.reported).toBe(true);
     expect(view?.ending).toBeNull();
     // Its command's approval, answered, is the sub-agent's own (folded into the Step), not

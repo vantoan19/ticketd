@@ -1,6 +1,6 @@
 //! Sync files for tickets, Documents, Plans, projects, Automations, Automation
 //! agents and the workflow guide choice. The Markdown and YAML convention is
-//! recorded in `docs/sync-file-format.md`.
+//! recorded in `docs/contracts/sync-file-format.md`.
 //!
 //! One table of fields per block ([`shape`]) drives writing, parsing and validation,
 //! so the three cannot drift apart. Applying a record writes only the fields that
@@ -16,7 +16,8 @@ use uuid::Uuid;
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
-    DocumentRole, Error, Status, TicketTagIcon, Workspace, document_links, history,
+    DocumentRole, Error, InstructionMode, Status, TicketTagIcon, Workspace, document_links,
+    history,
     inbox::LOCAL_PERSON,
     instructions, source,
     sync::{RecordKind, mark_dirty, ticket_tags},
@@ -121,9 +122,14 @@ const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
 /// builds on (v0.2.0-rc.5) already reads format 8 with only those five, so these need a number
 /// it does not read.
 const FILE_FORMAT_WITH_TAG_GLYPHS: i64 = 9;
+/// A Plan file that carries Plan updates, events, Implementation evidence or files, and a
+/// Document file whose Details belong to a Plan update. Older desktops leave these alone.
+const FILE_FORMAT_WITH_PLAN_RECORDS: i64 = 10;
+// Desktops that can read Plan records must still leave Project instruction records alone.
+const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TAG_GLYPHS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -131,6 +137,8 @@ const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TAG_GLYPHS;
 pub enum SyncPartKind {
     Activity,
     Evidence,
+    /// An automatic Plan event; only a Plan's file has them.
+    PlanEvent,
 }
 
 impl SyncPartKind {
@@ -138,6 +146,7 @@ impl SyncPartKind {
         match self {
             Self::Activity => "activity",
             Self::Evidence => "evidence",
+            Self::PlanEvent => "plan_event",
         }
     }
 }
@@ -155,7 +164,7 @@ pub enum SyncValue {
 
 type Fields = BTreeMap<String, SyncValue>;
 
-/// An Activity or Implementation evidence section of a ticket's file.
+/// An Activity, Implementation evidence or Plan event section of a ticket's or Plan's file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncPart {
     pub kind: SyncPartKind,
@@ -169,6 +178,7 @@ impl SyncPart {
         let time = match self.kind {
             SyncPartKind::Activity => "reported_at",
             SyncPartKind::Evidence => "created_at",
+            SyncPartKind::PlanEvent => "occurred_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -181,7 +191,8 @@ pub struct SyncRecord {
     pub kind: SyncKind,
     pub id: String,
     pub fields: Fields,
-    /// A ticket's Activities and Implementation evidence; empty for other kinds.
+    /// The Activities and Implementation evidence of a ticket or Plan, and a Plan's events;
+    /// empty for other kinds.
     pub parts: Vec<SyncPart>,
 }
 
@@ -221,6 +232,7 @@ enum Type {
     AutomationHarness,
     DocumentRole,
     Guide,
+    ProjectGuide,
 }
 
 /// Name, type, and whether the field is required.
@@ -356,7 +368,19 @@ const TICKET_TAG_APPEARANCE: &[Field] = &[
 ];
 
 const DOCUMENT_ROLE: &[Field] = &[("role", Type::DocumentRole, false)];
+const DOCUMENT_PROJECT_INSTRUCTIONS: &[Field] = &[
+    ("project", Type::Id, false),
+    (
+        "instruction_mode",
+        Type::Choice(&[
+            InstructionMode::Append.as_str(),
+            InstructionMode::Replace.as_str(),
+        ]),
+        false,
+    ),
+];
 pub(crate) const GUIDE_FIELD: &str = "guide";
+pub(crate) const PROJECT_GUIDE_FIELD: &str = "workflow_guide";
 const WORKSPACE_INSTRUCTIONS: &[Field] = &[(GUIDE_FIELD, Type::Guide, false)];
 const READ_GUIDE_SELECTION: &str = "SELECT COALESCE(active_guide_id, 'trashed ' || trashed_guide_id) FROM workspace_instructions WHERE id = ?1";
 
@@ -400,8 +424,13 @@ const PLAN: &[Field] = &[
     ("spec", Type::Id, false),
     ("documents", Type::Ids, false),
 ];
+/// Format 10: the files a Plan holds directly.
+const PLAN_ATTACHMENTS: &[Field] = &[("attachments", Type::Ids, false)];
+/// Format 10: a Document whose Details belong to a Plan update.
+const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)];
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
+const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
 /// The text after the header is the agent's instructions.
 const AUTOMATION_AGENT: &[Field] = &[
     ("name", Type::Text, false),
@@ -447,6 +476,31 @@ const EVIDENCE: &[Field] = &[
     ("updated_at", Type::Time, true),
     ("agent", Type::Text, false),
 ];
+const PLAN_EVENT_KINDS: &[&str] = &[
+    "plan_renamed",
+    "plan_purpose_changed",
+    "plan_spec_changed",
+    "plan_archived_or_reactivated",
+    "plan_evidence_changed",
+];
+const PLAN_EVENT: &[Field] = &[
+    ("kind", Type::Choice(PLAN_EVENT_KINDS), true),
+    ("from", Type::Text, false),
+    ("to", Type::Text, false),
+    (
+        "evidence_kind",
+        Type::Choice(&[
+            "pull_request",
+            "commit",
+            "branch",
+            "worktree",
+            "verification",
+        ]),
+        false,
+    ),
+    ("occurred_at", Type::Time, true),
+    ("agent", Type::Text, false),
+];
 
 /// A header with what follows it: a record, or a section of a ticket's file.
 #[derive(Clone, Copy)]
@@ -483,6 +537,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::RecordOrigin) => (RECORD_ORIGIN, false),
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
+        Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -503,17 +558,37 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let project_instructions = match block {
+        Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS => {
+            DOCUMENT_PROJECT_INSTRUCTIONS
+        }
+        Block::Record(SyncKind::Project) if format >= FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS => {
+            PROJECT_INSTRUCTIONS
+        }
+        _ => &[],
+    };
     let group_values = if reads_group_values(block, format) {
         GROUP_VALUES
     } else {
         &[]
+    };
+    let plan_records = match block {
+        Block::Record(SyncKind::Plan) if format >= FILE_FORMAT_WITH_PLAN_RECORDS => {
+            PLAN_ATTACHMENTS
+        }
+        Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_PLAN_RECORDS => {
+            DOCUMENT_PLAN_UPDATE
+        }
+        _ => &[],
     };
     (
         fields
             .iter()
             .chain(versioned_fields)
             .chain(presentation)
-            .chain(group_values),
+            .chain(project_instructions)
+            .chain(group_values)
+            .chain(plan_records),
         has_body,
     )
 }
@@ -587,6 +662,13 @@ fn relation(kind: SyncKind, field: &str) -> Option<Relation> {
             "document_id",
             None,
             "documents",
+        ),
+        (SyncKind::Plan, "attachments") => (
+            "plan_attachments",
+            "plan_id",
+            "attachment_id",
+            None,
+            "attachments",
         ),
         _ => return None,
     };
@@ -732,6 +814,7 @@ fn expected(kind: Type) -> String {
         Type::Reference => "a Ticket reference such as T-KQ43".into(),
         Type::Choice(options) => format!("one of {}", options.join(", ")),
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
+        Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
         Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence or plans".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
@@ -782,6 +865,9 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         (Type::Reference, SyncValue::Text(text)) => document_links::is_ticket_reference(text),
         (Type::Choice(options), SyncValue::Text(text)) => options.contains(&text.as_str()),
         (Type::Guide, SyncValue::Text(text)) => GuideSelection::parse(text).is_some(),
+        (Type::ProjectGuide, SyncValue::Text(text)) => {
+            text == "none" || GuideSelection::parse(text).is_some()
+        }
         (Type::DocumentRole, SyncValue::Text(text)) => DocumentRole::from_key(text).is_some(),
         (Type::AutomationHarness, SyncValue::Text(text)) => {
             descriptor(text).is_some_and(|descriptor| {
@@ -869,12 +955,33 @@ fn quote(text: &str) -> String {
 /// Ticket GUID to Ticket reference, written as a comment beside the GUID for readers.
 type Labels = BTreeMap<String, String>;
 
-fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels: &Labels) {
+fn write_block(
+    out: &mut String,
+    block: Block,
+    id: &str,
+    fields: &Fields,
+    labels: &Labels,
+    at_least: i64,
+) {
     let grouped = fields.contains_key(ticket_tags::GROUP_VALUES)
         || fields
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_GUIDE_FIELD) => {
+            FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
+        }
+        Block::Record(SyncKind::Document) if fields.contains_key("project") => {
+            FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
+        }
+        Block::Record(SyncKind::Plan)
+            if at_least >= FILE_FORMAT_WITH_PLAN_RECORDS || fields.contains_key("attachments") =>
+        {
+            FILE_FORMAT_WITH_PLAN_RECORDS
+        }
+        Block::Record(SyncKind::Document) if fields.contains_key("origin_plan_update") => {
+            FILE_FORMAT_WITH_PLAN_RECORDS
+        }
         Block::Record(SyncKind::TicketTagLayout)
             if ticket_tags::has_scopes(text(fields, "body")) =>
         {
@@ -917,6 +1024,13 @@ fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels
     out.push_str(&format!("id: {}\n", quote(id)));
     for (name, kind, _) in schema {
         if *name == ticket_tags::GROUP_VALUES {
+            // A Project topic Document needs format 11 even with no grouped tags.
+            if matches!(block, Block::Record(SyncKind::Document))
+                && format >= FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
+                && !grouped
+            {
+                continue;
+            }
             let values = ticket_tags::write_values(fields);
             if values.is_empty() {
                 out.push_str("group_values: []\n");
@@ -1114,7 +1228,11 @@ fn typed(
                 .or_insert(SyncValue::Flag(false));
         }
     }
-    fields.retain(|_, value| !matches!(value, SyncValue::Set(members) if members.is_empty()));
+    // An explicitly empty group list can still mark the file's tag format.
+    fields.retain(|name, value| {
+        name == ticket_tags::GROUP_VALUES
+            || !matches!(value, SyncValue::Set(members) if members.is_empty())
+    });
     if has_body {
         fields.insert("body".into(), SyncValue::Text(body));
     } else if !body.trim().is_empty() {
@@ -1135,6 +1253,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             }
             "<!-- ticketd:evidence -->" => {
                 blocks.push((Some(SyncPartKind::Evidence), String::new()));
+            }
+            "<!-- ticketd:plan_event -->" => {
+                blocks.push((Some(SyncPartKind::PlanEvent), String::new()));
             }
             marker if marker.starts_with("<!-- ticketd:") => {
                 return Err(bad(format!(
@@ -1267,13 +1388,18 @@ impl SyncRecord {
     fn to_text(&self, labels: &Labels) -> String {
         let mut out = String::new();
         let block = Block::Record(self.kind);
-        write_block(&mut out, block, &self.id, &self.fields, labels);
+        let at_least = if self.kind == SyncKind::Plan && !self.parts.is_empty() {
+            FILE_FORMAT_WITH_PLAN_RECORDS
+        } else {
+            1
+        };
+        write_block(&mut out, block, &self.id, &self.fields, labels, at_least);
         let mut parts: Vec<&SyncPart> = self.parts.iter().collect();
         parts.sort_by(|a, b| a.order().cmp(&b.order()));
         for part in parts {
             out.push_str(&format!("<!-- ticketd:{} -->\n", part.kind.name()));
             let block = Block::Part(part.kind);
-            write_block(&mut out, block, &part.id, &part.fields, labels);
+            write_block(&mut out, block, &part.id, &part.fields, labels, 1);
         }
         out
     }
@@ -1377,7 +1503,13 @@ impl SyncRecord {
                         fields,
                         parts: Vec::new(),
                     };
-                    if reads_group_values(block, format) {
+                    // Format 11 can describe a Project topic Document whether
+                    // or not its tags have ever used group encoding.
+                    let optional_groups = kind == SyncKind::Document
+                        && format >= FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS;
+                    if reads_group_values(block, format)
+                        && (!optional_groups || next.fields.contains_key(ticket_tags::GROUP_VALUES))
+                    {
                         ticket_tags::decode_values(&mut next)?;
                     }
                     if kind == SyncKind::Ticket && format >= FILE_FORMAT_WITH_SCOPED_TAGS {
@@ -1392,6 +1524,12 @@ impl SyncRecord {
             record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
         record.parts.sort_by(|a, b| a.order().cmp(&b.order()));
         record.validate()?;
+        if record.kind == SyncKind::Document && record.fields.contains_key("project") {
+            record
+                .fields
+                .entry("instruction_mode".into())
+                .or_insert_with(|| SyncValue::Text(InstructionMode::default().as_str().to_owned()));
+        }
         redact_worktree_paths(&mut record.parts);
         if record.kind == SyncKind::TicketTagLayout {
             ticket_tags::canonicalize_layout(&mut record, format >= FILE_FORMAT_WITH_SCOPED_TAGS)?;
@@ -1429,10 +1567,40 @@ impl SyncRecord {
             &self.id,
             &self.fields,
         )?;
+        if self.kind == SyncKind::Document {
+            if self.fields.contains_key("origin_activity")
+                && self.fields.contains_key("origin_plan_update")
+            {
+                return Err(bad(
+                    "a Document's Details come from one Activity or one Plan update, not both",
+                ));
+            }
+            let project = self.fields.contains_key("project");
+            let scoped = matches!(
+                text(&self.fields, "role").and_then(DocumentRole::from_key),
+                Some(DocumentRole::Instructions(_))
+            );
+            if project && !scoped {
+                return Err(bad(
+                    "a Document's 'project' requires a topic instructions role",
+                ));
+            }
+            if self.fields.contains_key("instruction_mode") && !project {
+                return Err(bad("a Document's 'instruction_mode' requires a 'project'"));
+            }
+        }
         let mut seen = BTreeSet::new();
         for part in &self.parts {
-            if self.kind != SyncKind::Ticket {
-                return Err(bad("only a ticket has Activity and evidence sections"));
+            let allowed = match part.kind {
+                SyncPartKind::Activity | SyncPartKind::Evidence => {
+                    matches!(self.kind, SyncKind::Ticket | SyncKind::Plan)
+                }
+                SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
+            };
+            if !allowed {
+                return Err(bad(
+                    "only a ticket or a Plan has Activity and evidence sections, and only a Plan has event sections",
+                ));
             }
             validate(
                 Block::Part(part.kind),
@@ -1447,6 +1615,9 @@ impl SyncRecord {
                 && crate::activities::is_blank_brief(text(&part.fields, "body").unwrap_or(""))
             {
                 return Err(bad(format!("Activity '{}' has no brief", part.id)));
+            }
+            if part.kind == SyncPartKind::PlanEvent {
+                validate_plan_event(part)?;
             }
         }
         if ticket_tags::is_vocabulary(self.kind) {
@@ -1482,6 +1653,31 @@ impl SyncRecord {
             ));
         }
         validate_source(&self.fields, "source_state_category")
+    }
+}
+
+/// An event carries what its kind needs, so a reader never shows a half-written one.
+fn validate_plan_event(part: &SyncPart) -> Result<(), Error> {
+    let field = |name| text(&part.fields, name);
+    let (from, to, evidence_kind) = (field("from"), field("to"), field("evidence_kind"));
+    let kind = field("kind").unwrap_or_default();
+    let fits = match kind {
+        "plan_renamed" => from.is_some() && to.is_some() && evidence_kind.is_none(),
+        "plan_purpose_changed" => from.is_none() && to.is_none() && evidence_kind.is_none(),
+        "plan_spec_changed" => (from.is_some() || to.is_some()) && evidence_kind.is_none(),
+        "plan_archived_or_reactivated" => {
+            to.is_some_and(|to| matches!(to, "archived" | "active")) && evidence_kind.is_none()
+        }
+        "plan_evidence_changed" => evidence_kind.is_some() && from.is_some() != to.is_some(),
+        _ => false,
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(bad(format!(
+            "event '{}' does not carry the fields a {kind} event needs",
+            part.id
+        )))
     }
 }
 
@@ -1668,6 +1864,18 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     Ok(record)
 }
 
+/// The table that holds a kind of section for a kind of record, and its column naming the owner.
+fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static str) {
+    match (record == SyncKind::Plan, part) {
+        (false, SyncPartKind::Activity) => ("activities", "ticket_id"),
+        (false, SyncPartKind::Evidence) => ("evidence", "ticket_id"),
+        (true, SyncPartKind::Activity) => ("plan_updates", "plan_id"),
+        (true, SyncPartKind::Evidence) => ("plan_evidence", "plan_id"),
+        // Only a Plan's file has events; validation rejects them anywhere else.
+        (_, SyncPartKind::PlanEvent) => ("plan_events", "plan_id"),
+    }
+}
+
 fn worktree_label(part: &SyncPart) -> Option<String> {
     if part.kind == SyncPartKind::Evidence && text(&part.fields, "kind") == Some("worktree") {
         text(&part.fields, "value").map(crate::evidence::worktree_label)
@@ -1708,8 +1916,13 @@ fn read_record_before_source_presentation(
             return Ok(None);
         }
         SyncKind::Project => &[(
-            "SELECT name, archived FROM projects WHERE id = ?1",
-            &["name", "archived"],
+            "SELECT name, archived,
+                    CASE workflow_guide_mode
+                         WHEN 'guide' THEN workflow_guide_id
+                         WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
+                    END
+             FROM projects WHERE id = ?1",
+            &["name", "archived", PROJECT_GUIDE_FIELD],
         )],
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
@@ -1720,17 +1933,20 @@ fn read_record_before_source_presentation(
             ],
         )],
         SyncKind::Document => &[(
-            "SELECT title, summary, body, created_at, originating_activity_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role FROM documents d WHERE id = ?1",
+            "SELECT title, summary, body, created_at, originating_activity_id, originating_plan_update_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role, project_id, instruction_mode FROM documents d WHERE id = ?1",
             &[
                 "title",
                 "summary",
                 "body",
                 "created_at",
                 "origin_activity",
+                "origin_plan_update",
                 "trashed",
                 "kept",
                 "pinned",
                 "role",
+                "project",
+                "instruction_mode",
             ],
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
@@ -1845,10 +2061,23 @@ fn read_record_before_source_presentation(
                 fields.insert(name.into(), SyncValue::Set(removed));
             }
         }
-        let sections: [(SyncPartKind, &str, &[&str]); 2] = [
+    }
+    if matches!(kind, SyncKind::Ticket | SyncKind::Plan) {
+        let (activities, evidence) = if kind == SyncKind::Ticket {
+            (
+                "SELECT id, reported_at, updated_at, editing_agent, supporting_document_id, brief FROM activities WHERE ticket_id = ?1",
+                "SELECT id, kind, name, value, created_at, updated_at, editing_agent FROM evidence WHERE ticket_id = ?1",
+            )
+        } else {
+            (
+                "SELECT id, reported_at, updated_at, editing_agent, supporting_document_id, brief FROM plan_updates WHERE plan_id = ?1",
+                "SELECT id, kind, name, value, created_at, updated_at, editing_agent FROM plan_evidence WHERE plan_id = ?1",
+            )
+        };
+        let mut sections: Vec<(SyncPartKind, &str, &[&str])> = vec![
             (
                 SyncPartKind::Activity,
-                "SELECT id, reported_at, updated_at, editing_agent, supporting_document_id, brief FROM activities WHERE ticket_id = ?1",
+                activities,
                 &[
                     "id",
                     "reported_at",
@@ -1860,7 +2089,7 @@ fn read_record_before_source_presentation(
             ),
             (
                 SyncPartKind::Evidence,
-                "SELECT id, kind, name, value, created_at, updated_at, editing_agent FROM evidence WHERE ticket_id = ?1",
+                evidence,
                 &[
                     "id",
                     "kind",
@@ -1872,6 +2101,21 @@ fn read_record_before_source_presentation(
                 ],
             ),
         ];
+        if kind == SyncKind::Plan {
+            sections.push((
+                SyncPartKind::PlanEvent,
+                "SELECT id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent FROM plan_events WHERE plan_id = ?1",
+                &[
+                    "id",
+                    "kind",
+                    "from",
+                    "to",
+                    "evidence_kind",
+                    "occurred_at",
+                    "agent",
+                ],
+            ));
+        }
         for (kind, sql, names) in sections {
             for mut fields in rows(c, sql, id, names)? {
                 if let Some(SyncValue::Text(id)) = fields.remove("id") {
@@ -1980,7 +2224,42 @@ impl Apply<'_> {
         Ok(None)
     }
 
-    fn write_guide(&mut self, value: Option<&str>) -> Result<(), Error> {
+    /// A role and its Project scope must take the slot together. Until the
+    /// target exists, keep the old role without claiming a Workspace slot.
+    fn write_document_scope(&mut self, current: &Fields) -> Result<bool, Error> {
+        let fields = &self.record.fields;
+        if ["role", "project", "instruction_mode"]
+            .into_iter()
+            .all(|field| current.get(field) == fields.get(field))
+        {
+            return Ok(true);
+        }
+        let role = text(fields, "role").and_then(DocumentRole::from_key);
+        let Some(project) = self.target("project", "projects")? else {
+            // Do not leave an invalid topic file queued for every later pass.
+            if let Some(role) = role {
+                role.validate_title(text(fields, "title"))?;
+            }
+            return Ok(false);
+        };
+        let mode = text(fields, "instruction_mode")
+            .map(str::parse)
+            .transpose()?;
+        if let Some(loser) = instructions::assign_document_role(
+            self.c,
+            &self.record.id,
+            role,
+            project.as_deref(),
+            mode,
+        )? {
+            // Publish the ordinary Document whether or not it is this file.
+            mark_dirty(self.c, RecordKind::Document, &loser)?;
+        }
+        Ok(true)
+    }
+
+    fn write_guide(&mut self, field: &str, value: Option<&str>) -> Result<(), Error> {
+        let project = self.record.kind == SyncKind::Project;
         let (id, trashed) = match value.and_then(GuideSelection::parse) {
             Some(GuideSelection::Active(id)) => (Some(id), false),
             Some(GuideSelection::Trashed(id)) => (Some(id), true),
@@ -1993,34 +2272,50 @@ impl Apply<'_> {
         let available = id.is_none() || guide_trashed == Some(trashed);
         if let Some(id) = id.filter(|_| !available) {
             self.missing.push(MissingTarget {
-                field: GUIDE_FIELD.to_owned(),
+                field: field.to_owned(),
                 id: id.to_owned(),
             });
-            if !trashed {
+            if !trashed && !project {
                 if guide_trashed == Some(true) {
-                    // An explicit choice is pending on Restore. Clearing its
-                    // old marker now keeps the later Restore from looking like
-                    // a new local decision against the pending selection.
+                    // The Workspace selection can be waiting for an Undo.
                     self.c.execute(
-                        "UPDATE workspace_instructions SET trashed_guide_id = NULL WHERE trashed_guide_id = ?1",
-                        [id],
+                        "UPDATE workspace_instructions SET trashed_guide_id = NULL
+                         WHERE id = ?1 AND trashed_guide_id = ?2",
+                        params![self.record.id, id],
                     )?;
                 }
+                return Ok(());
+            }
+            if !trashed && guide_trashed.is_none() {
                 return Ok(());
             }
         }
 
         // A Trash choice clears the active guide even if its Document's Trash
-        // has yet to arrive. Restore becomes available when both files agree.
-        self.c.execute(
-            "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = ?3 WHERE id = ?1
-             AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT ?3)",
-            params![
-                instructions::SETTINGS_ID,
-                id.filter(|_| !trashed),
-                id.filter(|_| trashed && available)
-            ],
-        )?;
+        // has yet to arrive. For a Project, an Active choice naming a trashed
+        // guide also clears locally while sync waits for a possible Undo.
+        let active_id = id.filter(|_| !trashed && available);
+        let trashed_id = id.filter(|_| guide_trashed == Some(true));
+        if project {
+            let mode = match (value, active_id) {
+                (_, Some(_)) => "guide",
+                (None, _) => "inherit",
+                _ => "none",
+            };
+            self.c.execute(
+                "UPDATE projects SET workflow_guide_mode = ?2, workflow_guide_id = ?3,
+                                     trashed_workflow_guide_id = ?4 WHERE id = ?1
+                 AND (workflow_guide_mode IS NOT ?2 OR workflow_guide_id IS NOT ?3
+                      OR trashed_workflow_guide_id IS NOT ?4)",
+                params![self.record.id, mode, active_id, trashed_id],
+            )?;
+        } else {
+            self.c.execute(
+                "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = ?3
+                 WHERE id = ?1 AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT ?3)",
+                params![self.record.id, active_id, trashed_id],
+            )?;
+        }
         Ok(())
     }
 
@@ -2137,7 +2432,8 @@ impl Apply<'_> {
                     "ticket {id} has another reference in this Workspace; a reference never changes"
                 )));
             }
-            (SyncKind::WorkspaceInstructions, GUIDE_FIELD) => self.write_guide(value)?,
+            (SyncKind::WorkspaceInstructions, GUIDE_FIELD)
+            | (SyncKind::Project, PROJECT_GUIDE_FIELD) => self.write_guide(field, value)?,
             (SyncKind::Document, "summary") => {
                 let summary = value.and_then(crate::documents::one_line_summary);
                 c.execute(
@@ -2201,14 +2497,6 @@ impl Apply<'_> {
                 )?;
             }
             (_, "trashed" | "kept" | "archived") => put(c, table, field, id, &flag)?,
-            (SyncKind::Document, "role") => {
-                let role = value.and_then(DocumentRole::from_key);
-                if let Some(loser) = instructions::assign_document_role(c, id, role)? {
-                    // The losing file may be different from the one being applied, or
-                    // may already hold no role. In either case publish the demotion.
-                    mark_dirty(c, RecordKind::Document, &loser)?;
-                }
-            }
             (SyncKind::Document, "pinned") => {
                 c.execute(
                     if flag {
@@ -2222,6 +2510,11 @@ impl Apply<'_> {
             (SyncKind::Document, "origin_activity") => {
                 if let Some(activity) = self.target(field, "activities")? {
                     put(c, table, "originating_activity_id", id, &activity)?;
+                }
+            }
+            (SyncKind::Document, "origin_plan_update") => {
+                if let Some(update) = self.target(field, "plan_updates")? {
+                    put(c, table, "originating_plan_update_id", id, &update)?;
                 }
             }
             (SyncKind::Plan, "spec") => {
@@ -2318,22 +2611,21 @@ impl Apply<'_> {
     }
 
     fn write_part(&mut self, part: &SyncPart, current: Option<&SyncPart>) -> Result<(), Error> {
-        let (c, ticket) = (self.c, &self.record.id);
-        let table = match part.kind {
-            SyncPartKind::Activity => "activities",
-            SyncPartKind::Evidence => "evidence",
-        };
+        let (c, owner_id) = (self.c, &self.record.id);
+        let of_plan = self.record.kind == SyncKind::Plan;
+        let (table, column) = part_table(self.record.kind, part.kind);
         let owner: Option<String> = c
             .query_row(
-                &format!("SELECT ticket_id FROM {table} WHERE id = ?1"),
+                &format!("SELECT {column} FROM {table} WHERE id = ?1"),
                 [&part.id],
                 |row| row.get(0),
             )
             .optional()?;
-        if owner.is_some_and(|owner| owner != *ticket) {
+        if owner.is_some_and(|owner| owner != *owner_id) {
             return Err(bad(format!(
-                "section '{}' already belongs to another ticket in this Workspace",
-                part.id
+                "section '{}' already belongs to another {} in this Workspace",
+                part.id,
+                if of_plan { "Plan" } else { "ticket" }
             )));
         }
         let field = |name: &str| text(&part.fields, name);
@@ -2350,9 +2642,14 @@ impl Apply<'_> {
                     document => document,
                 };
                 let brief = field("body").unwrap_or("");
-                c.execute("INSERT INTO activities (id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET brief = excluded.brief, reported_at = excluded.reported_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, supporting_document_id = excluded.supporting_document_id",
-                    params![part.id, ticket, brief, field("reported_at"), field("updated_at"), field("agent"), document])?;
-                document_links::index_external_activity(c, &part.id, brief)?;
+                c.execute(&format!("INSERT INTO {table} (id, {column}, brief, reported_at, updated_at, editing_agent, supporting_document_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET brief = excluded.brief, reported_at = excluded.reported_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, supporting_document_id = excluded.supporting_document_id"),
+                    params![part.id, owner_id, brief, field("reported_at"), field("updated_at"), field("agent"), document])?;
+                if of_plan {
+                    // Plan updates mention no tickets; only the files they embed are indexed.
+                    crate::embedded_attachments::index_external(c, &part.id, brief)?;
+                } else {
+                    document_links::index_external_activity(c, &part.id, brief)?;
+                }
             }
             SyncPartKind::Evidence => {
                 let label = worktree_label(part);
@@ -2367,14 +2664,19 @@ impl Apply<'_> {
                     })
                     .map(|_| {
                         c.query_row(
-                            "SELECT value FROM evidence WHERE id = ?1",
+                            &format!("SELECT value FROM {table} WHERE id = ?1"),
                             [&part.id],
                             |row| row.get::<_, String>(0),
                         )
                     })
                     .transpose()?;
-                c.execute("INSERT INTO evidence (id, ticket_id, kind, name, value, created_at, updated_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent",
-                    params![part.id, ticket, field("kind"), field("name"), local_value.as_deref().or(value), field("created_at"), field("updated_at"), field("agent")])?;
+                c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent"),
+                    params![part.id, owner_id, field("kind"), field("name"), local_value.as_deref().or(value), field("created_at"), field("updated_at"), field("agent")])?;
+            }
+            SyncPartKind::PlanEvent => {
+                // Applying sync records no event of its own; this is another desktop's.
+                c.execute("INSERT INTO plan_events (id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, from_value = excluded.from_value, to_value = excluded.to_value, evidence_kind = excluded.evidence_kind, occurred_at = excluded.occurred_at, editing_agent = excluded.editing_agent",
+                    params![part.id, owner_id, field("kind"), field("from"), field("to"), field("evidence_kind"), field("occurred_at"), field("agent")])?;
             }
         }
         Ok(())
@@ -2430,8 +2732,25 @@ impl Apply<'_> {
                 .any(|name| present(&current.fields, name) != present(&record.fields, name)))
         .then(|| read_guide_selection(c))
         .transpose()?;
+        let project_guides = if previous_guide.is_some() {
+            c.prepare(
+                "SELECT id FROM projects WHERE workflow_guide_id = ?1 OR trashed_workflow_guide_id = ?1",
+            )?
+            .query_map([&record.id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
+        let scope_applied =
+            record.kind != SyncKind::Document || self.write_document_scope(&current.fields)?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
         for name in schema.map(|field| field.0).chain(["body"]) {
+            if record.kind == SyncKind::Document
+                && (matches!(name, "role" | "project" | "instruction_mode")
+                    || (name == "title" && !scope_applied && current.fields.contains_key("role")))
+            {
+                continue;
+            }
             if ticket_tags::collection(record.kind).is_some()
                 && matches!(name, "tags" | ticket_tags::GROUP_VALUES)
             {
@@ -2461,6 +2780,7 @@ impl Apply<'_> {
             }
         }
         if record.kind == SyncKind::Document
+            && scope_applied
             && let Some(role @ DocumentRole::Instructions(_)) =
                 text(&record.fields, "role").and_then(DocumentRole::from_key)
         {
@@ -2488,6 +2808,11 @@ impl Apply<'_> {
                 instructions::SETTINGS_ID,
             )?;
         }
+        // The same Document transition can update any Project that selected
+        // this guide while capture is off.
+        for project in project_guides {
+            mark_dirty(c, RecordKind::Project, &project)?;
+        }
         if record.kind == SyncKind::Ticket
             && record.fields.contains_key("source_provider")
             && SOURCE_PRESENTATION_NAMES
@@ -2503,10 +2828,7 @@ impl Apply<'_> {
         }
         for gone in &current.parts {
             if !record.parts.iter().any(|part| part.id == gone.id) {
-                let table = match gone.kind {
-                    SyncPartKind::Activity => "activities",
-                    SyncPartKind::Evidence => "evidence",
-                };
+                let (table, _) = part_table(record.kind, gone.kind);
                 c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [&gone.id])?;
             }
         }
@@ -2772,7 +3094,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
     fn the_fields_and_section_markers_of_the_current_format_are_pinned() {
         // A section kind added here must also join `parts` below.
         match SyncPartKind::Activity {
-            SyncPartKind::Activity | SyncPartKind::Evidence => {}
+            SyncPartKind::Activity | SyncPartKind::Evidence | SyncPartKind::PlanEvent => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -2794,7 +3116,28 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         let format_8 = format_7.replace("pinned role\n", "pinned role group_values\n");
         // Format 9 adds a value form (a built-in glyph in a tag appearance's icon), not a field.
         let format_9 = format_8.clone();
-        assert_eq!(LATEST_FILE_FORMAT, 9);
+        // Format 10: a Plan's files, a Document's Plan update origin, and a Plan's event sections.
+        let format_10 = format_9
+            .replace(
+                "plan: name archived spec documents\n",
+                "plan: name archived spec documents attachments\n",
+            )
+            .replace(
+                "pinned role group_values\n",
+                "pinned role group_values origin_plan_update\n",
+            )
+            + "<!-- ticketd:plan_event -->: kind from to evidence_kind occurred_at agent\n";
+        // Format 11: Project Workflow guide choices and Project topic instruction Documents.
+        let format_11 = format_10
+            .replace(
+                "pinned role group_values origin_plan_update\n",
+                "pinned role project instruction_mode group_values origin_plan_update\n",
+            )
+            .replace(
+                "project: name archived\n",
+                "project: name archived workflow_guide\n",
+            );
+        assert_eq!(LATEST_FILE_FORMAT, 11);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -2805,8 +3148,14 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (7, format_7.as_str()),
             (8, format_8.as_str()),
             (9, format_9.as_str()),
+            (10, format_10.as_str()),
+            (11, format_11.as_str()),
         ] {
-            let parts = [SyncPartKind::Activity, SyncPartKind::Evidence];
+            let parts = [
+                SyncPartKind::Activity,
+                SyncPartKind::Evidence,
+                SyncPartKind::PlanEvent,
+            ];
             let blocks = SyncKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
@@ -2816,7 +3165,11 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                         format!("<!-- ticketd:{} -->", kind.name()),
                         Block::Part(kind),
                     )
-                }));
+                }))
+                .filter(|(_, block)| {
+                    format >= FILE_FORMAT_WITH_PLAN_RECORDS
+                        || !matches!(block, Block::Part(SyncPartKind::PlanEvent))
+                });
             let mut written = String::new();
             for (label, block) in blocks {
                 let names: Vec<_> = shape(block, format).0.map(|field| field.0).collect();

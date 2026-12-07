@@ -52,6 +52,7 @@ import {
   cutTitle,
   isDenyOption,
   recordNamer,
+  requestAskerTitle,
   requestLabel,
   ticketdParts,
   type PendingRequest,
@@ -86,11 +87,12 @@ function AskerName({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
-  if (!asker || !agent) return null;
-  const name = cutTitle(agent.title);
+  const title = requestAskerTitle(request, asker?.agents ?? []);
+  if (!title) return null;
+  const name = cutTitle(title);
   return (
     <>
-      {asker.open ? (
+      {agent && asker?.open ? (
         <RecordLink
           data-sub-agent={`request:${request.id}`}
           title={name === agent.title ? undefined : agent.title}
@@ -710,6 +712,7 @@ export function ActivityDock({
   requests,
   plan,
   strip,
+  tasks,
   lead,
   asker,
   dockRef,
@@ -739,6 +742,8 @@ export function ActivityDock({
   plan?: ReactNode;
   /** The sub-agent strip, beside the plan pill on one line. */
   strip?: ReactNode;
+  /** The background-task pill, beside the others on one line. */
+  tasks?: ReactNode;
   /** Above everything else in the dock: a line saying another agent needs the person. */
   lead?: ReactNode;
   /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
@@ -806,13 +811,16 @@ export function ActivityDock({
           />
         )}
       </Presence>
-      {(plan || strip) && (
+      {(plan || strip || tasks) && (
         <section
           className="chat-activity-slot"
-          data-line={plan && strip ? "" : undefined}
+          data-line={
+            [plan, strip, tasks].filter(Boolean).length > 1 ? "" : undefined
+          }
         >
           {plan}
           {strip}
+          {tasks}
         </section>
       )}
       <Presence initial={false}>

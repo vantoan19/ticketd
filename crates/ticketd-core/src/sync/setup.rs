@@ -25,7 +25,7 @@ use super::{
     ticket_tags::applicable_conflict,
 };
 use crate::{
-    Error, SyncKind, Workspace,
+    Error, RestoreOutcome, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},
     sync_files::MAX_FILE_BYTES,
 };
@@ -1464,6 +1464,35 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder_id: &str,
     ) -> Result<(Workspace, PathBuf), Error> {
+        let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
+        if let Some(error) = outcome.sync_error {
+            tracing::warn!(
+                error_kind = error.kind().code(),
+                %error,
+                "workspace replacement directory sync failed"
+            );
+        }
+        Ok((workspace, outcome.safety_backup))
+    }
+
+    /// Downloads over a Workspace after settling the safety-copy cutoff outside the
+    /// session's exclusive replacement.
+    pub fn sync_download_workspace_at_cutoff(
+        self,
+        remote: &dyn RemoteStorage,
+        folder_id: &str,
+        cutoff: &SettledChatJournalCutoff,
+    ) -> Result<(Workspace, RestoreOutcome), Error> {
+        cutoff.verify_workspace(&self)?;
+        self.sync_download_with_safety_copy(remote, folder_id, Some(cutoff))
+    }
+
+    fn sync_download_with_safety_copy(
+        self,
+        remote: &dyn RemoteStorage,
+        folder_id: &str,
+        cutoff: Option<&SettledChatJournalCutoff>,
+    ) -> Result<(Workspace, RestoreOutcome), Error> {
         remote.check_usable()?;
         let folder = remote
             .folders()?
@@ -1516,8 +1545,9 @@ impl Workspace {
             empty.backup(&replacement)?;
         }
         drop(self);
-        let safety = Workspace::restore_from(&path, &replacement, true)?;
-        Ok((Workspace::open(&path)?, safety))
+        let installation = Workspace::restore_from(&path, &replacement, true, cutoff);
+        RestoreOutcome::from_installation(installation)?
+            .read_installed(|| Workspace::open_existing(&path))
     }
 
     /// One full sync run: join the device registry, send Attachment bytes, sync

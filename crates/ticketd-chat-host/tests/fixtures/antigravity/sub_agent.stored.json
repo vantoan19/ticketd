@@ -103,7 +103,7 @@
           "kind": "main"
         },
         "name": "Run invoke_subagent",
-        "input": "{\"toolCallId\":\"call_1\",\"title\":\"Run invoke_subagent\",\"name\":\"invoke_subagent\",\"status\":\"completed\",\"rawInput\":{}}",
+        "input": "{\"toolCallId\":\"call_1\",\"title\":\"Run invoke_subagent\",\"name\":\"invoke_subagent\",\"status\":\"completed\",\"rawInput\":{\"Prompt\":\"Scan the session routes in src/auth for session fixation: is the session id regenerated after sign-in and after a privilege change? Change nothing.\",\"Role\":\"Session Auditor\",\"TypeName\":\"self\"}}",
         "state": "completed",
         "output": null,
         "output_truncated": false,

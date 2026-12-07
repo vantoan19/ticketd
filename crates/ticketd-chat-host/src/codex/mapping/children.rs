@@ -375,6 +375,13 @@ impl Session {
             "item/started" => self.child_item(thread, params, false),
             "item/completed" => self.child_item(thread, params, true),
             "item/commandExecution/outputDelta" => self.child_tool_output(thread, params),
+            "item/commandExecution/terminalInteraction" => {
+                // Its owner must be known before it announces a task, so a list names it
+                // and a stop finds it. No turn is named: the interaction is no run evidence.
+                let mut events = self.known(thread, None, json!({}));
+                events.extend(self.terminal_interaction(params));
+                events
+            }
             "thread/tokenUsage/updated" => self.child_token_usage(thread, params),
             // What a child asked was answered, or taken back by Codex.
             "serverRequest/resolved" => params
@@ -797,6 +804,15 @@ impl Session {
         if child.turn.as_deref().is_some_and(|current| current != id)
             || (child.turn.is_none() && child.run.is_some())
         {
+            // The run is not the current one, but a process it left running is still real.
+            if !matches!(outcome, SubAgentOutcome::Stopped(_)) {
+                events.extend(self.promote(thread, id));
+            }
+            // A round already collecting may not list what it left running.
+            self.request_reconcile(false);
+            let Some(child) = self.child_mut(thread) else {
+                return events;
+            };
             if child.seen_turns.insert(id.to_owned()) {
                 if let Some(DirectRun::Accepted(submission)) = child.take_direct_run(id) {
                     events.push(child.ended_direct_input(id, submission, outcome, detail));
@@ -812,6 +828,11 @@ impl Session {
         child.stopping = None;
         child.tools.clear();
         let next = child.overlapping_starts.pop_front();
+        // What it still runs is a background task, said before the run ends.
+        if !matches!(outcome, SubAgentOutcome::Stopped(_)) {
+            events.extend(self.promote(thread, id));
+        }
+        self.request_reconcile(false);
         // What it asked and nobody answered goes with it, and with nothing else.
         let owner = NativeSubAgentId::new(thread);
         events.extend(self.runtime.withdraw_owned(&owner));
@@ -841,9 +862,16 @@ impl Session {
         };
         let turn = text(params, &["turnId"]);
         let mut events = self.known(thread, turn, json!({}));
+        // A process is real whichever run of the child started it.
+        let tracked = if kind == "commandExecution" {
+            self.track_command(thread, turn, item, completed)
+        } else {
+            Vec::new()
+        };
         if kind != "userMessage"
             && turn.is_some_and(|turn| self.is_other_known_child_turn(thread, turn))
         {
+            events.extend(tracked);
             return events;
         }
         match kind {
@@ -872,6 +900,7 @@ impl Session {
                 events.extend(self.child_tool(thread, turn, id, kind, title, item, completed));
             }
         }
+        events.extend(tracked);
         events
     }
 
@@ -917,6 +946,7 @@ impl Session {
             return Vec::new();
         };
         let mut events = self.known(thread, text(params, &["turnId"]), json!({}));
+        events.extend(self.command_output(&item.0, words));
         let Some(child) = self.child_mut(thread) else {
             return events;
         };
@@ -979,6 +1009,18 @@ impl Session {
             .iter()
             .flat_map(|receiver| self.announce(receiver, parent.clone(), tool, native.clone()))
             .collect()
+    }
+
+    /// Every child thread seen, for asking what each runs.
+    pub(super) fn child_threads(&self) -> Vec<String> {
+        self.children
+            .iter()
+            .map(|child| child.thread.clone())
+            .collect()
+    }
+
+    pub(super) fn child_known(&self, thread: &str) -> bool {
+        self.child(thread).is_some()
     }
 
     /// The turns of the child threads that run now, oldest child first, for Stop.

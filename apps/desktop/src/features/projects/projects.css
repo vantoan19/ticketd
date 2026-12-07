@@ -1,6 +1,7 @@
 /* Projects page: calm project rows (P12) in a ManagementPage. A row is
    48px with a full-row hover; it opens in place to its checkouts. */
 .project-list {
+  container: project-list / inline-size;
   display: flex;
   flex-direction: column;
   margin: 0 -8px;
@@ -80,6 +81,24 @@
 /* Checkouts hang under the name: chevron 16 + gap 8 + icon 20 + gap 12. */
 .project-checkouts {
   padding: 0 8px 8px 56px;
+}
+@container project-list (max-width: 440px) {
+  .project-row-main {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .project-row-heading {
+    flex-basis: 184px;
+  }
+  .project-row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+  .project-checkouts {
+    padding-inline-start: 32px;
+  }
 }
 .checkout-list {
   margin: 0;

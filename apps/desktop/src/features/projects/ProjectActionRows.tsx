@@ -30,7 +30,7 @@ export type ProjectActions = {
   edit?: () => void;
   /** Rows the surface adds after Edit project…, such as "Register checkout…". */
   extra?: ReactNode;
-  /** "Project instructions…": given only once that feature exists. */
+  /** "Project instructions…": opens Settings › Instructions on this Project. */
   instructions?: () => void;
   copyId?: () => void;
   archive?: { archived: boolean; run: () => void };

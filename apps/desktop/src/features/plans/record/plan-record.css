@@ -1,0 +1,127 @@
+/* The Plan Record column (Variant B1): head, Latest card, Evidence, Files &
+   Documents and Activity in TicketPage order. The shell owns the scroll
+   container and the 640px measure; sections are spaced by the column's gap. */
+.plan-record-column {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  min-width: 0;
+}
+.plan-record-column > .plan-record-section {
+  margin-top: 0;
+}
+.plan-record-column > .ticket-add-row {
+  margin-block: -8px;
+}
+.plan-record-column .evidence-section,
+.plan-record-column .activity {
+  gap: 10px;
+}
+.plan-record-column .evidence-section {
+  display: flex;
+  flex-direction: column;
+}
+.plan-record-column .evidence-section [data-slot="section-header"] {
+  margin-bottom: 0;
+}
+.plan-record-column .ticket-files {
+  gap: 10px;
+}
+/* The 576px text column holds three 140px cards: the row wraps, as in the
+   design, rather than scrolling sideways. */
+.plan-record-column .ticket-files-grid:not([data-show-all]) {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 12px;
+}
+/* One entry has nothing to connect to: the rail waits for a second. */
+.plan-record-column .ui-timeline:has(> li:only-child)::before {
+  display: none;
+}
+.plan-record-loading {
+  display: grid;
+  gap: 8px;
+}
+.plan-record-event-detail {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+
+/* The Latest update jump card: Paper & Dot, no colored stripe. Unread it is a
+   card; seen it is a quiet well. */
+.plan-latest-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 16px 20px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  color: var(--foreground);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.plan-latest-card:hover {
+  background: var(--card-hover);
+}
+.plan-latest-card[data-unread="false"] {
+  border-radius: var(--radius-panel);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.plan-latest-card[data-unread="false"]:hover {
+  background: var(--hover);
+}
+.plan-latest-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.plan-latest-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.plan-latest-author > svg {
+  width: 14px;
+  height: 14px;
+}
+.plan-latest-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.plan-latest-jump {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.plan-latest-card:hover .plan-latest-jump {
+  color: var(--foreground);
+}
+.plan-latest-brief {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  /* The design's paragraph balances its last line. */
+  text-wrap: pretty;
+}

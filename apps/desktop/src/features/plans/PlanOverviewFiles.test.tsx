@@ -155,10 +155,10 @@ afterEach(() => {
 test("the Files section follows the Overview order and folds groups and thumbnails", async () => {
   const { overview, user } = await openPlan();
   const files = within(
-    await within(overview).findByRole("region", { name: "Files" }),
+    await within(overview).findByRole("region", { name: "Ticket files" }),
   );
 
-  expect(files.getByRole("heading", { name: "Files 10" })).toBeTruthy();
+  expect(files.getByRole("heading", { name: "Ticket files 10" })).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("plan_files", { id: "launch" });
   expect(files.getAllByRole("heading", { level: 3 })).toEqual([
     files.getByRole("heading", { name: "In review T-3 Approve the release" }),
@@ -263,9 +263,12 @@ test("work row paperclips open the ticket's own files", async () => {
 test("archived Plans keep only the Files heading and the full walk", async () => {
   const { overview, user } = await openPlan({ archived: true });
   const files = within(
-    await within(overview).findByRole("region", { name: "Files" }),
+    await within(overview).findByRole("region", { name: "Ticket files" }),
   );
-  expect(files.getByRole("heading", { name: "Files 10" })).toBeTruthy();
+  expect(files.getByRole("heading", { name: "Ticket files 10" })).toBeTruthy();
+  expect(
+    files.getByText("to inspect member ticket files.", { exact: false }),
+  ).toBeTruthy();
   expect(files.getAllByRole("button")).toEqual([
     files.getByRole("button", { name: "Go through all" }),
   ]);

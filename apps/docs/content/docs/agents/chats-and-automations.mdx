@@ -1,0 +1,70 @@
+---
+title: Native Chats and Automations
+description: Run Claude Code, Codex, or Antigravity directly inside ticketd with sub-agents, background tasks, Workspace instructions, and event-driven Automations.
+---
+
+You can work with coding agents externally from your own terminal, or directly inside ticketd through **Native Chats** and **Automations**. Both use the same `ticketd` CLI to read context and write updates back to your Workspace.
+
+## Native Chats
+
+Native Chats are available at launch for your installed harnesses (**Claude Code**, **Codex**, and **Antigravity**). Your harness owns its authentication, billing, settings, and native session — ticketd starts and supervises it without signing in for it or proxying API calls.
+
+1. Open **Settings › Agents** to verify which harnesses are installed and signed in.
+2. Open **Chats → New Chat**, choose a harness, a working folder (or Project checkout), and optionally link tickets, Documents, or a Plan.
+3. Send a message. Your harness runs a **Turn**, displaying normalized **Steps**, **Progress notes**, and **Turn reports** (reasoning, plan, changed files, context usage when reported).
+
+### Sub-agents and background tasks
+
+- **Sub-agents:** When a harness spawns sub-agents to parallelize work, each sub-agent appears in its own lane below the turn and in **Chat details → Activity** with its own transcript and ticket links. Where the harness confirms direct input (such as Codex), you can steer or message a sub-agent directly.
+- **Background tasks and Monitoring:** Shell commands, monitors, workflows, and long-running processes that outlive their launching Step appear in their own lane with inspectable output logs and per-task Stop where supported. After a Turn and its sub-agents finish cleanly while finite background tasks still run, the Chat enters **Monitoring** (teal dot) until they settle without blocking new messages.
+
+### Name and link records from inside a Chat
+
+Qualifying writes from inside a hosted Chat (`TICKETD_CHAT_ID`) link touched tickets or Plans automatically (creating member tickets inside a Plan links only the Plan to keep the header clean; sub-agent writes link strictly to that sub-agent).
+
+To rename the current Chat or manage links explicitly (for example from a read-only research or review sub-agent):
+
+```sh
+ticketd chat rename "Fix the cache after sign-in"
+ticketd chat link T-KQ12
+ticketd chat link --plan PLAN_ID
+ticketd chat link --document DOCUMENT_ID
+ticketd chat link --project PROJECT_ID
+ticketd chat links
+ticketd chat unlink T-KQ12
+```
+
+- Main-agent calls target the Chat (`scope: "chat"`) across tickets, Plans, Documents, and Projects; sub-agent calls route automatically to the calling sub-agent (`scope: "sub_agent"`) and accept tickets only.
+- `ticketd chat unlink` removes the link and records a suppression so later auto-writes do not re-attach that record; running `ticketd chat link` (or re-linking in the UI) clears the suppression.
+- Exit codes: `0` on success, `1` outside a Chat or on unknown/ambiguous targets, `2` on invalid flags or non-ticket flags from a sub-agent.
+
+## Workspace and Project instructions
+
+Instructions let you share conventions with every agent working in your Workspace, and record local differences on a Project:
+
+- **Workflow guides:** Documents describing your workspace's conventions and reporting expectations. The Workspace chooses a default guide, and each Project can use it, choose another saved guide, or choose **No guide**. The effective guide is sent automatically with the first message of each new Chat (and stays frozen for that Chat even if the guide is edited later).
+- **Topic instructions:** Per-topic Documents for `tickets`, `updates`, `documents`, `files`, `evidence`, and `plans`. A Project can add its own topic instructions, which either **Add to Workspace** or **Replace Workspace** for that topic. Order of precedence: the person's task, Project topic, Workspace topic (when included), then the workflow guide.
+
+Open Settings › AI › Instructions › **By Project** (or **Instructions** on a Project row) to manage a Project's guide and topics. A Chat's Project comes from its folder or managed worktree, else from its single linked Project.
+
+Read or safely edit saved instructions from the CLI:
+
+```sh
+ticketd instructions
+ticketd instructions updates
+ticketd instructions --json
+ticketd instructions updates --json
+ticketd instructions --guide DOCUMENT_ID --json
+ticketd instructions edit DOCUMENT_ID --expected-revision REVISION --body-file guide.md
+ticketd instructions tickets --project PROJECT_ID
+ticketd instructions create --topic tickets --project PROJECT_ID --body-file tickets.md --mode append
+ticketd instructions set-guide --project PROJECT_ID --guide DOCUMENT_ID
+```
+
+Plain-text reads infer the Project from the current directory; use `--project PROJECT_ID` or `--workspace` to choose. JSON reads and edits default to the Workspace. Pass `--topic TOPIC` when editing a topic Document or `--guide` when editing a specific workflow guide. If the revision changed concurrently, re-export to a fresh directory and reconcile before saving again.
+
+## Automations and Quick Capture
+
+- **Automations** react to local Workspace events (such as a ticket moving to **In review** or receiving a tag) or schedules, check conditions, and run steps including **Notify me**, **Change ticket**, **If**, and **Run agent** (using a named **Automation agent** with explicit harness, model, instructions, allowed tools, and turn/time limits).
+- Automations are enabled per device and run locally on that computer. Incoming changes from Workspace sync never trigger Automations. You can inspect every run and take over an Automation agent's Chat from the **Automations** view.
+- **Tray icon and Quick Capture:** Keep ticketd accessible from the menu bar or system tray to capture a ticket from anywhere without leaving your current window.

@@ -256,10 +256,13 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
-fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
-        return "No guide".into();
+        return absent.into();
     };
+    if value == "none" {
+        return "No guide".into();
+    }
     let (id, trashed) = value
         .strip_prefix("trashed ")
         .map_or((value.as_str(), false), |id| (id, true));
@@ -276,6 +279,15 @@ fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
         format!("{title} (in Trash)")
     } else {
         title
+    }
+}
+
+fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflowGuideMode {
+    use ticketd_core::ProjectWorkflowGuideMode::{Guide, Inherit, None as NoGuide};
+    match value {
+        Some(SyncValue::Text(raw)) if raw == "none" || raw.starts_with("trashed ") => NoGuide,
+        Some(SyncValue::Text(_)) => Guide,
+        _ => Inherit,
     }
 }
 
@@ -313,10 +325,14 @@ pub struct ConflictField {
     local: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
     remote_device: String,
     /// Names the other value shown; sent back with the choice made on it.
@@ -375,6 +391,20 @@ fn tag_group_labels(
         .collect())
 }
 
+fn conflict_title(
+    workspace: &Workspace,
+    record: &SyncRecord,
+    title: String,
+) -> Result<String, Error> {
+    if record.kind == SyncKind::Document
+        && record.fields.contains_key("project")
+        && let Some(project) = workspace.document_row(&record.id)?.instruction_project
+    {
+        return Ok(format!("{title} · {}", project.name));
+    }
+    Ok(title)
+}
+
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
     workspace
         .sync_conflicts()?
@@ -388,6 +418,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 let name = match section(&record, &field.field).map(|section| section.kind) {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
+                    Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {
@@ -398,7 +429,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict.title,
+                title: conflict_title(workspace, &record, conflict.title)?,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -429,7 +460,7 @@ fn conflict(
         kind,
         id,
         reference,
-        title,
+        title: conflict_title(workspace, &record, title)?,
         detected_at,
         read,
         local_device: bound.map_or_else(|| "This desktop".into(), |bound| bound.device.clone()),
@@ -447,21 +478,46 @@ fn conflict(
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
                         (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
-                        _ if kind == SyncKind::WorkspaceInstructions => {
-                            display_guide(workspace, value)
-                        }
-                        _ => display(workspace, value),
+                        _ => match (kind, field.field.as_str(), value) {
+                            (SyncKind::WorkspaceInstructions, _, _) => {
+                                display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Project, "workflow_guide", _) => {
+                                let guide = display_guide(workspace, value, "Use Workspace default");
+                                if matches!(value, Some(SyncValue::Text(raw)) if raw.starts_with("trashed ")) {
+                                    let title = guide.strip_suffix(" (in Trash)").unwrap_or(&guide);
+                                    format!("No guide ({title} in Trash)")
+                                } else {
+                                    guide
+                                }
+                            }
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "append" => "Add to Workspace".into(),
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "replace" => "Replace Workspace".into(),
+                            (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
+                            _ => display(workspace, value),
+                        },
                     };
                     (text, None)
                 };
                 let (local, local_image_png) = display(field.local.as_ref());
                 let (remote, remote_image_png) = display(field.remote.as_ref());
+                let is_project_guide = kind == SyncKind::Project && field.field == "workflow_guide";
                 ConflictField {
                     section: section(&record, &field.field),
                     local,
                     local_image_png,
                     remote,
                     remote_image_png,
+                    local_guide_mode: is_project_guide.then(|| project_guide_mode(field.local.as_ref())),
+                    remote_guide_mode: is_project_guide.then(|| project_guide_mode(field.remote.as_ref())),
                     local_changed_at: field.local_changed_at,
                     remote_changed_at: field.remote_changed_at,
                     remote_device: field
@@ -1321,6 +1377,22 @@ pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
     safety_backup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync_warning: Option<String>,
+}
+
+impl Downloaded {
+    fn read_installed(
+        workspace: &Workspace,
+        outcome: ticketd_core::RestoreOutcome,
+    ) -> Result<Self, Error> {
+        let (status, outcome) = outcome.read_installed(|| workspace.sync_status())?;
+        Ok(Self {
+            status,
+            safety_backup: outcome.safety_backup.display().to_string(),
+            sync_warning: outcome.sync_warning(),
+        })
+    }
 }
 
 /// Replaces the Workspace file, like restoring a backup: sync is held off
@@ -1332,22 +1404,21 @@ pub fn sync_download_workspace(
     folder_id: String,
 ) -> Outcome<Downloaded> {
     check_folder_id(&folder_id)?;
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(ticketd_core::default_workspace_path()?)?;
     let remote = signed_in(&*open_workspace()?)?;
+    let cutoff = cutoff.wait_for_settlement(|| {})?;
     let no_run = host.scheduler.hold();
-    let (status, safety_backup) = workspace_session()?.exclusive(|path| {
-        let (replaced, safety_backup) =
-            Workspace::open_existing(path)?.sync_download_workspace(remote.as_ref(), &folder_id)?;
-        Ok((replaced.sync_status()?, safety_backup))
+    let downloaded = workspace_session()?.exclusive(|path| {
+        let (replaced, outcome) = Workspace::open_existing(path)?
+            .sync_download_workspace_at_cutoff(remote.as_ref(), &folder_id, &cutoff)?;
+        Downloaded::read_installed(&replaced, outcome)
     })?;
     // Let go first, so the run this wakes is not turned away by the hold.
     drop(no_run);
     // The replaced Workspace starts with its files on this computer, so this is a no-op
     // until a Drive folder is chosen; the other ways into sync call it the same way.
     follow_uploads_after_replace(open_workspace);
-    woken(Ok(Downloaded {
-        status,
-        safety_backup: safety_backup.display().to_string(),
-    }))
+    woken(Ok(downloaded))
 }
 
 #[tauri::command(async)]
@@ -1530,6 +1601,31 @@ mod tests {
             here,
             bound,
         }
+    }
+
+    #[test]
+    fn an_unreadable_first_sync_status_keeps_the_installed_outcome_on_the_bridge() {
+        let desks = desks();
+        let safety = desks.here.safety_backups().unwrap().remove(0).path;
+        assert!(std::path::Path::new(&safety).is_file());
+        let database =
+            rusqlite::Connection::open(desks._directory.path().join("here.sqlite3")).unwrap();
+        database.execute("DROP TABLE sync_state", []).unwrap();
+        drop(database);
+
+        let outcome =
+            ticketd_core::RestoreOutcome::from_installation(Err(Error::RestoreInstalled {
+                safety: safety.clone().into(),
+                source: Box::new(std::io::Error::other("final directory sync fault").into()),
+            }))
+            .unwrap();
+        let issue = Downloaded::read_installed(&desks.here, outcome).unwrap_err();
+        let failure = serde_json::to_value(BridgeFailure::from(issue)).unwrap();
+        assert_eq!(failure["code"], "installed_workspace_unavailable");
+        assert_eq!(failure["safety_backup"], safety);
+        let details = failure["message"].as_str().unwrap();
+        assert!(details.contains("no such table: sync_state"), "{details}");
+        assert!(details.contains("final directory sync fault"), "{details}");
     }
 
     fn patch(status: Status, project: &str) -> TicketPatch {

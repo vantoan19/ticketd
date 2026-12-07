@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
 use crate::readiness::{self, Readiness};
-use crate::{Error, LatestUpdate, Status, Ticket, TicketFilter, TicketPatch, Workspace};
+use crate::{
+    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketFilter, TicketPatch,
+    Workspace,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -68,7 +71,31 @@ pub struct PlanContext {
     pub dependencies_omitted: bool,
     pub documents: Vec<PlanContextDocument>,
     pub documents_omitted: bool,
+    pub latest_update: Option<PlanContextUpdate>,
+    pub update_count: u32,
+    /// Newest first, at most 20.
+    pub evidence: Vec<crate::Evidence>,
+    pub evidence_omitted: bool,
+    /// In the order the files were registered, at most 20.
+    pub files: Vec<PlanContextFile>,
+    pub files_omitted: bool,
     pub fetch_more: String,
+}
+#[derive(Debug, Serialize)]
+pub struct PlanContextUpdate {
+    pub id: String,
+    pub brief: crate::UpdateBrief,
+    pub reported_at: String,
+    pub editing_agent: Option<String>,
+    pub supporting_document_id: Option<String>,
+    pub fetch: String,
+}
+#[derive(Debug, Serialize)]
+pub struct PlanContextFile {
+    pub id: String,
+    pub display_name: String,
+    pub original_filename: String,
+    pub kind: crate::AttachmentKind,
 }
 #[derive(Debug, Serialize)]
 pub struct PlanContextHeader {
@@ -256,11 +283,22 @@ impl Workspace {
     pub fn create_plan(&mut self, name: &str) -> Result<Plan, Error> {
         let name = valid_name(name)?;
         let id = Uuid::new_v4().to_string();
-        self.connection.execute(
-            "INSERT INTO plans (id, name) VALUES (?1, ?2)",
-            params![id, name],
-        )?;
-        get(&self.connection, &id)
+        crate::write_scope::run(&self.connection, |scope| {
+            scope.execute(
+                "INSERT INTO plans (id, name) VALUES (?1, ?2)",
+                params![id, name],
+            )?;
+            crate::chats::auto_link::record_write(
+                scope,
+                ChatLinkKind::Plan,
+                &id,
+                None,
+                crate::chats::auto_link::AutoWriteOp::Plan,
+                false,
+                None,
+            )?;
+            get(scope, &id)
+        })
     }
     pub fn change_plan(
         &mut self,
@@ -280,16 +318,63 @@ impl Workspace {
                 return Err(Error::PlanArchived);
             }
             scope.execute("UPDATE plans SET name = COALESCE(?1, name), archived = COALESCE(?2, archived) WHERE id = ?3", params![name, archived, id])?;
+            if let Some(new_name) = name.filter(|new_name| *new_name != current.name) {
+                crate::plan_records::record_event(
+                    scope,
+                    id,
+                    PlanEventChange::PlanRenamed {
+                        from: current.name.clone(),
+                        to: new_name.to_owned(),
+                    },
+                    None,
+                )?;
+            }
+            if let Some(archived) = archived.filter(|archived| *archived != current.archived) {
+                crate::plan_records::record_event(
+                    scope,
+                    id,
+                    PlanEventChange::PlanArchivedOrReactivated { archived },
+                    None,
+                )?;
+            }
+            if name.is_some_and(|new_name| new_name != current.name) {
+                crate::chats::auto_link::record_write(
+                    scope,
+                    ChatLinkKind::Plan,
+                    id,
+                    None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
+                    false,
+                    None,
+                )?;
+            }
             get(scope, id)
         })
     }
     pub fn set_plan_purpose(&mut self, id: &str, purpose: &str) -> Result<Plan, Error> {
         crate::write_scope::run(&self.connection, |scope| {
-            ensure_active(scope, id)?;
+            let current = ensure_active(scope, id)?;
             scope.execute(
                 "UPDATE plans SET purpose = ?1 WHERE id = ?2",
                 params![purpose, id],
             )?;
+            if purpose != current.purpose {
+                crate::plan_records::record_event(
+                    scope,
+                    id,
+                    PlanEventChange::PlanPurposeChanged,
+                    None,
+                )?;
+                crate::chats::auto_link::record_write(
+                    scope,
+                    ChatLinkKind::Plan,
+                    id,
+                    None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
+                    false,
+                    None,
+                )?;
+            }
             get(scope, id)
         })
     }
@@ -528,6 +613,13 @@ impl Workspace {
             tickets.truncate(20);
             dependencies.truncate(20);
             documents.truncate(20);
+            let (latest, update_count) = crate::plan_records::context_latest(tx, id)?;
+            let mut evidence = crate::plan_records::context_evidence(tx, id)?;
+            let mut files = crate::plan_records::context_files(tx, id)?;
+            let evidence_omitted = evidence.len() > 20;
+            let files_omitted = files.len() > 20;
+            evidence.truncate(20);
+            files.truncate(20);
             Ok(PlanContext {
                 plan: PlanContextHeader {
                     id: plan.id,
@@ -545,6 +637,27 @@ impl Workspace {
                 dependencies_omitted,
                 documents,
                 documents_omitted,
+                latest_update: latest.map(|update| PlanContextUpdate {
+                    fetch: format!("ticketd activity show --plan {id} {}", update.activity_id),
+                    id: update.activity_id,
+                    brief: update.brief,
+                    reported_at: update.reported_at,
+                    editing_agent: update.editing_agent,
+                    supporting_document_id: update.supporting_document_id,
+                }),
+                update_count,
+                evidence,
+                evidence_omitted,
+                files: files
+                    .into_iter()
+                    .map(|file| PlanContextFile {
+                        id: file.id,
+                        display_name: file.display_name,
+                        original_filename: file.original_filename,
+                        kind: file.kind,
+                    })
+                    .collect(),
+                files_omitted,
                 fetch_more: format!("ticketd plan show {id}"),
             })
         })
@@ -562,12 +675,35 @@ impl Workspace {
                 return Err(Error::DocumentTrashed(document_id.to_owned()));
             }
             if present {
-                workspace.connection.execute(
+                let inserted = workspace.connection.execute(
                     "INSERT OR IGNORE INTO plan_documents(plan_id, document_id) VALUES (?1, ?2)",
                     params![plan_id, document_id],
                 )?;
+                if inserted > 0 {
+                    crate::chats::auto_link::record_write(
+                        &workspace.connection,
+                        ChatLinkKind::Plan,
+                        plan_id,
+                        None,
+                        crate::chats::auto_link::AutoWriteOp::Plan,
+                        false,
+                        None,
+                    )?;
+                }
             } else {
-                workspace.connection.execute("UPDATE plans SET spec_document_id = NULL WHERE id = ?1 AND spec_document_id = ?2", params![plan_id, document_id])?;
+                let cleared = workspace.connection.execute("UPDATE plans SET spec_document_id = NULL WHERE id = ?1 AND spec_document_id = ?2", params![plan_id, document_id])?;
+                if cleared > 0 {
+                    crate::plan_records::record_event(
+                        &workspace.connection,
+                        plan_id,
+                        PlanEventChange::PlanSpecChanged {
+                            from: Some(document_id.to_owned()),
+                            to: None,
+                            to_heading: None,
+                        },
+                        None,
+                    )?;
+                }
                 workspace.connection.execute(
                     "DELETE FROM plan_documents WHERE plan_id = ?1 AND document_id = ?2",
                     params![plan_id, document_id],
@@ -582,18 +718,43 @@ impl Workspace {
         document_id: Option<&str>,
     ) -> Result<Plan, Error> {
         self.in_write_scope(|workspace| {
-            ensure_active(&workspace.connection, plan_id)?;
+            let current = ensure_active(&workspace.connection, plan_id)?;
+            let mut changed = current.spec_document_id.as_deref() != document_id;
             if let Some(id) = document_id {
                 workspace.keep_document(id)?;
-                workspace.connection.execute(
+                let inserted = workspace.connection.execute(
                     "INSERT OR IGNORE INTO plan_documents(plan_id, document_id) VALUES (?1, ?2)",
                     params![plan_id, id],
                 )?;
+                changed |= inserted > 0;
             }
             workspace.connection.execute(
                 "UPDATE plans SET spec_document_id = ?2 WHERE id = ?1",
                 params![plan_id, document_id],
             )?;
+            if current.spec_document_id.as_deref() != document_id {
+                crate::plan_records::record_event(
+                    &workspace.connection,
+                    plan_id,
+                    PlanEventChange::PlanSpecChanged {
+                        from: current.spec_document_id.clone(),
+                        to: document_id.map(str::to_owned),
+                        to_heading: None,
+                    },
+                    None,
+                )?;
+            }
+            if changed {
+                crate::chats::auto_link::record_write(
+                    &workspace.connection,
+                    ChatLinkKind::Plan,
+                    plan_id,
+                    None,
+                    crate::chats::auto_link::AutoWriteOp::Plan,
+                    false,
+                    None,
+                )?;
+            }
             get(&workspace.connection, plan_id)
         })
     }

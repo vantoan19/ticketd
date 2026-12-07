@@ -16,6 +16,8 @@ const usageKinds: Record<string, string> = {
   ticket_body: "Ticket description",
   document_body: "Document",
   activity_brief: "Update details",
+  plan_attachment: "Attached to the Plan",
+  plan_update_brief: "Plan update",
   draft: "Unsaved draft",
   undo: "Kept for Undo",
 };

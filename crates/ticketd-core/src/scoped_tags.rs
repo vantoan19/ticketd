@@ -144,7 +144,8 @@ impl Workspace {
         next_tag_id: Option<&str>,
     ) -> Result<Vec<String>, Error> {
         self.in_write_scope(|workspace| {
-            workspace.show_document(id)?;
+            let document = workspace.show_document(id)?;
+            crate::documents::ensure_document_project_active(&workspace.connection, &document)?;
             set_group_value(
                 &workspace.connection,
                 TagCollection::Documents,

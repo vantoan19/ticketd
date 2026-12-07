@@ -15,6 +15,10 @@ const CONTAINER_VERSION: i64 = 1;
 /// Attachment files are in a `files` folder beside the backup, one file per distinct content
 /// and shared by every restore point there. Only restore points use it: see `restore_points`.
 const SHARED_CONTAINER_VERSION: i64 = 2;
+/// Attachment files are hard links in a `<backup>.files` folder beside the backup, named by their
+/// SHA-256: the backup is as complete as version 2 but costs no copy of any attachment. Only the
+/// copy saved before a format migration uses it, and it restores only on this computer.
+const LINKED_CONTAINER_VERSION: i64 = 3;
 /// Where restore points keep attachment files, named by their SHA-256.
 pub(crate) const SHARED_FILES_FOLDER: &str = "files";
 
@@ -96,6 +100,57 @@ pub(crate) fn digest(reader: &mut impl Read) -> Result<String, Error> {
 }
 
 fn transfer(reader: &mut impl Read, writer: &mut impl Write) -> Result<(u64, String), Error> {
+    transfer_metered(reader, writer, None)
+}
+
+/// The work a backup does, counted in bytes read, so a caller can show a percent. The total is
+/// fixed before the work starts; the percent is reported only when its whole number rises.
+pub(crate) struct Meter<'a> {
+    total: u64,
+    done: std::cell::Cell<u64>,
+    reported: std::cell::Cell<Option<u8>>,
+    report: &'a dyn Fn(u8),
+}
+
+impl<'a> Meter<'a> {
+    pub(crate) fn new(total: u64, report: &'a dyn Fn(u8)) -> Self {
+        let meter = Self {
+            total,
+            done: std::cell::Cell::new(0),
+            reported: std::cell::Cell::new(None),
+            report,
+        };
+        meter.report_percent(0);
+        meter
+    }
+
+    pub(crate) fn add(&self, bytes: u64) {
+        let done = self.done.get().saturating_add(bytes);
+        self.done.set(done);
+        let percent = (done.min(self.total) * 100)
+            .checked_div(self.total)
+            .map_or(0, |percent| percent as u8);
+        self.report_percent(percent);
+    }
+
+    /// The backup is complete whatever the estimate said.
+    pub(crate) fn finish(&self) {
+        self.report_percent(100);
+    }
+
+    fn report_percent(&self, percent: u8) {
+        if self.reported.get().is_none_or(|last| percent > last) {
+            self.reported.set(Some(percent));
+            (self.report)(percent);
+        }
+    }
+}
+
+fn transfer_metered(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    meter: Option<&Meter<'_>>,
+) -> Result<(u64, String), Error> {
     let mut hash = Sha256::new();
     let mut total = 0;
     let mut buffer = [0; 64 * 1024];
@@ -107,6 +162,9 @@ fn transfer(reader: &mut impl Read, writer: &mut impl Write) -> Result<(u64, Str
         writer.write_all(&buffer[..read])?;
         hash.update(&buffer[..read]);
         total += read as u64;
+        if let Some(meter) = meter {
+            meter.add(read as u64);
+        }
     }
     Ok((total, format!("{:x}", hash.finalize())))
 }
@@ -203,7 +261,13 @@ pub(crate) fn pack_external(
     connection: &Connection,
     files: Vec<(String, PathBuf)>,
     store: &Path,
+    kind: ExternalFiles,
+    meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
+    let version = match kind {
+        ExternalFiles::Copied => SHARED_CONTAINER_VERSION,
+        ExternalFiles::Linked => LINKED_CONTAINER_VERSION,
+    };
     let has_attachments = table_exists(connection, "attachments")?
         && connection.query_row("SELECT EXISTS(SELECT 1 FROM attachments)", [], |r| {
             r.get::<_, bool>(0)
@@ -215,14 +279,14 @@ pub(crate) fn pack_external(
     let tx = connection.unchecked_transaction()?;
     tx.execute_batch(&format!(
         "CREATE TABLE ticketd_backup_container(version INTEGER NOT NULL, inventory_sha256 TEXT NOT NULL);
-         INSERT INTO ticketd_backup_container VALUES ({SHARED_CONTAINER_VERSION}, '');
+         INSERT INTO ticketd_backup_container VALUES ({version}, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     ))?;
     for (relative, source) in files {
         let path = open_retained(&source, &relative)?;
         let mut input = File::open(&path)?;
         let size = input.metadata()?.len();
-        let (hashed, hash) = transfer(&mut input, &mut std::io::sink())?;
+        let (hashed, hash) = transfer_metered(&mut input, &mut std::io::sink(), meter)?;
         if hashed != size {
             return Err(Error::Backup(format!(
                 "attachment changed during backup: {relative}"
@@ -231,6 +295,14 @@ pub(crate) fn pack_external(
         let shared = store.join(&hash);
         if kept_unchanged(&shared, size, &hash) {
             // The same bytes are already kept for an earlier point.
+        } else if kind == ExternalFiles::Linked
+            && !crate::attachments::natively_openable(&relative)
+            && fs::hard_link(&path, &shared).is_ok()
+        {
+            // Ticketd never writes retained files in place, only moves or deletes them, and a
+            // link keeps the bytes through either. A file handed to an application to open
+            // may be saved in place, which would change the backup too: it is copied below,
+            // as is any file the file system cannot link.
         } else {
             input.seek(SeekFrom::Start(0))?;
             let mut staged = tempfile::NamedTempFile::new_in(store)?;
@@ -257,7 +329,16 @@ pub(crate) fn pack_external(
     )?;
     tx.commit()?;
     sync_directory(store)?;
-    validate(connection)
+    validate_metered(connection, meter)
+}
+
+/// How [`pack_external`] puts a file into the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalFiles {
+    /// A copy, once per distinct content.
+    Copied,
+    /// A hard link, or a copy where the file system cannot link.
+    Linked,
 }
 
 /// Whether `shared` already holds these bytes: the right length is not enough, as a file
@@ -274,14 +355,25 @@ fn kept_unchanged(shared: &Path, size: u64, hash: &str) -> bool {
         .is_ok_and(|(read, found)| read == size && found == hash)
 }
 
-/// The folder a restore point keeps its attachment files in: `files`, beside the point.
-fn shared_files(connection: &Connection) -> Result<PathBuf, Error> {
-    connection
-        .path()
-        .map(Path::new)
-        .and_then(Path::parent)
+/// The folder a backup keeps its attachment files in outside itself: `files` beside a restore
+/// point, `<backup>.files` for a copy saved before a migration.
+fn shared_files(connection: &Connection, version: i64) -> Result<PathBuf, Error> {
+    let file = connection.path().map(Path::new).ok_or_else(|| {
+        Error::Backup("a backup with attachment files outside it must be a file".into())
+    })?;
+    if version == LINKED_CONTAINER_VERSION {
+        return Ok(linked_store(file));
+    }
+    file.parent()
         .map(|folder| folder.join(SHARED_FILES_FOLDER))
         .ok_or_else(|| Error::Backup("a restore point must be a file".into()))
+}
+
+/// The folder of hard links that belongs to the pre-migration copy `backup`.
+pub(crate) fn linked_store(backup: &Path) -> PathBuf {
+    let mut name = backup.as_os_str().to_os_string();
+    name.push(".files");
+    PathBuf::from(name)
 }
 
 /// A retained file too big for a backup. Name the Attachment and say what to do: the backup
@@ -322,7 +414,13 @@ pub(crate) fn container_version(connection: &Connection) -> Result<Option<i64>, 
         connection.query_row("SELECT version FROM ticketd_backup_container", [], |r| {
             r.get(0)
         })?;
-    if version != CONTAINER_VERSION && version != SHARED_CONTAINER_VERSION {
+    if ![
+        CONTAINER_VERSION,
+        SHARED_CONTAINER_VERSION,
+        LINKED_CONTAINER_VERSION,
+    ]
+    .contains(&version)
+    {
         return Err(Error::Backup(format!(
             "unsupported attachment backup container version {version}; update ticketd"
         )));
@@ -331,10 +429,18 @@ pub(crate) fn container_version(connection: &Connection) -> Result<Option<i64>, 
 }
 
 pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
+    validate_metered(connection, None)
+}
+
+/// [`validate`], counting the bytes of the attachment files it reads into `meter`.
+pub(crate) fn validate_metered(
+    connection: &Connection,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
     // A restore point's bytes are in files, which `visit_files` has just read to the end.
-    let held = if version == Some(SHARED_CONTAINER_VERSION) {
+    let held = if version.is_some_and(|v| v != CONTAINER_VERSION) {
         ""
     } else {
         " AND length(data)=?2"
@@ -348,7 +454,7 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
         if inventory_digest(connection)? != expected {
             return Err(Error::Backup("retained attachment file inventory is incomplete or damaged; choose a complete backup. Nothing was restored".into()));
         }
-        visit_files(connection, None)?;
+        visit_files(connection, None, meter)?;
     } else if table_exists(connection, "ticketd_backup_files")? {
         return Err(Error::Backup(
             "attachment backup container header is missing".into(),
@@ -435,11 +541,14 @@ fn inventory_digest(connection: &Connection) -> Result<String, Error> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<(), Error> {
-    let shared = if container_version(connection)? == Some(SHARED_CONTAINER_VERSION) {
-        Some(shared_files(connection)?)
-    } else {
-        None
+fn visit_files(
+    connection: &Connection,
+    destination: Option<&Path>,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
+    let shared = match container_version(connection)? {
+        Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
+        _ => None,
     };
     let mut query = connection.prepare(
         "SELECT rowid, path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path",
@@ -471,11 +580,11 @@ fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<()
                 fs::create_dir_all(parent)?;
             }
             let mut output = File::options().write(true).create_new(true).open(&target)?;
-            let result = transfer(&mut source, &mut output)?;
+            let result = transfer_metered(&mut source, &mut output, meter)?;
             output.sync_all()?;
             result
         } else {
-            transfer(&mut source, &mut std::io::sink())?
+            transfer_metered(&mut source, &mut std::io::sink(), meter)?
         };
         if size != actual_size || hash != expected {
             return Err(Error::Backup(format!(
@@ -488,7 +597,7 @@ fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<()
 
 pub(crate) fn extract(connection: &Connection, destination: &Path) -> Result<(), Error> {
     if container_version(connection)?.is_some() {
-        visit_files(connection, Some(destination))?;
+        visit_files(connection, Some(destination), None)?;
     }
     sync_directory(destination)
 }

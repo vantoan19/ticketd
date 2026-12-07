@@ -118,11 +118,22 @@ pub fn remove_github_integration(connection: &Connection) {
 /// into a backup or sync Workspace from before format 109.
 pub fn remove_workspace_instructions(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
-        "DROP TRIGGER documents_clear_unavailable_guide;
+        "DROP TRIGGER documents_clear_unavailable_project_guide;
+         DROP TRIGGER documents_project_instructions_valid_insert;
+         DROP TRIGGER documents_project_instructions_valid_update;
+         DROP TRIGGER projects_workflow_guide_valid_insert;
+         DROP TRIGGER projects_workflow_guide_valid_update;
+         DROP INDEX documents_one_per_project_topic;
+         DROP TRIGGER documents_clear_unavailable_guide;
          DROP INDEX documents_role;
          DROP INDEX documents_one_per_topic;
          DROP TABLE workspace_instructions;
+         ALTER TABLE documents DROP COLUMN instruction_mode;
+         ALTER TABLE documents DROP COLUMN project_id;
          ALTER TABLE documents DROP COLUMN role;
+         ALTER TABLE projects DROP COLUMN trashed_workflow_guide_id;
+         ALTER TABLE projects DROP COLUMN workflow_guide_id;
+         ALTER TABLE projects DROP COLUMN workflow_guide_mode;
          ALTER TABLE chats DROP COLUMN workflow_guide;",
     )
 }

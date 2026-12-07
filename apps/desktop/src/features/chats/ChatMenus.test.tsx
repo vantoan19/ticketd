@@ -182,6 +182,7 @@ function agentsFixture() {
     expanded: new Map(
       chat.sub_agents.map((agent) => [agent.id, true] as const),
     ),
+    earlierTasks: new Set(),
   };
   render(
     withStatus(
@@ -191,6 +192,7 @@ function agentsFixture() {
         branches={agentBranches(chat.sub_agents, all).branches}
         selected={null}
         select={select}
+        openFile={() => {}}
         state={state}
         setState={() => {}}
       />,

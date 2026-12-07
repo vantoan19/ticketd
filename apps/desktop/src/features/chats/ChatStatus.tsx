@@ -25,8 +25,20 @@ export function ChatStatus({
     status.rank === "working" &&
     (activity === "working" || activity === "waiting") &&
     status.word === "Working";
-  const signal = needsYou(status) || status.unseen || working;
-  const dot = needsYou(status) ? "attention" : status.unseen ? "unread" : null;
+  const monitoring = status.rank === "monitoring";
+  const signal = needsYou(status) || status.unseen || working || monitoring;
+  const dot = needsYou(status)
+    ? "attention"
+    : status.unseen
+      ? "unread"
+      : monitoring
+        ? "monitoring"
+        : null;
+  // The row has little room: "2 background tasks" reads "2 tasks" (decision 11).
+  const detail =
+    monitoring && status.detail
+      ? status.detail.replace(/ background (tasks?)$/, " $1")
+      : status.detail;
   // A dot that was not there when the line was first drawn fades in.
   const [first] = useState(dot);
   const arrived = dot !== null && dot !== first;
@@ -45,10 +57,10 @@ export function ChatStatus({
           {status.word}
         </CrossfadeText>
       </span>
-      {status.detail && (
+      {detail && (
         <span className="chat-status-detail">
           {" · "}
-          {status.detail}
+          {detail}
         </span>
       )}
     </span>

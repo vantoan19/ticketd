@@ -42,7 +42,7 @@ const ALL = { frontend: true, rust: true, visual: true };
 // One row per line of the table in the agreed design (docs/adr/0023-ci-runs-the-jobs-a-change-needs.md and the Fast CI spec).
 const table = [
   // No lane: only the fast checks run.
-  ["docs/architecture.md", NONE],
+  ["docs/internals/00-architecture.md", NONE],
   ["docs/agents/quality.md", NONE],
   ["README.md", NONE],
   ["CONTRIBUTING.md", NONE],
@@ -84,8 +84,8 @@ const table = [
   ["crates/ticketd-core/src/lib.rs", RUST],
   ["skills/ticketd/SKILL.md", RUST],
   // Rust tests read these files.
-  ["docs/sync-file-format.md", RUST],
-  ["docs/source-extensions/contract-2.schema.json", RUST],
+  ["docs/contracts/sync-file-format.md", RUST],
+  ["docs/contracts/source-extensions/contract-2.schema.json", RUST],
   // Shared configuration.
   ["Cargo.toml", ALL],
   ["Cargo.lock", ALL],

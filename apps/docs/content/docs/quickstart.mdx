@@ -1,14 +1,28 @@
 ---
 title: Quickstart
-description: Make a Plan, hand one ticket to an AI agent and see the next ticket become ready.
+description: Create your first ticket in the desktop app, or make a Plan and hand work to an AI agent via the CLI.
 ---
 
-Open the desktop app beside a terminal with the [CLI on PATH](/docs/install). Both should run as the same OS user. The commands print JSON. Keep the IDs and references returned by your own workspace.
+## Start in the desktop app (no account required)
+
+You can try ticketd locally without connecting an agent, GitHub, or cloud storage:
+
+1. Open ticketd, go to **All tickets**, and choose **New ticket** (or press `C`). Enter **Review the welcome page** and choose **Create ticket** — only a title is required.
+2. Press **R** with the ticket open, enter **The draft is ready for review.**, and choose **Post update**. It appears immediately under **Activity**.
+3. To let an agent write to the same ticket, open **Settings › Set up ticketd** and choose **Install for** your agents to link the CLI and install the discovery skill. Copy the ticket reference (`T-…`) from the detail header and ask your agent:
+
+   > Read ticket `TICKET_REFERENCE` with the ticketd CLI. Tell me its title and latest update, then post "I can see the draft." as an update on that ticket.
+
+Return to the desktop window — the new update appears automatically under **Activity**. If your agent cannot see the ticket, run `ticketd workspace` in its shell and confirm the path matches **Settings › Backups & export**.
+
+## Run a Plan workflow with the CLI
+
+Open the desktop app beside a terminal with the [CLI on PATH](/docs/install). Both should run as the same OS user. Data commands print JSON — keep the IDs and references returned by your workspace.
 
 <Steps>
 <Step>
 
-## Write down what success looks like
+### Write down what success looks like
 
 Create a [Document](/docs/concepts/context) with the requirements, then make the Plan.
 
@@ -27,14 +41,14 @@ ticketd plan spec PLAN_ID DOCUMENT_ID
 </Step>
 <Step>
 
-## Create work a person can review
+### Create work a person can review
 
 ```sh
 ticketd create "Rate-limit API requests" --plan PLAN_ID
 ticketd create "Alert on repeated failures" --plan PLAN_ID
 ```
 
-Use the `reference` from each result in the remaining commands. In the site’s demonstration they are `T-RL12` and `T-RL13`. Your device issues its own references.
+Use the `reference` from each result in the remaining commands. In the site’s demonstration they are `T-RL12` and `T-RL13`; your device issues its own references.
 
 ```sh
 ticketd add-dependency T-RL12 T-RL13
@@ -46,9 +60,9 @@ The first ticket blocks the second. In the Plan’s **Flow** view, the limiter c
 </Step>
 <Step>
 
-## Hand the first ticket to an AI agent
+### Hand the first ticket to an AI agent
 
-In the desktop app, follow the limiter ticket to see its updates in your Inbox. An agent can read context, take the work into progress and post evidence through the CLI.
+In the desktop app, follow the limiter ticket to see its updates in your Inbox. An agent can read context, take the work into progress, and post evidence through the CLI.
 
 ```sh
 ticketd context T-RL12 --plan --relationships
@@ -66,16 +80,16 @@ ticketd change T-RL12 --status "In review" --agent coding-agent
 </Step>
 <Step>
 
-## Review the work and release the next ticket
+### Review the work and release the next ticket
 
-Open **Inbox → Needs you**. Read the update, open the ticket and check the evidence. When you accept the work, move the ticket to **Done** in the desktop app or use the CLI.
+Open **Inbox → Needs you**. Read the update, open the ticket, and check the evidence. When you accept the work, move the ticket to **Done** in the desktop app or use the CLI.
 
 ```sh
 ticketd change T-RL12 --status Done
 ticketd list --availability ready --plan PLAN_ID
 ```
 
-The alerting ticket is now Ready. The [agent guide](/docs/agents/connect) explains how to give your harness the same commands.
+The alerting ticket is now Ready. Continue with [Connect an agent](/docs/agents/connect) or [Native Chats and Automations](/docs/agents/chats-and-automations).
 
 </Step>
 </Steps>

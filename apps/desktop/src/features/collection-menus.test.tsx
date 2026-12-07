@@ -22,6 +22,7 @@ import { PlanActionRows } from "@/features/plans/PlanActionRows";
 import { ProjectActionRows } from "@/features/projects/ProjectActionRows";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
 import type { Project } from "@/lib/api/client";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 
 afterEach(cleanup);
 
@@ -333,6 +334,45 @@ describe("right-click and Shift+F10", () => {
     again.focus();
     fireEvent.keyDown(again, { key: "F10", shiftKey: true });
     expect(screen.getByRole("menu", { name: "Ticketd actions" })).toBeTruthy();
+  });
+
+  it("Project instructions… opens Settings › Instructions on that Project", () => {
+    const project = {
+      id: "p1",
+      name: "Ticketd",
+      path: "/work/ticketd",
+      paths: ["/work/ticketd"],
+    } as Project;
+    const openSettings = vi.fn();
+    render(
+      <SettingsNavigation.Provider value={openSettings}>
+        <ProjectSidebarMenu
+          project={project}
+          active={false}
+          onOpen={vi.fn()}
+          onChange={async () => {}}
+        >
+          <button type="button">Ticketd</button>
+        </ProjectSidebarMenu>
+      </SettingsNavigation.Provider>,
+    );
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Ticketd" }));
+    expect(rowsOf(screen.getByRole("menu"))).toEqual([
+      "Open↵",
+      expect.stringMatching(/^Show in /),
+      "New ticket",
+      "New Chat",
+      "Edit project…",
+      "Project instructions…",
+      "Copy project ID",
+      "Archive project",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Project instructions…" }),
+    );
+    expect(openSettings).toHaveBeenCalledWith("instructions", {
+      projectId: "p1",
+    });
   });
 
   it("a project without a checkout says why Show in Finder is unavailable", () => {

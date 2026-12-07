@@ -167,6 +167,26 @@ pub struct HarnessDescriptor {
     pub permissions: &'static [PermissionChoice],
     /// What the harness lets ticketd show and do of the sub-agents it starts.
     pub sub_agents: SubAgentSupport,
+    /// What the harness lets ticketd show and do of the background tasks it runs.
+    pub background_tasks: BackgroundTaskSupport,
+}
+
+/// What a harness reports about background tasks (shell commands, monitors, MCP tasks,
+/// workflows), and what ticketd can do to them. A view offers only what is declared here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackgroundTaskSupport {
+    /// It reports background tasks ticketd can show. When false, nothing below is offered.
+    pub supported: bool,
+    /// It reports a task's progress (a summary or usage) while it runs.
+    pub progress: bool,
+    /// It streams a task's output as it runs.
+    pub stream_output: bool,
+    /// It names a file the task's output is written to, which ticketd may read, bounded.
+    pub output_file: bool,
+    /// One task can be stopped without the others.
+    pub stop: bool,
+    /// It says which sub-agent (or the main agent) started a task.
+    pub parent_attribution: bool,
 }
 
 /// What a harness reports about the sub-agents it starts, and what ticketd can do to them
@@ -284,6 +304,15 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
         call_variable: None,
         call_key_path: &[],
     },
+    // Claude Code names each task's output file and stops one through the SDK's `stopTask`.
+    background_tasks: BackgroundTaskSupport {
+        supported: true,
+        progress: true,
+        stream_output: true,
+        output_file: true,
+        stop: true,
+        parent_attribution: true,
+    },
 };
 
 pub static CODEX: HarnessDescriptor = HarnessDescriptor {
@@ -350,6 +379,15 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
         call_variable: Some("CODEX_TOOL_CALL_ID"),
         call_key_path: &[],
     },
+    // Codex streams command output over RPC and stops one terminal; it has no output file.
+    background_tasks: BackgroundTaskSupport {
+        supported: true,
+        progress: false,
+        stream_output: true,
+        output_file: false,
+        stop: true,
+        parent_attribution: true,
+    },
 };
 
 pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
@@ -415,16 +453,17 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
             is_default: false,
         },
     ],
-    // Antigravity reports neither a sub-agent's messages or reasoning nor when it ends. It
-    // names no model for a sub-agent, which runs with the Chat's: ticketd records that one.
+    // Antigravity sub-agent messages, reasoning, model, and end states are reported via
+    // bounded local `brain/` observation (falling back to ACP when unavailable).
+    // Per-child stop, resume, and wake remain unsupported.
     sub_agents: SubAgentSupport {
         supported: true,
         brief: true,
-        text: false,
-        reasoning: false,
+        text: true,
+        reasoning: true,
         model: true,
         usage: false,
-        end: false,
+        end: true,
         // `session/cancel` ends everything; there is no stop for one child.
         stop: false,
         resume: false,
@@ -434,6 +473,15 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
         // runs the command (the ID a sub-agent's Step has after its `<childId>:` prefix).
         call_variable: Some("ANTIGRAVITY_SOURCE_METADATA"),
         call_key_path: &["tool", "toolCall", "id"],
+    },
+    // Antigravity streams `rawOutput`; `session/cancel` ends everything, so no stop for one.
+    background_tasks: BackgroundTaskSupport {
+        supported: true,
+        progress: false,
+        stream_output: true,
+        output_file: false,
+        stop: false,
+        parent_attribution: true,
     },
 };
 
@@ -574,15 +622,15 @@ mod tests {
             (Some("CODEX_TOOL_CALL_ID"), &[][..])
         );
 
-        // Antigravity says what a child was asked and its model (the Chat's own), and
-        // nothing of its words, reasoning or end; it cannot stop one alone; the key of a
-        // command is inside a JSON value.
+        // Antigravity reports a sub-agent's brief, messages, reasoning, model, and end state
+        // via bounded local `brain/` observation, cannot stop or resume one alone, and uses a
+        // JSON call key.
         let antigravity = declared("antigravity");
         assert!(!antigravity.usage);
         assert!(!antigravity.direct_message);
         assert_eq!(
             flags(antigravity),
-            (true, true, false, false, true, false, false, false, false)
+            (true, true, true, true, true, true, false, false, false)
         );
         assert_eq!(
             (antigravity.call_variable, antigravity.call_key_path),
@@ -590,6 +638,31 @@ mod tests {
                 Some("ANTIGRAVITY_SOURCE_METADATA"),
                 &["tool", "toolCall", "id"][..]
             )
+        );
+    }
+
+    /// What each harness declares of its background tasks (ADR 0022): a view offers only
+    /// what is declared here, so a changed value is a decision to make on purpose.
+    #[test]
+    fn the_three_harnesses_declare_what_they_report_and_allow_of_background_tasks() {
+        // supported, progress, stream output, output file, stop one, parent attribution
+        type Flags = (bool, bool, bool, bool, bool, bool);
+        let flags = |key: &str| -> Flags {
+            let support = &descriptor(key).expect("a harness").background_tasks;
+            (
+                support.supported,
+                support.progress,
+                support.stream_output,
+                support.output_file,
+                support.stop,
+                support.parent_attribution,
+            )
+        };
+        assert_eq!(flags("claude-code"), (true, true, true, true, true, true));
+        assert_eq!(flags("codex"), (true, false, true, false, true, true));
+        assert_eq!(
+            flags("antigravity"),
+            (true, false, true, false, false, true)
         );
     }
 }

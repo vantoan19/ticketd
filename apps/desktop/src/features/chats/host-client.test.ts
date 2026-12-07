@@ -369,6 +369,31 @@ describe("the desktop Chat client", () => {
     });
   });
 
+  it("keeps a busy Workspace recognizable as a retryable Chat send failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "workspace_locked", message: "database is locked" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(client.send("c1", "Second message")).rejects.toEqual(
+      new ChatError("workspace_locked", "database is locked"),
+    );
+  });
+
+  it("keeps the backend's words when a background task Stop is not confirmed", async () => {
+    const stub = stubBridge({
+      chat_stop_background_task: {
+        code: "unconfirmed",
+        message: "the harness did not confirm the stop",
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(client.stopBackgroundTask("c1", "t1")).rejects.toEqual(
+      new ChatError("unconfirmed", "the harness did not confirm the stop"),
+    );
+  });
+
   it("stops one sub-agent through its own command, and reports a refusal in the backend's words", async () => {
     const stub = stubBridge({
       chat_stop_sub_agent: {
@@ -531,5 +556,42 @@ describe("the desktop Chat client", () => {
     expect(
       await createHostChatClient(missing.bridge).searchRecords("T-ZZ9"),
     ).toEqual([]);
+  });
+
+  it("stops a background task and reads its log through their own commands", async () => {
+    const stub = stubBridge({
+      chat_stop_background_task: null,
+      chat_background_task_output: {
+        text: "ok\n",
+        offset: 0,
+        next_offset: 3,
+        size: 3,
+        truncated: false,
+        complete: true,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await client.stopBackgroundTask("c1", "bt-1");
+    expect(stub.invoke).toHaveBeenCalledWith("chat_stop_background_task", {
+      chatId: "c1",
+      taskId: "bt-1",
+    });
+    await expect(client.backgroundTaskOutput("c1", "bt-1")).resolves.toEqual({
+      text: "ok\n",
+      offset: 0,
+      next_offset: 3,
+      size: 3,
+      truncated: false,
+      complete: true,
+    });
+    expect(stub.invoke).toHaveBeenLastCalledWith(
+      "chat_background_task_output",
+      {
+        chatId: "c1",
+        taskId: "bt-1",
+        offset: null,
+      },
+    );
   });
 });
