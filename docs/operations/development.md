@@ -151,6 +151,17 @@ and review the before and after captures in both themes. The rendered geometry
 and console checks determine pass or fail. Keep the screenshots as review
 evidence.
 
+### Check Queue-first steering
+
+`npm run test:visual:steering` drives the same real frontend, with a mocked
+desktop bridge, through Queue-first steering: Enter queues, Cmd+Enter and the
+caret's Steer now steer, a queued card's Steer and an empty Cmd+Enter steer the
+top card, a refused steer reads as a note, Stop after a steer never re-sends,
+and a Chat that cannot steer stays Queue-only. Each scenario asserts the bridge
+call the mock received (`queue`, `send`, `sendQueuedNow`), not only pixels. Pass
+`--browser webkit` (the Tauri engine on macOS) or `--browser chromium`. It
+cannot show real harness behaviour; the `live_steer` Chat host tests cover that.
+
 ### Scrub a developer Harness recording
 
 Run the scrubber on a finalized `.wire` file to create a JSONL fixture. New
