@@ -75,6 +75,9 @@ pub(super) struct Session {
     /// When `result_awaiting_steers` was kept: a steer Claude Code neither starts nor drops must not
     /// keep the turn open for good.
     result_held_since: Option<Instant>,
+    /// Steers a turn ended without, still held by the bridge as unresolved. The next
+    /// submission names them so the bridge lets go of them; they are never sent again.
+    released_steers: Vec<String>,
 }
 
 /// How many frames of a sub-agent that has not been announced yet are held for it, and
@@ -261,6 +264,7 @@ impl Session {
         self.runtime.disconnected();
         self.pending_inputs.clear();
         self.unstarted_steers.clear();
+        self.released_steers.clear();
         self.result_awaiting_steers = None;
         self.result_held_since = None;
         self.turn_error = None;
@@ -1415,11 +1419,21 @@ impl Session {
             && let Some(mut held) = self.result_awaiting_steers.take()
         {
             self.result_held_since = None;
-            self.unstarted_steers.clear();
+            self.released_steers.extend(self.unstarted_steers.drain());
             held["submission_ids"] = json!([]);
             self.finish_turn(&held, &mut events);
         }
         events
+    }
+
+    /// The steers the bridge still holds for a turn that ended without them, handed over
+    /// once: the next submission tells the bridge to let go of them.
+    pub(super) fn take_released_steers(&mut self) -> Vec<String> {
+        let released = std::mem::take(&mut self.released_steers);
+        for submission in &released {
+            self.pending_inputs.remove(submission);
+        }
+        released
     }
 
     fn turn_result(&mut self, event: &Value, events: &mut Vec<EventKind>) {

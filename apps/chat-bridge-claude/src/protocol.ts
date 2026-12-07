@@ -128,6 +128,12 @@ export const commandSchema = z.discriminatedUnion("cmd", [
        * tools and starts it. It must also say it may join the active turn.
        */
       steer: z.boolean().optional(),
+      /**
+       * Steers the host ended its turn without, because Claude Code neither started
+       * nor dropped them in time. The bridge stops counting them as the turn's inputs
+       * so this one can start. They are not cancelled and never sent again.
+       */
+      abandon_steers: z.array(id).optional(),
     })
     .refine(
       ({ text, attachments }) => text.length > 0 || !!attachments?.length,

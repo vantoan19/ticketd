@@ -1373,6 +1373,10 @@ impl HarnessRuntime for ClaudeRuntime {
                     if !attachments.is_empty() {
                         command["attachments"] = Value::Array(attachments);
                     }
+                    let released = session.take_released_steers();
+                    if !released.is_empty() {
+                        command["abandon_steers"] = json!(released);
+                    }
                     let kind = if steered_turn.is_some() {
                         command["steer"] = json!(true);
                         command["allow_active_turn"] = json!(true);

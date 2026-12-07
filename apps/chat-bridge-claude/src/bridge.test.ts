@@ -2913,6 +2913,40 @@ describe("steering a running turn", () => {
     expect(h.named("input_rejected")).toHaveLength(0);
   });
 
+  it("lets a new turn start once the host gave up on a steer that never started, without sending it again", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    const first = await fake.readInput();
+    await fake.readInput();
+    fake.push(
+      result([first.uuid as string], { terminal_reason: "aborted_tools" }),
+    );
+    await settle();
+
+    // The host ended the turn after waiting for s2 and says it let go of it.
+    await h.send(submit("s3", { abandon_steers: ["s2"] }));
+    expect(h.named("command_rejected")).toHaveLength(0);
+    const next = await fake.readInput();
+    expect(next).toMatchObject({ message: { content: "text of s3" } });
+  });
+
+  it("does not let go of a steer that started, or of an input that is not a steer", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    const steer = await fake.readInput();
+    fake.push(lifecycle(steer.uuid as string, "started"));
+    await settle();
+    await h.send(submit("s3", { abandon_steers: ["s1", "s2"] }));
+    expect(h.named("command_rejected")).toMatchObject([
+      { code: "turn_active" },
+    ]);
+  });
+
   it("names the steers a turn result leaves unconsumed", async () => {
     const h = harness();
     const fake = await h.open();

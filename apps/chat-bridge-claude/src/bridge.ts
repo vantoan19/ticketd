@@ -821,6 +821,17 @@ export function createBridge(deps: BridgeDeps) {
     current: Session,
     command: Extract<Command, { cmd: "submit" }>,
   ) {
+    // A steer the host gave up on is no longer the turn's input. Only one that never
+    // started is let go: it stays wherever Claude Code holds it, uncertain.
+    for (const [uuid, held] of current.submissions) {
+      if (
+        held.steer &&
+        held.evidence !== "processing" &&
+        command.abandon_steers?.includes(held.submissionId)
+      ) {
+        current.submissions.delete(uuid);
+      }
+    }
     const unresolved = [...current.submissions.values()];
     if (unresolved.some((s) => s.submissionId === command.submission_id)) {
       return reject(

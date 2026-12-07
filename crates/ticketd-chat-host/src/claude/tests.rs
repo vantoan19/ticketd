@@ -2995,6 +2995,48 @@ async fn a_steer_that_neither_starts_nor_is_dropped_does_not_hold_the_turn_open_
     );
 }
 
+/// The bridge still holds the steer the turn gave up on. The next turn names it, so the
+/// bridge lets go of it and does not refuse the turn as one in progress.
+#[tokio::test(start_paused = true)]
+async fn a_new_turn_after_a_released_steer_tells_the_bridge_to_let_it_go() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    p.submit_steer_unanswered("s2", &active).await;
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    drain(&mut p.events).await;
+    sleep(Duration::from_secs(70)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+
+    let command = p.command();
+    let handed =
+        r#"{"server":{"v":1,"event":"input_handed_to_sdk","generation":7,"submission_id":"s3"}}"#;
+    p.peer.load(&format!(
+        r#"{{"client":{{"id":"c{command}","cmd":"submit","generation":7,"submission_id":"s3","text":"hello","abandon_steers":["s2"]}}}}
+{handed}
+"#
+    ));
+    assert_eq!(
+        submit(&mut p.peer, &p.runtime, start_turn("s3", "hello")).await,
+        DispatchOutcome::Written
+    );
+    // Told once: the next turn has nothing more to let go of.
+    p.show_processing("s3").await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_steer_dropped_while_its_turn_waited_for_it_lets_the_turn_end() {
     let (peer, runtime, events) = open().await;
