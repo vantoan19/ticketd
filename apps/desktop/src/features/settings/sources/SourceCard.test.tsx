@@ -1705,6 +1705,27 @@ test("a delayed source shows its pause time beside Sync now and clears it once p
   ).toBeTruthy();
   expect(sync.getByRole("button", { name: "Sync now" })).toBeTruthy();
 
+  // A signed-out or unavailable source with a future retry_after hides the pause text.
+  view.rerender(
+    card({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unauthenticated", message: "Token expired" },
+    }),
+  );
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
+
+  view.rerender(
+    card({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unavailable", message: "Gateway timeout" },
+    }),
+  );
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
+
   // Once the deadline has elapsed, the pause wording disappears.
   view.rerender(card({ ...delayed, retry_after: past }));
   expect(screen.queryByText(/Paused until/)).toBeNull();

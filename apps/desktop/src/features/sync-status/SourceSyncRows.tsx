@@ -7,7 +7,6 @@ import {
   isExtensionLatched,
   SIGNED_OUT,
   githubSourceRow,
-  pauseDeadline,
 } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
@@ -17,7 +16,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import type { SourceEntry } from "@/lib/api/sources";
-import { formatTime } from "@/lib/format";
+import { formatTime, pauseDeadline } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusLink, SyncStatusRow } from "./sync-status-model";
@@ -167,7 +166,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
         ].join(", ")
       : saved?.account;
     const pauseTime =
-      !signedOut && !unavailable
+      health?.health === "delayed" && !signedOut && !unavailable
         ? pauseDeadline(health?.retry_after, now)
         : null;
     const facts = [

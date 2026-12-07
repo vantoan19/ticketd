@@ -33,8 +33,8 @@ use crate::{Error, Workspace};
 /// Used when a rate-limited source does not give a usable deadline.
 const DEFAULT_RATE_LIMIT: TimeDelta = TimeDelta::minutes(5);
 /// Hard ceiling on how long any source can pause its own automatic refresh.
-pub(super) const MAX_RATE_LIMIT: TimeDelta = TimeDelta::hours(1);
-pub(super) const MAX_RATE_LIMIT_SECS: u64 = 3600;
+const MAX_RATE_LIMIT: TimeDelta = TimeDelta::hours(1);
+pub(super) const MAX_RATE_LIMIT_SECS: u64 = MAX_RATE_LIMIT.num_seconds() as u64;
 
 pub(super) struct RateLimitHold {
     until: String,
