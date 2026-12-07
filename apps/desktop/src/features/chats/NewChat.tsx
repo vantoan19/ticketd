@@ -1,3 +1,5 @@
+import { linksOf } from "@/features/chats/composer-mentions";
+import type { LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
@@ -151,6 +153,7 @@ export function NewChat({
   });
   const {
     text: typed,
+    tokens: draftTokens,
     saving,
     pendingCreate,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
@@ -497,6 +500,27 @@ export function NewChat({
       }),
     [links, projects],
   );
+  const firstMessageLinks = (mentioned: LinkRef[]) =>
+    [
+      ...links.map(({ kind, id }) => ({ kind, id })),
+      ...mentioned,
+      ...quoteLinks(quotes),
+    ].filter(
+      (link, index, all) =>
+        all.findIndex(
+          (other) => other.kind === link.kind && other.id === link.id,
+        ) === index,
+    );
+  const guideScope = {
+    folder: displayFolder,
+    worktreeId: preparedWorktree?.id ?? selectedWorktree?.id ?? null,
+    newWorktree: Boolean(
+      worktreeEnabled && worktreeOptions && !preparedWorktree,
+    ),
+    links: firstMessageLinks(linksOf(draftTokens)).filter(
+      ({ kind }) => kind === "project" || kind === "ticket",
+    ),
+  };
   const mentions = useMemo<ComposerMentions>(
     () => ({
       records: (query) => client.searchRecords(query),
@@ -695,7 +719,6 @@ export function NewChat({
                 onSend={async (typed, mentioned, attachments) => {
                   if (!harness) return;
                   const message = quotedMessage(quotes, typed);
-                  const chosen = links.map(({ kind, id }) => ({ kind, id }));
                   const target = {
                     folder: selectedWorktree?.path ?? folder,
                     ...(selectedWorktree && {
@@ -712,17 +735,7 @@ export function NewChat({
                   const requestInput = {
                     harness_id: harness.id,
                     // Mentioned and quoted records link with the first message (21.4).
-                    links: [
-                      ...chosen,
-                      ...mentioned,
-                      ...quoteLinks(quotes),
-                    ].filter(
-                      (link, index, all) =>
-                        all.findIndex(
-                          (other) =>
-                            other.kind === link.kind && other.id === link.id,
-                        ) === index,
-                    ),
+                    links: firstMessageLinks(mentioned),
                     message,
                     ...(attachments && { attachments }),
                   };
@@ -915,7 +928,7 @@ export function NewChat({
                   );
                 }}
               />
-              <NewChatGuide input={input} />
+              <NewChatGuide input={input} scope={guideScope} />
             </div>
           </div>
           <div>

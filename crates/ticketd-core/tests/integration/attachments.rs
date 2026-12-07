@@ -6,7 +6,7 @@ use ticketd_core::Workspace;
 fn upload_limit_is_workspace_configuration_and_applies_to_actual_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.attachment_upload_limit().unwrap(), 104_857_600);
     assert!(workspace.set_attachment_upload_limit(0).is_err());
     workspace.set_attachment_upload_limit(8).unwrap();
@@ -97,7 +97,7 @@ fn upload_configuration_upgrade_and_backup_preserve_existing_snapshots_and_ident
     let path = dir.path().join("workspace.sqlite3");
     // Format 48 had local snapshots but no upload configuration.
     let id = old_workspace::workspace_with_attachment(&path, 48, "existing.txt", b"preserve");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.attachment_upload_limit().unwrap(), 104857600);
     let uri = workspace.attachment_uri(&id).unwrap();
     let file = workspace.resolve_attachment_uri(&uri).unwrap();

@@ -30,7 +30,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ("entities", "id, kind"),
     (
         "documents",
-        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role, project_id, instruction_mode",
     ),
     (
         "workspace_instructions",
@@ -45,7 +45,10 @@ const EXPORTED: &[(&str, &str)] = &[
     ("document_opens", "sequence, document_id"),
     ("document_pins", "document_id"),
     ("document_tags", "document_id, tag_name"),
-    ("projects", "id, name, path, remote, archived"),
+    (
+        "projects",
+        "id, name, path, remote, archived, workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id",
+    ),
     ("project_checkouts", "project_id, path"),
     ("plans", "id, name, archived, purpose, spec_document_id"),
     ("plan_documents", "plan_id, document_id"),

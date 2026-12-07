@@ -53,8 +53,7 @@ executable, which is enough.
 
 ## Use a disposable workspace
 
-Normal application commands can create or migrate your real workspace. Set an
-absolute development database path in each terminal that runs the app or CLI.
+Debug builds refuse to migrate an existing older-format default workspace unless you opt in with `TICKETD_ALLOW_DEV_MIGRATION=1` (release builds still migrate as usual). For branch development, set an absolute disposable database path in each terminal that runs the app or CLI so your real workspace stays untouched:
 
 PowerShell:
 
@@ -134,6 +133,7 @@ cover the commands and agent context shown in the explanatory design boards.
 npm exec -- playwright install chromium
 npm run test:visual
 npm run test:visual -- --width 480
+npm run test:visual -- --width 390
 ```
 
 Use `npm exec -- playwright install webkit` and

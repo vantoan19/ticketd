@@ -66,7 +66,7 @@ fn drive(connection_id: &str) -> Arc<DriveRemote<'static>> {
 /// every command ask through here, so a changed folder, desktop name or poll
 /// interval applies to the next thing that runs.
 fn binding_of(
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     remote: impl FnOnce(&Storage) -> Arc<dyn RemoteStorage>,
 ) -> Result<Option<Binding>, Error> {
     // One small read: the scheduler asks each time it wakes.
@@ -90,7 +90,7 @@ fn binding_of(
 /// A binding made before the S3 service was recorded learns it once its storage has been
 /// built: the profile reached that service and the bucket answered. Until then (or when it
 /// cannot be written) the binding stays as it was and the next look tries again.
-fn learn_service(workspace: &Workspace, s3: S3Binding) -> S3Binding {
+fn learn_service(workspace: &mut Workspace, s3: S3Binding) -> S3Binding {
     if s3.endpoint.is_some() {
         return s3;
     }
@@ -128,7 +128,7 @@ impl Storage {
     }
 }
 
-pub fn binding(workspace: &Workspace) -> Result<Option<Binding>, Error> {
+pub fn binding(workspace: &mut Workspace) -> Result<Option<Binding>, Error> {
     binding_of(workspace, Storage::remote)
 }
 
@@ -256,10 +256,13 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
-fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
-        return "No guide".into();
+        return absent.into();
     };
+    if value == "none" {
+        return "No guide".into();
+    }
     let (id, trashed) = value
         .strip_prefix("trashed ")
         .map_or((value.as_str(), false), |id| (id, true));
@@ -276,6 +279,15 @@ fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
         format!("{title} (in Trash)")
     } else {
         title
+    }
+}
+
+fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflowGuideMode {
+    use ticketd_core::ProjectWorkflowGuideMode::{Guide, Inherit, None as NoGuide};
+    match value {
+        Some(SyncValue::Text(raw)) if raw == "none" || raw.starts_with("trashed ") => NoGuide,
+        Some(SyncValue::Text(_)) => Guide,
+        _ => Inherit,
     }
 }
 
@@ -313,10 +325,14 @@ pub struct ConflictField {
     local: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
     remote_device: String,
     /// Names the other value shown; sent back with the choice made on it.
@@ -375,6 +391,20 @@ fn tag_group_labels(
         .collect())
 }
 
+fn conflict_title(
+    workspace: &Workspace,
+    record: &SyncRecord,
+    title: String,
+) -> Result<String, Error> {
+    if record.kind == SyncKind::Document
+        && record.fields.contains_key("project")
+        && let Some(project) = workspace.document_row(&record.id)?.instruction_project
+    {
+        return Ok(format!("{title} · {}", project.name));
+    }
+    Ok(title)
+}
+
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
     workspace
         .sync_conflicts()?
@@ -399,7 +429,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict.title,
+                title: conflict_title(workspace, &record, conflict.title)?,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -430,7 +460,7 @@ fn conflict(
         kind,
         id,
         reference,
-        title,
+        title: conflict_title(workspace, &record, title)?,
         detected_at,
         read,
         local_device: bound.map_or_else(|| "This desktop".into(), |bound| bound.device.clone()),
@@ -448,21 +478,46 @@ fn conflict(
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
                         (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
-                        _ if kind == SyncKind::WorkspaceInstructions => {
-                            display_guide(workspace, value)
-                        }
-                        _ => display(workspace, value),
+                        _ => match (kind, field.field.as_str(), value) {
+                            (SyncKind::WorkspaceInstructions, _, _) => {
+                                display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Project, "workflow_guide", _) => {
+                                let guide = display_guide(workspace, value, "Use Workspace default");
+                                if matches!(value, Some(SyncValue::Text(raw)) if raw.starts_with("trashed ")) {
+                                    let title = guide.strip_suffix(" (in Trash)").unwrap_or(&guide);
+                                    format!("No guide ({title} in Trash)")
+                                } else {
+                                    guide
+                                }
+                            }
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "append" => "Add to Workspace".into(),
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "replace" => "Replace Workspace".into(),
+                            (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
+                            _ => display(workspace, value),
+                        },
                     };
                     (text, None)
                 };
                 let (local, local_image_png) = display(field.local.as_ref());
                 let (remote, remote_image_png) = display(field.remote.as_ref());
+                let is_project_guide = kind == SyncKind::Project && field.field == "workflow_guide";
                 ConflictField {
                     section: section(&record, &field.field),
                     local,
                     local_image_png,
                     remote,
                     remote_image_png,
+                    local_guide_mode: is_project_guide.then(|| project_guide_mode(field.local.as_ref())),
+                    remote_guide_mode: is_project_guide.then(|| project_guide_mode(field.remote.as_ref())),
                     local_changed_at: field.local_changed_at,
                     remote_changed_at: field.remote_changed_at,
                     remote_device: field
@@ -2400,25 +2455,25 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let fake = FakeRemote::new();
         let mut here = Workspace::open(directory.path().join("here.sqlite3")).unwrap();
-        let bound = |workspace: &Workspace| {
+        let bound = |workspace: &mut Workspace| {
             let fake = fake.clone();
             binding_of(workspace, move |_| Arc::new(fake)).unwrap()
         };
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
         here.sync_connect("connection", "mina@example.com").unwrap();
         // Signed in, but no folder chosen: nothing to sync with yet.
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
 
         let status = here.sync_upload_workspace(&fake, "Test").unwrap();
         here.set_sync_settings("Laptop", 90, AttachmentDownload::OnOpen)
             .unwrap();
-        let binding = bound(&here).unwrap();
+        let binding = bound(&mut here).unwrap();
         assert_eq!(binding.folder, status.folder.unwrap().id);
         assert_eq!(binding.device, "Laptop");
         assert_eq!(binding.poll, Duration::from_secs(90));
 
         here.sync_disconnect().unwrap();
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
     }
 
     #[test]
@@ -2436,7 +2491,7 @@ mod tests {
             aws_cli_path: None,
             endpoint: Some(String::new()),
         };
-        let reached = |workspace: &Workspace| {
+        let reached = |workspace: &mut Workspace| {
             let fake = fake.clone();
             let mut named = None;
             let bound = binding_of(workspace, |storage| {
@@ -2452,15 +2507,15 @@ mod tests {
         // Connected to a bucket, but no folder chosen: nothing to sync with yet.
         here.sync_connect_s3(&s3, "arn:aws:iam::1:user/mina")
             .unwrap();
-        assert!(reached(&here).0.is_none());
+        assert!(reached(&mut here).0.is_none());
 
         let status = here.sync_upload_workspace(&fake, "Test").unwrap();
-        let (bound, named) = reached(&here);
+        let (bound, named) = reached(&mut here);
         assert_eq!(bound.unwrap().folder, status.folder.unwrap().id);
         assert_eq!(named, Some(s3));
 
         here.sync_disconnect().unwrap();
-        assert!(reached(&here).0.is_none());
+        assert!(reached(&mut here).0.is_none());
     }
 
     #[test]
@@ -2493,7 +2548,7 @@ mod tests {
 
         // Nothing has been built for the binding yet, so there is nothing to record.
         crate::s3_storage::reset();
-        assert_eq!(learn_service(&here, s3.clone()), s3);
+        assert_eq!(learn_service(&mut here, s3.clone()), s3);
         assert_eq!(stored(&here), None);
 
         // Once the profile has reached its service, the binding records it.
@@ -2504,7 +2559,7 @@ mod tests {
         )
         .unwrap();
         crate::s3_storage::keep_built(&s3, Arc::new(fake.clone()), target);
-        let learned = learn_service(&here, s3);
+        let learned = learn_service(&mut here, s3);
         assert_eq!(
             learned.endpoint.as_deref(),
             Some("https://minio.example.com:9000")

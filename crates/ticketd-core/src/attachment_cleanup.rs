@@ -175,7 +175,7 @@ impl Workspace {
         }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))
     }
 
-    fn delete_purged_bytes(&self, file: &Attachment) -> Result<(), Error> {
+    fn delete_purged_bytes(&mut self, file: &Attachment) -> Result<(), Error> {
         let root = self.attachment_directory()?;
         let relative = quarantine_locator(&file.locator);
         if uuid::Uuid::parse_str(&file.id).is_err()

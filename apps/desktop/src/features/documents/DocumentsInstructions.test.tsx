@@ -47,28 +47,47 @@ const topic = document("topic", "Instructions for tickets", {
 });
 const items = [everyday, revised, topic];
 
-function renderDocuments() {
+function renderDocuments(
+  scoped: (typeof projectTopic)[] = [],
+  options?: {
+    initiallyTrashed?: string[];
+    onCommandsChange?: Parameters<typeof Documents>[0]["onCommandsChange"];
+  },
+) {
+  const current = [
+    ...items,
+    ...scoped.filter((entry) => !entry.instruction_project.archived),
+  ];
+  const finished = scoped.filter((entry) => entry.instruction_project.archived);
+  const available = [...current, ...finished];
   let activeGuideId: string | null = everyday.id;
-  const trashed = new Set<string>();
+  const trashed = new Set<string>(options?.initiallyTrashed ?? []);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = args && "id" in args ? args.id : undefined;
-    const item = items.find((document) => document.id === id);
+    const item = available.find((document) => document.id === id);
     switch (command) {
       case "current_work_documents":
         return {
           groups: [
             { plan: null, documents: [{ id: "notes", heading: "Open notes" }] },
           ],
-          instructions: items
+          instructions: current
             .filter((entry) => !trashed.has(entry.id))
             .map((document) => ({
               ...document,
               active_workflow_guide: activeGuideId === document.id,
             })),
-          finished: 1,
+          finished:
+            1 + finished.filter((entry) => !trashed.has(entry.id)).length,
           unlinked: 1,
-          trashed: 0,
+          trashed: trashed.size,
         };
+      case "finished_documents":
+        return finished.filter((entry) => !trashed.has(entry.id));
+      case "trashed_documents":
+        return available
+          .filter((entry) => trashed.has(entry.id))
+          .map((entry) => ({ ...entry, trashed: true }));
       case "workspace_instructions":
         return {
           active_guide_id: activeGuideId,
@@ -89,7 +108,7 @@ function renderDocuments() {
         const wasActive = activeGuideId === item.id;
         if (wasActive) activeGuideId = null;
         trashed.add(item.id);
-        return wasActive;
+        return { was_active: wasActive, project_ids: [] };
       }
       case "undo_trash_workflow_guide":
         if (!item) throw new Error("Expected a guide to restore");
@@ -109,7 +128,11 @@ function renderDocuments() {
         return item && { ...item, trashed: trashed.has(item.id) };
       case "document_row":
         return (
-          item && { ...item, active_workflow_guide: item.id === activeGuideId }
+          item && {
+            ...item,
+            pinned: false,
+            active_workflow_guide: item.id === activeGuideId,
+          }
         );
       case "document_version":
         return [updatedAt, item ? trashed.has(item.id) : false];
@@ -127,6 +150,9 @@ function renderDocuments() {
           currentTicket={null}
           onOpenTicket={vi.fn()}
           onOpenPlan={vi.fn()}
+          {...(options?.onCommandsChange && {
+            onCommandsChange: options.onCommandsChange,
+          })}
           target={null}
         />
       </StatusLineRegion>
@@ -246,6 +272,7 @@ it("undoes guide Trash from the reader and restores the guide in use", async () 
   expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
     id: everyday.id,
     wasActive: true,
+    projectIds: [],
     requestId: expect.any(String),
   });
   await waitFor(() =>
@@ -276,4 +303,72 @@ it("shows the topic’s role in the reader and keeps its ordinary Document actio
   openMenu();
   await screen.findByRole("menuitem", { name: "Export Markdown with files…" });
   expect(screen.queryByRole("menuitem", { name: "Use this guide" })).toBeNull();
+});
+
+const projectTopic = {
+  ...topic,
+  id: "billing-topic",
+  project_id: "billing",
+  instruction_mode: "append",
+  instruction_project: { id: "billing", name: "Billing", archived: false },
+};
+const archivedTopic = {
+  ...projectTopic,
+  id: "legacy-topic",
+  project_id: "legacy",
+  instruction_mode: "replace",
+  instruction_project: { id: "legacy", name: "Legacy API", archived: true },
+};
+
+it("labels Project topics and opens archived topics read-only in Finished work", async () => {
+  const onCommandsChange = vi.fn();
+  renderDocuments([projectTopic, archivedTopic], { onCommandsChange });
+  const instructions = await screen.findByRole("button", {
+    name: /^Instructions\s*4$/,
+  });
+  const list = within(screen.getByRole("region", { name: "Current work" }));
+  expect(list.getByText(/Billing.*Adds to Workspace/)).toBeTruthy();
+  expect(list.queryByText(/Legacy API/)).toBeNull();
+  expect(instructions.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(list.getByRole("button", { name: /^Finished work\s*2$/ }));
+  const archived = await list.findByText(/Legacy API.*Replaces Workspace/);
+  const archivedRow = archived.closest("li")!;
+  expect(
+    within(archivedRow)
+      .getByRole("button", { name: "Pin Instructions for tickets" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.click(
+    within(archivedRow).getByRole("button", {
+      name: "Instructions for tickets",
+    }),
+  );
+  expect(await screen.findByText(/Legacy API is archived/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "Pin Document" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  await waitFor(() => {
+    const latest = onCommandsChange.mock.lastCall?.[0];
+    expect(latest?.pin).toBeNull();
+  });
+  openMenu();
+  await screen.findByRole("menuitem", { name: "History…" });
+  expect(screen.queryByRole("menuitem", { name: "Move to Trash" })).toBeNull();
+});
+
+it("disables Trash list Restore for an archived Project topic Document", async () => {
+  renderDocuments([archivedTopic], { initiallyTrashed: [archivedTopic.id] });
+  await screen.findByRole("region", { name: "Current work" });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash\s*1$/ }));
+  const restore = await screen.findByRole("button", {
+    name: "Restore Instructions for tickets",
+  });
+  expect(restore.hasAttribute("disabled")).toBe(true);
 });

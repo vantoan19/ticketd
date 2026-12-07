@@ -1759,10 +1759,10 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (header, section) in [
-        ("format: 11\n", ""),
-        ("format: 11\nmood: \"happy\"\n", ""),
+        ("format: 12\n", ""),
+        ("format: 12\nmood: \"happy\"\n", ""),
         (
-            "format: 11\n",
+            "format: 12\n",
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
@@ -3106,6 +3106,96 @@ fn choose_workflow_guide(workspace: &mut Workspace, id: &str) {
 }
 
 #[test]
+fn project_workflow_guide_waits_for_its_document_and_merges_as_one_choice() {
+    use ticketd_core::{ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode};
+
+    let mut devices = devices();
+    let checkout = tempfile::tempdir().unwrap();
+    let source = &mut devices.workspaces[0];
+    let project = source
+        .create_project("Website", checkout.path().to_str().unwrap())
+        .unwrap();
+    let original = make_workflow_guide(source, "Everyday");
+    let alternate = make_workflow_guide(source, "Delivery");
+    source
+        .choose_project_workflow_guide(
+            &project.id,
+            &ProjectWorkflowGuideChoice::Guide(original.clone()),
+        )
+        .unwrap();
+    devices.sync(0);
+    let (_, project_file) = devices.remote_text(RemoteKind::Project, &project.id);
+    assert!(project_file.contains("format: 11\n"), "{project_file}");
+    assert!(
+        project_file.contains(&format!("workflow_guide: \"{original}\"\n")),
+        "{project_file}"
+    );
+    assert!(SyncRecord::parse(&project_file.replace("format: 11", "format: 10")).is_err());
+    assert!(SyncRecord::parse(&project_file.replace(&original, "inherit")).is_err());
+
+    devices
+        .remote
+        .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Document, &original)]);
+    devices.sync(1);
+    let waiting = devices.workspaces[1]
+        .project_instructions(&project.id)
+        .unwrap();
+    assert!(waiting.effective_guide.is_none());
+    devices.settle([0, 1, 2]);
+    let arrived = devices.workspaces[1]
+        .project_instructions(&project.id)
+        .unwrap();
+    assert_eq!(arrived.guide_mode, ProjectWorkflowGuideMode::Guide);
+    assert_eq!(arrived.guide_id.as_deref(), Some(original.as_str()));
+
+    devices.workspaces[0]
+        .choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+        .unwrap();
+    devices.workspaces[1]
+        .choose_project_workflow_guide(
+            &project.id,
+            &ProjectWorkflowGuideChoice::Guide(alternate.clone()),
+        )
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let mut reviews = devices.workspaces[1].sync_conflicts().unwrap();
+    assert_eq!(reviews.len(), 1);
+    let review = reviews.remove(0);
+    assert_eq!(review.kind, SyncKind::Project);
+    assert_eq!(review.id, project.id);
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.field, "workflow_guide");
+    assert_eq!(field.base, Some(SyncValue::Text(original)));
+    assert_eq!(field.local, Some(SyncValue::Text(alternate)));
+    assert_eq!(field.remote, Some(SyncValue::Text("none".into())));
+
+    let resolution = SyncResolution {
+        field: field.field.clone(),
+        detected_at: field.detected_at.clone(),
+        choice: SyncChoice::Remote,
+    };
+    let peer = &mut devices.workspaces[1];
+    peer.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        peer.resolve_sync_conflict(review.kind, &review.id, std::slice::from_ref(&resolution)),
+        Err(Error::ProjectArchived(_))
+    ));
+    peer.set_project_archived(&project.id, false).unwrap();
+    peer.resolve_sync_conflict(review.kind, &review.id, &[resolution])
+        .unwrap();
+    devices.settle([1, 0, 2]);
+    devices.assert_converged();
+    for workspace in devices.workspaces {
+        let choice = workspace.project_instructions(&project.id).unwrap();
+        assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+        assert!(choice.effective_guide.is_none());
+    }
+}
+
+#[test]
 fn the_guide_in_use_arrives_and_concurrent_choices_need_review() {
     let mut devices = devices();
     let original = make_workflow_guide(&mut devices.workspaces[0], "Everyday");
@@ -3182,6 +3272,250 @@ fn the_guide_selection_waits_when_its_document_is_missing_from_a_listing() {
             .id,
         guide
     );
+}
+
+#[test]
+fn project_guide_trash_publishes_the_cleared_choice_in_either_arrival_order() {
+    use ticketd_core::{ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode};
+
+    for project_first in [false, true] {
+        let mut devices = devices();
+        let checkout = tempfile::tempdir().unwrap();
+        let source = &mut devices.workspaces[0];
+        let project = source
+            .create_project("Website", checkout.path().to_str().unwrap())
+            .unwrap();
+        let _workspace_guide = make_workflow_guide(source, "Workspace workflow");
+        let guide = make_workflow_guide(source, "Website workflow");
+        source
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.clone()),
+            )
+            .unwrap();
+        devices.settle([0, 1, 2]);
+
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, true).unwrap();
+        let project_file = source
+            .export_sync_record(SyncKind::Project, &project.id)
+            .unwrap()
+            .to_markdown();
+        let guide_file = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        if project_first {
+            devices.hand_edit(RemoteKind::Project, &project.id, &project_file);
+        } else {
+            devices.hand_edit(RemoteKind::Document, &guide, &guide_file);
+        }
+        devices.sync(1);
+        let peer = &devices.workspaces[1];
+        let cleared = peer.project_instructions(&project.id).unwrap();
+        assert_eq!(cleared.guide_mode, ProjectWorkflowGuideMode::None);
+        assert!(cleared.effective_guide.is_none());
+        if project_first {
+            assert!(!peer.show_document(&guide).unwrap().trashed);
+            assert!(cleared.trashed_guide.is_none());
+            devices.hand_edit(RemoteKind::Document, &guide, &guide_file);
+            devices.sync(1);
+        } else {
+            let (_, published) = devices.remote_text(RemoteKind::Project, &project.id);
+            assert!(
+                published.contains(&format!("workflow_guide: \"trashed {guide}\"")),
+                "{published}"
+            );
+        }
+        devices.settle([0, 1, 2]);
+        devices.assert_converged();
+        for peer in &devices.workspaces {
+            let choice = peer.project_instructions(&project.id).unwrap();
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+            assert_eq!(choice.trashed_guide.unwrap().id, guide);
+        }
+
+        // An explicit Undo requests the live guide again before the Document is restored.
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, false).unwrap();
+        source
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.clone()),
+            )
+            .unwrap();
+        let restored = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        let selected = source
+            .export_sync_record(SyncKind::Project, &project.id)
+            .unwrap()
+            .to_markdown();
+        devices.hand_edit(RemoteKind::Project, &project.id, &selected);
+        devices.sync(1);
+        let peer = &devices.workspaces[1];
+        assert!(peer.show_document(&guide).unwrap().trashed);
+        assert!(
+            peer.project_instructions(&project.id)
+                .unwrap()
+                .effective_guide
+                .is_none()
+        );
+        devices.hand_edit(RemoteKind::Document, &guide, &restored);
+        devices.settle([1, 2, 0]);
+        devices.assert_converged();
+        for peer in &devices.workspaces {
+            let choice = peer.project_instructions(&project.id).unwrap();
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::Guide);
+            assert_eq!(choice.guide_id.as_deref(), Some(guide.as_str()));
+        }
+    }
+}
+
+#[test]
+fn a_stale_project_guide_choice_clears_when_its_trashed_document_is_seen() {
+    use ticketd_core::{ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode};
+
+    for (known_project, omitted_kind) in [
+        (false, RemoteKind::Project),
+        (false, RemoteKind::Document),
+        (true, RemoteKind::Project),
+    ] {
+        let mut devices = devices();
+        let checkout = tempfile::tempdir().unwrap();
+        let source = &mut devices.workspaces[0];
+        let project = source
+            .create_project("Website", checkout.path().to_str().unwrap())
+            .unwrap();
+        let workspace_guide = make_workflow_guide(source, "Workspace guide");
+        choose_workflow_guide(source, &workspace_guide);
+        if known_project {
+            devices.sync(0);
+            devices.sync(1);
+            let inherited = devices.workspaces[1]
+                .project_instructions(&project.id)
+                .unwrap();
+            assert_eq!(inherited.guide_mode, ProjectWorkflowGuideMode::Inherit);
+        }
+        let source = &mut devices.workspaces[0];
+        let guide = make_workflow_guide(source, "Website workflow");
+        source
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.clone()),
+            )
+            .unwrap();
+        devices.sync(0);
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, true).unwrap();
+        let guide_file = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        let cleared_file = source
+            .export_sync_record(SyncKind::Project, &project.id)
+            .unwrap()
+            .to_markdown();
+        devices.hand_edit(RemoteKind::Document, &guide, &guide_file);
+        let omitted_id = if omitted_kind == RemoteKind::Project {
+            &project.id
+        } else {
+            &guide
+        };
+        devices
+            .remote
+            .omit_from_next_listing(&[RemoteKey::new(omitted_kind, omitted_id)]);
+        devices.sync(1);
+        devices.sync(1);
+        if known_project {
+            // A previously inherited Workspace guide must stop applying as
+            // soon as the older override and its trashed Document are known.
+            let waiting = devices.workspaces[1]
+                .project_instructions(&project.id)
+                .unwrap();
+            assert_eq!(waiting.guide_mode, ProjectWorkflowGuideMode::None);
+            assert!(waiting.effective_guide.is_none());
+            assert_eq!(waiting.trashed_guide.unwrap().id, guide);
+            devices.hand_edit(RemoteKind::Project, &project.id, &cleared_file);
+            devices.sync(1);
+        }
+        let peer = &devices.workspaces[1];
+        let choice = peer.project_instructions(&project.id).unwrap();
+        assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+        assert_eq!(choice.trashed_guide.unwrap().id, guide);
+        let (_, published) = devices.remote_text(RemoteKind::Project, &project.id);
+        assert!(
+            published.contains(&format!("workflow_guide: \"trashed {guide}\"")),
+            "{published}"
+        );
+    }
+}
+
+#[test]
+fn an_active_project_guide_can_wait_for_a_live_restore_after_trash_arrives_first() {
+    use ticketd_core::{ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode};
+
+    for explicit_no_guide in [false, true] {
+        let mut devices = devices();
+        let checkout = tempfile::tempdir().unwrap();
+        let source = &mut devices.workspaces[0];
+        let project = source
+            .create_project("Website", checkout.path().to_str().unwrap())
+            .unwrap();
+        let default = make_workflow_guide(source, "Workspace guide");
+        choose_workflow_guide(source, &default);
+        let guide = make_workflow_guide(source, "Project guide");
+        devices.settle([0, 1, 2]);
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, true).unwrap();
+        devices.settle([0, 1, 2]);
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, false).unwrap();
+        source
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.clone()),
+            )
+            .unwrap();
+        let restored = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        let selected = source
+            .export_sync_record(SyncKind::Project, &project.id)
+            .unwrap()
+            .to_markdown();
+        devices.hand_edit(RemoteKind::Project, &project.id, &selected);
+        devices.sync(1);
+        let peer = &mut devices.workspaces[1];
+        let waiting = peer.project_instructions(&project.id).unwrap();
+        assert_eq!(waiting.guide_mode, ProjectWorkflowGuideMode::None);
+        assert!(waiting.effective_guide.is_none());
+        assert_eq!(waiting.trashed_guide.unwrap().id, guide);
+        if explicit_no_guide {
+            peer.choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+                .unwrap();
+        }
+        let (_, published) = devices.remote_text(RemoteKind::Project, &project.id);
+        assert!(
+            published.contains(&format!("workflow_guide: \"{guide}\"")),
+            "{published}"
+        );
+        devices.hand_edit(RemoteKind::Document, &guide, &restored);
+        devices.sync(1);
+        let choice = devices.workspaces[1]
+            .project_instructions(&project.id)
+            .unwrap();
+        assert!(choice.trashed_guide.is_none());
+        if explicit_no_guide {
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+            assert!(choice.effective_guide.is_none());
+        } else {
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::Guide);
+            assert_eq!(choice.guide_id.as_deref(), Some(guide.as_str()));
+        }
+    }
 }
 
 #[test]
@@ -3369,6 +3703,207 @@ fn a_topic_file_with_a_changed_title_does_not_block_other_records() {
         .unwrap();
     assert_eq!(restored.role, Some(DocumentRole::Instructions(topic)));
     assert_eq!(restored.title.as_deref(), Some(topic.title()));
+}
+
+#[test]
+fn different_project_topic_modes_need_review_when_neither_was_synced() {
+    use ticketd_core::{InstructionMode, InstructionTopic};
+
+    let mut devices = devices();
+    let checkout = tempfile::tempdir().unwrap();
+    let project = devices.workspaces[0]
+        .create_project("Website", checkout.path().to_str().unwrap())
+        .unwrap();
+    devices.settle([0, 1, 2]);
+    let topic = InstructionTopic::Files;
+    let document = devices.workspaces[0]
+        .create_project_topic_instructions(
+            &project.id,
+            topic,
+            "Save screenshots.",
+            InstructionMode::Append,
+        )
+        .unwrap();
+    let shared = devices.workspaces[0]
+        .export_sync_record(SyncKind::Document, &document.id)
+        .unwrap();
+    devices.workspaces[1].apply_sync_record(&shared).unwrap();
+    devices.workspaces[1]
+        .set_project_topic_mode(&project.id, topic, InstructionMode::Replace)
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let mut reviews = devices.workspaces[1].sync_conflicts().unwrap();
+    assert_eq!(reviews.len(), 1);
+    let review = reviews.remove(0);
+    assert_eq!(
+        (review.kind, review.id.as_str()),
+        (SyncKind::Document, document.id.as_str())
+    );
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.field, "instruction_mode");
+    assert_eq!(field.local, Some(SyncValue::Text("replace".into())));
+    assert_eq!(field.remote, Some(SyncValue::Text("append".into())));
+
+    let edited = SyncResolution {
+        field: field.field.clone(),
+        detected_at: field.detected_at.clone(),
+        choice: SyncChoice::Edited("append".into()),
+    };
+    assert!(matches!(
+        devices.workspaces[1].resolve_sync_conflict(
+            review.kind,
+            &review.id,
+            std::slice::from_ref(&edited)
+        ),
+        Err(Error::SyncReviewChanged)
+    ));
+    let resolution = SyncResolution {
+        choice: SyncChoice::Remote,
+        ..edited
+    };
+    let peer = &mut devices.workspaces[1];
+    peer.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        peer.resolve_sync_conflict(review.kind, &review.id, std::slice::from_ref(&resolution)),
+        Err(Error::ProjectArchived(_))
+    ));
+    peer.set_project_archived(&project.id, false).unwrap();
+    peer.resolve_sync_conflict(review.kind, &review.id, &[resolution])
+        .unwrap();
+    devices.settle([1, 0, 2]);
+    devices.assert_converged();
+    for peer in devices.workspaces {
+        let received = peer
+            .project_topic_instructions(&project.id, topic)
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.id, document.id);
+        assert_eq!(received.instruction_mode, Some(InstructionMode::Append));
+    }
+}
+
+#[test]
+fn a_project_topic_demotion_keeps_both_documents_and_its_trashed_winner_reserves_the_slot() {
+    use ticketd_core::{DocumentRole, InstructionMode, InstructionTopic, WriteResult};
+
+    let mut devices = devices();
+    let checkout = tempfile::tempdir().unwrap();
+    let other_checkout = tempfile::tempdir().unwrap();
+    let source = &mut devices.workspaces[0];
+    let project = source
+        .create_project("Website", checkout.path().to_str().unwrap())
+        .unwrap();
+    let other = source
+        .create_project("Docs", other_checkout.path().to_str().unwrap())
+        .unwrap();
+    let topic = InstructionTopic::Files;
+    let WriteResult::Document(workspace_instructions) = source
+        .write(None, WriteRequest::CreateTopicInstructions { topic })
+        .unwrap()
+    else {
+        unreachable!("creating topic instructions returns its Document")
+    };
+    let other_instructions = source
+        .create_project_topic_instructions(
+            &other.id,
+            topic,
+            "Organize citations.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    devices.settle([0, 1, 2]);
+
+    let mut competing = ["Save captures.", "Keep the terminal output."]
+        .into_iter()
+        .enumerate()
+        .map(|(desk, body)| {
+            let document = devices.workspaces[desk]
+                .create_project_topic_instructions(
+                    &project.id,
+                    topic,
+                    body,
+                    InstructionMode::Append,
+                )
+                .unwrap();
+            (document.id, desk, body)
+        })
+        .collect::<Vec<_>>();
+    competing.sort();
+    let (lower, low_desk, low_body) = &competing[0];
+    let (higher, high_desk, high_body) = &competing[1];
+    devices.workspaces[*low_desk]
+        .set_document_trashed(lower, true)
+        .unwrap();
+    devices.sync(*high_desk);
+    devices.workspaces[*high_desk]
+        .set_project_topic_mode(&project.id, topic, InstructionMode::Replace)
+        .unwrap();
+    devices.sync(*low_desk);
+    // The demotion can arrive before the winning file, while the other
+    // desktop has a local change to the losing Document's mode.
+    devices
+        .remote
+        .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Document, lower)]);
+    let demotion = devices.sync(*high_desk);
+    assert_eq!((demotion.skipped, demotion.conflicts), (0, 0));
+    assert_eq!(
+        devices.workspaces[*high_desk]
+            .show_document(higher)
+            .unwrap()
+            .role,
+        None
+    );
+    devices.settle([0, 1, 2]);
+    devices.assert_converged();
+
+    let (_, file) = devices.remote_text(RemoteKind::Document, higher);
+    for field in ["role:", "project:", "instruction_mode:"] {
+        assert!(!file.contains(field), "{file}");
+    }
+    for mut peer in devices.workspaces {
+        assert!(
+            peer.project_topic_instructions(&project.id, topic)
+                .unwrap()
+                .is_none()
+        );
+        let winner = peer.show_document(lower).unwrap();
+        assert!(winner.trashed);
+        assert_eq!(winner.role, Some(DocumentRole::Instructions(topic)));
+        assert_eq!(winner.project_id.as_deref(), Some(project.id.as_str()));
+        assert_eq!(winner.body, *low_body);
+        let loser = peer.show_document(higher).unwrap();
+        assert_eq!(
+            (loser.role, loser.project_id, loser.instruction_mode),
+            (None, None, None)
+        );
+        assert!(matches!(
+            peer.write(
+                None,
+                ticketd_core::WriteRequest::SetProjectTopicMode {
+                    project_id: project.id.clone(),
+                    topic,
+                    mode: InstructionMode::Replace,
+                    expected_document_id: Some(higher.to_string()),
+                }
+            ),
+            Err(Error::InstructionTargetChanged)
+        ));
+        assert_eq!(loser.body, *high_body);
+        assert_eq!(
+            peer.topic_instructions(topic).unwrap().unwrap().id,
+            workspace_instructions.id
+        );
+        assert_eq!(
+            peer.project_topic_instructions(&other.id, topic)
+                .unwrap()
+                .unwrap()
+                .id,
+            other_instructions.id
+        );
+    }
 }
 
 #[test]

@@ -19,6 +19,7 @@ mod drive_commands;
 mod folder_probe;
 mod github_commands;
 mod html_preview;
+mod instruction_commands;
 mod notification_permission;
 mod plan_record_commands;
 mod pull_request_refresh;
@@ -43,6 +44,9 @@ mod usage_scheduler;
 mod wake;
 mod webview_report;
 mod workspace_session;
+#[cfg(test)]
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
 mod worktree_storage_commands;
 
 use ticketd_core::{
@@ -282,12 +286,27 @@ fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, 
     }
 }
 
+#[derive(serde::Serialize)]
+struct TrashedWorkflowGuide {
+    was_active: bool,
+    project_ids: Vec<String>,
+}
+
 #[tauri::command(async)]
-fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFailure> {
+fn trash_workflow_guide(
+    id: String,
+    request_id: String,
+) -> Result<TrashedWorkflowGuide, BridgeFailure> {
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
     {
-        WriteResult::WorkflowGuideTrashed { was_active } => Ok(was_active),
+        WriteResult::WorkflowGuideTrashed {
+            was_active,
+            project_ids,
+        } => Ok(TrashedWorkflowGuide {
+            was_active,
+            project_ids,
+        }),
         _ => Err("Unexpected workflow guide Trash result".into()),
     }
 }
@@ -296,13 +315,18 @@ fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFa
 fn undo_trash_workflow_guide(
     id: String,
     was_active: bool,
+    project_ids: Vec<String>,
     request_id: String,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::UndoTrashWorkflowGuide { id, was_active },
+                WriteRequest::UndoTrashWorkflowGuide {
+                    id,
+                    was_active,
+                    project_ids,
+                },
             )
         })
         .map(|_| ())
@@ -2439,7 +2463,7 @@ async fn source_check_connection(
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
         let engine = registry.engine()?;
-        let workspace = open_workspace()?;
+        let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
                 &engine,
@@ -3395,6 +3419,12 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_from_document,
             create_topic_instructions,
             workspace_instructions,
+            instruction_commands::project_instructions,
+            instruction_commands::project_instructions_summaries,
+            instruction_commands::create_project_topic_instructions,
+            instruction_commands::set_project_topic_mode,
+            instruction_commands::choose_project_workflow_guide,
+            instruction_commands::preview_chat_workflow_guide,
             create_workflow_guide,
             choose_workflow_guide,
             stop_workflow_guide,

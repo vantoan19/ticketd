@@ -518,7 +518,7 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read or edit workspace instructions
+    /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
     /// Manage workspace file snapshots without the desktop running
@@ -569,7 +569,7 @@ enum Command {
         file: Option<String>,
     },
     /// Export portable Markdown, referenced files and manifest into a fresh folder; inspect JSON status for omissions
-    #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file"])))]
+    #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file", "instructions"])))]
     ExportMarkdown {
         /// Export this ticket (reference) with its Activities
         #[arg(long)]
@@ -580,6 +580,9 @@ enum Command {
         /// Export selected/current Markdown from a file (- reads stdin)
         #[arg(long)]
         markdown_file: Option<String>,
+        /// Export saved Workspace and Project instructions and frozen Chat guide choices
+        #[arg(long)]
+        instructions: bool,
         /// Existing parent folder; a new ticketd-export-* directory is created
         #[arg(long)]
         output: String,
@@ -1983,7 +1986,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         _ => None,
     };
     if let Command::Backup { path } = &command {
-        match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+        match ticketd_core::test_workspace_env() {
             Some(workspace) => Workspace::backup_file(workspace, path)?,
             None => Workspace::backup_default(path)?,
         };
@@ -1998,7 +2001,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("TICKETD_TEST_WORKSPACE").map(std::path::PathBuf::from));
+            .or_else(ticketd_core::test_workspace_env);
         return restore_workspace(
             destination.as_deref(),
             Path::new(path),
@@ -2009,7 +2012,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
     if matches!(command, Command::Workspace) {
-        let file = match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+        let file = match ticketd_core::test_workspace_env() {
             Some(workspace) => ticketd_core::workspace_file(workspace)?,
             None => ticketd_core::default_workspace_file()?,
         };
@@ -2287,14 +2290,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ticket,
             document,
             markdown_file,
+            instructions,
             output,
         } => {
-            let source = match (ticket, document, markdown_file) {
-                (Some(reference), None, None) => {
+            let source = match (ticket, document, markdown_file, instructions) {
+                (Some(reference), None, None, false) => {
                     ticketd_core::MarkdownExportSource::Ticket { reference }
                 }
-                (None, Some(id), None) => ticketd_core::MarkdownExportSource::Document { id },
-                (None, None, Some(path)) => {
+                (None, Some(id), None, false) => ticketd_core::MarkdownExportSource::Document { id },
+                (None, None, Some(path), false) => {
                     let body = if path == "-" {
                         let mut body = String::new();
                         std::io::stdin().read_to_string(&mut body)?;
@@ -2310,9 +2314,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     };
                     ticketd_core::MarkdownExportSource::Markdown { body }
                 }
+                (None, None, None, true) => ticketd_core::MarkdownExportSource::Instructions,
                 _ => {
                     return Err(
-                        "select exactly one of --ticket, --document or --markdown-file".into(),
+                        "select exactly one of --ticket, --document, --markdown-file or --instructions".into(),
                     );
                 }
             };
@@ -3648,7 +3653,7 @@ fn chat_command(
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
     // Integration tests run the real executable against a private database on every OS.
     // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
-    match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+    match ticketd_core::test_workspace_env() {
         Some(path) => Workspace::open(path),
         None => Workspace::open_default(),
     }
