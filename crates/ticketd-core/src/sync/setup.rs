@@ -1146,7 +1146,7 @@ impl Workspace {
     /// Record which S3 service the bound bucket is reached through, for a binding made
     /// before one was kept. A recorded service is never replaced: a profile that reaches
     /// another one stops sync instead. See [`S3Binding::endpoint`].
-    pub fn sync_record_s3_endpoint(&self, endpoint: &str) -> Result<(), Error> {
+    pub fn sync_record_s3_endpoint(&mut self, endpoint: &str) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE sync_state SET s3_endpoint = ?1 WHERE provider = 's3' AND s3_endpoint IS NULL",
             [endpoint],
@@ -1514,7 +1514,7 @@ impl Workspace {
             .tempdir_in(parent)?;
         let replacement = staging.path().join("backup.sqlite3");
         {
-            let empty = Workspace::open(staging.path().join("workspace.sqlite3"))?;
+            let mut empty = Workspace::open(staging.path().join("workspace.sqlite3"))?;
             // Attachment links name the Workspace they belong to, so every device
             // of one Workspace carries the identity its folder is named by.
             empty
@@ -1915,7 +1915,7 @@ impl Workspace {
     /// a late write (Drive), an entry can still be replaced: `change` is run on
     /// every sync run, which puts a missing entry back.
     pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default>(
-        &self,
+        &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
         id: &str,

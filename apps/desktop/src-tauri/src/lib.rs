@@ -2463,7 +2463,7 @@ async fn source_check_connection(
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
         let engine = registry.engine()?;
-        let workspace = open_workspace()?;
+        let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
                 &engine,

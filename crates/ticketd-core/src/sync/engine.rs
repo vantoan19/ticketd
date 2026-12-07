@@ -2247,7 +2247,7 @@ impl Workspace {
     }
 
     fn note_waiting_tag_assignments(
-        &self,
+        &mut self,
         waiting: &BTreeMap<(SyncKind, String), BTreeSet<String>>,
     ) -> Result<(), Error> {
         let causes = waiting

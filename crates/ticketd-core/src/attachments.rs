@@ -195,7 +195,7 @@ impl Workspace {
     }
 
     /// Applies to future copies, not completed outcomes replayed by request ID.
-    pub fn set_attachment_upload_limit(&self, bytes: u64) -> Result<(), Error> {
+    pub fn set_attachment_upload_limit(&mut self, bytes: u64) -> Result<(), Error> {
         if bytes == 0 || bytes > MAX_BACKUP_FILE_BYTES {
             return Err(Error::Attachment(format!(
                 "upload limit must be between 1 and {MAX_BACKUP_FILE_BYTES} bytes, the largest file a backup can hold"

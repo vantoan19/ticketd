@@ -200,7 +200,7 @@ impl Workspace {
             })?;
         Ok(format!("https://drive.google.com/file/d/{id}/view"))
     }
-    fn save_drive_upload(&self, operation: &DriveUploadOperation) -> Result<(), Error> {
+    fn save_drive_upload(&mut self, operation: &DriveUploadOperation) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE drive_upload_operations SET operation=CASE WHEN json_extract(operation,'$.record_removed')=1 THEN json_set(?1,'$.record_removed',json('true')) ELSE ?1 END WHERE request_id=?2",
             params![serde_json::to_string(operation)?, operation.request_id],

@@ -1509,7 +1509,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let backup = dir.path().join("backup.sqlite3");
-        let (workspace, chat) = workspace_with_chat(&path);
+        let (mut workspace, chat) = workspace_with_chat(&path);
         workspace.backup(&backup).unwrap();
         let mut journal = ChatJournal::open_without_busy_wait(&workspace, 1024 * 1024).unwrap();
         let safety_cutoff = ChatJournalCutoff::capture(&path)

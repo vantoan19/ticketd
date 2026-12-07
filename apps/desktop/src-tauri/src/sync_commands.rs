@@ -66,7 +66,7 @@ fn drive(connection_id: &str) -> Arc<DriveRemote<'static>> {
 /// every command ask through here, so a changed folder, desktop name or poll
 /// interval applies to the next thing that runs.
 fn binding_of(
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     remote: impl FnOnce(&Storage) -> Arc<dyn RemoteStorage>,
 ) -> Result<Option<Binding>, Error> {
     // One small read: the scheduler asks each time it wakes.
@@ -90,7 +90,7 @@ fn binding_of(
 /// A binding made before the S3 service was recorded learns it once its storage has been
 /// built: the profile reached that service and the bucket answered. Until then (or when it
 /// cannot be written) the binding stays as it was and the next look tries again.
-fn learn_service(workspace: &Workspace, s3: S3Binding) -> S3Binding {
+fn learn_service(workspace: &mut Workspace, s3: S3Binding) -> S3Binding {
     if s3.endpoint.is_some() {
         return s3;
     }
@@ -128,7 +128,7 @@ impl Storage {
     }
 }
 
-pub fn binding(workspace: &Workspace) -> Result<Option<Binding>, Error> {
+pub fn binding(workspace: &mut Workspace) -> Result<Option<Binding>, Error> {
     binding_of(workspace, Storage::remote)
 }
 
@@ -2455,25 +2455,25 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let fake = FakeRemote::new();
         let mut here = Workspace::open(directory.path().join("here.sqlite3")).unwrap();
-        let bound = |workspace: &Workspace| {
+        let bound = |workspace: &mut Workspace| {
             let fake = fake.clone();
             binding_of(workspace, move |_| Arc::new(fake)).unwrap()
         };
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
         here.sync_connect("connection", "mina@example.com").unwrap();
         // Signed in, but no folder chosen: nothing to sync with yet.
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
 
         let status = here.sync_upload_workspace(&fake, "Test").unwrap();
         here.set_sync_settings("Laptop", 90, AttachmentDownload::OnOpen)
             .unwrap();
-        let binding = bound(&here).unwrap();
+        let binding = bound(&mut here).unwrap();
         assert_eq!(binding.folder, status.folder.unwrap().id);
         assert_eq!(binding.device, "Laptop");
         assert_eq!(binding.poll, Duration::from_secs(90));
 
         here.sync_disconnect().unwrap();
-        assert!(bound(&here).is_none());
+        assert!(bound(&mut here).is_none());
     }
 
     #[test]
@@ -2491,7 +2491,7 @@ mod tests {
             aws_cli_path: None,
             endpoint: Some(String::new()),
         };
-        let reached = |workspace: &Workspace| {
+        let reached = |workspace: &mut Workspace| {
             let fake = fake.clone();
             let mut named = None;
             let bound = binding_of(workspace, |storage| {
@@ -2507,15 +2507,15 @@ mod tests {
         // Connected to a bucket, but no folder chosen: nothing to sync with yet.
         here.sync_connect_s3(&s3, "arn:aws:iam::1:user/mina")
             .unwrap();
-        assert!(reached(&here).0.is_none());
+        assert!(reached(&mut here).0.is_none());
 
         let status = here.sync_upload_workspace(&fake, "Test").unwrap();
-        let (bound, named) = reached(&here);
+        let (bound, named) = reached(&mut here);
         assert_eq!(bound.unwrap().folder, status.folder.unwrap().id);
         assert_eq!(named, Some(s3));
 
         here.sync_disconnect().unwrap();
-        assert!(reached(&here).0.is_none());
+        assert!(reached(&mut here).0.is_none());
     }
 
     #[test]
@@ -2548,7 +2548,7 @@ mod tests {
 
         // Nothing has been built for the binding yet, so there is nothing to record.
         crate::s3_storage::reset();
-        assert_eq!(learn_service(&here, s3.clone()), s3);
+        assert_eq!(learn_service(&mut here, s3.clone()), s3);
         assert_eq!(stored(&here), None);
 
         // Once the profile has reached its service, the binding records it.
@@ -2559,7 +2559,7 @@ mod tests {
         )
         .unwrap();
         crate::s3_storage::keep_built(&s3, Arc::new(fake.clone()), target);
-        let learned = learn_service(&here, s3);
+        let learned = learn_service(&mut here, s3);
         assert_eq!(
             learned.endpoint.as_deref(),
             Some("https://minio.example.com:9000")
