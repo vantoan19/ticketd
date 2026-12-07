@@ -1911,7 +1911,7 @@ export function ChatDetail({
                 </h2>
               </Tooltip>
               {/* A slow history save, beside the title where nothing moves;
-                quick saves never show (T-AX228). */}
+                quick saves never show. */}
               <Presence>
                 {savingSlowly && (
                   <Appear key="saving" className="flex flex-none">

@@ -7,7 +7,7 @@ export const SLOW_SAVE_SHOWN_MS = 1000;
 
 /**
  * Whether a pending Chat history save has lasted long enough to say so. Saves
- * settle many times a turn; showing each one made the status flicker (T-AX228).
+ * settle many times a turn; showing each one made the status flicker.
  */
 export function useSlowSave(pending: boolean): boolean {
   const [shown, setShown] = useState(false);

@@ -387,7 +387,7 @@ test("a running Automation says its Chat history is saving only once the save is
     }),
   ];
   await openRun();
-  // A save that settles quickly is never said (T-AX228).
+  // A save that settles quickly is never said.
   expect(screen.getByRole("status").textContent).toBe("Running");
   await waitFor(
     () =>
