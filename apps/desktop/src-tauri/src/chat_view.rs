@@ -527,6 +527,8 @@ pub struct Steering {
     pub available: bool,
     pub images_refused: bool,
     pub effect: Option<String>,
+    /// A steer aborts the tool the harness is running instead of joining after it.
+    pub interrupts_tools: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2326,12 +2328,20 @@ pub fn item(
             } else {
                 "note"
             },
-            message: Some(notice.text.clone()),
+            message: Some(readable_notice(&notice.text)),
             turn_id: None,
             owner: None,
             count: None,
         },
     })
+}
+
+/// The host marks a refused explicit steer with a `refused_steer:` text prefix; it is a
+/// marker for code, not words for the person.
+fn readable_notice(text: &str) -> String {
+    text.strip_prefix("refused_steer:")
+        .map_or(text, str::trim_start)
+        .to_owned()
 }
 
 fn report_item(tool: &ChatTool, report: Report, owner: Option<String>) -> Item {
@@ -3118,6 +3128,7 @@ pub fn chat_state(
         steering: Steering {
             available: live.steering.is_some(),
             images_refused: live.steering_images_refused,
+            interrupts_tools: live.steering_interrupts_tools,
             // Said beside Steer, so the person knows what it does before choosing it.
             effect: live.steering.map(|steering| {
                 if steering.interrupts_tools {
@@ -5492,6 +5503,20 @@ mod tests {
         assert_eq!(tracker.stopped_sub_agents(), None);
     }
 
+    #[test]
+    fn a_refused_steer_notice_reads_without_its_host_prefix() {
+        assert_eq!(
+            super::readable_notice(
+                "refused_steer: \"/compact\" was not sent into the running turn."
+            ),
+            "\"/compact\" was not sent into the running turn."
+        );
+        assert_eq!(
+            super::readable_notice("You stopped 2 sub-agents."),
+            "You stopped 2 sub-agents."
+        );
+    }
+
     fn bg_task(
         id: &str,
         kind: BackgroundTaskKind,
@@ -6893,6 +6918,30 @@ mod tests {
                 assert_eq!(views[0].output_source, "file");
             }
         }
+    }
+
+    /// A held permission change makes steering unavailable, yet a steer already running
+    /// keeps what it does, so its caption still says whether it switches tools.
+    #[test]
+    fn a_held_permission_change_keeps_what_a_running_steer_does() {
+        let stored_file = format!(
+            "{}/../../../crates/ticketd-chat-host/tests/fixtures/claude/sub_agent_restart_sent.stored.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let stored: ticketd_core::ChatSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&stored_file).expect("stored"))
+                .expect("the stored history reads");
+        let tracker = Tracker::from_snapshot(&stored.items, &stored.sub_agents);
+        let live = ChatLive {
+            activity: Activity::Working,
+            running: true,
+            steering: None,
+            steering_interrupts_tools: true,
+            ..ChatLive::idle()
+        };
+        let state = super::chat_state(&stored.chat, &live, &tracker, &Surroundings::default());
+        assert!(!state.steering.available);
+        assert!(state.steering.interrupts_tools);
     }
 
     /// What the host sends of a Claude Chat after ticketd restarted with background

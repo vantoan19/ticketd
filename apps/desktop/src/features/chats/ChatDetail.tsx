@@ -35,10 +35,12 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
+import { useSlowSave } from "@/features/chats/use-slow-save";
 import { turnOutline } from "@/features/chats/chat-transcript-tools";
 import {
   ChatSearchContext,
@@ -135,6 +137,7 @@ import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
   canPickHistoryMessage,
   composerControls,
+  steerableQueued,
   composerPlaceholder,
   firstNew,
   mainItems,
@@ -1161,11 +1164,6 @@ function Conversation({
         </div>
         <div className="chat-dock">
           {notice && <p className="chat-line chat-note">{notice}</p>}
-          {chat.saving_history && (
-            <p className="chat-line chat-note" role="status">
-              Waiting to save Chat history…
-            </p>
-          )}
           {chat.storage_problem && (
             <ProblemNotice
               problem={chat.storage_problem}
@@ -1472,6 +1470,14 @@ function Conversation({
                 onQueue={(text, links, attachments) =>
                   submitMessage("queue", text, links, attachments)
                 }
+                onSteerHead={() => {
+                  const head = steerableQueued(chat);
+                  if (head && turnRuns(chat))
+                    run(
+                      client.sendQueuedNow(id, head.id),
+                      "send the queued message",
+                    ).catch(() => {});
+                }}
                 {...(pending.length > 0 &&
                   !hasAttachments && {
                     onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
@@ -1624,6 +1630,7 @@ export function ChatDetail({
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
   const chat = snapshot?.chat;
+  const savingSlowly = useSlowSave(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
   const backgroundTasks = chat?.background_tasks;
@@ -1912,6 +1919,27 @@ export function ChatDetail({
                   {chat?.title ?? (title || "Chat")}
                 </h2>
               </Tooltip>
+              {/* A slow history save, beside the title where nothing moves;
+                quick saves never show. */}
+              <Presence>
+                {savingSlowly && (
+                  <Appear key="saving" className="flex flex-none">
+                    <Tooltip content="Kept on this computer. ticketd adds the latest replies to the Workspace as soon as it can.">
+                      <span className="chat-fine chat-save-status" tabIndex={0}>
+                        <LoaderCircle
+                          size={12}
+                          className="chat-spin"
+                          aria-hidden
+                        />
+                        Saving history
+                      </span>
+                    </Tooltip>
+                  </Appear>
+                )}
+              </Presence>
+              <span className="sr-only" role="status">
+                {savingSlowly ? "Saving Chat history" : ""}
+              </span>
               {chat && (
                 <ChatContext
                   chat={chat}

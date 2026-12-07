@@ -18,9 +18,10 @@ test("SendButton split menu renders icon-led Steer now and Queue items with righ
   render(
     <SendButton
       controls={{
-        send: "steer",
+        send: "queue",
         enabled: true,
         queues: true,
+        steers: true,
         effect: "Joins after the current tool finishes",
       }}
       busy={false}
@@ -29,7 +30,7 @@ test("SendButton split menu renders icon-led Steer now and Queue items with righ
     />,
   );
 
-  expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Queue" })).toBeTruthy();
   const caret = screen.getByRole("button", { name: "More ways to send" });
   fireEvent.keyDown(caret, { key: "Enter" });
   await act(async () => {});
@@ -92,13 +93,13 @@ test("SendButton renders no split menu trigger for plain Send or Queue modes", (
 });
 
 test.each(["ctrlKey", "metaKey"] as const)(
-  "the Queue chord with %s queues when Steer now has focus",
+  "the Steer chord with %s steers when Queue is the focused item",
   async (modifier) => {
     const onSteer = vi.fn();
     const onQueue = vi.fn();
     render(
       <SendButton
-        controls={{ send: "steer", enabled: true, queues: true }}
+        controls={{ send: "queue", enabled: true, queues: true, steers: true }}
         busy={false}
         onSteer={onSteer}
         onQueue={onQueue}
@@ -107,13 +108,13 @@ test.each(["ctrlKey", "metaKey"] as const)(
     const caret = screen.getByRole("button", { name: "More ways to send" });
     fireEvent.keyDown(caret, { key: "Enter" });
     await act(async () => {});
-    const steer = screen.getByRole("menuitem", { name: "Steer now" });
-    expect(document.activeElement).toBe(steer);
+    const queue = screen.getByRole("menuitem", { name: /Queue/ });
+    queue.focus();
 
-    fireEvent.keyDown(steer, { key: "Enter", [modifier]: true });
+    fireEvent.keyDown(queue, { key: "Enter", [modifier]: true });
 
-    expect(onQueue).toHaveBeenCalledTimes(1);
-    expect(onSteer).not.toHaveBeenCalled();
+    expect(onSteer).toHaveBeenCalledTimes(1);
+    expect(onQueue).not.toHaveBeenCalled();
     expect(screen.queryByRole("menu")).toBeNull();
   },
 );

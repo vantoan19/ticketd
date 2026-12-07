@@ -426,13 +426,13 @@ export const SHORTCUTS = [
     id: "chat-send",
     keys: [["Enter"]],
     scope: "Chat",
-    label: "Send, steer or queue, as the button says",
+    label: "Send, or queue while a turn runs",
   },
   {
-    id: "chat-queue",
+    id: "chat-steer",
     keys: [["Mod", "Enter"]],
     scope: "Chat",
-    label: "Queue the message while a turn runs",
+    label: "Steer the running turn, or steer the top queued message",
   },
   {
     id: "chat-model",

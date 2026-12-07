@@ -22,7 +22,7 @@ use crate::install::{LaunchEnvironment, Os, is_executable, parse_version};
 use crate::stdio::{Serving, spawn_configured, version_output};
 use crate::{
     Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, Inspection, LoginState,
-    OpenRequest, OpenedRuntime, Problem, ProblemKind, Refusal, Setting,
+    OpenRequest, OpenedRuntime, Problem, ProblemKind, Refusal, Setting, SteeringBehavior,
 };
 
 pub(crate) use steps::read_steps;
@@ -67,10 +67,17 @@ fn executable() -> Option<PathBuf> {
 }
 
 fn capabilities() -> Capabilities {
-    // ACP v1 updates only name the session when two Prompt RPCs overlap.
+    // Every version that passes the minimum (1.5.2) is past 1.5.0, where a Prompt sent
+    // while another runs is taken as more input to the same work. Antigravity keeps the
+    // tools and sub-agents it has running.
     Capabilities {
-        steering: Capability::Unsupported {
-            reason: "Antigravity follow-ups queue until the turn ends".to_owned(),
+        steering: Capability::Supported {
+            behavior: SteeringBehavior {
+                interrupts_tools: false,
+            },
+            evidence: "a concurrent `session/prompt` runs without `session/cancel` and leaves \
+                       running tools and sub-agents alone; live-verified on agy 1.5.20"
+                .to_owned(),
         },
     }
 }

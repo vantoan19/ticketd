@@ -22,8 +22,8 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, InterruptOutcome, NativeItemId, NativeRequestId, NativeSessionId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer,
-    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState,
-    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
+    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, SteeringBehavior, StopReason,
+    StopState, Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
     UnconfirmedCleanup, WorkspaceOpener, problem_kind,
 };
@@ -1894,6 +1894,299 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     f.host.resume_queue(&f.chat.id).await.unwrap();
     settle().await;
     assert_eq!(f.submits()[1].text, "later");
+}
+
+/// A leading `/command` starts a turn of its own: sending it during a turn queues it.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+
+    f.send("  /compact").await;
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["  /compact"]);
+    assert!(notices(&f).is_empty(), "queueing is not a refusal");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "  /compact");
+}
+
+/// A command sent while the first submission still awaits its acknowledgment is queued
+/// for the pump; once the turn starts it must not go out as a steer.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_before_the_turn_started_is_not_steered_into_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let first = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.send("/compact").await;
+
+    first.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["/compact"]);
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+}
+
+#[tokio::test(start_paused = true)]
+async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("later").await;
+    let command = f.send_file("/compact", SendMode::Queue).await;
+
+    f.host
+        .send_queued_now(&f.chat.id, &command.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["later", "/compact"]);
+    assert!(f.message(&command.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+    assert!(shown[0].contains("/compact"), "{shown:?}");
+
+    // The person's "send now" is kept: it starts the next turn, alone.
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+    assert_eq!(f.queued(), ["later"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let link = ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: f.core().create_ticket("Brand new").unwrap().id,
+    };
+    let linked = f
+        .host
+        .send_linking(
+            &f.chat.id,
+            "Read this",
+            SendMode::Queue,
+            Vec::new(),
+            vec![link],
+        )
+        .await
+        .unwrap();
+
+    f.host
+        .send_queued_now(&f.chat.id, &linked.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["Read this"]);
+    assert!(f.message(&linked.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "linked records: 1\n\nRead this");
+}
+
+/// The harness refuses a steer after it was written: whatever the refusal says, the
+/// input is back in the queue and runs as the next turn.
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_harness_refuses_late_returns_to_the_queue_for_the_next_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Possible
+    );
+
+    f.emit(EventKind::SubmissionEvidence {
+        submission: SubmissionId::new(f.message(&steer.id).attempts[0].id.clone()),
+        evidence: DeliveryEvidence::Rejected {
+            reason: "no active turn".to_owned(),
+        },
+    })
+    .await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Rejected
+    );
+    assert_eq!(f.submits().len(), 2, "not written again during the turn");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(3).await;
+    assert_eq!(submits[2].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[2].text, "also this");
+    assert_eq!(f.live().await.problem, None);
+}
+
+/// Stop while a steer's delivery is unknown: the turn ends, the steer is not resent by
+/// the queue, and the person is told it may or may not have reached the harness.
+#[tokio::test(start_paused = true)]
+async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
+/// A turn that ends with a steer unconfirmed settles it then, as uncertain and never
+/// resent. A later Stop is about the turn it stops, not about this steer.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_with_an_unconfirmed_steer_settles_it_and_a_later_stop_does_not_ask_again()
+{
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("the turn ended"),
+        "{shown:?}"
+    );
+
+    f.send("next").await;
+    f.wait_for_submissions(3).await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Interrupted,
+    ))
+    .await;
+    settle().await;
+    assert_eq!(notices(&f).len(), 1, "{:?}", notices(&f));
+    assert_eq!(f.submits().len(), 3, "the steer was not sent again");
+}
+
+/// The write outcome of a steer can come after the turn it joined has ended.
+#[tokio::test(start_paused = true)]
+async fn a_steers_write_outcome_after_its_turn_ended_settles_it_as_uncertain() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(!f.queued().contains(&"also this".to_owned()));
+}
+
+/// The turn can end before the steer's write outcome is handled. The steer is still
+/// unconfirmed: it gets the notice, and the late outcome must not bring it back.
+#[tokio::test(start_paused = true)]
+async fn stop_before_a_steers_write_outcome_still_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
+/// Losing the runtime with a steer unconfirmed tells the person too, and the steer is
+/// not queued again.
+#[tokio::test(start_paused = true)]
+async fn losing_the_runtime_with_an_unconfirmed_steer_tells_the_person() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let _reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.fake.lose_process().await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert!(
+        shown.iter().any(|text| text.contains("also this")
+            && text.contains("may not have reached")
+            && text.contains("contact with the harness was lost")),
+        "{shown:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -6319,6 +6612,34 @@ fn setting_changes(f: &Fixture) -> Vec<SettingChange> {
             _ => None,
         })
         .collect()
+}
+
+/// A held permission change makes steering unavailable, but a steer already running
+/// keeps what it does, so the Transcript still says it switches tools.
+#[tokio::test(start_paused = true)]
+async fn a_held_permission_change_keeps_what_a_running_steer_does() {
+    let f = Fixture::new(FakeAdapter::new(
+        &ticketd_core::harnesses::CODEX,
+        Capabilities {
+            steering: Capability::Supported {
+                behavior: SteeringBehavior {
+                    interrupts_tools: true,
+                },
+                evidence: "fake".to_owned(),
+            },
+        },
+    ));
+    f.send("Start under the current permissions").await;
+    assert!(f.live().await.steering_interrupts_tools);
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
+    f.host
+        .change_setting(&f.chat.id, SettingKey::Permission, "full")
+        .await
+        .unwrap();
+
+    let live = f.live().await;
+    assert_eq!(live.steering, None);
+    assert!(live.steering_interrupts_tools);
 }
 
 #[tokio::test(start_paused = true)]

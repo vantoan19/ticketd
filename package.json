@@ -28,7 +28,8 @@
     "check": "./scripts/check",
     "docs": "npm run dev --workspace @ticketd/docs --",
     "build:docs": "npm run build --workspace @ticketd/docs",
-    "test:visual": "node apps/desktop/visual/instructions.mjs"
+    "test:visual": "node apps/desktop/visual/instructions.mjs",
+    "test:visual:steering": "node apps/desktop/visual/steering.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10",
