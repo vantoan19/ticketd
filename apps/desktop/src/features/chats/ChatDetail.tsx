@@ -2150,9 +2150,11 @@ export function ChatDetail({
     setSelected(agent);
   }
   const parent = path.at(-2)?.id ?? null;
-  // A ticket beside the Chat (outside the inspector) has its own Back step and closes first.
+  // When a linked ticket is open in window history, only maximized inspector intercepts closeBackLayer so Back/Forward owns the ticket step.
   useBackLayer(
-    !beside && (drawerOpen || (visible && (inspecting || Boolean(current)))),
+    besideContext
+      ? !beside && visible && maximized
+      : drawerOpen || (visible && (inspecting || Boolean(current))),
     () => {
       if (drawerOpen) {
         if (inspecting && openedFromDetails) backToDetails();
