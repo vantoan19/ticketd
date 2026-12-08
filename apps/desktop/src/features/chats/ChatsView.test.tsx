@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
@@ -6647,7 +6649,7 @@ test("searches linked ticket references and projects and filters visible Chats",
     list.getByRole("button", { name: /^Storefront backlog/ }),
   ).toBeTruthy();
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: /^Working/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Active/ }));
   expect(
     list.queryByRole("button", { name: /^Storefront backlog/ }),
   ).toBeNull();
@@ -6677,7 +6679,7 @@ test("pins a Chat above working Chats and removes the pin from its row menu", as
   openMenu("Actions for Release notes");
   await user.click(screen.getByRole("menuitem", { name: "Pin Chat" }));
   await waitFor(() => {
-    expect(list.getByText("Pinned Chats")).toBeTruthy();
+    expect(list.getByText("Pinned")).toBeTruthy();
     expect(
       list.getAllByRole("button").find((row) => row.dataset.chatId)?.dataset
         .chatId,
@@ -6686,7 +6688,7 @@ test("pins a Chat above working Chats and removes the pin from its row menu", as
   expect((await client.openChat("main")).chat).toMatchObject({ pinned: true });
   openMenu("Actions for Release notes");
   await user.click(screen.getByRole("menuitem", { name: "Unpin Chat" }));
-  await waitFor(() => expect(list.queryByText("Pinned Chats")).toBeNull());
+  await waitFor(() => expect(list.queryByText("Pinned")).toBeNull());
 });
 
 test("reorders queued messages from their rows without sending them", async () => {
@@ -6957,4 +6959,498 @@ test("opening a Chat shows its known title and a quiet centered spinner until it
     expect(conversation().getByText("Checklist ready.")).toBeTruthy(),
   );
   expect(screen.queryByRole("status", { name: "Opening the Chat" })).toBeNull();
+});
+
+test("filters Chats by All, Needs you, Active, and Unread via segmented control", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+        created_at: "2026-11-10T10:07:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-question",
+          title: "Question Chat",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "q-1",
+            at,
+            kind: "request",
+            request: "question",
+            title: "Choose option",
+            subject: "Which strategy?",
+            options: [{ id: "a", label: "Option A" }],
+            free_text: false,
+            state: "pending",
+          },
+        ],
+        created_at: "2026-11-10T10:06:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed",
+          title: "Failed Chat",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-1",
+              native_id: "native-bg-1",
+              kind: "command",
+              title: "cargo test --workspace",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+        created_at: "2026-11-10T10:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-unread",
+          title: "Unread Done Chat",
+          activity: "idle",
+          unseen: true,
+        }),
+        items: [reply("r-unread", "Completed refactor.")],
+        created_at: "2026-11-10T10:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-idle",
+          title: "Settled Idle Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-idle", "All set.")],
+        created_at: "2026-11-10T10:01:00Z",
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const filters = within(
+    screen.getByRole("radiogroup", { name: "Filter Chats" }),
+  );
+  expect(
+    filters.getAllByRole("radio").map((radio) => radio.textContent?.trim()),
+  ).toEqual(["All", "Needs you", "Active", "Unread"]);
+  expect(filters.queryByRole("radio", { name: /^Working/ })).toBeNull();
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  await list.findByRole("button", { name: /^Approval Chat/ });
+
+  const visibleTitles = () =>
+    list
+      .getAllByRole("button")
+      .filter((btn) => btn.dataset.chatId)
+      .map(
+        (btn) => btn.querySelector(".chat-row-title")?.firstChild?.textContent,
+      );
+
+  expect(visibleTitles()).toHaveLength(7);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Needs you" }));
+  expect(visibleTitles()).toEqual([
+    "Approval Chat",
+    "Question Chat",
+    "Failed Chat",
+  ]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Active" }));
+  expect(visibleTitles()).toEqual([
+    "Approval Chat",
+    "Question Chat",
+    "Working Chat",
+    "Monitoring Chat",
+  ]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Unread" }));
+  expect(visibleTitles()).toEqual(["Failed Chat", "Unread Done Chat"]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "All" }));
+  expect(visibleTitles()).toHaveLength(7);
+});
+
+test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Settled while excluding child sub-agents", async () => {
+  const baseClient = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-pinned",
+          title: "Pinned Chat",
+          pinned: true,
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:06:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+        created_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed",
+          title: "Failed Chat",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-mon",
+              native_id: "native-bg-mon",
+              kind: "command",
+              title: "cargo test --workspace",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+        created_at: "2026-11-10T10:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-1", "Done.")],
+        created_at: "2026-11-10T10:01:00Z",
+      },
+    ],
+  });
+  const leakedChild = {
+    ...(await baseClient.listChats("active"))[0]!,
+    id: "c-subagent-leak",
+    title: "Leaked sub-agent",
+    sub_agent: {
+      id: "sa-1",
+      title: "Worker sub-agent",
+      status: "running" as const,
+    },
+  };
+  const client: ChatClient = {
+    ...baseClient,
+    listChats: async (scope) => {
+      const rows = await baseClient.listChats(scope);
+      return scope === "active" ? [...rows, leakedChild] : rows;
+    },
+  };
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  await list.findByRole("button", { name: /^Monitoring Chat/ });
+
+  const entries = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map((item) => {
+      const groupLabel = item.querySelector(
+        ".chat-list-group-label",
+      )?.textContent;
+      if (groupLabel) {
+        const count = item.querySelector('[data-slot="count"]')?.textContent;
+        return `${groupLabel} (${count})`;
+      }
+      return (
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent
+      );
+    });
+
+  expect(entries()).toEqual([
+    "Pinned (1)",
+    "Pinned Chat",
+    "Needs you & Active (4)",
+    "Approval Chat",
+    "Failed Chat",
+    "Working Chat",
+    "Monitoring Chat",
+    "Settled (1)",
+    "Settled Chat",
+  ]);
+  expect(list.queryByText("Leaked sub-agent")).toBeNull();
+  expect(list.queryByText("Not working")).toBeNull();
+  expect(list.queryByText("Pinned Chats")).toBeNull();
+
+  // T-UB709: Active filter keeps Monitoring under "Needs you & Active", never "Not working" or "Settled".
+  fireEvent.click(screen.getByRole("radio", { name: "Active" }));
+  expect(entries()).toEqual([
+    "Pinned (1)",
+    "Pinned Chat",
+    "Needs you & Active (3)",
+    "Approval Chat",
+    "Working Chat",
+    "Monitoring Chat",
+  ]);
+  expect(list.queryByText("Not working")).toBeNull();
+  expect(list.queryByText("Settled")).toBeNull();
+
+  // Needs you filter shows only attention-needed rows (approval/question/failed) under Needs you & Active.
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+  expect(entries()).toEqual([
+    "Needs you & Active (2)",
+    "Approval Chat",
+    "Failed Chat",
+  ]);
+});
+
+test("calm row weight discipline: selected, attention, and unread rows carry 500 weight while calm Working, Monitoring, and Settled stay 400", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+      },
+      {
+        chat: chatState({
+          id: "c-unread",
+          title: "Unread Chat",
+          activity: "idle",
+          unseen: true,
+        }),
+        items: [reply("r-1", "Done.")],
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-w",
+              native_id: "native-bg-w",
+              kind: "command",
+              title: "npm run dev",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-2", "Complete.")],
+      },
+    ],
+  });
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  const row = (name: string) =>
+    list.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  await list.findByRole("button", { name: /^Approval Chat/ });
+
+  expect(row("Approval Chat").hasAttribute("data-attention")).toBe(true);
+  expect(row("Unread Chat").hasAttribute("data-attention")).toBe(true);
+  expect(row("Working Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Monitoring Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Settled Chat").hasAttribute("data-attention")).toBe(false);
+
+  // Selecting a calm Working row marks it active (aria-current="true") without flagging data-attention.
+  fireEvent.click(row("Working Chat"));
+  await screen.findByRole("heading", { name: "Working Chat" });
+  expect(row("Working Chat").getAttribute("aria-current")).toBe("true");
+  expect(row("Working Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Monitoring Chat").getAttribute("aria-current")).toBeNull();
+  expect(row("Settled Chat").getAttribute("aria-current")).toBeNull();
+
+  const chatsRolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(chatsRolesCss).toMatch(
+    /\.chat-row-title\s*\{[^}]*font-weight:\s*400;/,
+  );
+  expect(chatsRolesCss).toMatch(
+    /\.chat-row\[data-attention\]\s+\.chat-row-title,\s*\.chat-row\[aria-current="true"\]\s+\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
+  );
+});
+
+test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairlines, and < 780px single-pane stack with ReturnCrumb", async () => {
+  const chatsViewSource = readFileSync(
+    join(__dirname, "ChatsView.tsx"),
+    "utf8",
+  );
+  expect(chatsViewSource).toMatch(/const STACK_MIN_WIDTH = 780;/);
+  expect(chatsViewSource).toMatch(
+    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{248\}/,
+  );
+
+  const chatsRolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const chatsLayoutCss = readFileSync(
+    join(__dirname, "chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+  expect(chatsRolesCss).toMatch(
+    /\.chat-pane,\s*\.chats-rail\s*\{[^}]*background:\s*var\(--surface\);/,
+  );
+  expect(chatsRolesCss).not.toMatch(/\.chat-list-filters\s*\{[^}]*box-shadow:/);
+  expect(chatsRolesCss).not.toMatch(/\.chat-list-group\s*\{[^}]*box-shadow:/);
+  expect(chatsRolesCss).toMatch(
+    /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
+  );
+  expect(chatsLayoutCss).toMatch(
+    /\.chat-list-group\s*\{[^}]*margin:\s*0 16px;/,
+  );
+
+  // Narrow (< 780px) stacks to single pane with ReturnCrumb.
+  const narrowWidth = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(779);
+  const client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Narrow Chat" }) }],
+  });
+  const { unmount } = render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("list");
+  fireEvent.click(await screen.findByRole("button", { name: /^Narrow Chat/ }));
+  await screen.findByRole("heading", { name: "Narrow Chat" });
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("detail");
+  const returnCrumb = screen.getByRole("button", { name: "Back to Chats" });
+  expect(returnCrumb.closest('[data-slot="return-crumb"]')).toBeTruthy();
+  fireEvent.click(returnCrumb);
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("list");
+  unmount();
+  narrowWidth.mockRestore();
+
+  // Desktop (>= 780px) collapses to 48px rail (w-12) with 1px right seam (border-r).
+  const wideWidth = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(1200);
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Collapse Chat list" }),
+  );
+  const railEl = document.querySelector<HTMLElement>(".chats-rail");
+  expect(railEl).toBeTruthy();
+  expect(railEl?.className).toContain("w-12");
+  expect(railEl?.className).toContain("border-r");
+  wideWidth.mockRestore();
 });

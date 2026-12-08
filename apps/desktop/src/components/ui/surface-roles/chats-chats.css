@@ -1,13 +1,33 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
+.chat-pane,
+.chats-rail {
+  background: var(--surface);
+}
 .chat-rows {
   list-style: none;
 }
-.chat-list-filters {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+.chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
-.chat-list-group {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+.chat-list-filters
+  [data-slot="segmented-control"]
+  > [role="radio"][data-state="checked"] {
+  font-weight: 500;
+}
+.chat-list-group:not(:first-child)::before {
+  background: var(--group-hairline);
+}
+.chat-list-group-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.chat-list-group > [data-slot="count"] {
+  color: var(--disabled-foreground);
+  font-weight: 400;
 }
 .chat-row-more {
   opacity: 0;
@@ -36,12 +56,17 @@
 }
 .chat-row-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
   white-space: nowrap;
 }
-.chat-row[data-attention] .chat-row-title {
+.chat-row[data-attention] .chat-row-title,
+.chat-row[aria-current="true"] .chat-row-title {
   font-weight: 500;
+}
+.chat-row-time {
+  font-variant-numeric: tabular-nums;
 }
 .chat-row-time,
 .chat-row-sub {
