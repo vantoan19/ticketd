@@ -1585,24 +1585,34 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   )) as HTMLTextAreaElement;
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
   fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
   expect(
-    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
+  expect(
+    within(inspector).getByRole("region", { name: "notes.txt" }),
+  ).toBeTruthy();
   const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
-  // The ticket opens in the detail pane; the Chat takes the list's place.
-  const heading = await screen.findByRole("heading", { name: "T-KQ1" });
+  // The ticket opens inside the 440px Artifact inspector alongside the live Chat and Preview tab.
+  const heading = await within(inspector).findByRole("heading", {
+    name: "T-KQ1",
+  });
   expect(document.activeElement).toBe(heading);
   const workspace = container.querySelector(".chats-workspace");
-  expect(workspace?.getAttribute("data-single")).toBe("detail");
+  expect(workspace?.getAttribute("data-single")).toBeNull();
   expect(chats.getAttribute("aria-current")).toBe("page");
   expect(
-    screen.getByRole("tab", { name: "notes.txt", selected: false }),
+    within(inspector).getByRole("tab", { name: "T-KQ1", selected: true }),
   ).toBeTruthy();
-  // No Expand or Close on the Chat; no list position on the ticket.
-  expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: false }),
+  ).toBeTruthy();
+  // Embedded ticket omits list-position / Next ticket controls while center Chat controls remain intact.
+  expect(screen.getByRole("button", { name: "Expand Chat" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
   expect(
     screen.queryByRole("group", { name: "Position in the list" }),
   ).toBeNull();
@@ -1622,15 +1632,15 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
 
   fireEvent.keyDown(heading, { key: "Escape" });
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeNull();
   expect(workspace?.getAttribute("data-single")).toBeNull();
   expect(chats.getAttribute("aria-current")).toBe("page");
   expect(document.activeElement).toBe(trigger);
-  // The same Chat pane stays mounted: its draft was never lost.
+  // The same Chat pane stays mounted: its draft was never lost, and notes.txt preview stays preserved on re-open.
   expect(draft.isConnected).toBe(true);
   expect(draft.value).toBe("Keep this draft");
-  expect(
-    screen.getByRole("tab", { name: "notes.txt", selected: false }),
-  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
   const contextAfterClose = await openChatContext();
   expect(
@@ -1638,6 +1648,13 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
       .getByRole("button", { name: "Open T-KQ1 First" })
       .getAttribute("aria-current"),
   ).toBeNull();
+  fireEvent.keyDown(contextAfterClose, { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
+  expect(
+    await within(
+      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+    ).findByRole("region", { name: "notes.txt" }),
+  ).toBeTruthy();
 });
 
 test("a notification for the Chat already open beside a ticket closes the ticket and shows the Chat", async () => {

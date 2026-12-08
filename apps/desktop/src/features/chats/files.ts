@@ -1,6 +1,16 @@
-import type { LinkedRecord } from "@/features/chats/client";
+import type {
+  ChangedFile,
+  ChatAttachment,
+  LinkedRecord,
+  TranscriptItem,
+} from "@/features/chats/client";
+import {
+  ATTACHMENT_LINK_PREFIX,
+  markdownFileDestinations,
+} from "@/features/markdown/attachment-order";
+import type { Attachment } from "@/lib/api/attachments";
 import { createContext } from "react";
-import type { OpenChatFile } from "./chat-file-tabs";
+import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
 
 /**
  * What a transcript's file names need from their Chat: its folder's name, and how
@@ -81,3 +91,58 @@ export const tailLength = (name: string) => {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? Math.min(12, name.length - dot) : 6;
 };
+
+const fileDestinations = new WeakMap<
+  TranscriptItem,
+  ReturnType<typeof markdownFileDestinations>
+>();
+
+export function conversationFiles(items: readonly TranscriptItem[]) {
+  const files = new Map<string, { file: ChangedFile; reportId: string }>();
+  const attachments = new Map<string, ChatAttachment>();
+  const images = new Map<string, Attachment>();
+  const links = new Map<string, ChatFileTarget>();
+  for (const item of items) {
+    if (item.kind === "files")
+      for (const file of item.files)
+        files.set(file.open_path, { file, reportId: item.id });
+    if (item.kind === "user") {
+      for (const file of item.attachments ?? []) attachments.set(file.id, file);
+      for (const image of item.images ?? []) images.set(image.id, image);
+    }
+    if ((item.kind === "response" || item.kind === "reasoning") && item.text) {
+      const destinations =
+        fileDestinations.get(item) ?? markdownFileDestinations(item.text);
+      fileDestinations.set(item, destinations);
+      for (const { url, label, image } of destinations) {
+        if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
+          if (!links.has(url))
+            links.set(url, {
+              kind: "attachment",
+              title: label || "Attachment",
+              target: { uri: url },
+            });
+        } else if (image) {
+          const path = localChatImagePath(url);
+          if (
+            path &&
+            !path.split(/[/\\]/).includes("..") &&
+            /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path) &&
+            !links.has(path)
+          )
+            links.set(path, {
+              kind: "image",
+              path,
+              title: label || path.split(/[/\\]/).at(-1) || path,
+            });
+        }
+      }
+    }
+  }
+  return {
+    files: [...files.values()],
+    attachments: [...attachments.values()],
+    images: [...images.values()],
+    links: [...links.entries()],
+  };
+}

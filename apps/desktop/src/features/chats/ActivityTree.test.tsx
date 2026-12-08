@@ -88,9 +88,22 @@ function show(
 const filter = (name: string) => screen.getByRole("radio", { name });
 const leaf = (name: RegExp) => screen.getByRole("button", { name });
 
-test("the section counts sub-agents and tasks and lists a task's kind, state and clock", () => {
+test("the section header is quiet without count pills, uses borderless radio links, and lists tasks on the rail axis", () => {
   const { region } = show(claudeTasks());
-  expect(region.getByText("Activity").textContent).toContain("11");
+  expect(region.getByText("Activity").textContent).toBe("Activity");
+  const radios = region.getByRole("radiogroup", { name: "Filter activity" });
+  expect(
+    within(radios)
+      .getAllByRole("radio")
+      .map((radio) => radio.textContent?.trim()),
+  ).toEqual(["All", "Live", "Tasks"]);
+  expect(radios.className).toContain("rail-tabs-quiet");
+  expect(leaf(/^Shell Run the API tests, running, 2m/).className).toContain(
+    "rail-row",
+  );
+  expect(
+    document.querySelector('[aria-label="Activity"] .rail-sublist'),
+  ).toBeTruthy();
   expect(leaf(/^Shell Run the API tests, running, 2m/)).toBeTruthy();
   expect(leaf(/^Monitor Watch the deploy log, monitoring$/)).toBeTruthy();
   expect(
@@ -282,4 +295,34 @@ test("arrow keys move between rows, task leaves included", () => {
   fireEvent.keyDown(rows[0]!, { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows[1]);
   expect(rows[1]!.getAttribute("data-chat-tree-select")).toBe("task");
+});
+
+test("waiting sub-agents render StatusDot attention and quiet Review ink using sub-agent terminology", () => {
+  const base = claudeTasks();
+  const waitingItem = {
+    id: "req-wait",
+    kind: "request" as const,
+    request: "approval" as const,
+    turn_id: "t1",
+    owner: base.chat.chat.sub_agents[0]!.id,
+    title: "Needs approval",
+    options: [{ id: "allow", label: "Allow" }],
+    free_text: false,
+    state: "pending" as const,
+    at: new Date().toISOString(),
+  };
+  const fixture: TaskFixture = {
+    ...base,
+    chat: {
+      ...base.chat,
+      items: [...(base.chat.items ?? []), waitingItem],
+    },
+  };
+  show(fixture);
+  const waitingRow = leaf(/Check limiter test coverage.*approval needed/i);
+  expect(waitingRow.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(within(waitingRow).getByText("Review")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Activity" }).textContent,
+  ).not.toMatch(/\bworker\b/i);
 });

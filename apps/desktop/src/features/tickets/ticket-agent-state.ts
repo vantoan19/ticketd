@@ -74,7 +74,7 @@ export function openAgentChat(
   };
 }
 
-function chatTarget(state: TicketAgentState): ChatTarget | undefined {
+export function chatTarget(state: TicketAgentState): ChatTarget | undefined {
   if (state.kind === "request") return state.target;
   if (state.kind === "interrupted") {
     const first = state.agents[0];

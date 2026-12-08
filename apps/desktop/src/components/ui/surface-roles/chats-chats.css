@@ -1229,95 +1229,282 @@ button.chat-steps:hover .chat-step-command {
   font-weight: 500;
 }
 
-.chat-details-dock > [data-slot="disclosure"] {
-  border-block-start: 1px solid var(--group-hairline);
-}
-
 [data-chat-sidebar] {
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
 }
 
-.chat-tree-header,
-.chat-tree-meta,
-.chat-tree-row-detail,
-.chat-tree-leaf-failure,
-.chat-tree-empty,
-.chat-tree-owner,
-.chat-tree-pill {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
+.chat-layout[data-inspector-maximized] > [data-chat-sidebar] {
+  border-inline-start-color: transparent;
 }
 
-.chat-tree-children:not([data-flat]) {
+[data-chat-sidebar] .detail-header :is(h2, [data-slot="sheet-title"]) {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+
+.inspect-back-crumb {
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.inspect-back-crumb:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.inspect-back-crumb:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.inspect-tabs {
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
+.inspect-tab {
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.inspect-tab:hover {
+  color: var(--foreground);
+}
+
+.inspect-tab[data-state="active"] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.inspect-tab[data-state="active"]::after {
+  background: var(--foreground);
+}
+
+.inspect-tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.diff-file-switcher {
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
+.inspect-file-pill {
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  cursor: pointer;
+}
+
+.inspect-file-pill:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.inspect-file-pill[aria-current="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.inspect-file-pill:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.floating-composer-pill {
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card-lift);
+}
+
+[data-chat-rail] .rail-section + .rail-section::before {
+  background: var(--group-hairline);
+}
+
+[data-chat-rail] .rail-section-title,
+[data-chat-rail] .rail-section-toggle {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+
+[data-chat-rail] .rail-section-toggle {
+  background: transparent;
+  cursor: pointer;
+}
+
+[data-chat-rail] .rail-section-toggle:hover {
+  color: var(--foreground);
+}
+
+[data-chat-rail] .rail-section-toggle:focus-visible {
+  border-radius: var(--radius-segment);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-chat-rail] .rail-section-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-chat-rail] .rail-tab-quiet {
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+[data-chat-rail] .rail-tab-quiet[data-state="checked"] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+[data-chat-rail] .rail-tab-quiet:hover {
+  color: var(--foreground);
+}
+
+[data-chat-rail] .rail-tab-quiet:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-chat-rail] .rail-sublist:not([data-flat]) {
   border-inline-start: 1px solid var(--group-hairline);
 }
 
-/* Plain text tabs; the current one gets the quiet accent pill. */
-.chat-tree-header [data-slot="segmented-control"] {
-  background: none;
+[data-chat-rail] .rail-sublist[data-live]:not([data-flat]) {
+  border-inline-start-color: var(--border);
 }
 
-.chat-tree-header [data-slot="segmented-control"] .ui-glide {
+[data-chat-rail] .rail-row {
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+}
+
+[data-chat-rail] .rail-row:not([data-static]) {
+  cursor: pointer;
+}
+
+[data-chat-rail] .rail-row:not([data-static]):hover {
+  background: var(--hover);
+}
+
+[data-chat-rail] .rail-row[aria-current] {
   background: var(--accent);
-  box-shadow: none;
 }
 
-.chat-tree-header [data-slot="segmented-control"] > button {
+[data-chat-rail] .rail-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-chat-rail] .rail-row-icon {
+  color: var(--muted-foreground);
+}
+
+[data-chat-rail] .rail-row-label {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+[data-chat-rail] .rail-row-label[data-command] {
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
 
-.chat-tree-header
-  [data-slot="segmented-control"]
-  > button[data-state="checked"] {
-  font-weight: 500;
-}
-
-.chat-tree-header > span:first-child {
-  font-weight: 500;
-}
-
-.chat-tree-children[data-live]:not([data-flat]) {
-  border-inline-start-color: var(--border);
-}
-
-.chat-tree-leaf-title,
-.chat-tree-suffix,
-.chat-tree-leaf-failure,
-[data-chat-tree-more],
-.chat-tree-empty,
-.chat-tree-owner,
-.chat-tree-pill {
+[data-chat-rail] .rail-row[data-rail-settled] .rail-row-label {
   color: var(--muted-foreground);
 }
 
-.chat-tree-leaf-title:not([data-command]),
-.chat-tree-suffix[data-outcome],
-.chat-tree-owner > span:not(.chat-tree-pill) {
+[data-chat-rail] .rail-row[data-rail-settled]:hover .rail-row-label,
+[data-chat-rail] .rail-row[data-rail-settled]:focus-visible .rail-row-label {
   color: var(--foreground);
 }
 
-.chat-tree-leaf[data-settled] .chat-tree-leaf-title:not([data-command]) {
+[data-chat-rail] .rail-row-meta {
   color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
 }
 
-.chat-tree-leaf[data-settled]:hover .chat-tree-leaf-title:not([data-command]),
-.chat-tree-leaf[data-settled]:focus-within
-  .chat-tree-leaf-title:not([data-command]) {
+[data-chat-rail] .rail-row-meta[data-mono],
+[data-chat-rail] .rail-row-meta[data-clock] {
+  font-family: var(--font-mono);
+}
+
+[data-chat-rail] .rail-row-meta[data-outcome] {
   color: var(--foreground);
-}
-
-.chat-tree-owner > span:not(.chat-tree-pill) {
   font-weight: 500;
 }
 
-[data-chat-tree-more]:hover {
+[data-chat-rail] .rail-row-review {
+  color: var(--icon-caution);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+
+[data-chat-rail] .rail-owner-row .rail-row-label {
+  font-weight: 500;
+}
+
+[data-chat-rail] .rail-row-more {
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  cursor: pointer;
+}
+
+[data-chat-rail] .rail-row-more:hover {
   color: var(--foreground);
 }
 
-.chat-tree-pill {
-  background: var(--recessed);
+[data-chat-rail] .rail-row-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-chat-rail] .rail-tree-empty {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+[data-chat-rail] .rail-tree-failure {
+  color: var(--error-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 
 [data-chat-tree-stop] {
@@ -1327,10 +1514,6 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-tree-stop]:hover {
   background: var(--accent);
   color: var(--foreground);
-}
-
-[data-chat-tree-select][aria-current] {
-  background: var(--accent);
 }
 
 /* Background tasks: the tray pill's list. */

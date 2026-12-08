@@ -497,8 +497,22 @@ export function ChatsView({
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
+  const autoCollapseNarrow = useNarrowPane(workspaceRef, 1440);
+  const [inspecting, setInspecting] = useState(false);
+  const effectiveInspecting = open?.kind === "chat" && inspecting;
+  const shouldAutoCollapse = effectiveInspecting && autoCollapseNarrow;
+  const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
+    boolean | null
+  >(null);
+  if (!shouldAutoCollapse && inspectCollapseOverride !== null) {
+    setInspectCollapseOverride(null);
+  }
+  const effectiveCollapsed = shouldAutoCollapse
+    ? (inspectCollapseOverride ?? true)
+    : listCollapsed;
   const single = narrow || expanded;
-  const rail = !single && !beside && listCollapsed;
+  const externalBeside = Boolean(beside && open?.kind !== "chat");
+  const rail = !single && !externalBeside && effectiveCollapsed;
   const restoreToggleFocus = useRef(false);
   useLayoutEffect(() => {
     if (!restoreToggleFocus.current) return;
@@ -507,7 +521,8 @@ export function ChatsView({
   }, [rail]);
   const toggleList = () => {
     restoreToggleFocus.current = true;
-    setListCollapsed(!listCollapsed);
+    if (shouldAutoCollapse) setInspectCollapseOverride(!effectiveCollapsed);
+    else setListCollapsed(!listCollapsed);
   };
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
@@ -812,8 +827,26 @@ export function ChatsView({
       </ul>
     </section>
   );
+  const inspectorHasBeside = Boolean(open?.kind === "chat" && beside && active);
+  const besideTicket =
+    inspectorHasBeside && beside
+      ? {
+          reference: beside,
+          projects: projects ?? [],
+          plans,
+          onSelect: (reference: string) => setBeside(reference),
+          onExpand: () => {
+            setBeside(null, "close");
+            openInShell?.(beside);
+          },
+          onClose: () => {
+            closingBeside.current = true;
+            setBeside(null, "close");
+          },
+        }
+      : undefined;
   const paneProps = {
-    expanded: expanded && !beside,
+    expanded: expanded && !externalBeside,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
@@ -831,6 +864,8 @@ export function ChatsView({
         title={list?.chats.find((item) => item.id === open.id)?.title}
         notice={takenOver}
         visible={active}
+        besideTicket={besideTicket}
+        onInspectingChange={setInspecting}
         {...paneProps}
         onClose={() => {
           closed.current = open.id;
@@ -875,7 +910,7 @@ export function ChatsView({
       <div
         className="ticket-workspace chats-workspace"
         data-single={
-          beside || rail
+          externalBeside || rail
             ? "detail"
             : single
               ? open
@@ -918,11 +953,11 @@ export function ChatsView({
                 <div
                   className="chat-beside"
                   data-beside={
-                    beside ? (stacked ? "stacked" : "split") : undefined
+                    externalBeside ? (stacked ? "stacked" : "split") : undefined
                   }
                 >
                   <div className="chat-beside-chat">{detailPane}</div>
-                  {beside && active && (
+                  {externalBeside && beside && active && (
                     <ChatTicketPane
                       reference={beside}
                       chatTitle={

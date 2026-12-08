@@ -698,8 +698,21 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
 
   const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
   fireEvent.click(fullDiffBtn);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
   expect(
-    await screen.findByRole("tab", { name: "storage.rs", selected: true }),
+    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeTruthy();
+  expect(
+    within(inspector)
+      .getByRole("button", { name: "storage.rs" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    await within(inspector).findByRole("region", {
+      name: "Unified diff for src/storage.rs",
+    }),
   ).toBeTruthy();
 });
 
