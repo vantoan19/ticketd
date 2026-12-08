@@ -33,8 +33,8 @@
 .detail-content[data-rail] {
   grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
   justify-content: center;
-  gap: clamp(24px, 4vw, 56px);
-  padding-inline: 32px;
+  gap: clamp(24px, 3vw, 56px);
+  padding-inline: clamp(20px, 2.5vw, 32px);
 }
 .detail-content[data-rail] .detail-document {
   padding-top: 40px;

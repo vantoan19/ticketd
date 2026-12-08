@@ -151,13 +151,38 @@
   line-height: var(--text-caption-line);
   transition:
     background-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out);
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.evidence-proof-tray
+  .pull-request-outcome
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger,
+.evidence-proof-tray .pull-request-outcome > .pull-request-outcome-label {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
 }
 .pull-request-outcome [data-slot="disclosure"] > .ui-disclosure-trigger:hover,
 .pull-request-outcome
   [data-slot="disclosure"]
   > .ui-disclosure-trigger[aria-expanded="true"] {
   background: var(--well-tray);
+}
+.evidence-proof-tray
+  .pull-request-outcome
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger:hover,
+.evidence-proof-tray
+  .pull-request-outcome
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger[aria-expanded="true"] {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
 }
 
 .pull-request-outcome[data-outcome-tone="positive"],

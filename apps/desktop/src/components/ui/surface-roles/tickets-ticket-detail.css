@@ -154,6 +154,10 @@
   line-height: var(--text-caption-line);
   font-weight: 500;
 }
+.ticket-detail [data-linked-work-blockers][data-unresolved] {
+  color: var(--icon-caution);
+  font-weight: 500;
+}
 .ticket-outline-count {
   color: var(--disabled-foreground);
   font-size: var(--text-caption);

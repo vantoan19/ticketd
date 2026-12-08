@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { StatusDot } from "@/components/ui/status-dot";
 import {
   Popover,
   PopoverBody,
@@ -468,28 +469,32 @@ export function InboxTriageCard() {
           <CardFooter
             size="wide"
             leading={
-              <Tooltip
-                content={blocked ?? (read ? "Mark unread" : "Mark read")}
-                shortcut={shortcutLabel("inbox-read")}
-              >
-                <span>
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    disabled={!!blocked || pending}
-                    aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
-                    onClick={() => mark(!read)}
-                  >
-                    {read ? (
-                      <Circle aria-hidden="true" />
-                    ) : (
-                      <Check aria-hidden="true" />
-                    )}
-                    {read ? "Mark unread" : "Mark read"}
-                    <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
-                  </Button>
-                </span>
-              </Tooltip>
+              isReview || isReminder || read ? (
+                <Tooltip
+                  content={blocked ?? (read ? "Mark unread" : "Mark read")}
+                  shortcut={shortcutLabel("inbox-read")}
+                >
+                  <span>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={!!blocked || pending}
+                      aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
+                      onClick={() => mark(!read)}
+                    >
+                      {read ? (
+                        <Circle aria-hidden="true" />
+                      ) : (
+                        <Check aria-hidden="true" />
+                      )}
+                      {read ? "Mark unread" : "Mark read"}
+                      <ButtonKeyHint>
+                        {shortcutLabel("inbox-read")}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null
             }
             trailing={
               <>
@@ -573,6 +578,7 @@ function InboxBlockersPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="attention" size="compact">
+          <StatusDot tone="attention" size={6} />
           {openBlockersLabel(openCount)}
         </Button>
       </PopoverTrigger>

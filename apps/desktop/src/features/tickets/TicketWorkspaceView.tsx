@@ -56,7 +56,7 @@ import { Visibility } from "@/lib/workspace-reads";
 const DETAIL_PANEL_STYLE = {
   display: "flex",
   flexDirection: "column",
-  overflow: "hidden",
+  overflow: "clip",
 } as const;
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;

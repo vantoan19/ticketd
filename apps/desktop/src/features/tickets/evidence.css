@@ -331,6 +331,20 @@
   flex: none;
 }
 
+.evidence-proof-tray .pull-request-outcome-sep {
+  display: none;
+}
+
+.evidence-proof-tray
+  .pull-request-outcome
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger,
+.evidence-proof-tray .pull-request-outcome > .pull-request-outcome-label {
+  min-height: 22px;
+  padding: 0 7px;
+  gap: 5px;
+}
+
 .pull-request-outcome {
   display: contents;
 }

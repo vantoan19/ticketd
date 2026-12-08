@@ -37,8 +37,8 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
-// The 680px column, 32px gap, 248px rail, and two 32px gutters.
-const TICKET_RAIL_MIN_WIDTH = 1024;
+// Keeps the 232px smart-sticky rail on Tight 1024px windows (after the folded sidebar).
+const TICKET_RAIL_MIN_WIDTH = 920;
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -278,31 +278,44 @@ export function TicketDetails({
                     }
                   />
                 )}
-                {pages.map((reference) => (
-                  <OpenedPage
-                    key={reference}
-                    reference={reference}
-                    active={reference === selected}
-                    reading={reference === selected && !hidden && !leaving}
-                    expanded={expanded}
-                    openFromPeek={peek ? pageActions.expand : undefined}
-                    rail={expanded && !narrow}
-                    hidden={hidden || reference !== selected}
-                    swap={swap.swapped && reference === selected}
-                    leaving={reference === swap.leaving}
-                    seed={reference === selected ? preview : undefined}
-                    readReviewQueue={
-                      reference === selected ? readReviewQueue : undefined
-                    }
-                    projects={projects}
-                    plans={plans}
-                    inboxTarget={
-                      inboxTarget?.reference === reference ? inboxTarget : null
-                    }
-                    mention={mention?.reference === reference ? mention : null}
-                    actions={pageActions}
-                  />
-                ))}
+                {pages.map((reference) => {
+                  const suppressDecisionCard = Boolean(
+                    triage?.selection?.kind === "entry" &&
+                    triage.selection.entry.reference === reference &&
+                    triage.selection.entry.kind === "status" &&
+                    triage.selection.entry.to_value === "In review",
+                  );
+                  return (
+                    <OpenedPage
+                      key={reference}
+                      reference={reference}
+                      active={reference === selected}
+                      reading={reference === selected && !hidden && !leaving}
+                      expanded={expanded}
+                      openFromPeek={peek ? pageActions.expand : undefined}
+                      rail={expanded && !narrow}
+                      suppressDecisionCard={suppressDecisionCard}
+                      hidden={hidden || reference !== selected}
+                      swap={swap.swapped && reference === selected}
+                      leaving={reference === swap.leaving}
+                      seed={reference === selected ? preview : undefined}
+                      readReviewQueue={
+                        reference === selected ? readReviewQueue : undefined
+                      }
+                      projects={projects}
+                      plans={plans}
+                      inboxTarget={
+                        inboxTarget?.reference === reference
+                          ? inboxTarget
+                          : null
+                      }
+                      mention={
+                        mention?.reference === reference ? mention : null
+                      }
+                      actions={pageActions}
+                    />
+                  );
+                })}
               </div>
             </>
           )}
@@ -329,6 +342,7 @@ const OpenedPage = memo(function OpenedPage({
   expanded,
   openFromPeek,
   rail,
+  suppressDecisionCard,
   hidden,
   swap,
   leaving,
@@ -346,6 +360,7 @@ const OpenedPage = memo(function OpenedPage({
   expanded: boolean;
   openFromPeek: (() => void) | undefined;
   rail: boolean;
+  suppressDecisionCard: boolean;
   hidden: boolean;
   swap: boolean;
   leaving: boolean;
@@ -367,6 +382,7 @@ const OpenedPage = memo(function OpenedPage({
         expanded={expanded}
         openFromPeek={openFromPeek}
         rail={rail}
+        suppressDecisionCard={suppressDecisionCard}
         swap={swap}
         leaving={leaving}
         projects={projects}

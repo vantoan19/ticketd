@@ -15,6 +15,11 @@
   color: var(--muted-foreground);
 }
 
+.chat-beside[data-beside="split"] .chat-beside-chat,
+.chat-beside[data-beside="split"] .chat-beside-chat > .chat-pane {
+  background: var(--well-tray);
+}
+
 .chat-beside[data-beside="split"] .chat-beside-ticket {
   background: var(--background);
   box-shadow:

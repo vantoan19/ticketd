@@ -446,13 +446,32 @@ export function LinkedWork({
       />
     ) : null,
   );
+  const railLinkedTotal = rail
+    ? parent.length +
+      blocking.length +
+      related.length +
+      duplicates.length +
+      (mentions.value?.total ?? 0) +
+      (documentLinks.value?.total ?? 0)
+    : 0;
   const linkedSection = (
     <section
       className="linked-work"
       id={`linked-work-${reference}`}
       aria-labelledby={titleId}
     >
-      <SectionHeader title="Linked" titleId={titleId} level={2}>
+      <SectionHeader
+        title="Linked"
+        titleId={titleId}
+        level={2}
+        actions={
+          rail && railLinkedTotal > 0 ? (
+            <span className="ticket-outline-count" aria-hidden="true">
+              {railLinkedTotal}
+            </span>
+          ) : undefined
+        }
+      >
         {!rail && total > 0 && (
           <div className="linked-work-progress">
             <Progress

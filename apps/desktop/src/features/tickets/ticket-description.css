@@ -74,8 +74,22 @@
 }
 
 .ticket-description :is(.markdown-table-scroll, .doc-table-wrap) table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) :is(th, td) {
+  padding: 8px 14px;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) th {
+  padding-top: 9px;
+  white-space: nowrap;
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) td {
+  max-width: 260px;
+  overflow-wrap: break-word;
 }
 
 .ticket-description .markdown-code-block {

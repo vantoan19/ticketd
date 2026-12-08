@@ -171,14 +171,19 @@
   overflow: hidden;
 }
 .inbox-triage-lip > .ui-card-footer[data-size="wide"] {
-  padding: 6px 8px 4px 10px;
-  gap: 6px 12px;
+  padding: 6px 6px 4px 8px;
+  gap: 6px 8px;
 }
 .inbox-triage-document [data-slot="card-footer"] {
-  gap: 8px;
+  gap: 6px 8px;
+}
+.inbox-triage-lip .ui-footer-leading,
+.inbox-triage-lip .ui-footer-trailing {
+  gap: 4px;
 }
 .inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
-  padding-inline: 9px;
+  padding-inline: 7px;
+  gap: 5px;
 }
 .inbox-triage-context {
   display: flex;

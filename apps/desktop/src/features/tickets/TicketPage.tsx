@@ -59,6 +59,7 @@ import {
 } from "./use-ticket-review-decision";
 import { useTicketSeenTime } from "./ticket-seen-time";
 import { revealTicketDescription } from "./description-navigation";
+import { StatusDot } from "@/components/ui/status-dot";
 import { noun, plural } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
@@ -73,6 +74,7 @@ export function TicketPage({
   expanded = false,
   openFromPeek,
   rail = false,
+  suppressDecisionCard = false,
   swap = false,
   leaving = false,
   reading = active && !leaving,
@@ -89,6 +91,8 @@ export function TicketPage({
   expanded?: boolean;
   openFromPeek?: (() => void) | undefined;
   rail?: boolean;
+  /** True while an active Inbox triage review card handles decision controls. */
+  suppressDecisionCard?: boolean;
   /** Shown after another open ticket: its document fades up once that one has left. */
   swap?: boolean;
   /** Not the open ticket any more, kept on screen for one exit while it fades out. */
@@ -338,7 +342,7 @@ export function TicketPage({
       decisionFocusRef.current = null;
     };
   }, [active, leaving]);
-  const decisionCard = (
+  const decisionCard = suppressDecisionCard ? null : (
     <TicketDecisionCard
       active={active && !leaving}
       seenTime={seenTime}
@@ -353,6 +357,7 @@ export function TicketPage({
             select={select}
             trigger={
               <Button variant="attention" size="compact">
+                <StatusDot tone="attention" size={6} />
                 {plural(blockerCount, "blocker")} still open
               </Button>
             }

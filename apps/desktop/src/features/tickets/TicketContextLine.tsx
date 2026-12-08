@@ -443,6 +443,7 @@ export function TicketContextLine({
         trigger={
           <RailRow
             data-linked-work-blockers=""
+            data-unresolved={unresolved.length > 0 ? "" : undefined}
             icon={blockerIcon}
             aria-label={
               rail

@@ -4,13 +4,21 @@
   border: 0;
   border-radius: var(--radius-tray);
   background: var(--well-tray);
-  box-shadow: var(--well-ring), var(--shadow-tray);
+  box-shadow: var(--shadow-tray);
 }
 
 .ticket-decision-sheet {
   border-radius: var(--radius-sheet);
   background: var(--sheet);
-  box-shadow: var(--sheet-ring), var(--shadow-sheet);
+  box-shadow: var(--shadow-sheet);
+}
+
+.ticket-decision-lip .ui-button-outline {
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-paper-button);
+}
+.ticket-decision-lip .ui-button-outline:hover {
+  background: var(--hover);
 }
 
 .ticket-decision-lip,
@@ -62,7 +70,7 @@
   line-height: var(--text-meta-line);
 }
 
-.ticket-report-meta .ui-button,
+.ticket-report-meta .ui-button:not(.ui-button-attention),
 .ticket-review-ribbon-actions .ui-button {
   color: var(--foreground);
 }

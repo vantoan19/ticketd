@@ -26,10 +26,18 @@ function OutlineFixture({
   ticketId = "t-1",
   headings,
   tops,
+  sections = [],
 }: {
   ticketId?: string;
   headings: HeadingSpec[];
   tops: { current: Record<number, number> };
+  sections?: {
+    className: string;
+    key: number;
+    label: string;
+    count?: number;
+    hidden?: boolean;
+  }[];
 }) {
   const column = useRef<HTMLDivElement>(null);
   return (
@@ -85,6 +93,43 @@ function OutlineFixture({
               );
             })}
           </div>
+          {sections.map((sec) => (
+            <section
+              key={sec.className}
+              className={sec.className}
+              hidden={sec.hidden}
+            >
+              <div data-slot="section-header">
+                <h2
+                  ref={(el) => {
+                    if (!el) return;
+                    el.getBoundingClientRect = () => {
+                      const top = tops.current[sec.key] ?? 0;
+                      return {
+                        top,
+                        bottom: top + 24,
+                        left: 0,
+                        right: 500,
+                        width: 500,
+                        height: sec.hidden ? 0 : 24,
+                        x: 0,
+                        y: top,
+                        toJSON: () => ({}),
+                      } as DOMRect;
+                    };
+                  }}
+                >
+                  {sec.label}
+                  {sec.count !== undefined && (
+                    <>
+                      {" "}
+                      <span>{sec.count}</span>
+                    </>
+                  )}
+                </h2>
+              </div>
+            </section>
+          ))}
         </div>
         <aside className="ticket-detail-rail">
           <TicketOutline column={column} ticketId={ticketId} />
@@ -237,4 +282,73 @@ test("omits On this page when fewer than 3 headings exist", () => {
     />,
   );
   expect(screen.queryByRole("navigation", { name: "On this page" })).toBeNull();
+});
+
+test("tracks visible lower sections (Evidence, Files, Activity) in Scroll-Spy while excluding hidden sections", async () => {
+  const tops = {
+    current: {
+      0: 40,
+      40: 200,
+      80: 360,
+      [-101]: 600,
+      [-102]: 900,
+      [-103]: 1200,
+    },
+  };
+  const headings: HeadingSpec[] = [
+    { offset: 0, level: 2, text: "Overview" },
+    { offset: 40, level: 2, text: "Acceptance criteria" },
+    { offset: 80, level: 2, text: "Notes" },
+  ];
+  const sections = [
+    { className: "evidence-section", key: -101, label: "Evidence", count: 5 },
+    {
+      className: "ticket-files",
+      key: -102,
+      label: "Files",
+      count: 3,
+      hidden: true,
+    },
+    { className: "activity", key: -103, label: "Activity", count: 4 },
+  ];
+
+  render(
+    <OutlineFixture headings={headings} tops={tops} sections={sections} />,
+  );
+  const outline = within(
+    screen.getByRole("navigation", { name: "On this page" }),
+  );
+  expect(outline.getByRole("button", { name: "Evidence" })).toBeTruthy();
+  expect(outline.queryByRole("button", { name: "Files" })).toBeNull();
+  expect(outline.getByRole("button", { name: "Activity" })).toBeTruthy();
+
+  const scroller = screen.getByTestId("detail-scroll");
+  tops.current = {
+    0: -500,
+    40: -320,
+    80: -180,
+    [-101]: 40,
+    [-102]: 900,
+    [-103]: 480,
+  };
+  fireEvent.scroll(scroller);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
+
+  await waitFor(() => {
+    expect(
+      outline.getByRole("button", { name: "Evidence", current: "location" }),
+    ).toBeTruthy();
+  });
+
+  fireEvent.click(outline.getByRole("button", { name: "Activity" }));
+  expect(
+    outline.getByRole("button", { name: "Activity", current: "location" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: /Activity/ }),
+  );
 });
