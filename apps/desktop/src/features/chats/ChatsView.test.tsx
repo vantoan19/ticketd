@@ -6835,7 +6835,7 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
   ).toBeTruthy();
 });
 
-test("preserves the conversation search below the file tabs when a preview takes focus", async () => {
+test("preserves the conversation search side-by-side when a preview opens in the Artifact inspector", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat" }, [
       {
@@ -6872,29 +6872,32 @@ test("preserves the conversation search below the file tabs when a preview takes
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
   fireEvent.click(button("notes.txt"));
-  const preview = await screen.findByRole("region", { name: "notes.txt" });
-  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
-  expect(button("Find in Chat")).toHaveProperty("disabled", true);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  const preview = await within(inspector).findByRole("region", {
+    name: "notes.txt",
+  });
+  expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
   await screen.findByText("The file's own contents");
   preview.focus();
   const user = userEvent.setup();
   await user.keyboard("{Control>}f{/Control}");
-  const fileSearch = await screen.findByRole("textbox", {
+  const fileSearch = await within(inspector).findByRole("textbox", {
     name: "Find in the text",
   });
   fireEvent.keyDown(fileSearch, { key: "Escape" });
   expect(
-    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
   fireEvent.keyDown(preview, { key: "Escape" });
 
-  const tabs = screen.getByRole("tablist", { name: "Chat file previews" });
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Find in Chat" });
   expect(search).toHaveProperty("value", "release");
   expect(screen.getByText("1 of 1")).toBeTruthy();
-  expect(
-    tabs.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
 });
 
 test("drops a screenshot from the transcript into the current draft", async () => {

@@ -13,12 +13,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isMacPlatform } from "@/lib/platform";
 import type { Evidence, Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TicketPage } from "./TicketPage";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { TicketAgentState } from "./ticket-agent-state";
 import { applyTokens, instantTokens, rootTokens } from "@/test/motion-tokens";
@@ -1719,4 +1721,41 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
       "Restored T-KQ1 to In review. Chat delivery could not be confirmed.",
     ),
   ).toBeTruthy();
+});
+
+test("InspectingChatId suppresses redundant self-Chat Open Chat card while preserving other Chats", async () => {
+  const selfAgent = ticketAgentFixtures().one[0]!;
+  const sameChatAgent: TicketAgentState = {
+    kind: "working",
+    agents: [
+      {
+        ...selfAgent,
+        chat_id: "chat-self",
+        chat_title: "Working on T-KQ1",
+        retention: "active",
+        work: {
+          id: "w1",
+          task: "Editing tests",
+          state: "working",
+          unidentified_sub_agent: false,
+        },
+      },
+    ],
+  };
+
+  const view = render(
+    <InspectingChatId.Provider value="chat-self">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  await screen.findByRole("region", { name: "Ready for review" });
+  expect(screen.queryByRole("button", { name: "Open Chat" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Working" })).toBeNull();
+
+  view.rerender(
+    <InspectingChatId.Provider value="different-chat">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  expect(await screen.findByRole("button", { name: "Open Chat" })).toBeTruthy();
 });

@@ -45,9 +45,14 @@ import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { acceptanceSection, reviewCheckSummary } from "./acceptance-section";
 import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
-import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
+import {
+  agentCardName,
+  chatTarget,
+  showsTrackedWork,
+} from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -143,11 +148,18 @@ export function TicketDecisionCard({
       {blockers}
     </div>
   );
-  const agentState =
+  const inspectingChatId = useContext(InspectingChatId);
+  const rawAgentState =
     agent?.reference === reference &&
     (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)))
       ? agent.state
       : null;
+  const agentState =
+    inspectingChatId &&
+    rawAgentState &&
+    chatTarget(rawAgentState)?.chatId === inspectingChatId
+      ? null
+      : rawAgentState;
   const alongsideReview = review && agentState?.kind !== "request";
   const decided =
     !ticket.trashed &&
@@ -578,7 +590,10 @@ function ReviewHandoffNote({
   onOpen: (chatId: string) => void;
   onRetry: () => Promise<void>;
 }) {
-  const chatId = status && "chat_id" in status ? status.chat_id : null;
+  const inspectingChatId = useContext(InspectingChatId);
+  const rawChatId = status && "chat_id" in status ? status.chat_id : null;
+  const chatId =
+    inspectingChatId && rawChatId === inspectingChatId ? null : rawChatId;
   const statusLine = useRef<HTMLDivElement>(null);
   const openChat = useRef<HTMLButtonElement>(null);
   const restoreRetryFocus = useRef(false);

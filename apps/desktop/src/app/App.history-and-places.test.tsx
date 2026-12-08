@@ -1847,11 +1847,9 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  fireEvent.click(
-    within(rail).getByRole("button", {
-      name: "Collapse Review request scheduling",
-    }),
-  );
+  const liveRadio = within(rail).getByRole("radio", { name: "Live" });
+  fireEvent.click(liveRadio);
+  expect(liveRadio.getAttribute("aria-checked")).toBe("true");
   const conversation = screen.getByRole("region", { name: chat.chat.title });
   const contextTrigger = await findChatContextTrigger(conversation);
 
@@ -1876,10 +1874,10 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
       name: "Chat details",
     });
     expect(
-      within(restored).getByRole("button", {
-        name: "Expand Review request scheduling",
-      }),
-    ).toBeTruthy();
+      within(restored)
+        .getByRole("radio", { name: "Live" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
     expect(document.activeElement).toBe(contextTrigger);
   }
   expect(stop).not.toHaveBeenCalled();

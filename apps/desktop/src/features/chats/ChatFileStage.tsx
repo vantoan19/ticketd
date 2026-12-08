@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEventHandler,
   type ReactNode,
 } from "react";
@@ -38,6 +39,7 @@ import {
   chatImageSource,
   useChatClient,
   type ChatAttachmentPreview,
+  type ChatClient,
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
 
@@ -99,17 +101,55 @@ function InsetStage({
   );
 }
 
+type ActionState = { busy: boolean; failure?: FailureDescription };
+const ACTION_IDLE: ActionState = { busy: false };
+
+const actionStores = new WeakMap<
+  ChatClient,
+  {
+    states: Map<string, ActionState>;
+    listeners: Set<() => void>;
+  }
+>();
+
+function actionStore(client: ChatClient) {
+  let store = actionStores.get(client);
+  if (!store) {
+    store = { states: new Map(), listeners: new Set() };
+    actionStores.set(client, store);
+  }
+  return store;
+}
+
+function setActionState(client: ChatClient, key: string, state: ActionState) {
+  const store = actionStore(client);
+  store.states.set(key, state);
+  for (const listener of store.listeners) listener();
+}
+
 function FileAction({
+  actionKey,
   label,
   verb,
   onClick,
 }: {
+  actionKey: string;
   label: string;
   verb: string;
   onClick: () => Promise<void>;
 }) {
-  const [failure, setFailure] = useState<FailureDescription>();
-  const [busy, setBusy] = useState(false);
+  const client = useChatClient();
+  const store = actionStore(client);
+  const { busy, failure } = useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        store.listeners.add(listener);
+        return () => store.listeners.delete(listener);
+      },
+      [store],
+    ),
+    () => store.states.get(actionKey) ?? ACTION_IDLE,
+  );
   return (
     <div className="min-w-0">
       <Button
@@ -118,11 +158,15 @@ function FileAction({
         size="compact"
         disabled={busy}
         onClick={() => {
-          setBusy(true);
-          setFailure(undefined);
-          void onClick()
-            .catch((error: unknown) => setFailure(describeFailure(error, verb)))
-            .finally(() => setBusy(false));
+          setActionState(client, actionKey, { busy: true });
+          void onClick().then(
+            () => setActionState(client, actionKey, { busy: false }),
+            (error: unknown) =>
+              setActionState(client, actionKey, {
+                busy: false,
+                failure: describeFailure(error, verb),
+              }),
+          );
         }}
       >
         {label}
@@ -307,6 +351,7 @@ function SentStage({
     <InsetStage
       action={
         <FileAction
+          actionKey={`sent:${chatId}:${tab.key}`}
           label="Export…"
           verb={`export “${tab.file.name}”`}
           onClick={() => client.exportAttachment(chatId, tab.file)}
@@ -346,6 +391,7 @@ function DiffStage({
     <InsetStage
       action={
         <FileAction
+          actionKey={`diff:${chatId}:${tab.key}`}
           label="Open externally"
           verb={`open “${tab.title}”`}
           onClick={() => client.openFile(chatId, tab.path)}

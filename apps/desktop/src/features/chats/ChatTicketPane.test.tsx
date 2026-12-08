@@ -126,3 +126,31 @@ test("Escape closes the ticket even when focus is in the Chat pane, unless hidde
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+test("embedded mode suppresses standalone window Escape listener and marks data-embedded", () => {
+  const onClose = vi.fn();
+  const { container, getByRole } = render(
+    <div>
+      <button type="button">Chat chip</button>
+      <ChatTicketPane
+        reference="T-KQ1"
+        chatTitle="Discuss the ticket"
+        projects={[]}
+        plans={[]}
+        embedded
+        onSelect={vi.fn()}
+        onExpand={vi.fn()}
+        onClose={onClose}
+      />
+    </div>,
+  );
+  expect(
+    container
+      .querySelector(".chat-beside-ticket")
+      ?.hasAttribute("data-embedded"),
+  ).toBe(true);
+  const chip = getByRole("button", { name: "Chat chip" });
+  chip.focus();
+  fireEvent.keyDown(chip, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+});

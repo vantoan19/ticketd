@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { LoaderCircle, Square } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useChatClient, type BackgroundTask } from "@/features/chats/client";
@@ -17,9 +16,8 @@ import {
 } from "@/lib/api/describe-failure";
 
 /**
- * One background task: a single 28px line with its kind icon (a spinner while a
- * finite task runs), its title, and a clock or outcome. Stop appears on hover or
- * focus where the harness can stop one task; elsewhere the row explains why.
+ * One background task: a uniform 30px single-line row with its 16px kind icon
+ * (a spinner while a finite task runs), title, and right-aligned clock/outcome.
  */
 export function TaskLeaf({
   chatId,
@@ -53,9 +51,10 @@ export function TaskLeaf({
   const isCommand = !!task.command && task.title === task.command;
   const canStop = running && task.stoppable;
   const row = (
-    <Button
-      variant="ghost"
-      size="compact"
+    <button
+      type="button"
+      className="rail-row"
+      data-rail-settled={!running || undefined}
       aria-label={label}
       data-chat-tree-select="task"
       onClick={(event) =>
@@ -65,7 +64,7 @@ export function TaskLeaf({
         )
       }
     >
-      <span className="chat-tree-slot" aria-hidden>
+      <span className="rail-row-icon" aria-hidden>
         {running && !persistent ? (
           <LoaderCircle className="chat-spin" />
         ) : (
@@ -73,25 +72,25 @@ export function TaskLeaf({
         )}
       </span>
       <span
-        className="chat-tree-leaf-title truncate"
+        className="rail-row-label truncate"
         data-command={isCommand || undefined}
       >
         {task.title}
       </span>
       {persistent ? (
-        <span className="chat-tree-suffix">Monitoring</span>
+        <span className="rail-row-meta">Monitoring</span>
       ) : outcome ? (
-        <span className="chat-tree-suffix" data-outcome="">
+        <span className="rail-row-meta" data-outcome="">
           {outcome}
         </span>
       ) : (
         clock && (
-          <span className="chat-tree-suffix" data-clock="">
+          <span className="rail-row-meta" data-clock="">
             {clock}
           </span>
         )
       )}
-    </Button>
+    </button>
   );
   return (
     <li
@@ -99,19 +98,16 @@ export function TaskLeaf({
       data-settled={!running || undefined}
       data-can-stop={canStop || undefined}
     >
-      <div className="chat-tree-row">
-        <span data-chat-tree-branch="" />
-        {running && !task.stoppable ? (
-          <Tooltip
-            side="bottom"
-            content={`${harness} can't stop one background task. Stop in the composer ends the turn and every task.`}
-          >
-            {row}
-          </Tooltip>
-        ) : (
-          row
-        )}
-      </div>
+      {running && !task.stoppable ? (
+        <Tooltip
+          side="bottom"
+          content={`${harness} can't stop one background task. Stop in the composer ends the turn and every task.`}
+        >
+          {row}
+        </Tooltip>
+      ) : (
+        row
+      )}
       {canStop && (
         <IconButton
           size="icon-row-action"
@@ -137,7 +133,7 @@ export function TaskLeaf({
         </IconButton>
       )}
       {failure && (
-        <p role="alert" className="chat-tree-leaf-failure">
+        <p role="alert" className="rail-tree-failure">
           {failure.title}. {failure.sentence}
         </p>
       )}

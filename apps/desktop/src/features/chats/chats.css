@@ -2492,6 +2492,10 @@ button.web-source-pill {
   overflow: hidden;
   border-inline-start: 1px solid var(--border);
 }
+.chat-beside-ticket[data-embedded] {
+  flex: 1 1 0;
+  border-inline-start: 0;
+}
 .chat-beside[data-beside="stacked"] .chat-beside-chat {
   position: absolute;
   inset: 0;
@@ -2522,97 +2526,325 @@ button.web-source-pill {
 
 [data-chat-sidebar] {
   display: flex;
-  flex: 0 0 288px;
+  flex: 0 0 260px;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 
-[data-chat-sidebar] > .detail-header {
-  justify-content: space-between;
-  flex: none;
+[data-chat-sidebar="rail"][data-mode="inspector"] {
+  flex: 0 0 440px;
 }
 
-.chat-agent-region {
+.chat-layout[data-inspector-maximized] > .chat-pane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.chat-layout[data-inspector-maximized] > [data-chat-sidebar] {
+  flex: 1 1 0;
+  width: 100%;
+}
+
+[data-chat-sidebar] > .rail-details-view {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
-.chat-tree-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
+[data-chat-sidebar] > .rail-details-view[hidden] {
+  display: none;
+}
+
+[data-chat-sidebar] .detail-header {
+  justify-content: space-between;
+  flex: none;
   padding-inline: 16px 10px;
 }
 
-.chat-tree-header [data-slot="segmented-control"] {
-  height: 24px;
-  margin-inline-start: auto;
-  gap: 2px;
-  padding: 0;
+.chat-inspector {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.chat-tree-header [data-slot="segmented-control"] > button {
-  padding-inline: 8px;
+.inspect-header {
+  padding-inline: 12px 10px;
+}
+
+.inspect-back-crumb {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  border-radius: var(--radius);
+  min-width: 0;
+  height: 28px;
+  padding-inline: 6px;
+  white-space: nowrap;
 }
 
-.chat-tree-header [data-slot="count"] {
-  font-family: var(--font-mono);
+.inspect-tabs-root {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.chat-tree-scroll {
+.inspect-tabs {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 16px;
+  height: 36px;
+  padding-inline: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.inspect-tab {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 100%;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.inspect-tab[data-state="active"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 2px;
+}
+
+.diff-file-switcher {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.inspect-file-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  max-width: 14rem;
+  padding-inline: 8px;
+}
+
+.inspect-stage {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.inspect-stage[hidden] {
+  display: none;
+}
+
+.inspect-stage-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.inspect-stage-scroll[hidden] {
+  display: none;
+}
+
+.inspect-footer:empty {
+  display: none;
+}
+
+.floating-composer-pill {
+  position: absolute;
+  inset-inline: 16px;
+  inset-block-end: 16px;
+  z-index: 5;
+  width: auto;
+  max-width: 520px;
+  margin-inline: auto;
+}
+
+@media (pointer: coarse) {
+  .inspect-back-crumb,
+  .inspect-tab,
+  .inspect-file-pill {
+    min-height: 44px;
+  }
+}
+
+[data-chat-rail].rail-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 4px 8px 12px;
+  padding-bottom: 12px;
 }
 
-.chat-tree-roots,
-.chat-tree-children {
+.rail-section[data-chat-rail],
+[data-chat-rail] .rail-section {
+  padding: 12px 0 8px;
+}
+
+[data-chat-rail] .rail-section + .rail-section {
+  padding-top: 0;
+}
+
+[data-chat-rail] .rail-section + .rail-section::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 0 16px 12px;
+}
+
+[data-chat-rail] .rail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 6px;
+}
+
+[data-chat-rail] .rail-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+}
+
+[data-chat-rail] .rail-section-meta {
+  flex: none;
+  white-space: nowrap;
+}
+
+[data-chat-rail] .rail-tabs-quiet {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+[data-chat-rail] .rail-list,
+[data-chat-rail] .rail-sublist {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.chat-tree-children:not([data-flat]) {
-  margin-inline-start: 7px;
-  padding-inline-start: 7px;
+[data-chat-rail] .rail-sublist:not([data-flat]) {
+  margin-inline-start: 24px;
+  padding-inline-start: 8px;
 }
 
-.chat-tree-row {
+[data-chat-rail] .rail-row {
   display: flex;
-  align-items: flex-start;
-}
-
-.chat-tree-row > [data-chat-tree-branch] {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 28px;
-  padding: 0;
-}
-
-[data-chat-tree-branch][aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-
-[data-chat-tree-select] {
-  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
   width: 100%;
+  height: 30px;
+  min-height: 30px;
   min-width: 0;
-  padding-inline: 4px;
+  padding-inline: 16px;
   text-align: start;
 }
 
-.chat-tree-row > [data-chat-tree-select] {
+[data-chat-rail] .rail-sublist:not([data-flat]) .rail-row {
+  padding-inline: 8px 16px;
+}
+
+[data-chat-rail] .rail-sublist[data-flat] .rail-row {
+  padding-inline: 16px;
+}
+
+[data-chat-rail] .rail-row-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+[data-chat-rail] .rail-row-icon > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+[data-chat-rail] .rail-row-label {
   flex: 1 1 0;
-  width: auto;
+  min-width: 0;
+}
+
+[data-chat-rail] .rail-row-meta {
+  flex: none;
+  white-space: nowrap;
+}
+
+[data-chat-rail] .rail-row-review {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+[data-chat-rail] .rail-plan-bar {
+  width: calc(100% - 32px);
+  height: 4px;
+  margin: 2px 16px 4px;
+}
+
+[data-chat-rail] .rail-plan-steps {
+  padding: 4px 16px 0;
+}
+
+[data-chat-rail] .rail-row-more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding-inline: 42px 16px;
+}
+
+[data-chat-rail] .rail-tree-empty,
+[data-chat-rail] .rail-tree-failure {
+  margin: 0;
+  padding: 8px 16px 0;
+}
+
+[data-chat-rail] .rail-tree-body {
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  [data-chat-rail] .rail-row,
+  [data-chat-rail] .rail-section-toggle,
+  [data-chat-rail] .rail-tab-quiet {
+    min-height: 44px;
+  }
 }
 
 .chat-crumb-path {
@@ -2652,145 +2884,22 @@ button.web-source-pill {
 }
 
 [data-chat-sidebar="drawer"] {
-  width: min(288px, 100%);
+  width: min(260px, 100%);
   max-width: none;
   gap: 0;
 }
-
-.chat-details-dock {
-  min-width: 0;
-  max-height: 46%;
-  flex: none;
-  overflow: auto;
+[data-chat-sidebar="drawer"][data-mode="inspector"] {
+  width: min(440px, 100%);
 }
 
-.chat-details-dock[data-full-height] {
-  flex: 1;
-  max-height: none;
-}
-
-.chat-details-dock .ui-disclosure-trigger {
-  padding-inline: 12px;
-}
-
-.chat-details-dock .ui-disclosure-body {
-  padding-inline: 8px;
-}
-
-.chat-details-files {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chat-details-files > li {
-  align-items: stretch;
-}
-
-.chat-details-files > li > button {
-  justify-content: flex-start;
-}
-
-.chat-details-context {
-  display: grid;
-  gap: 8px;
-  padding: 4px 4px 8px;
-}
-
-.chat-details-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-[data-chat-tree-select="agent"] {
-  height: auto;
-  min-height: 28px;
-  padding-block: 4px;
-  align-items: flex-start;
-}
-
-[data-chat-tree-select="agent"] > [data-slot="status-dot"] {
-  margin-top: 6px;
-}
-
-.chat-tree-row-label {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-}
-
-.chat-tree-row-detail {
-  display: block;
-}
-
-/* Task leaves: one 28px line under the agent that started them. */
 .chat-tree-leaf {
   position: relative;
 }
 
-[data-chat-tree-select="task"] {
-  gap: 6px;
-  padding-inline: 0 8px;
-}
-
-/* The 16px icon column every row keeps, so leaf titles line up with agents'. */
-.chat-tree-slot {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 20px;
-  color: var(--muted-foreground);
-}
-
-.chat-tree-slot > svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-}
-
-.chat-tree-slot > svg.chat-spin {
-  width: 12px;
-  height: 12px;
-}
-
-.chat-tree-leaf-title {
-  /* Basis 0: a long title ellipsizes inside the 288px rail instead of widening it. */
-  flex: 1 1 0;
-  min-width: 0;
-  text-align: start;
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-}
-
-.chat-tree-leaf-title[data-command] {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-}
-
-.chat-tree-suffix {
-  flex: none;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.chat-tree-suffix[data-clock] {
-  font-family: var(--font-mono);
-}
-
-.chat-tree-suffix[data-outcome] {
-  font-weight: 500;
-}
-
 [data-chat-tree-stop] {
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 4px;
+  inset-block-start: 1px;
+  inset-inline-end: 8px;
   visibility: hidden;
 }
 
@@ -2804,8 +2913,8 @@ button.web-source-pill {
   visibility: visible;
 }
 
-.chat-tree-leaf[data-can-stop]:hover .chat-tree-suffix,
-.chat-tree-leaf[data-can-stop]:focus-within .chat-tree-suffix {
+.chat-tree-leaf[data-can-stop]:hover .rail-row-meta,
+.chat-tree-leaf[data-can-stop]:focus-within .rail-row-meta {
   visibility: hidden;
 }
 
@@ -2813,64 +2922,9 @@ button.web-source-pill {
   [data-chat-tree-stop] {
     visibility: visible;
   }
-  .chat-tree-leaf[data-can-stop] .chat-tree-suffix {
+  .chat-tree-leaf[data-can-stop] .rail-row-meta {
     visibility: hidden;
   }
-}
-
-.chat-tree-leaf-failure {
-  margin: 0;
-  padding-inline: 38px 8px;
-}
-
-[data-chat-tree-more] {
-  width: 100%;
-  justify-content: flex-start;
-  padding-inline-start: 22px;
-}
-
-.chat-tree-empty {
-  margin: 0;
-  padding: 12px 8px 0 38px;
-}
-
-.chat-tree-owners,
-.chat-tree-flat {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chat-tree-owner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  margin-top: 8px;
-  padding-inline: 4px 8px;
-}
-
-.chat-tree-owners > li:first-child > .chat-tree-owner {
-  margin-top: 0;
-}
-
-.chat-tree-owner svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
-
-.chat-tree-pill {
-  flex: none;
-  height: 16px;
-  padding-inline: 4px;
-  border-radius: var(--radius-segment);
-  font-family: var(--font-mono);
-}
-
-/* Rows in the scroller draw the focus ring inside, so the edge never clips it. */
-.chat-tree-scroll :focus-visible {
-  outline-offset: -2px;
 }
 
 /* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
