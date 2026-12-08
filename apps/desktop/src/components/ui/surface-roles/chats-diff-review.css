@@ -1,0 +1,99 @@
+/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
+
+.diff-line-add {
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.diff-line-row:hover .diff-line-add,
+.diff-line-row:focus-within .diff-line-add,
+.diff-line-add:focus-visible,
+.diff-line-row[data-comment-open] .diff-line-add {
+  opacity: 1;
+}
+
+.diff-line-add:hover,
+.diff-line-row[data-comment-open] .diff-line-add {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.diff-comment-draft {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+
+.diff-comment-draft-head {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-comment-draft-input {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-border);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.diff-comment-draft-footer {
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.diff-review-thread {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+}
+
+.diff-review-comment + .diff-review-comment {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.diff-review-meta {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-review-body {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+
+.review-batch-bar {
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.review-batch-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
