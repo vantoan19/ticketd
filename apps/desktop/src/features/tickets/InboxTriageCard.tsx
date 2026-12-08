@@ -24,8 +24,15 @@ import {
 } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import {
+  Popover,
+  PopoverBody,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
+import { ofTotal } from "@/lib/format";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
@@ -37,11 +44,22 @@ import {
   matchesShortcut,
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
+import { reviewCheckSummary } from "./acceptance-section";
 import { Snooze } from "./Inbox";
 import { useInboxTriage } from "./inbox-triage-context";
 import { useInboxAttention } from "./use-inbox-attention";
+import { TicketNavigation } from "./navigation";
 import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
+import { RailRow } from "./RailSection";
+import { StatusIcon } from "./StatusIcon";
+import {
+  openBlockersLabel,
+  orderPrerequisiteBlockers,
+  reviewDoneButtonVariant,
+  unresolvedPrerequisiteBlockers,
+  type ReviewPrerequisite,
+} from "./use-ticket-review-decision";
 import {
   summarize,
   snoozeInstant,
@@ -52,6 +70,7 @@ import {
 export function InboxTriageCard() {
   const triage = useInboxTriage();
   const attention = useInboxAttention();
+  const openTicket = useContext(TicketNavigation);
   const editingHarness = useEditingHarness();
   const agentContext = useContext(AgentContext);
   const blocked = editingBlockedReason(useWorkspaceState());
@@ -142,6 +161,23 @@ export function InboxTriageCard() {
   }, [reference, evidenceAttempt]);
   const isReview = entry?.kind === "status" && entry.to_value === "In review";
   const isReminder = entry?.kind === "reminder";
+  const activeReview = Boolean(
+    isReview && !ticket?.trashed && ticket?.status === "In review",
+  );
+  const orderedBlockers = activeReview ? orderPrerequisiteBlockers(record) : [];
+  const openBlockers = activeReview
+    ? unresolvedPrerequisiteBlockers(record)
+    : [];
+  const openBlockerCount = openBlockers.length;
+  const summaryBrief =
+    isReview && shown.markdown
+      ? reviewCheckSummary(brief).summary.trim()
+      : brief;
+  const previewText = summaryBrief
+    ? shown.markdown
+      ? progressBrief(summaryBrief)
+      : summaryBrief
+    : "";
   // The one report of a write, with the Ticket the write returned.
   async function reload(returned?: Ticket) {
     attention?.reload();
@@ -313,18 +349,29 @@ export function InboxTriageCard() {
     <div className="inbox-triage-document" key={selection.entry.id}>
       <Card variant="triage" aria-label="Inbox triage" role="region">
         <div className="inbox-triage-card">
-          <div className="inbox-triage-context" data-slot="triage-context">
-            {harness && (
-              <HarnessMark harness={harness} name={agent ?? ""} decorative />
+          <div className="inbox-triage-header">
+            <div className="inbox-triage-context" data-slot="triage-context">
+              {harness && (
+                <HarnessMark harness={harness} name={agent ?? ""} decorative />
+              )}
+              <span>{agent ?? "Your reminder"}</span>
+              <span>
+                {isReview
+                  ? "moved this to In review"
+                  : "brought this Ticket to your attention"}
+              </span>
+              <span>·</span>
+              <Time value={entry?.timestamp ?? ""} />
+            </div>
+            {activeReview && openBlockerCount > 0 && (
+              <div className="inbox-triage-meta">
+                <InboxBlockersPopover
+                  blockers={orderedBlockers}
+                  openCount={openBlockerCount}
+                  onOpenTicket={openTicket}
+                />
+              </div>
             )}
-            <span>{agent ?? "Your reminder"}</span>
-            <span>
-              {isReview
-                ? "moved this to In review"
-                : "brought this Ticket to your attention"}
-            </span>
-            <span>·</span>
-            <Time value={entry?.timestamp ?? ""} />
           </div>
           {(!ticket || !reference) && (
             <p>
@@ -333,7 +380,14 @@ export function InboxTriageCard() {
             </p>
           )}
           {ready ? (
-            <p>{shown.markdown ? progressBrief(brief) : brief}</p>
+            previewText && (
+              <p
+                className="inbox-triage-summary"
+                data-review={isReview ? "" : undefined}
+              >
+                {previewText}
+              </p>
+            )
           ) : (
             <Skeleton className="mt-2 h-12 w-full" />
           )}
@@ -410,85 +464,144 @@ export function InboxTriageCard() {
             </p>
           )}
         </div>
-        <CardFooter
-          size="wide"
-          leading={
-            <Tooltip
-              content={blocked ?? (read ? "Mark unread" : "Mark read")}
-              shortcut={shortcutLabel("inbox-read")}
-            >
-              <span>
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  disabled={!!blocked || pending}
-                  aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
-                  onClick={() => mark(!read)}
+        <div className="inbox-triage-lip">
+          <CardFooter
+            size="wide"
+            leading={
+              <Tooltip
+                content={blocked ?? (read ? "Mark unread" : "Mark read")}
+                shortcut={shortcutLabel("inbox-read")}
+              >
+                <span>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    disabled={!!blocked || pending}
+                    aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
+                    onClick={() => mark(!read)}
+                  >
+                    {read ? (
+                      <Circle aria-hidden="true" />
+                    ) : (
+                      <Check aria-hidden="true" />
+                    )}
+                    {read ? "Mark unread" : "Mark read"}
+                    <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
+                  </Button>
+                </span>
+              </Tooltip>
+            }
+            trailing={
+              <>
+                <Snooze
+                  entry={{ reference: reference ?? "Chat" }}
+                  openRequest={snoozeRequest}
+                  snooze={remind}
+                  label={isReminder ? "Snooze" : "Remind"}
+                  disabled={!!reminderReason || pending}
+                  disabledReason={reminderReason}
+                />
+                <Tooltip
+                  content={ticketReason ?? "Reply on this Ticket"}
+                  shortcut={shortcutLabel("inbox-reply")}
                 >
-                  {read ? (
-                    <Circle aria-hidden="true" />
-                  ) : (
-                    <Check aria-hidden="true" />
-                  )}
-                  {read ? "Mark unread" : "Mark read"}
-                  <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
-                </Button>
-              </span>
-            </Tooltip>
-          }
-          trailing={
-            <>
-              <Snooze
-                entry={{ reference: reference ?? "Chat" }}
-                openRequest={snoozeRequest}
-                snooze={remind}
-                label={isReminder ? "Snooze" : "Remind"}
-                disabled={!!reminderReason || pending}
-                disabledReason={reminderReason}
-              />
-              <Tooltip
-                content={ticketReason ?? "Reply on this Ticket"}
-                shortcut={shortcutLabel("inbox-reply")}
-              >
-                <span>
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    disabled={!!ticketReason || pending}
-                    aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
-                    onClick={reply}
-                  >
-                    <MessageSquare aria-hidden="true" />
-                    Reply
-                    <ButtonKeyHint>
-                      {shortcutLabel("inbox-reply")}
-                    </ButtonKeyHint>
-                  </Button>
-                </span>
-              </Tooltip>
-              <Tooltip
-                content={primaryReason ?? primaryLabel}
-                shortcut={shortcutLabel(primaryShortcut)}
-              >
-                <span>
-                  <Button
-                    size="compact"
-                    aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
-                    disabled={pending || !!primaryReason}
-                    onClick={primary}
-                  >
-                    <PrimaryIcon aria-hidden="true" />
-                    {pending ? "Saving…" : primaryLabel}
-                    <ButtonKeyHint>
-                      {shortcutLabel(primaryShortcut)}
-                    </ButtonKeyHint>
-                  </Button>
-                </span>
-              </Tooltip>
-            </>
-          }
-        />
+                  <span>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={!!ticketReason || pending}
+                      aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
+                      onClick={reply}
+                    >
+                      <MessageSquare aria-hidden="true" />
+                      Reply
+                      <ButtonKeyHint>
+                        {shortcutLabel("inbox-reply")}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  content={
+                    primaryReason ??
+                    (activeReview && openBlockerCount > 0
+                      ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
+                      : primaryLabel)
+                  }
+                  shortcut={shortcutLabel(primaryShortcut)}
+                >
+                  <span>
+                    <Button
+                      size="compact"
+                      variant={
+                        isReview
+                          ? reviewDoneButtonVariant(openBlockerCount)
+                          : "default"
+                      }
+                      aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
+                      disabled={pending || !!primaryReason}
+                      onClick={primary}
+                    >
+                      <PrimaryIcon aria-hidden="true" />
+                      {pending ? "Saving…" : primaryLabel}
+                      <ButtonKeyHint>
+                        {shortcutLabel(primaryShortcut)}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+              </>
+            }
+          />
+        </div>
       </Card>
     </div>
+  );
+}
+
+function InboxBlockersPopover({
+  blockers,
+  openCount,
+  onOpenTicket,
+}: {
+  blockers: ReviewPrerequisite[];
+  openCount: number;
+  onOpenTicket: ((reference: string) => void) | null;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="attention" size="compact">
+          {openBlockersLabel(openCount)}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label="Blockers" variant="form-footer">
+        <PopoverBody>
+          <ul className="ticket-blockers-list">
+            {blockers.map((row) => (
+              <li key={row.reference} className="ticket-blocker-row">
+                <RailRow
+                  icon={<StatusIcon status={row.status} decorative />}
+                  disabled={!onOpenTicket}
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTicket?.(row.reference);
+                  }}
+                >
+                  <span>
+                    {row.reference} {row.title}
+                  </span>
+                  <span className="text-muted-foreground"> · {row.status}</span>
+                </RailRow>
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">
+            {ofTotal(openCount, blockers.length)} still open
+          </p>
+        </PopoverBody>
+      </PopoverContent>
+    </Popover>
   );
 }

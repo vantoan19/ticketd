@@ -1,12 +1,25 @@
-.ticket-decision-card.ui-card-well {
-  box-shadow: inset 0 0 0 1px var(--border);
+.ticket-decision-card.ui-card,
+.ticket-decision-card.ui-card-well,
+.ticket-decision-card.ui-card-well[data-working] {
+  border: 0;
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+  box-shadow: var(--well-ring), var(--shadow-tray);
 }
 
-.ticket-decision-card.ui-card-well[data-working] {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+.ticket-decision-sheet {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--sheet-ring), var(--shadow-sheet);
+}
+
+.ticket-decision-lip,
+.ticket-decision-lip > .ui-card-footer {
+  background: transparent;
   box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 
 .ticket-decision-title {
@@ -31,6 +44,7 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+
 .ticket-report-review-heading {
   color: var(--foreground);
   font-size: var(--text-meta);
@@ -41,7 +55,9 @@
 .ticket-report-meta .ui-button,
 .ticket-report-proof .ui-button,
 .ticket-review-ribbon-actions .ui-button,
-.ticket-decision-report .ui-clamp-toggle .ui-button {
+.ticket-report-toggle .ui-button,
+.ticket-open-checks-toggle .ui-button,
+.ticket-decision-lip [data-slot="button"] {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
@@ -51,10 +67,14 @@
   color: var(--foreground);
 }
 
+.ticket-meta-sep {
+  color: var(--muted-foreground);
+}
+
 .ticket-review-ribbon {
   background: var(--well);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
@@ -70,7 +90,21 @@
   font-weight: 500;
 }
 
-.ticket-decision-report .ui-clamp-toggle .ui-button {
+.ticket-decision-prose[data-clamped] {
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 28px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+.ticket-report-toggle .ui-button,
+.ticket-open-checks-toggle .ui-button {
   color: var(--muted-foreground);
 }
 

@@ -95,6 +95,28 @@
 .inbox-triage-document {
   animation: inbox-detail-enter var(--dur-2) var(--ease-out);
 }
+.inbox-triage-document .ui-card-triage {
+  border: 0;
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+  box-shadow: var(--well-ring), var(--shadow-tray);
+}
+.inbox-triage-card {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--sheet-ring), var(--shadow-sheet);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.inbox-triage-summary {
+  color: var(--foreground);
+  font-size: var(--text-preview);
+  line-height: var(--text-preview-line);
+}
+.inbox-triage-lip > .ui-card-footer {
+  background: transparent;
+  box-shadow: none;
+}
 .inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);

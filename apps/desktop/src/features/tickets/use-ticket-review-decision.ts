@@ -9,6 +9,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
+import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import { showsTrackedWork } from "./ticket-agent-state";
@@ -18,6 +19,41 @@ import {
   readTicketUpdateDraft,
   type TicketUpdateDraft,
 } from "./ticket-update-draft";
+
+export type ReviewPrerequisite = Ticket["prerequisites"][number];
+
+/** Shared unresolved prerequisite detection across Decision Card and Inbox Triage (`T-UB731`). */
+export function unresolvedPrerequisiteBlockers(
+  ticket: Pick<Ticket, "prerequisites"> | null | undefined,
+): ReviewPrerequisite[] {
+  return (ticket?.prerequisites ?? []).filter(
+    (blocker) => !blocker.trashed && blocker.unresolved,
+  );
+}
+
+/** Order unresolved blockers before resolved ones (excluding trashed blockers, matching TicketContextLine). */
+export function orderPrerequisiteBlockers(
+  ticket: Pick<Ticket, "prerequisites"> | null | undefined,
+): ReviewPrerequisite[] {
+  const visible = (ticket?.prerequisites ?? []).filter(
+    (blocker) => !blocker.trashed,
+  );
+  return [
+    ...visible.filter((blocker) => blocker.unresolved),
+    ...visible.filter((blocker) => !blocker.unresolved),
+  ];
+}
+
+/** Move to Done yields visual hierarchy to paper/outline when prerequisite blockers remain open. */
+export function reviewDoneButtonVariant(
+  openBlockerCount: number,
+): "outline" | "default" {
+  return openBlockerCount > 0 ? "outline" : "default";
+}
+
+export function openBlockersLabel(openBlockerCount: number): string {
+  return `${plural(openBlockerCount, "blocker")} still open`;
+}
 
 type ReviewQueue = readonly Pick<Ticket, "reference" | "status">[];
 export type ReadReviewQueue = (fresh?: boolean) => Promise<ReviewQueue>;

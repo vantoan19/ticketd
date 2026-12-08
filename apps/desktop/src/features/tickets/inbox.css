@@ -134,13 +134,45 @@
   width: 100%;
   margin-inline: auto;
   align-self: center;
-  padding: 24px 40px 0;
+  padding: 20px 40px 0;
+}
+.inbox-triage-document .ui-card-triage {
+  padding: 4px;
 }
 .inbox-triage-card {
-  padding: 16px 20px;
+  padding: 12px 14px;
+}
+.inbox-triage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.inbox-triage-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  flex-shrink: 0;
 }
 .inbox-triage-card > p {
   max-width: 64ch;
+}
+.inbox-triage-summary {
+  margin: 6px 0 0;
+  max-width: 64ch;
+}
+.inbox-triage-summary[data-review] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] {
+  padding: 6px 8px 4px 10px;
+  gap: 6px 12px;
 }
 .inbox-triage-document [data-slot="card-footer"] {
   gap: 8px;

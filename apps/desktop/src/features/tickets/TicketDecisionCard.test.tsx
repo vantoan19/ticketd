@@ -556,37 +556,108 @@ A paragraph without a checklist.`,
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
 });
 
-test("Show more expands a long report where the reviewer is reading", async () => {
-  latest = update(`First line.
+test("Show full report expands a 120px clamped multi-paragraph report", async () => {
+  latest = update(`First paragraph.
 
-Second line.
+Second paragraph.
 
-Third line.
+Third paragraph.
 
-Fourth line.
+Fourth paragraph.
 
-Fifth line.`);
-  // JSDOM does no layout. Supply a rendered height equivalent to five lines.
+Fifth paragraph.`);
+  // JSDOM does no layout. Supply a rendered height past the 120px clamp.
   const height = vi
     .spyOn(HTMLElement.prototype, "scrollHeight", "get")
-    .mockReturnValue(100);
+    .mockReturnValue(180);
   try {
     open();
     const card = within(
       await screen.findByRole("region", { name: "Ready for review" }),
     );
-    const more = await card.findByRole("button", { name: "Show more" });
+    const more = await card.findByRole("button", { name: "Show full report" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
+    const prose = document.querySelector(".ticket-decision-prose");
+    expect(prose?.hasAttribute("data-clamped")).toBe(true);
+    expect(prose?.hasAttribute("data-overflows")).toBe(true);
     fireEvent.click(more);
     expect(
       card
         .getByRole("button", { name: "Show less" })
         .getAttribute("aria-expanded"),
     ).toBe("true");
-    expect(card.getByText("Fifth line.")).toBeTruthy();
+    expect(prose?.hasAttribute("data-clamped")).toBe(false);
+    expect(card.getByText("Fifth paragraph.")).toBeTruthy();
   } finally {
     height.mockRestore();
   }
+});
+
+test("empty In progress tickets suppress the decision card when zero updates and no live agent or error exist", async () => {
+  latest = null;
+  ticket = { ...review, status: "In progress" };
+  open();
+  await screen.findByRole("heading", { name: review.title, level: 1 });
+  await waitFor(() =>
+    expect(
+      bridge.invoke.mock.calls.some(([command]) => command === "latest_update"),
+    ).toBe(true),
+  );
+  expect(
+    screen.queryByRole("region", {
+      name: /Ready for review|Latest update|Done|Working|Agents on this ticket/,
+    }),
+  ).toBeNull();
+  expect(screen.queryByText("No update yet")).toBeNull();
+});
+
+test("In progress ticket still renders the decision card when loading the update fails", async () => {
+  latest = null;
+  reportFailure = "failed";
+  ticket = { ...review, status: "In progress" };
+  open();
+  const card = within(
+    await screen.findByRole("region", { name: "Latest update" }),
+  );
+  expect(await card.findByText("Couldn't load the latest update")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("Open checks are deduplicated from report prose, capped at 2 inline, and expand on disclosure", async () => {
+  latest = update(`Implemented the capture guard.
+
+## Open checks
+
+- [ ] Rotate \`EU-West\` signing secret
+- [ ] Backfill \`settlement_locks\` index
+- [ ] Rotate \`EU-West\` signing secret
+- [ ] Verify canary latency in eu-west-1
+- [ ] Confirm alert threshold with SRE`);
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const list = within(await card.findByRole("list", { name: "Open checks" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(2);
+  expect(list.getByText("Rotate EU-West signing secret")).toBeTruthy();
+  expect(list.getByText("Backfill settlement_locks index")).toBeTruthy();
+  expect(card.queryByText("Verify canary latency in eu-west-1")).toBeNull();
+  // Deduplicated: not repeated inside the report prose.
+  expect(card.queryByRole("heading", { name: "Open checks" })).toBeNull();
+  expect(card.getAllByText("Rotate EU-West signing secret")).toHaveLength(1);
+
+  const toggle = card.getByRole("button", { name: "+2 more open checks" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(list.getAllByRole("listitem")).toHaveLength(4);
+  expect(list.getByText("Verify canary latency in eu-west-1")).toBeTruthy();
+  expect(list.getByText("Confirm alert threshold with SRE")).toBeTruthy();
+  expect(
+    card
+      .getByRole("button", { name: "Show fewer checks" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
 });
 
 test("a reviewer can inspect the linked artifact, exact revision and reported checks", async () => {
@@ -831,11 +902,11 @@ test("update proof leads with the pull request, then verification, then more evi
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "Evidence 4" }),
   );
-  expect(
-    screen
-      .getByRole("button", { name: /1 more/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  const evidenceSection = within(
+    screen.getByRole("region", { name: "Evidence" }),
+  );
+  expect(evidenceSection.getByText("Implementation branch")).toBeTruthy();
+  expect(evidenceSection.getByText("Merge commit")).toBeTruthy();
 });
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {
@@ -1244,6 +1315,60 @@ test("the review names open blockers and opens the same list as the context line
     blockers.getByRole("button", { name: /Waiting for artwork/ }),
   );
   expect(select).toHaveBeenCalledWith("T-KQ2");
+});
+
+test("Move to Done promotes from outline to solid primary once all prerequisite blockers are resolved", async () => {
+  const signal = fakeChangeSignal();
+  ticket = {
+    ...review,
+    prerequisites: [
+      {
+        reference: "T-KQ2",
+        title: "Waiting for artwork",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      },
+    ],
+  };
+  render(ticketView(vi.fn(), [ticket], async () => [ticket], null, signal));
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  expect(
+    card
+      .getByRole("button", { name: "Move to Done" })
+      .getAttribute("data-variant"),
+  ).toBe("outline");
+  expect(
+    card.getByRole("button", { name: "1 blocker still open" }),
+  ).toBeTruthy();
+
+  ticket = {
+    ...ticket,
+    prerequisites: [
+      {
+        ...ticket.prerequisites[0]!,
+        status: "Done",
+        unresolved: false,
+      },
+    ],
+  };
+  act(() => {
+    signal.change();
+  });
+
+  await waitFor(() =>
+    expect(
+      card
+        .getByRole("button", { name: "Move to Done" })
+        .getAttribute("data-variant"),
+    ).toBe("default"),
+  );
+  expect(
+    card.queryByRole("button", { name: "1 blocker still open" }),
+  ).toBeNull();
 });
 
 test("Send back keeps its draft after Escape and reopening, then sends and offers Undo", async () => {
@@ -1719,4 +1844,26 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
       "Restored T-KQ1 to In review. Chat delivery could not be confirmed.",
     ),
   ).toBeTruthy();
+});
+
+test("Decision card footer keeps both full and compact 1/2 acceptance labels and carries meta into Send back", async () => {
+  open();
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const acceptanceBtn = card.getByRole("button", { name: "Acceptance 1 of 2" });
+  expect(
+    acceptanceBtn.querySelector(".ticket-acceptance-long")?.textContent,
+  ).toBe("Acceptance 1 of 2");
+  expect(
+    acceptanceBtn.querySelector(".ticket-acceptance-short")?.textContent,
+  ).toBe("1/2");
+
+  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  const sendBackAcceptance = await card.findByRole("button", {
+    name: "Acceptance 1 of 2",
+  });
+  expect(
+    sendBackAcceptance.querySelector(".ticket-acceptance-short")?.textContent,
+  ).toBe("1/2");
 });

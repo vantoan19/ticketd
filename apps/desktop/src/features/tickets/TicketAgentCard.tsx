@@ -11,7 +11,6 @@ import {
 import { ArrowUpRight, History, LoaderCircle, X } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { Separator } from "@/components/ui/separator";
 import { Kbd } from "@/components/ui/kbd";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -139,26 +138,28 @@ export function TicketAgentCard({
       ) : (
         <>
           {state.kind === "working" ? (
-            <div
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-              className="ticket-agent-content"
-            >
-              {first ? (
-                <TicketAgentsLabel
-                  agents={state.agents}
-                  reference={reference}
-                />
-              ) : (
-                state.chat && (
-                  <WorkingChat key={state.chat.id} chat={state.chat} />
-                )
-              )}
+            <div className="ticket-decision-sheet">
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                className="ticket-agent-content"
+              >
+                {first ? (
+                  <TicketAgentsLabel
+                    agents={state.agents}
+                    reference={reference}
+                  />
+                ) : (
+                  state.chat && (
+                    <WorkingChat key={state.chat.id} chat={state.chat} />
+                  )
+                )}
+              </div>
             </div>
           ) : (
             state.kind !== "interrupted" && (
-              <>
+              <div className="ticket-decision-sheet">
                 <p className="ticket-decision-line ticket-decision-title">
                   <StatusDot tone="neutral" size={6} />
                   {state.kind === "silent"
@@ -170,10 +171,12 @@ export function TicketAgentCard({
                     ? "The turn is still running. Open Chat to see its last step."
                     : "The turn ended. Open Chat to see where it stopped."}
                 </p>
-              </>
+              </div>
             )
           )}
-          <div className="ticket-decision-row">{open}</div>
+          <div className="ticket-decision-lip">
+            <div className="ticket-decision-row">{open}</div>
+          </div>
         </>
       )}
     </div>
@@ -398,102 +401,107 @@ function TrackedWork({
   }
   return (
     <>
-      <div className="ticket-agent-content" role="status" aria-atomic="true">
-        <div className="ticket-decision-byline ticket-work-byline">
-          <span className="ticket-decision-line">
-            <HarnessMark
-              harness={agent.harness_id}
-              name={agent.harness_name}
-              decorative
-            />
-            <span className="text-foreground">{agentName(agent)}</span>
-            <span aria-hidden="true">·</span>
-            <Time value={agent.started_at} />
-          </span>
-          <span className="ticket-decision-line ticket-work-trailing">
-            {!interrupted && (
-              <LoaderCircle
-                className="size-3 motion-safe:animate-spin"
-                aria-hidden="true"
-              />
-            )}
-            {interrupted ? "Interrupted" : "Working"}
-          </span>
-        </div>
-        <p className="ticket-work-task">{work.task}</p>
-        <RecordOriginLine parts={[originLocation(work.origin)]} />
-        {work.unidentified_sub_agent && (
-          <p className="ticket-decision-byline">Sub-agent unidentified</p>
-        )}
-      </div>
-      <Separator />
-      <div className="ticket-decision-row">
-        <Button
-          variant="outline"
-          size="compact"
-          onClick={openChat}
-          aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
-        >
-          Open Chat
-          <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-        </Button>
-        {interrupted && (
-          <div className="ticket-decision-row ticket-work-trailing">
-            <Button
-              variant="ghost"
-              size="compact"
-              onClick={() => onOpenUpdate(activityId)}
-            >
-              <History data-icon="inline-start" aria-hidden="true" />
-              View Activity
-            </Button>
-            <IconButton
-              label="Dismiss"
-              size="icon-sm"
-              disabled={dismissing !== null}
-              onClick={() => void dismiss(work.id)}
-            >
-              <X aria-hidden="true" />
-            </IconButton>
-          </div>
-        )}
-      </div>
-      {others.map((other) => {
-        const ended = other.work?.state === "interrupted" && other.work;
-        return (
-          <div className="ticket-decision-row" key={other.id}>
-            <Button
-              variant="ghost"
-              size="compact"
-              onClick={() =>
-                requestChat(openAgentChat(agentTarget(other), reference, true))
-              }
-            >
+      <div className="ticket-decision-sheet">
+        <div className="ticket-agent-content" role="status" aria-atomic="true">
+          <div className="ticket-decision-byline ticket-work-byline">
+            <span className="ticket-decision-line">
               <HarnessMark
-                harness={other.harness_id}
-                name={other.harness_name}
+                harness={agent.harness_id}
+                name={agent.harness_name}
                 decorative
               />
-              {agentName(other)}
-            </Button>
-            <span className="ticket-decision-byline">
-              {ended && "Interrupted · "}
-              {other.work?.task ?? other.title}
+              <span className="text-foreground">{agentName(agent)}</span>
+              <span aria-hidden="true">·</span>
+              <Time value={agent.started_at} />
             </span>
-            {ended && (
+            <span className="ticket-decision-line ticket-work-trailing">
+              {!interrupted && (
+                <LoaderCircle
+                  className="size-3 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              {interrupted ? "Interrupted" : "Working"}
+            </span>
+          </div>
+          <p className="ticket-work-task">{work.task}</p>
+          <RecordOriginLine parts={[originLocation(work.origin)]} />
+          {work.unidentified_sub_agent && (
+            <p className="ticket-decision-byline">Sub-agent unidentified</p>
+          )}
+        </div>
+        {others.map((other) => {
+          const ended = other.work?.state === "interrupted" && other.work;
+          return (
+            <div className="ticket-decision-row" key={other.id}>
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() =>
+                  requestChat(
+                    openAgentChat(agentTarget(other), reference, true),
+                  )
+                }
+              >
+                <HarnessMark
+                  harness={other.harness_id}
+                  name={other.harness_name}
+                  decorative
+                />
+                {agentName(other)}
+              </Button>
+              <span className="ticket-decision-byline">
+                {ended && "Interrupted · "}
+                {other.work?.task ?? other.title}
+              </span>
+              {ended && (
+                <IconButton
+                  label={`Dismiss interrupted work by ${agentName(other)}`}
+                  className="ms-auto"
+                  size="icon-sm"
+                  disabled={dismissing !== null}
+                  onClick={() => void dismiss(ended.id)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="ticket-decision-lip">
+        <div className="ticket-decision-row">
+          <Button
+            variant="outline"
+            size="compact"
+            onClick={openChat}
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
+          >
+            Open Chat
+            <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+          </Button>
+          {interrupted && (
+            <div className="ticket-decision-row ticket-work-trailing">
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => onOpenUpdate(activityId)}
+              >
+                <History data-icon="inline-start" aria-hidden="true" />
+                View Activity
+              </Button>
               <IconButton
-                label={`Dismiss interrupted work by ${agentName(other)}`}
-                className="ms-auto"
+                label="Dismiss"
                 size="icon-sm"
                 disabled={dismissing !== null}
-                onClick={() => void dismiss(ended.id)}
+                onClick={() => void dismiss(work.id)}
               >
                 <X aria-hidden="true" />
               </IconButton>
-            )}
-          </div>
-        );
-      })}
+            </div>
+          )}
+        </div>
+      </div>
     </>
   );
 }
@@ -659,8 +667,10 @@ function AgentRequest({
     </ApprovalChoices>
   ) : (
     <>
-      {announcement}
-      <div className="ticket-decision-row">{actions}</div>
+      <div className="ticket-decision-sheet">{announcement}</div>
+      <div className="ticket-decision-lip">
+        <div className="ticket-decision-row">{actions}</div>
+      </div>
     </>
   );
 }
@@ -730,49 +740,55 @@ function ApprovalChoices({
   };
   return (
     <div className="ticket-agent-content" onKeyDown={onKey}>
-      {announcement}
-      {failure === "refused" && (
-        <p role="status" className="ticket-decision-byline">
-          Answer not sent · Pick again to retry
-        </p>
-      )}
-      <div className="ticket-decision-row ticket-approval-choices">
-        {request.options.map((option, index) => {
-          const warningId = option.warning ? `${choiceId}-${index}` : undefined;
-          return (
-            <div
-              className="grid min-w-0 justify-items-start gap-1"
-              key={option.id}
-            >
-              <Button
-                type="button"
-                size="compact"
-                variant="outline"
-                disabled={
-                  deliveryUnknown || (picked !== null && picked !== option.id)
-                }
-                busy={!deliveryUnknown && picked === option.id}
-                onClick={() => pick(option.id)}
-                aria-keyshortcuts={index < 3 ? String(index + 1) : undefined}
-                aria-describedby={warningId}
+      <div className="ticket-decision-sheet">
+        {announcement}
+        {failure === "refused" && (
+          <p role="status" className="ticket-decision-byline">
+            Answer not sent · Pick again to retry
+          </p>
+        )}
+      </div>
+      <div className="ticket-decision-lip">
+        <div className="ticket-decision-row ticket-approval-choices">
+          {request.options.map((option, index) => {
+            const warningId = option.warning
+              ? `${choiceId}-${index}`
+              : undefined;
+            return (
+              <div
+                className="grid min-w-0 justify-items-start gap-1"
+                key={option.id}
               >
-                {option.label === "Allow for this session"
-                  ? "Allow in this Chat"
-                  : option.label}
-                {index < 3 && <Kbd aria-hidden="true">{index + 1}</Kbd>}
-              </Button>
-              {option.warning && (
-                <p
-                  id={warningId}
-                  className="ticket-decision-byline max-w-40 whitespace-pre-wrap wrap-anywhere"
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={
+                    deliveryUnknown || (picked !== null && picked !== option.id)
+                  }
+                  busy={!deliveryUnknown && picked === option.id}
+                  onClick={() => pick(option.id)}
+                  aria-keyshortcuts={index < 3 ? String(index + 1) : undefined}
+                  aria-describedby={warningId}
                 >
-                  {option.warning}
-                </p>
-              )}
-            </div>
-          );
-        })}
-        {children}
+                  {option.label === "Allow for this session"
+                    ? "Allow in this Chat"
+                    : option.label}
+                  {index < 3 && <Kbd aria-hidden="true">{index + 1}</Kbd>}
+                </Button>
+                {option.warning && (
+                  <p
+                    id={warningId}
+                    className="ticket-decision-byline max-w-40 whitespace-pre-wrap wrap-anywhere"
+                  >
+                    {option.warning}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+          {children}
+        </div>
       </div>
     </div>
   );

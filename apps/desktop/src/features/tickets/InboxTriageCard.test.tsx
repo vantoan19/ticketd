@@ -4,17 +4,21 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { LatestUpdate } from "@/lib/api/progress";
 import type { Ticket } from "@/lib/api/client";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { InboxTriageCard } from "./InboxTriageCard";
 import {
   InboxTriageContext,
   type TriageSelection,
 } from "./inbox-triage-context";
+import { TicketNavigation } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { Entry } from "./inboxModel";
 import { onTicketUpdate } from "./activity-composer-request";
@@ -63,7 +67,11 @@ const entry = (over: Partial<Entry>): Entry => ({
   ...over,
 });
 
-function card(selected: Entry, record: Ticket): ReactNode {
+function card(
+  selected: Entry,
+  record: Ticket,
+  update: LatestUpdate | null = null,
+): ReactNode {
   const selection: TriageSelection = { kind: "entry", entry: selected };
   return (
     <TestReads primed={{ ticket: record }}>
@@ -74,7 +82,7 @@ function card(selected: Entry, record: Ticket): ReactNode {
           ready: true,
           state: null,
           reportUnknownAnswer: () => {},
-          update: null,
+          update,
         }}
       >
         <InboxTriageContext
@@ -284,4 +292,149 @@ test("an already-resolved review disables Move to Done while keeping Reply and M
     (screen.getByRole("button", { name: "Mark read" }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
+});
+
+test("T-UB731: In review entry with unresolved prerequisite blockers renders Move to Done as outline with a Blocker popover and promotes once resolved", async () => {
+  const signal = fakeChangeSignal();
+  const openTicket = vi.fn();
+  const blockedTicket = ticket(false, {
+    status: "In review",
+    prerequisites: [
+      {
+        reference: "T-KQ2",
+        title: "Fix blocker first",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      },
+      {
+        reference: "T-KQ3",
+        title: "Already merged",
+        status: "Done",
+        trashed: false,
+        unresolved: false,
+      },
+    ],
+  });
+  let currentTicket: Ticket = blockedTicket;
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "show_ticket" ? currentTicket : [],
+  );
+  const reviewEntry = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+  });
+
+  render(
+    <TestReads primed={{ ticket: blockedTicket }} signal={signal}>
+      <TicketNavigation value={openTicket}>
+        <AgentContext
+          value={{
+            reference: blockedTicket.reference,
+            openedWithCard: false,
+            ready: true,
+            state: null,
+            reportUnknownAnswer: () => {},
+            update: null,
+          }}
+        >
+          <InboxTriageContext
+            value={{
+              selection: { kind: "entry", entry: reviewEntry },
+              line: { show: () => {}, dismiss: () => {} },
+              chatId: null,
+              position: null,
+              setPosition: () => {},
+              adjacent: () => {},
+              registerWalk: () => {},
+              choose: () => {},
+            }}
+          >
+            <InboxTriageCard />
+          </InboxTriageContext>
+        </AgentContext>
+      </TicketNavigation>
+    </TestReads>,
+  );
+
+  const done = await screen.findByRole("button", { name: "Move to Done" });
+  expect(done.getAttribute("data-variant")).toBe("outline");
+  expect((done as HTMLButtonElement).disabled).toBe(false);
+
+  const blockerBtn = screen.getByRole("button", {
+    name: "1 blocker still open",
+  });
+  expect(blockerBtn.getAttribute("data-variant")).toBe("attention");
+  fireEvent.click(blockerBtn);
+
+  const blockersDialog = within(
+    await screen.findByRole("dialog", { name: "Blockers" }),
+  );
+  expect(blockersDialog.getByText("1 of 2 still open")).toBeTruthy();
+  fireEvent.click(
+    blockersDialog.getByRole("button", { name: /Fix blocker first/ }),
+  );
+  expect(openTicket).toHaveBeenCalledWith("T-KQ2");
+
+  // Resolving all prerequisites live-promotes Move to Done to primary ink and removes the warning trigger.
+  currentTicket = {
+    ...blockedTicket,
+    prerequisites: blockedTicket.prerequisites.map((blocker) => ({
+      ...blocker,
+      status: "Done",
+      unresolved: false,
+    })),
+  };
+  await act(async () => {
+    signal.change();
+  });
+
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Move to Done" })
+        .getAttribute("data-variant"),
+    ).toBe("default"),
+  );
+  expect(
+    screen.queryByRole("button", { name: "1 blocker still open" }),
+  ).toBeNull();
+});
+
+test("6D slim review triage strips Open checks prose from the preview summary", async () => {
+  bridge.invoke.mockResolvedValue([]);
+
+  render(
+    card(
+      entry({
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+      }),
+      ticket(false, { status: "In review" }),
+      {
+        activity_id: "upd-open-checks",
+        brief: {
+          text: [
+            "Implemented the tray framing and focus ring.",
+            "",
+            "## Open checks",
+            "",
+            "- [ ] Verify macOS build",
+          ].join("\n"),
+          truncated: false,
+        },
+        reported_at: "2026-11-28T03:00:00Z",
+        updated_at: "2026-11-28T03:00:00Z",
+        editing_agent: "codex",
+        supporting_document_id: null,
+      },
+    ),
+  );
+
+  expect(
+    await screen.findByText(/Implemented the tray framing and focus ring\./),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Verify macOS build/)).toBeNull();
 });

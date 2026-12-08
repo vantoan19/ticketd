@@ -501,10 +501,26 @@ test("R opens the full ticket's update composer when the board peek has no Reply
 
 test("R recovers a card reply after the ticket leaves and returns to In progress", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
-  const active = ticket(2, "In progress");
+  const active: Ticket = {
+    ...ticket(2, "In progress"),
+    progress_summary: {
+      activity_id: "active-work-2",
+      brief: { text: "Implementing board reply retention", truncated: false },
+      reported_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      editing_agent: "claude",
+      supporting_document_id: null,
+    },
+  };
   saved = [active];
   const fallback = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "latest_update") {
+      const ref = (args as { reference?: string } | undefined)?.reference;
+      return (
+        saved.find((item) => item.reference === ref)?.progress_summary ?? null
+      );
+    }
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {

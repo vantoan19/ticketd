@@ -1,6 +1,5 @@
-import type { Ref } from "react";
-import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
+import type { ReactNode, Ref } from "react";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ariaKeyShortcuts,
@@ -12,6 +11,7 @@ export function TicketSendBackForm({
   field,
   brief,
   sourceName,
+  meta,
   pending,
   disabled,
   onChange,
@@ -21,6 +21,7 @@ export function TicketSendBackForm({
   field: Ref<HTMLTextAreaElement>;
   brief: string;
   sourceName: string | undefined;
+  meta?: ReactNode;
   pending: boolean;
   disabled: boolean;
   onChange: (brief: string) => void;
@@ -57,36 +58,45 @@ export function TicketSendBackForm({
         readOnly={pending}
         onChange={(event) => onChange(event.target.value)}
       />
-      <div className="ticket-decision-row">
-        <Button
-          type="submit"
-          size="compact"
-          disabled={disabled || !brief.trim()}
-          busy={pending}
-          aria-keyshortcuts={ariaKeyShortcuts("ticket-review-send-back-submit")}
-        >
-          Send back
-          <Kbd aria-hidden="true">
-            {shortcutLabel("ticket-review-send-back-submit")}
-          </Kbd>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          disabled={pending}
-          onClick={onCancel}
-          aria-keyshortcuts="Escape"
-        >
-          Cancel <Kbd aria-hidden="true">Esc</Kbd>
-        </Button>
-        <span className="ticket-decision-byline">
-          Moves the ticket to In progress
-        </span>
+      <div className="ticket-decision-row ticket-review-form-actions">
+        <div className="ticket-review-form-leading">
+          {meta && <div className="ticket-review-meta">{meta}</div>}
+          <span className="ticket-decision-byline">
+            Moves the ticket to In progress
+          </span>
+          {sourceName && (
+            <span className="ticket-decision-byline">
+              Not posted to {sourceName}
+            </span>
+          )}
+        </div>
+        <div className="ticket-review-form-buttons">
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            disabled={pending}
+            onClick={onCancel}
+            aria-keyshortcuts="Escape"
+          >
+            Cancel <ButtonKeyHint>Esc</ButtonKeyHint>
+          </Button>
+          <Button
+            type="submit"
+            size="compact"
+            disabled={disabled || !brief.trim()}
+            busy={pending}
+            aria-keyshortcuts={ariaKeyShortcuts(
+              "ticket-review-send-back-submit",
+            )}
+          >
+            Send back
+            <ButtonKeyHint>
+              {shortcutLabel("ticket-review-send-back-submit")}
+            </ButtonKeyHint>
+          </Button>
+        </div>
       </div>
-      {sourceName && (
-        <p className="ticket-decision-byline">Not posted to {sourceName}</p>
-      )}
     </form>
   );
 }
