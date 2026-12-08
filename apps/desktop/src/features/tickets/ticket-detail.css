@@ -193,7 +193,9 @@
   height: 14px;
 }
 .ticket-rail-subtickets-trigger {
-  display: contents;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;
