@@ -6,7 +6,7 @@ import {
 } from "@/features/markdown/MarkdownDocument";
 import { chatImageSource, useChatClient } from "./client";
 import { ChatFilesContext, localChatImagePath } from "./files";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 
 function LocalChatImage({
   chatId,
@@ -95,10 +95,7 @@ export function ChatMarkdown({
     [chatId, folder, onOpen],
   );
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, _line, opener) => {
-      const title = path.split(/[/\\]/).at(-1) || path;
-      onOpen({ kind: "diff", title, path }, opener);
-    },
+    (path, line, opener) => openFileLineTarget(path, line, onOpen, opener),
     [onOpen],
   );
   return (

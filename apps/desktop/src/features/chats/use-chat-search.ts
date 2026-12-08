@@ -16,6 +16,7 @@ import {
   moveMatch,
   type ChatSearchMatch,
 } from "./chat-transcript-tools";
+import { useTranscriptDetail } from "./transcript-detail";
 import "./chat-transcript-tools.css";
 
 export type ChatSearch = { query: string; active: ChatSearchMatch | undefined };
@@ -25,7 +26,9 @@ export function useChatSearch(
   parts: readonly TranscriptPart[] | undefined,
   chat: ChatState | undefined,
   enabled: boolean,
+  inSubAgent = false,
 ) {
+  const density = useTranscriptDetail();
   const [query, setQuery] = useState<string | null>(null);
   const [chosen, setChosen] = useState<ChatSearchMatch>();
   const input = useRef<HTMLInputElement>(null);
@@ -35,9 +38,12 @@ export function useChatSearch(
   const matches = useMemo(
     () =>
       query && chat && parts
-        ? findChatMatches(parts, query, chat.links, chat.harness.name)
+        ? findChatMatches(parts, query, chat.links, chat.harness.name, {
+            density,
+            inSubAgent,
+          })
         : [],
-    [parts, query, chat],
+    [parts, query, chat, density, inSubAgent],
   );
   const index = Math.max(
     0,

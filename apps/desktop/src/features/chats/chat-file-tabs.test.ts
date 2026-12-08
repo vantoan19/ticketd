@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createChatFileTabs } from "./chat-file-tabs";
+import { createChatFileTabs, openFileLineTarget } from "./chat-file-tabs";
 
 test("each Chat keeps its open files while the person moves between conversations", () => {
   const tabs = createChatFileTabs();
@@ -23,5 +23,78 @@ test("each Chat keeps its open files while the person moves between conversation
   main.select(key);
   main.close(key);
   expect(main.snapshot()).toEqual({ open: [], active: null });
+  stop();
+});
+
+test("openFileLineTarget reuses the diff tab across line jumps and increments jumpId even when already active", () => {
+  const tabs = createChatFileTabs().forChat("chat-a");
+  const changed = vi.fn();
+  const stop = tabs.subscribe(changed);
+  const opener = { tagName: "BUTTON" } as unknown as HTMLElement;
+  const openedWith: Parameters<Parameters<typeof openFileLineTarget>[2]>[] = [];
+  const open = (
+    target: Parameters<Parameters<typeof openFileLineTarget>[2]>[0],
+    el?: HTMLElement,
+  ) => {
+    openedWith.push([target, el]);
+    tabs.open(target);
+  };
+
+  openFileLineTarget("src/auth/tokens.ts", 42, open, opener);
+  expect(openedWith[0]).toEqual([
+    { kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts", line: 42 },
+    opener,
+  ]);
+  const firstKey = tabs.snapshot().active;
+  expect(tabs.snapshot().open).toEqual([
+    {
+      key: firstKey,
+      kind: "diff",
+      title: "tokens.ts",
+      path: "src/auth/tokens.ts",
+      line: 42,
+      jumpId: 1,
+    },
+  ]);
+
+  openFileLineTarget("src/auth/tokens.ts", 88, open, opener);
+  expect(tabs.snapshot().active).toBe(firstKey);
+  expect(tabs.snapshot().open).toEqual([
+    {
+      key: firstKey,
+      kind: "diff",
+      title: "tokens.ts",
+      path: "src/auth/tokens.ts",
+      line: 88,
+      jumpId: 2,
+    },
+  ]);
+
+  openFileLineTarget("src/auth/tokens.ts", 88, open, opener);
+  expect(tabs.snapshot().open).toEqual([
+    {
+      key: firstKey,
+      kind: "diff",
+      title: "tokens.ts",
+      path: "src/auth/tokens.ts",
+      line: 88,
+      jumpId: 3,
+    },
+  ]);
+  expect(changed).toHaveBeenCalledTimes(3);
+
+  tabs.open({ kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts" });
+  expect(tabs.snapshot().open).toEqual([
+    {
+      key: firstKey,
+      kind: "diff",
+      title: "tokens.ts",
+      path: "src/auth/tokens.ts",
+    },
+  ]);
+  expect(changed).toHaveBeenCalledTimes(4);
+  tabs.open({ kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts" });
+  expect(changed).toHaveBeenCalledTimes(4);
+
   stop();
 });

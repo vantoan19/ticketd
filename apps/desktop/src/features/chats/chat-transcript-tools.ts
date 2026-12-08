@@ -17,10 +17,12 @@ import {
   receiptLine,
   recordNamer,
   stepWords,
+  stopMarkerText,
   type TranscriptPart,
   type TurnRow,
-  type ViewStep,
 } from "./model";
+import { isContextInjectionStep } from "./stretch";
+import type { TranscriptDetail } from "./transcript-detail";
 
 export type ChatSearchMatch = {
   anchor: string;
@@ -66,20 +68,7 @@ function searchPattern(query: string) {
   );
 }
 
-const CONTEXT_INJECTION_PATTERN =
-  /context[_\s-]?inject(?:ion|ed|ing)?|inject(?:ed|ing)\s+(?:workspace\s+|harness\s+|system\s+)?context|frozen\s+workflow\s+guide/i;
-
-/** Internal context-injection and plan bookkeeping steps never count toward user tool totals. */
-export function isContextInjectionStep(step: ViewStep): boolean {
-  if (step.variant === "plan") return true;
-  if (step.kind !== "other") return false;
-  return (
-    CONTEXT_INJECTION_PATTERN.test(step.target) ||
-    Boolean(
-      step.description && CONTEXT_INJECTION_PATTERN.test(step.description),
-    )
-  );
-}
+export { isContextInjectionStep } from "./stretch";
 
 /** Count visible tool steps in a turn while excluding internal context-injection rows. */
 export function visibleStepCount(rows: readonly TurnRow[]): number {
@@ -88,16 +77,23 @@ export function visibleStepCount(rows: readonly TurnRow[]): number {
   ).length;
 }
 
-function recordText(change: RecordChange) {
+function recordText(change: RecordChange, includeArticle = true) {
   switch (change.kind) {
     case "status":
       return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to}`;
     case "update":
       return `Posted an update on ${change.reference}${goneWords(change.gone)}`;
     case "document":
-      return `Created the Document ${change.title}${goneWords(change.gone)}`;
+      return `Created ${includeArticle ? "the Document " : ""}${change.title}${goneWords(change.gone)}`;
   }
 }
+
+export type FindChatMatchesOptions = {
+  density?: TranscriptDetail | undefined;
+  inSubAgent?: boolean | undefined;
+};
+
+const SHOWN_RECEIPT_CHANGES = 2;
 
 /** Loaded transcript order, including Steps and progress currently behind folds. */
 export function findChatMatches(
@@ -105,8 +101,11 @@ export function findChatMatches(
   query: string,
   links: LinkedRecord[],
   harness: string,
+  options?: FindChatMatchesOptions,
 ): ChatSearchMatch[] {
   if (!query.trim()) return [];
+  const density = options?.density ?? "standard";
+  const inSubAgent = options?.inSubAgent ?? false;
   const pattern = searchPattern(query);
   const matches: ChatSearchMatch[] = [];
   const name = recordNamer(links);
@@ -137,9 +136,15 @@ export function findChatMatches(
       }
     }
   };
-  const rowMatches = (row: TurnRow, turn: string, stretch?: string) => {
+  const rowMatches = (
+    row: TurnRow,
+    turn: string,
+    stretch?: string,
+    shownReceiptCounts?: Map<string, number>,
+  ) => {
     const target = { anchor: row.key, turn, ...(stretch && { stretch }) };
     if (row.kind === "step") {
+      if (density !== "verbose" && isContextInjectionStep(row.step)) return;
       const words = stepWords(row.step, name);
       const label = partsText(
         words.parts.map((part) => {
@@ -160,7 +165,13 @@ export function findChatMatches(
       });
     }
     if (row.kind === "record") {
-      add(recordText(row.change), {
+      const text = recordText(row.change, true);
+      const remaining = shownReceiptCounts?.get(text) ?? 0;
+      if (remaining > 0) {
+        shownReceiptCounts?.set(text, remaining - 1);
+        return;
+      }
+      add(text, {
         anchor: `record:${row.key}`,
         turn,
         ...(stretch && { stretch }),
@@ -177,26 +188,46 @@ export function findChatMatches(
       if (item.kind === "response") add(replyText(item), { anchor: item.id });
       if (item.kind === "marker") {
         if (item.reason === "warning") addWarnings([item], item.id);
-        else add(markerText(item, harness, false), { anchor: item.id });
+        else {
+          add(stopMarkerText(item, harness, false, inSubAgent), {
+            anchor: item.id,
+          });
+        }
       }
     } else if (part.kind === "turn") {
       const { turn } = part;
+      const shownChanges =
+        !turn.live && turn.changes.length > 0
+          ? turn.changes.slice(0, SHOWN_RECEIPT_CHANGES)
+          : [];
+      const shownReceiptCounts = new Map<string, number>();
+      for (const change of shownChanges) {
+        const key = recordText(change, true);
+        shownReceiptCounts.set(key, (shownReceiptCounts.get(key) ?? 0) + 1);
+      }
       for (const block of turn.blocks) {
         if (block.kind === "stretch") {
-          for (const row of block.rows) rowMatches(row, turn.key, block.key);
-        } else rowMatches(block, turn.key);
+          for (const row of block.rows)
+            rowMatches(row, turn.key, block.key, shownReceiptCounts);
+        } else rowMatches(block, turn.key, undefined, shownReceiptCounts);
       }
       if (turn.final) add(replyText(turn.final), { anchor: turn.final.id });
       if (turn.marker) {
         add(
-          markerText(
+          stopMarkerText(
             turn.marker,
             harness,
             failureMarkerMatches(turn.marker, turn.final?.text),
+            inSubAgent,
           ),
           { anchor: turn.marker.id },
         );
       }
+      shownChanges.forEach((change, index) => {
+        add(recordText(change, false), {
+          anchor: `receipt-change:${turn.key}:${index}`,
+        });
+      });
     }
   }
   return matches;

@@ -6,6 +6,7 @@ import {
 } from "@/lib/api/describe-failure";
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -64,6 +65,10 @@ import {
 type Queued = ChatState["queue"][number];
 
 type RequestFocus = boolean | number | (() => boolean);
+export type RequestFocusTarget = {
+  id: string;
+  n?: number | undefined;
+} | null;
 type ApprovalHeading = { label: string; actions: ReactNode };
 
 type IndexedOption = {
@@ -115,6 +120,7 @@ function Request({
   count,
   onStep,
   restorePagerFocus = null,
+  onPagerFocusRestored,
   onAnswer,
   onLeave,
   onAnswered,
@@ -134,6 +140,7 @@ function Request({
   count: number;
   onStep?: (direction: "prev" | "next", byKeyboard: boolean) => void;
   restorePagerFocus?: "prev" | "next" | null;
+  onPagerFocusRestored?: (requestId: string) => void;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
   /** In a sub-agent, the approval shares the compact footer status row. */
@@ -165,14 +172,15 @@ function Request({
   useLayoutEffect(() => {
     if (!restorePagerFocus) return;
     if (
-      document.activeElement !== document.body &&
-      document.activeElement !== null
-    )
-      return;
-    const button =
-      restorePagerFocus === "prev" ? prevButton.current : nextButton.current;
-    button?.focus({ preventScroll: true });
-  }, [restorePagerFocus]);
+      document.activeElement === document.body ||
+      document.activeElement === null
+    ) {
+      const button =
+        restorePagerFocus === "prev" ? prevButton.current : nextButton.current;
+      button?.focus({ preventScroll: true });
+    }
+    onPagerFocusRestored?.(request.id);
+  }, [restorePagerFocus, onPagerFocusRestored, request.id]);
   const sending = answerDraft?.pending ?? null;
   const text = answerDraft?.text ?? "";
   const [error, setError] = useState<FailureDescription | null>(null);
@@ -750,6 +758,7 @@ export function ActivityDock({
   onAnswer,
   composerQuestion,
   answerDraft,
+  answerDrafts,
   questionDrafts,
   onLeave,
   onAnswered,
@@ -761,12 +770,15 @@ export function ActivityDock({
   onReorder,
   onResume,
   showQueue = true,
-  focusRequest = false,
+  focusTarget = null,
+  focusFirst = false,
   approvalHeading,
 }: {
   chat: ChatState;
-  /** Focuses the request title. A callback checks whether to focus once mounted. */
-  focusRequest?: RequestFocus;
+  /** Targets a specific pending request to select and focus its title once. */
+  focusTarget?: RequestFocusTarget;
+  /** Focuses the fallback first request title when no paged request is selected. */
+  focusFirst?: RequestFocus;
   approvalHeading?: ApprovalHeading;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
@@ -785,6 +797,7 @@ export function ActivityDock({
   onAnswer: (requestId: string, answer: RequestAnswer) => Promise<void | false>;
   composerQuestion?: string | undefined;
   answerDraft?: AnswerDraft | undefined;
+  answerDrafts?: ReadonlyMap<string, AnswerDraft> | undefined;
   questionDrafts: QuestionDrafts;
   onLeave: () => void;
   onAnswered?: (requestId: string, origin: Element | null) => void;
@@ -797,15 +810,27 @@ export function ActivityDock({
   onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume?: () => void;
 }) {
-  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
-    null,
-  );
+  const [selection, setSelection] = useState<{
+    selectedId: string | null;
+    targetKey: string | null;
+  }>({ selectedId: null, targetKey: null });
   const [pagerFocus, setPagerFocus] = useState<{
     id: string;
     dir: "prev" | "next";
   } | null>(null);
-  const selectedIndex = selectedRequestId
-    ? requests.findIndex((item) => item.id === selectedRequestId)
+  const targetKey = focusTarget
+    ? `${focusTarget.id}:${focusTarget.n ?? ""}`
+    : null;
+  const matchingTarget = focusTarget
+    ? requests.find((item) => item.id === focusTarget.id)
+    : undefined;
+  const targetActive =
+    Boolean(matchingTarget) && selection.targetKey !== targetKey;
+  const resolvedSelectedId = targetActive
+    ? (matchingTarget?.id ?? null)
+    : selection.selectedId;
+  const selectedIndex = resolvedSelectedId
+    ? requests.findIndex((item) => item.id === resolvedSelectedId)
     : -1;
   const activeIndex = selectedIndex >= 0 ? selectedIndex : 0;
   const request = requests[activeIndex];
@@ -816,12 +841,36 @@ export function ActivityDock({
     const next = requests[nextIndex];
     if (!next) return;
     setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
-    setSelectedRequestId(next.id);
+    setSelection({ selectedId: next.id, targetKey });
   };
+  const clearPagerFocus = useCallback((id: string) => {
+    setPagerFocus((current) => (current?.id === id ? null : current));
+  }, []);
+  const focusTitle: RequestFocus = targetActive
+    ? matchingTarget && focusTarget?.n !== undefined
+      ? focusTarget.n
+      : true
+    : pagerFocus || selectedIndex >= 0
+      ? false
+      : focusFirst;
+  const activeDraft = request
+    ? (answerDrafts?.get(request.id) ?? answerDraft)
+    : undefined;
+  const announcement =
+    requests.length > 1 && request
+      ? `${activeIndex + 1} of ${requests.length}: ${requestLabel(
+          request,
+          undefined,
+          asker ? requestAskerTitle(request, asker.agents) : undefined,
+        )}`
+      : "";
   // Always drawn (empty it takes no room): a request or the queue that leaves
   // fades out here while the tray closes its space (DockSlot).
   return (
     <div ref={dockRef} className="chat-activity">
+      <div className="sr-only" aria-live="polite">
+        {announcement}
+      </div>
       {lead}
       {/* One request at a time: the next waits for the answered one to leave. */}
       <Presence initial={false} mode="wait">
@@ -835,15 +884,16 @@ export function ActivityDock({
             restorePagerFocus={
               pagerFocus?.id === request.id ? pagerFocus.dir : null
             }
+            onPagerFocusRestored={clearPagerFocus}
             onAnswer={(answer) => onAnswer(request.id, answer)}
             answerInComposer={composerQuestion === request.id}
-            answerDraft={answerDraft}
+            answerDraft={activeDraft}
             questionDrafts={questionDrafts}
             onLeave={onLeave}
             {...(onAnswered && { onAnswered })}
             name={recordNamer(chat.links)}
             {...(asker && { asker })}
-            focusTitle={focusRequest}
+            focusTitle={focusTitle}
             {...(approvalHeading && { approvalHeading })}
           />
         )}

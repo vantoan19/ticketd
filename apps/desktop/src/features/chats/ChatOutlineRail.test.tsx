@@ -75,9 +75,20 @@ test("uses soft DESIGN.md §8 resting tick tokens and keeps gutter clear of stre
     join(__dirname, "chat-transcript-tools.css"),
     "utf8",
   );
-  expect(toolsCss).toContain("background: var(--track)");
-  expect(toolsCss).toContain("background: var(--control-boundary)");
-  expect(toolsCss).toContain("background: var(--foreground)");
+  expect(toolsCss).toContain(
+    '@import "../../components/ui/surface-roles/chats-transcript-tools.css"',
+  );
+
+  const toolsRoleCss = readFileSync(
+    join(
+      __dirname,
+      "../../components/ui/surface-roles/chats-transcript-tools.css",
+    ),
+    "utf8",
+  );
+  expect(toolsRoleCss).toContain("background: var(--track)");
+  expect(toolsRoleCss).toContain("background: var(--control-boundary)");
+  expect(toolsRoleCss).toContain("background: var(--foreground)");
 
   const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8");
   expect(chatsCss).toMatch(

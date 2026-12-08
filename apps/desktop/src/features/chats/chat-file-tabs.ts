@@ -7,7 +7,13 @@ export type ChatFileTarget = { title: string } & (
   | { kind: "attachment"; target: PreviewTarget }
   | { kind: "sent"; file: ChatAttachment }
   | { kind: "image"; path: string; src?: string }
-  | { kind: "diff"; path: string; toolId?: string }
+  | {
+      kind: "diff";
+      path: string;
+      toolId?: string;
+      line?: number;
+      jumpId?: number;
+    }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
 );
@@ -16,6 +22,17 @@ export type OpenChatFile = (
   target: ChatFileTarget,
   opener?: HTMLElement,
 ) => void;
+
+export function openFileLineTarget(
+  path: string,
+  line: number,
+  open: OpenChatFile,
+  opener?: HTMLElement,
+) {
+  const title = path.split(/[/\\]/).at(-1) || path;
+  open({ kind: "diff", title, path, line }, opener);
+}
+
 export type ChatFileTab = ChatFileTarget & { key: string };
 
 export function focusChatFilePreview(panel: HTMLElement | null) {
@@ -48,6 +65,7 @@ function keyFor(file: ChatFileTarget) {
 
 function createTabStore() {
   let state = EMPTY;
+  let nextJump = 0;
   const listeners = new Set<() => void>();
   function publish(next: Snapshot) {
     state = next;
@@ -63,10 +81,47 @@ function createTabStore() {
     },
     open(file: ChatFileTarget) {
       const key = encodeURIComponent(keyFor(file));
+      const existing = state.open.find((tab) => tab.key === key);
+      if (file.kind === "diff") {
+        const jumpId = file.line !== undefined ? ++nextJump : undefined;
+        const nextTab: ChatFileTab = {
+          ...file,
+          key,
+          ...(jumpId !== undefined && { jumpId }),
+        };
+        if (!existing) {
+          publish({ open: [...state.open, nextTab], active: key });
+          return key;
+        }
+        const existingLine =
+          existing.kind === "diff" ? existing.line : undefined;
+        if (
+          file.line === undefined &&
+          existingLine === undefined &&
+          state.active === key
+        ) {
+          return key;
+        }
+        const open = state.open.map((tab) => {
+          if (tab.key !== key || tab.kind !== "diff") return tab;
+          if (file.line === undefined) {
+            const { line: _line, jumpId: _jumpId, ...rest } = tab;
+            void _line;
+            void _jumpId;
+            return { ...rest, title: file.title };
+          }
+          return {
+            ...tab,
+            title: file.title,
+            line: file.line,
+            ...(jumpId !== undefined && { jumpId }),
+          };
+        });
+        publish({ open, active: key });
+        return key;
+      }
       if (state.active === key) return key;
-      const open = state.open.some((tab) => tab.key === key)
-        ? state.open
-        : [...state.open, { ...file, key }];
+      const open = existing ? state.open : [...state.open, { ...file, key }];
       publish({ open, active: key });
       return key;
     },

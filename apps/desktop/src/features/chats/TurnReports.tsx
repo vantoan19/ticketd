@@ -258,7 +258,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
             <Chevron open={open} />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
-            {count.text}
+            Plan {count.text}
           </span>
           {now && (
             <>
@@ -271,6 +271,8 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
         </button>
       </PopoverTrigger>
       <PopoverContent
+        side="top"
+        sideOffset={8}
         align="start"
         aria-label={`Plan, ${count.text}`}
         onOpenAutoFocus={(event) => event.preventDefault()}

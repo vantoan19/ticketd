@@ -1938,3 +1938,15 @@ export function markerText(
       return item.message ?? "";
   }
 }
+
+/** Shared stop/failure wording for StopMarker & Find in Chat across main and sub-agent views. */
+export function stopMarkerText(
+  item: ItemOf<"marker">,
+  harness: string,
+  detailShown: boolean,
+  inSubAgent = false,
+): string {
+  const words = markerText(item, harness, detailShown);
+  if (!inSubAgent || item.reason === "sub_agents_stopped") return words;
+  return words.replace("This turn failed.", "This sub-agent failed.");
+}

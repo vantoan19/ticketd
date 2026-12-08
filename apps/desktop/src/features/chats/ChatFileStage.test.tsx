@@ -134,3 +134,150 @@ test("reports a failed full command-output read and retries it", async () => {
   });
   expect(output.textContent).toContain("line from the start");
 });
+
+test("marks and scrolls to target diff line across hunks and re-scrolls on repeated jumpId", async () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/app.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 10,
+        old_count: 3,
+        new_start: 10,
+        new_count: 3,
+        lines: [
+          { kind: "context", text: "const a = 1;" },
+          { kind: "remove", text: "const oldVal = 2;" },
+          { kind: "add", text: "const newVal = 2;" },
+          { kind: "context", text: "const b = 3;" },
+        ],
+      },
+      {
+        old_start: 20,
+        old_count: 2,
+        new_start: 20,
+        new_count: 1,
+        lines: [
+          { kind: "remove", text: "const removedOnly = true;" },
+          { kind: "context", text: "return newVal;" },
+        ],
+      },
+    ],
+  });
+
+  const { rerender } = render(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+          line: 11,
+          jumpId: 1,
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -10,3 +10,3 @@");
+  const diff = screen.getByRole("region", {
+    name: "Unified diff for src/app.ts",
+  });
+  const lines = [...diff.querySelectorAll<HTMLElement>("[data-line]")];
+  expect(lines.map((el) => [el.dataset.kind, el.dataset.line])).toEqual([
+    ["context", "10"],
+    ["remove", "11"],
+    ["add", "11"],
+    ["context", "12"],
+    ["remove", "20"],
+    ["context", "20"],
+  ]);
+
+  // Prefers newLine === 11 on non-remove over the removed line at oldLine === 11.
+  const targets1 = [
+    ...diff.querySelectorAll<HTMLElement>("[data-target-line]"),
+  ];
+  expect(targets1).toHaveLength(1);
+  expect(targets1[0]?.dataset.kind).toBe("add");
+  expect(targets1[0]?.className).toContain("data-[target-line]:bg-accent");
+  await waitFor(() =>
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
+  );
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+  // Repeated jump with new jumpId re-scrolls, and falls back to oldLine on removed-only line.
+  rerender(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+          line: 20,
+          jumpId: 2,
+        }}
+      />
+    </ChatClientContext>,
+  );
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+  const targets2 = [
+    ...diff.querySelectorAll<HTMLElement>("[data-target-line]"),
+  ];
+  expect(targets2).toHaveLength(1);
+  expect(targets2[0]?.dataset.line).toBe("20");
+  // Line 20 has context newLine === 20 AND remove oldLine === 20; prefers non-remove newLine === 20.
+  expect(targets2[0]?.dataset.kind).toBe("context");
+});
+
+test("falls back to oldLine when targetLine only exists on a removed line", async () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/old.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 5,
+        old_count: 2,
+        new_start: 5,
+        new_count: 1,
+        lines: [
+          { kind: "context", text: "const keep = 1;" },
+          { kind: "remove", text: "const gone = 2;" },
+        ],
+      },
+    ],
+  });
+
+  render(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "old.ts",
+          path: "src/old.ts",
+          line: 6,
+          jumpId: 1,
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -5,2 +5,1 @@");
+  const target = document.querySelector<HTMLElement>("[data-target-line]");
+  expect(target?.dataset.kind).toBe("remove");
+  expect(target?.dataset.line).toBe("6");
+  await waitFor(() =>
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
+  );
+});

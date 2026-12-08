@@ -71,7 +71,7 @@ function Outline({
           <button
             type="button"
             aria-label={`Turn Outline, ${ticks.length} turns`}
-            className="chat-outline-trigger flex max-h-48 w-7 flex-col items-end gap-1 overflow-hidden rounded-md px-1.5 py-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            className="chat-outline-trigger flex max-h-48 w-7 flex-col items-end gap-1 overflow-y-auto rounded-md px-1.5 py-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             onPointerEnter={(event) => {
               if (event.pointerType === "touch") return;
               clearHover();

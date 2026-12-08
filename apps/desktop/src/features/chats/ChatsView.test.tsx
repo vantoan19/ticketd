@@ -3675,10 +3675,6 @@ test("a turn still running offers no reply actions", async () => {
   noButton("Save as Document");
 });
 
-/** Opens the turn's one stretch row, which a turn with no progress notes still has. */
-const openStretch = () =>
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
-
 test("a finished turn folds under one row, its final response outside, and opens to each step's output", async () => {
   await open(
     one({ id: "finished-fold", title: "Limiter" }, [
@@ -3711,7 +3707,7 @@ test("a finished turn folds under one row, its final response outside, and opens
     name: "Worked for 2m 13s · 1 failed",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   // A row with nothing to open is not a control; its file name is.
   expect(
     within(body)
@@ -3753,7 +3749,7 @@ test("a stopped turn folds too, with its stop marker below the response", async 
     "Migrate",
   );
   fireEvent.click(button("Stopped after 40s · 1 not finished"));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(button("Run npm run test:all, Not finished")).toBeTruthy();
   expect(
     screen.getByText("You stopped this turn. Edits already made are kept."),
@@ -3930,7 +3926,7 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const body = screen.getByRole("group", { name: "Worked for 30s" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
@@ -4046,21 +4042,14 @@ test("a finished turn's record changes are one receipt row under it, whose more 
     "Moved T-12 to In review · Posted an update on T-12",
   );
   fireEvent.click(button("1 more"));
-  // The turn's fold and the stretch holding the change both open: no second click.
+  // The turn's fold opens directly at one level: no nested stretch row.
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
     screen.getByRole("group", { name: "Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("true");
-  // A reader who then closes the stretch is not overruled.
-  openStretch();
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("false");
 });
 
-test("more opens the stretch even when the turn's fold is already open", async () => {
+test("more keeps the turn's fold open with all record changes revealed when already open", async () => {
   await open(
     one({ id: "receipt-open", title: "Limiter" }, [
       youSaid,
@@ -4078,13 +4067,11 @@ test("more opens the stretch even when the turn's fold is already open", async (
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("false");
+    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+  ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("true");
   expect(
     screen.getByRole("group", { name: "Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
@@ -4131,7 +4118,7 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
   fireEvent.click(button(/^Worked for 30s/));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const fold = screen.getByRole("group", { name: "Worked for 30s" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
@@ -6511,7 +6498,7 @@ test("a stretch that finishes out of view folds at once", async () => {
   }
 });
 
-test("a finished turn opens to its notes and stretch rows, and a stretch opens to its steps", async () => {
+test("a finished turn opens directly to its notes and steps at one level", async () => {
   await open(
     one({ id: "stretch-finished", title: "Limiter" }, [
       youSaid,
@@ -6528,22 +6515,19 @@ test("a finished turn opens to its notes and stretch rows, and a stretch opens t
   fireEvent.click(button("Worked for 2m 13s · 1 failed"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
-  // Not every step: one row for each stretch, the failure on the row that holds it.
-  expect(stretchRows()).toEqual([
-    "Read 1 file and ran 1 command",
-    "Ran 1 command · 1 failed",
-  ]);
-  expect(screen.queryByText("src/auth/limiter.ts")).toBeNull();
-  fireEvent.click(button("Read 1 file and ran 1 command"));
+  // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
+  expect(stretchRows()).toEqual([]);
+  const body = screen.getByRole("group", {
+    name: "Worked for 2m 13s · 1 failed",
+  });
   expect(button("Ran npm test")).toBeTruthy();
+  expect(button("Run npm run lint, Failed")).toBeTruthy();
   expect(
-    within(
-      screen.getByRole("group", { name: "Read 1 file and ran 1 command" }),
-    ).getByRole("button", { name: "Open src/auth/limiter.ts" }),
+    within(body).getByRole("button", { name: "Open src/auth/limiter.ts" }),
   ).toBeTruthy();
 });
 
-test("a turn with no progress notes shows its one stretch as a row when opened", async () => {
+test("a finished turn with no progress notes opens directly to its steps on one click", async () => {
   await open(
     one({ id: "stretch-single", title: "Limiter" }, [
       youSaid,
@@ -6554,13 +6538,14 @@ test("a turn with no progress notes shows its one stretch as a row when opened",
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
-  expect(stretchRows()).toEqual(["Read 1 file and ran 1 command"]);
-  expect(screen.queryByRole("button", { name: "Ran npm test" })).toBeNull();
-  fireEvent.click(button("Read 1 file and ran 1 command"));
+  expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open src/auth/limiter.ts" }),
+  ).toBeTruthy();
 });
 
-test("a stretch of one Explored row opens straight to its files, with no row repeating its words", async () => {
+test("a finished turn with an Explored row reveals it on one click and expands its files inline", async () => {
   await open(
     one({ id: "stretch-explored", title: "Limiter" }, [
       youSaid,
@@ -6584,6 +6569,7 @@ test("a stretch of one Explored row opens straight to its files, with no row rep
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
+  expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
   // The files are right there; the same words are not said a second time.
   expect(button("Open src/auth/limiter.ts")).toBeTruthy();
@@ -6592,15 +6578,14 @@ test("a stretch of one Explored row opens straight to its files, with no row rep
 
 test("the stretches you open stay as you left them for the session", async () => {
   await open(
-    one({ id: "stretch-toggled", title: "Limiter" }, [
+    one({ id: "stretch-toggled", title: "Limiter", activity: "working" }, [
       youSaid,
-      turnTiming("completed", "2026-11-10T10:02:13Z"),
-      inTurn(reply("n1", "Reading the limiter first.")),
+      turnTiming("active"),
       stepItem("s1", readLimiter),
-      inTurn(reply("r1", "The limiter is in.")),
+      inTurn(reply("n1", "Reading the limiter first.")),
+      stepItem("s2", npmTest, "running"),
     ]),
   );
-  fireEvent.click(button("Worked for 2m 13s"));
   fireEvent.click(button("Read 1 file"));
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
   // Away and back: the Chat's rows are drawn again, the toggles are kept.

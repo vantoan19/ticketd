@@ -140,6 +140,7 @@
 }
 /* The button fades itself (Appear); the strip stays until its exit is done. */
 .chat-jump {
+  background: var(--surface);
   transition: height var(--dur-exit) var(--ease-out);
 }
 .chat-jump:not([data-shown]) {
@@ -546,11 +547,11 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+.chat-reading::after {
+  background: linear-gradient(to bottom, transparent, var(--surface));
+}
 .chat-dock {
   background: var(--surface);
-}
-.chat-dock::before {
-  background: linear-gradient(to bottom, transparent, var(--surface));
 }
 .chat-tray {
   border-radius: 0;

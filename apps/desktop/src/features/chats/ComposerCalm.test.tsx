@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import userEvent from "@testing-library/user-event";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
@@ -27,6 +28,8 @@ import {
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
+import { ActivityDock } from "@/features/chats/ActivityDock";
+import { QuestionDrafts } from "@/features/chats/question-drafts";
 import { steersAwaitingRead } from "@/features/chats/steer-caption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -186,20 +189,34 @@ const chatsRoles = readFileSync(
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("bottom tray uses pure --surface with a 28px scroll fade and transcript scroll clearance", () => {
+test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading and transcript scroll clearance", () => {
   const dockRoles = /\.chat-dock \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
   expect(dockRoles).toContain("background: var(--surface)");
   expect(dockRoles).not.toContain("border-top");
+  expect(chatsRoles).not.toContain(".chat-dock::before");
+  expect(chatsCss).not.toContain(".chat-dock::before");
   expect(chatsRoles).toMatch(
-    /\.chat-dock::before \{[^}]*linear-gradient\(to bottom, transparent, var\(--surface\)\)/,
+    /\.chat-reading::after \{[^}]*linear-gradient\(to bottom, transparent, var\(--surface\)\)/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-jump \{[^}]*background: var\(--surface\);/,
+  );
+  expect(chatsCss).toMatch(/\.chat-reading \{[^}]*z-index: 1;/);
+  expect(chatsCss).toMatch(/\.chat-dock \{[^}]*z-index: 10;/);
+  expect(chatsCss).toMatch(
+    /\.chat-reading::after \{[^}]*height: 28px;[^}]*pointer-events: none;[^}]*z-index: 2;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-dock::before \{[^}]*height: 28px;[^}]*pointer-events: none;/,
+    /\.chat-reading:has\(\.chat-jump\[data-shown\]\)::after \{[^}]*bottom: 40px;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 28px;[^}]*scroll-padding-bottom: 28px;/,
   );
   expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
+  expect(chatsCss).toMatch(/\.chat-tray \.chat-composer \{[^}]*z-index: auto;/);
+  expect(chatsCss).toMatch(
+    /\.chat-tray \.chat-menu \{[^}]*max-height: min\(240px, 34vh\);[^}]*overflow-y: auto;/,
+  );
   const trayRoles = /\.chat-tray \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
   expect(trayRoles).toContain("background: transparent");
   expect(trayRoles).toContain("box-shadow: none");
@@ -334,6 +351,132 @@ test("pending requests show a 1 of N pager with Previous and Next controls that 
   fireEvent.click(screen.getByRole("button", { name: "Previous request" }));
   await screen.findByText("1 of 2");
   expect(screen.getByText("npm install demo-package")).toBeTruthy();
+});
+
+test("keyboard Enter and Space on request pager retain button focus, isolate per-request drafts, and update aria-live", async () => {
+  const user = userEvent.setup();
+  const q1: TranscriptItem = {
+    id: "q-1",
+    at,
+    kind: "request",
+    request: "question",
+    title: "Target branch?",
+    options: [],
+    free_text: true,
+    state: "pending",
+  };
+  const q2: TranscriptItem = {
+    id: "q-2",
+    at,
+    kind: "request",
+    request: "question",
+    title: "Deploy region?",
+    options: [],
+    free_text: true,
+    state: "pending",
+  };
+  await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [q1, q2],
+  });
+
+  const liveText = () =>
+    [...document.querySelectorAll('.chat-dock .sr-only[aria-live="polite"]')]
+      .map((el) => el.textContent)
+      .filter(Boolean)
+      .join("|");
+
+  expect(await screen.findByText("1 of 2")).toBeTruthy();
+  expect(liveText()).toBe("1 of 2: Target branch?");
+
+  // Card 1 uses the main composer for its draft.
+  const composerBox = screen.getByRole("textbox", {
+    name: /Answer, or pick above/,
+  });
+  fireEvent.change(composerBox, { target: { value: "release" } });
+  expect((composerBox as HTMLTextAreaElement).value).toBe("release");
+
+  // Enter on Next steps to card 2 and preserves focus on Next.
+  const next = screen.getByRole("button", { name: "Next request" });
+  act(() => next.focus());
+  await user.keyboard("{Enter}");
+
+  await screen.findByText("2 of 2");
+  expect(screen.getByText("Deploy region?")).toBeTruthy();
+  expect(liveText()).toBe("2 of 2: Deploy region?");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Next request" }),
+  );
+
+  // Card 2 keeps its own isolated answerDraft.
+  const answerInput = screen.getByRole("textbox", { name: "Answer" });
+  fireEvent.change(answerInput, { target: { value: "us-east-1" } });
+  expect((answerInput as HTMLInputElement).value).toBe("us-east-1");
+
+  // Space on Previous steps back to card 1 and preserves focus on Previous.
+  const prev = screen.getByRole("button", { name: "Previous request" });
+  act(() => prev.focus());
+  await user.keyboard(" ");
+
+  await screen.findByText("1 of 2");
+  expect(screen.getByText("Target branch?")).toBeTruthy();
+  expect(liveText()).toBe("1 of 2: Target branch?");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Previous request" }),
+  );
+  expect(
+    (
+      screen.getByRole("textbox", {
+        name: /Answer, or pick above/,
+      }) as HTMLTextAreaElement
+    ).value,
+  ).toBe("release");
+
+  // Step forward once more to verify card 2 draft survived.
+  fireEvent.click(screen.getByRole("button", { name: "Next request" }));
+  await screen.findByText("2 of 2");
+  expect(
+    (screen.getByRole("textbox", { name: "Answer" }) as HTMLInputElement).value,
+  ).toBe("us-east-1");
+});
+
+test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", async () => {
+  const q1: TranscriptItem & { kind: "request" } = {
+    id: "q-1",
+    at,
+    kind: "request",
+    request: "question",
+    title: "Target branch?",
+    options: [{ id: "main", label: "main" }],
+    free_text: false,
+    state: "pending",
+  };
+  const q2: TranscriptItem & { kind: "request" } = {
+    id: "q-2",
+    at,
+    kind: "request",
+    request: "question",
+    title: "Deploy region?",
+    options: [{ id: "us", label: "us-east-1" }],
+    free_text: false,
+    state: "pending",
+  };
+  const client = createMockChatClient();
+  render(
+    <ChatClientContext value={client}>
+      <ActivityDock
+        chat={chatState({ id: "c1", title: "Demo Chat", activity: "waiting" })}
+        requests={[q1, q2]}
+        focusTarget={{ id: "q-2", n: 1 }}
+        onAnswer={async () => {}}
+        questionDrafts={new QuestionDrafts()}
+        onLeave={() => {}}
+      />
+    </ChatClientContext>,
+  );
+  await screen.findByText("2 of 2");
+  const heading = screen.getByRole("heading", { name: "Deploy region?" });
+  expect(document.activeElement).toBe(heading);
 });
 
 test("approval card command well is single-line horizontally scrollable on --recessed with F2 8px 16px footer", async () => {

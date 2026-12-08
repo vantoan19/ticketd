@@ -67,6 +67,7 @@ export function SendButton({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
+              type="button"
               label="More ways to send"
               size="icon-compact"
               variant="secondary"

@@ -122,6 +122,7 @@ div.chat-file-main .chat-file-path {
   border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
     var(--radius-panel);
 }
+.chat-pane .chat-you :not(pre) > code.inline-code,
 .chat-pane .chat-you code.inline-code {
   font-family: var(--font-mono);
   font-variant-ligatures: none;
@@ -151,6 +152,10 @@ div.chat-file-main .chat-file-path {
   font-weight: 400;
   color: var(--muted-foreground);
 }
+.chat-pane .chat-warnings {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
 .chat-pane .chat-steps [data-outcome] {
   font-weight: 500;
 }
@@ -164,7 +169,6 @@ div.chat-file-main .chat-file-path {
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
-  overflow: hidden;
 }
 .chat-step-inline-toggle {
   border-radius: var(--radius-segment);

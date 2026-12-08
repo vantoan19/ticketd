@@ -267,11 +267,9 @@ export function SubAgentTray({
           showQueue={false}
           dockRef={dock}
           requests={own}
-          focusRequest={
-            target?.id === own[0]?.id ? (target?.n ?? false) : false
-          }
+          focusTarget={target ?? null}
           asker={{ agents: chat.sub_agents }}
-          answerDraft={own[0] && answerDrafts.get(own[0].id)}
+          answerDrafts={answerDrafts}
           questionDrafts={drafts}
           approvalHeading={{ label: "Needs approval", actions }}
           lead={

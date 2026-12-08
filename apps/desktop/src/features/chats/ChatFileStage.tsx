@@ -357,7 +357,11 @@ function DiffStage({
       ) : "failure" in result ? (
         <FailureState failure={result.failure} onRetry={retry} />
       ) : (
-        <InlineDiffView diff={result.value} />
+        <InlineDiffView
+          diff={result.value}
+          targetLine={tab.line}
+          jumpId={tab.jumpId}
+        />
       )}
     </InsetStage>
   );

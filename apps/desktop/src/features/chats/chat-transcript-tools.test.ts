@@ -8,6 +8,7 @@ import {
   visibleStepCount,
 } from "./chat-transcript-tools";
 import { turns } from "./model";
+import { stretchWords } from "./stretch";
 
 const at = "2026-12-02T12:00:00Z";
 const chat = { activity: "idle", problem: null } as const;
@@ -249,9 +250,90 @@ test("indexes visible turn failure/stop markers, lone markers, warnings, receipt
   expect(findChatMatches(parts, "Fail open", [], "Codex")).toMatchObject([
     { anchor: "receipt:req-1", occurrence: 0 },
   ]);
-  expect(findChatMatches(parts, "T-AB123", [], "Codex")).toMatchObject([
-    { anchor: "record:rec-1:0", occurrence: 0 },
+  expect(findChatMatches(parts, "T-AB123", [], "Codex")).toEqual([
+    { anchor: "receipt-change:warn-1:0", occurrence: 0 },
   ]);
+});
+
+test("matches ReceiptRow anchors without double-counting, finds 3rd+ record changes in fold, matches sub_agents_stopped & inSubAgent", () => {
+  const items: TranscriptItem[] = [
+    user("p1", "t1", "Update records"),
+    {
+      id: "rec-many",
+      turn_id: "t1",
+      at,
+      kind: "records",
+      changes: [
+        {
+          kind: "status",
+          reference: "T-10",
+          title: "First ticket",
+          from: "Todo",
+          to: "In review",
+        },
+        {
+          kind: "document",
+          document_id: "doc-1",
+          title: "Reset email",
+        },
+        {
+          kind: "document",
+          document_id: "doc-2",
+          title: "Launch checklist",
+        },
+      ],
+    },
+    response("r1", "t1", "Updated all three."),
+    {
+      id: "stop-sa",
+      at,
+      kind: "marker",
+      reason: "sub_agents_stopped",
+      count: 2,
+    },
+  ];
+  const parts = turns(items, chat);
+  expect(findChatMatches(parts, "T-10", [], "Codex")).toEqual([
+    { anchor: "receipt-change:rec-many:0", occurrence: 0 },
+  ]);
+  // ReceiptRow renders "Created Reset email" (no "the Document"), while folded 3rd row renders "Created the Document Launch checklist".
+  expect(findChatMatches(parts, "Created Reset email", [], "Codex")).toEqual([
+    { anchor: "receipt-change:rec-many:1", occurrence: 0 },
+  ]);
+  expect(
+    findChatMatches(parts, "Created the Document Reset email", [], "Codex"),
+  ).toEqual([]);
+  expect(findChatMatches(parts, "Launch checklist", [], "Codex")).toMatchObject(
+    [{ anchor: "record:rec-many:2", occurrence: 0, turn: "rec-many" }],
+  );
+  expect(findChatMatches(parts, "2 sub-agents", [], "Codex")).toEqual([
+    { anchor: "stop-sa", occurrence: 0 },
+  ]);
+
+  const failParts = turns(
+    [
+      user("pf", "tf", "Run"),
+      {
+        id: "sa-fail",
+        turn_id: "tf",
+        at,
+        kind: "marker",
+        reason: "failed",
+        message: "Process exited.",
+      },
+    ],
+    chat,
+  );
+  expect(
+    findChatMatches(failParts, "This sub-agent failed", [], "Codex", {
+      inSubAgent: true,
+    }),
+  ).toEqual([{ anchor: "sa-fail", occurrence: 0 }]);
+  expect(
+    findChatMatches(failParts, "This turn failed", [], "Codex", {
+      inSubAgent: true,
+    }),
+  ).toEqual([]);
 });
 
 test("excludes internal context-injection and plan steps from visible tool counts", () => {
@@ -312,5 +394,22 @@ test("excludes internal context-injection and plan steps from visible tool count
         state: "done",
       }),
     ).toBe(false);
+    expect(stretchWords([turnPart.turn.rows[0]!, turnPart.turn.rows[1]!])).toBe(
+      "Planned",
+    );
+    expect(stretchWords([turnPart.turn.rows[0]!])).toBe("Worked");
+    expect(stretchWords([turnPart.turn.rows[0]!, turnPart.turn.rows[2]!])).toBe(
+      "Read 1 file",
+    );
   }
+  expect(
+    findChatMatches(turns(items, chat), "context_injection", [], "Codex", {
+      density: "standard",
+    }),
+  ).toEqual([]);
+  expect(
+    findChatMatches(turns(items, chat), "context_injection", [], "Codex", {
+      density: "verbose",
+    }),
+  ).toHaveLength(1);
 });

@@ -726,6 +726,7 @@ export function ContextCount({
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="ghost"
           size="xs"
           data-context-count=""

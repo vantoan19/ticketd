@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import {
   highlightedCode,
   useSyntaxHighlighting,
@@ -22,7 +22,16 @@ const languages = new Map([
 ]);
 
 /** The host computed the patch. Display its exact text, including its hunk boundaries. */
-export function InlineDiffView({ diff }: { diff: ChatFileDiff }) {
+export function InlineDiffView({
+  diff,
+  targetLine,
+  jumpId,
+}: {
+  diff: ChatFileDiff;
+  targetLine?: number | undefined;
+  jumpId?: number | undefined;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const extension =
     diff.path.split("/").at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
   const language = languages.get(extension) ?? extension;
@@ -44,6 +53,51 @@ export function InlineDiffView({ diff }: { diff: ChatFileDiff }) {
       ),
     );
   }, [diff.hunks, highlighter, language]);
+  const numberedHunks = useMemo(() => {
+    const mapped = diff.hunks.map((hunk) => {
+      let oldCursor = hunk.old_start;
+      let newCursor = hunk.new_start;
+      return hunk.lines.map((line) => {
+        const oldLine = line.kind !== "add" ? oldCursor++ : undefined;
+        const newLine = line.kind !== "remove" ? newCursor++ : undefined;
+        const displayLine = line.kind === "remove" ? oldLine : newLine;
+        return { line, oldLine, newLine, displayLine };
+      });
+    });
+    let match: { hunk: number; line: number } | undefined;
+    if (targetLine !== undefined) {
+      // Prefer the new-file line on context/add lines; fall back to removed old-file lines.
+      outerNew: for (let h = 0; h < mapped.length; h++) {
+        const rows = mapped[h] ?? [];
+        for (let l = 0; l < rows.length; l++) {
+          const row = rows[l];
+          if (row && row.line.kind !== "remove" && row.newLine === targetLine) {
+            match = { hunk: h, line: l };
+            break outerNew;
+          }
+        }
+      }
+      if (!match) {
+        outerOld: for (let h = 0; h < mapped.length; h++) {
+          const rows = mapped[h] ?? [];
+          for (let l = 0; l < rows.length; l++) {
+            const row = rows[l];
+            if (row && row.oldLine === targetLine) {
+              match = { hunk: h, line: l };
+              break outerOld;
+            }
+          }
+        }
+      }
+    }
+    return { mapped, match };
+  }, [diff.hunks, targetLine]);
+  useEffect(() => {
+    if (targetLine === undefined) return;
+    const el =
+      containerRef.current?.querySelector<HTMLElement>("[data-target-line]");
+    el?.scrollIntoView?.({ block: "center" });
+  }, [diff, targetLine, jumpId]);
   if (diff.baseline_missing)
     return (
       <p className="p-4 text-muted-foreground">
@@ -58,6 +112,7 @@ export function InlineDiffView({ diff }: { diff: ChatFileDiff }) {
     );
   return (
     <div
+      ref={containerRef}
       className="min-h-0 min-w-0 flex-1 overflow-auto"
       role="region"
       aria-label={`Unified diff for ${diff.path}`}
@@ -69,22 +124,30 @@ export function InlineDiffView({ diff }: { diff: ChatFileDiff }) {
         {diff.hunks.map((hunk, index) => (
           <Fragment key={index}>
             <span className="block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</span>
-            {hunk.lines.map((line, lineIndex) => (
-              <Fragment key={lineIndex}>
-                <span
-                  data-kind={line.kind}
-                  className="block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
-                >
-                  {prefix[line.kind]}
-                  {tokens?.[index]?.[lineIndex] ?? line.text}
-                </span>
-                {line.no_newline && (
-                  <span className="block text-muted-foreground">
-                    {"\\ No newline at end of file"}
+            {hunk.lines.map((line, lineIndex) => {
+              const info = numberedHunks.mapped[index]?.[lineIndex];
+              const isTarget =
+                numberedHunks.match?.hunk === index &&
+                numberedHunks.match?.line === lineIndex;
+              return (
+                <Fragment key={lineIndex}>
+                  <span
+                    data-kind={line.kind}
+                    data-line={info?.displayLine}
+                    data-target-line={isTarget ? "" : undefined}
+                    className="block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground) data-[target-line]:bg-accent"
+                  >
+                    {prefix[line.kind]}
+                    {tokens?.[index]?.[lineIndex] ?? line.text}
                   </span>
-                )}
-              </Fragment>
-            ))}
+                  {line.no_newline && (
+                    <span className="block text-muted-foreground">
+                      {"\\ No newline at end of file"}
+                    </span>
+                  )}
+                </Fragment>
+              );
+            })}
           </Fragment>
         ))}
       </pre>

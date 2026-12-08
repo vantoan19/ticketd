@@ -1,11 +1,7 @@
+@import "../../components/ui/surface-roles/markdown-markdown-document.css";
+
+.markdown-document :not(pre) > code.inline-code,
 .markdown-document .inline-code {
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: var(--text-code);
-  font-weight: 400;
-  line-height: var(--text-ui-line);
-  background: var(--well);
-  border-radius: var(--radius-segment);
   padding: 1px 4px;
 }
 
@@ -15,30 +11,18 @@
   gap: 4px;
   padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-segment);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--group-hairline);
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: var(--text-caption);
-  font-weight: 400;
-  line-height: var(--text-ui-line);
-  color: var(--foreground);
   vertical-align: baseline;
-  transition: background var(--dur-1) var(--ease-out);
 }
 
 button.file-line-chip {
   cursor: pointer;
 }
 
-button.file-line-chip:hover {
-  background: var(--accent);
-}
-
-button.file-line-chip:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+@media (pointer: coarse) {
+  button.file-line-chip {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .markdown-document .markdown-table-scroll {
@@ -51,58 +35,12 @@ button.file-line-chip:focus-visible {
   flex-direction: column;
   gap: 4px;
   padding: 8px 12px;
-  border-left: 2px solid var(--border);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  background: var(--well);
-}
-
-.markdown-document .md-callout[data-callout="tip"] {
-  border-left-color: var(--icon-positive);
-}
-
-.markdown-document .md-callout[data-callout="important"] {
-  border-left-color: var(--interactive);
-}
-
-.markdown-document .md-callout[data-callout="warning"] {
-  border-left-color: var(--icon-caution);
-}
-
-.markdown-document .md-callout[data-callout="caution"] {
-  border-left-color: var(--error-foreground);
-  background: var(--error-surface);
 }
 
 .markdown-document .md-callout-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 500;
-  color: var(--foreground);
-}
-
-.markdown-document .md-callout[data-callout="tip"] .md-callout-head svg {
-  color: var(--icon-positive);
-}
-
-.markdown-document .md-callout[data-callout="important"] .md-callout-head svg {
-  color: var(--interactive);
-}
-
-.markdown-document .md-callout[data-callout="warning"] .md-callout-head svg {
-  color: var(--icon-caution);
-}
-
-.markdown-document .md-callout[data-callout="caution"] .md-callout-head svg {
-  color: var(--error-foreground);
-}
-
-.markdown-document .md-callout-body {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  color: var(--foreground);
 }
 
 .markdown-document .md-callout-body > :first-child {

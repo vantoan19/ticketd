@@ -121,9 +121,9 @@ test("reasoning reads how long it took and opens its text; one without text leav
       reply,
     ],
   });
-  // Reasoning folds with the turn's steps.
+  // Reasoning folds with the turn's steps at one level under Worked.
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
   });
@@ -142,7 +142,15 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
     items: [you, plan("running")],
   });
   const pill = screen.getByRole("button", { name: /1 of 2 done/ });
+  expect(pill.textContent).toContain("Plan 1 of 2 done");
   expect(pill.textContent).toContain("Adding the limiter");
+  fireEvent.click(pill);
+  expect(
+    document
+      .querySelector('[data-slot="popover-content"]')
+      ?.getAttribute("data-side"),
+  ).toBe("top");
+  fireEvent.click(pill);
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 
   client.push("c1", plan("ended"));
@@ -191,7 +199,7 @@ test("a finished plan is one row in its turn", async () => {
     ],
   });
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
@@ -660,7 +668,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   await screen.findByRole("heading", { name: "SubCards" });
 
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
 
   const previewEditStep = screen.getByRole("button", {
     name: /Preview Edited src\/storage\.rs, 56 lines added, 13 removed/,
@@ -675,6 +683,11 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
       name: "Unified diff for src/storage.rs",
     }),
   ).toBeTruthy();
+  const detailRegion =
+    document.querySelector(".step-detail-box")!.parentElement!;
+  expect(
+    within(detailRegion).queryByRole("button", { name: "Open src/storage.rs" }),
+  ).toBeNull();
 
   const webStep = screen.getByRole("button", { name: /Searched/ });
   fireEvent.click(webStep);
@@ -745,4 +758,191 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside flat R
   } finally {
     clearQuoteDrafts();
   }
+});
+
+test("context-injection-only turn omits empty Worked fold in standard density and reveals it in verbose", async () => {
+  setTranscriptDetail("standard");
+  try {
+    await open({
+      chat: chatState({ id: "ctx-only", title: "Context Only" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "ctx-step",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            {
+              kind: "other",
+              target: "context_injection",
+              description: "Injected workspace context",
+              state: "done",
+            },
+          ],
+        },
+        { ...reply, turn_id: "turn-1" },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: /^Worked/ })).toBeNull();
+
+    act(() => setTranscriptDetail("verbose"));
+    expect(screen.getByRole("button", { name: /^Worked/ })).toBeTruthy();
+  } finally {
+    setTranscriptDetail("standard");
+  }
+});
+
+test("Find in Chat reaches ReceiptRow and sub_agents_stopped marker anchors", async () => {
+  const client = await open({
+    chat: chatState({ id: "find-receipt-chat", title: "Receipt Search" }),
+    items: [
+      { ...you, turn_id: "turn-1" },
+      {
+        id: "rec-find",
+        at,
+        kind: "records",
+        turn_id: "turn-1",
+        changes: [
+          {
+            kind: "document",
+            document_id: "doc-reset",
+            title: "Reset guide",
+          },
+        ],
+      },
+      { ...reply, turn_id: "turn-1", text: "Done." },
+      {
+        id: "stop-sa-marker",
+        at,
+        kind: "marker",
+        reason: "sub_agents_stopped",
+        count: 2,
+      },
+    ],
+  });
+  expect(client).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
+  const searchInput = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(searchInput, { target: { value: "Created Reset guide" } });
+  expect(
+    document.querySelector('[data-chat-search^="receipt-change:"]'),
+  ).not.toBeNull();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+
+  fireEvent.change(searchInput, { target: { value: "2 sub-agents" } });
+  expect(
+    document.querySelector('[data-chat-search="stop-sa-marker"]'),
+  ).not.toBeNull();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+});
+
+test("StepDetail reports fileDiff rejections, notes baseline_missing and binary diffs, and non-submit composer buttons have type=button", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "step-err-chat",
+          title: "Diff Notes",
+          activity: "working",
+          context: {
+            used: 124_000,
+            window: 200_000,
+            categories: [{ name: "Messages", tokens: 100_000 }],
+            compacts_at: 167_000,
+            at: Date.now(),
+          },
+        }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "st-diffs",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                target: "src/rejected.ts",
+                targets: [{ text: "src/rejected.ts" }],
+                state: "done",
+              },
+              {
+                kind: "create",
+                target: "src/new-file.ts",
+                targets: [{ text: "src/new-file.ts" }],
+                state: "done",
+              },
+              {
+                kind: "edit",
+                target: "assets/logo.png",
+                targets: [{ text: "assets/logo.png" }],
+                state: "done",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "fileDiff").mockImplementation(async (_id, path) => {
+    if (path === "src/rejected.ts") throw new Error("bridge timeout");
+    if (path === "src/new-file.ts")
+      return { path, binary: false, baseline_missing: true, hunks: [] };
+    if (path === "assets/logo.png")
+      return { path, binary: true, baseline_missing: false, hunks: [] };
+    return { path, binary: false, hunks: [] };
+  });
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Diff Notes/ }));
+  await screen.findByRole("heading", { name: "Diff Notes" });
+
+  // Non-submit buttons inside form.chat-composer carry explicit type="button".
+  const composerForm = document.querySelector("form.chat-composer")!;
+  expect(
+    composerForm.querySelector("[data-context-count]")?.getAttribute("type"),
+  ).toBe("button");
+  expect(
+    within(composerForm as HTMLElement)
+      .getByRole("button", { name: "More ways to send" })
+      .getAttribute("type"),
+  ).toBe("button");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edited 2 files and created 1 file" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Edited src\/rejected\.ts/ }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.className).toContain("chat-fine");
+  expect(alert.textContent).toContain("Couldn't load the diff");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Created src\/new-file\.ts/ }),
+  );
+  expect(
+    await screen.findByText("No previous version is available for this diff."),
+  ).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: "Open src/new-file.ts" }),
+  ).toHaveLength(2);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Edited assets\/logo\.png/ }),
+  );
+  expect(await screen.findByText("Binary file changed.")).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: "Open assets/logo.png" }),
+  ).toHaveLength(2);
 });

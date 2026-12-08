@@ -78,13 +78,13 @@ test("renders clickable file:line chips in prose while preserving inline code an
 
   fireEvent.click(chip1);
   expect(onOpen).toHaveBeenCalledWith(
-    { kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts" },
+    { kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts", line: 42 },
     chip1,
   );
 
   fireEvent.click(chip2);
   expect(onOpen).toHaveBeenCalledWith(
-    { kind: "diff", title: "storage.rs", path: "storage.rs" },
+    { kind: "diff", title: "storage.rs", path: "storage.rs", line: 43 },
     chip2,
   );
 });

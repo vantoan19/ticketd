@@ -1219,11 +1219,13 @@ function Conversation({
           )}
           <div className="sr-only" aria-live="polite">
             {pending[0]
-              ? requestLabel(
-                  pending[0],
-                  undefined,
-                  requestAskerTitle(pending[0], chat.sub_agents),
-                )
+              ? pending.length > 1 && chat.has_composer && !picked && !trashed
+                ? ""
+                : requestLabel(
+                    pending[0],
+                    undefined,
+                    requestAskerTitle(pending[0], chat.sub_agents),
+                  )
               : chat.stopping
                 ? "Stopping…"
                 : turnStatus(chat, items)}
@@ -1310,15 +1312,16 @@ function Conversation({
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
-                  focusRequest={
-                    requestTarget && pending[0]?.id === requestTarget.id
-                      ? requestTarget.n
-                      : notifiedRequest !== undefined &&
-                          pending[0]?.id === notifiedRequest
-                        ? true
-                        : onRequestsAnswered && answeredRequestGone
-                          ? claimAnswerFocus
-                          : false
+                  focusTarget={
+                    requestTarget ??
+                    (notifiedRequest !== undefined
+                      ? { id: notifiedRequest }
+                      : null)
+                  }
+                  focusFirst={
+                    onRequestsAnswered && answeredRequestGone
+                      ? claimAnswerFocus
+                      : false
                   }
                   requests={pending}
                   {...(chat.restart_notice && {
@@ -1339,7 +1342,7 @@ function Conversation({
                   dockRef={dock}
                   onAnswer={answer}
                   composerQuestion={answering ? question?.id : undefined}
-                  answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
+                  answerDrafts={answerDrafts}
                   questionDrafts={questionDrafts}
                   onAnswered={(requestId, origin) =>
                     setAnswered({ id: requestId, origin })
@@ -1835,7 +1838,12 @@ export function ChatDetail({
     return { items: loaded, parts: turns(loaded, display), chat: display };
   }, [chat, items]);
   const canFind = visible && !drawerOpen && !previewActive && Boolean(snapshot);
-  const find = useChatSearch(view?.parts ?? main?.parts, chat, canFind);
+  const find = useChatSearch(
+    view?.parts ?? main?.parts,
+    chat,
+    canFind,
+    Boolean(view),
+  );
   const searchClosedAt = useRef(-Infinity);
   const closeFind = () => {
     searchClosedAt.current = performance.now();

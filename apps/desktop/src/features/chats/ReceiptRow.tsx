@@ -71,10 +71,13 @@ function Sentence({ change }: { change: RecordChange }) {
  */
 export function ReceiptRow({
   changes,
+  turnKey,
   onMore,
 }: {
   /** What the host netted for the turn; not netted again here. */
   changes: RecordChange[];
+  /** Turn identifier used to anchor Find in Chat matches to individual shown sentences. */
+  turnKey?: string | undefined;
   /** Opens the turn's fold. */
   onMore: () => void;
 }) {
@@ -88,7 +91,15 @@ export function ReceiptRow({
         {changes.slice(0, SHOWN).map((change, index) => (
           <Fragment key={index}>
             {index > 0 && " · "}
-            <Sentence change={change} />
+            <span
+              data-chat-search={
+                turnKey !== undefined
+                  ? `receipt-change:${turnKey}:${index}`
+                  : undefined
+              }
+            >
+              <Sentence change={change} />
+            </span>
           </Fragment>
         ))}
       </span>

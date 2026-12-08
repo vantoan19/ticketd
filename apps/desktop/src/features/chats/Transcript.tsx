@@ -61,7 +61,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
 import { TranscriptMarkdown } from "./ChatMarkdown";
 import { ChatSentAttachment, ChatWorkspaceImage } from "./ChatTranscriptMedia";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -98,7 +98,7 @@ import {
   stepWords,
   targetLines,
   failureMarkerMatches,
-  markerText,
+  stopMarkerText,
   workedFor,
   isLive,
   turnRuns,
@@ -279,9 +279,8 @@ function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
   const { preview, open } = useContext(ChatFilesContext);
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, _line, opener) => {
-      const title = path.split(/[/\\]/).at(-1) || path;
-      if (preview) preview({ kind: "diff", title, path }, opener);
+    (path, line, opener) => {
+      if (preview) openFileLineTarget(path, line, preview, opener);
       else if (open) void open(path);
     },
     [preview, open],
@@ -664,20 +663,33 @@ function StepDetail({
     client.fileDiff(chatId, primaryDiffPath, step.toolId).then(
       (loaded) =>
         current && setDiffPreview({ path: primaryDiffPath, diff: loaded }),
-      () => {},
+      (reason: unknown) =>
+        current && setFailure(failureText(reason, "load the diff")),
     );
     return () => {
       current = false;
     };
   }, [client, chatId, preview, primaryDiffPath, step.toolId]);
-  const loadedDiff =
-    diffPreview &&
-    diffPreview.path === primaryDiffPath &&
-    !diffPreview.diff.baseline_missing &&
-    !diffPreview.diff.binary &&
-    diffPreview.diff.hunks.length > 0
+  const matchedDiff =
+    diffPreview && diffPreview.path === primaryDiffPath
       ? diffPreview.diff
       : null;
+  const loadedDiff =
+    matchedDiff &&
+    !matchedDiff.baseline_missing &&
+    !matchedDiff.binary &&
+    matchedDiff.hunks.length > 0
+      ? matchedDiff
+      : null;
+  const diffNote = matchedDiff?.baseline_missing
+    ? "No previous version is available for this diff."
+    : matchedDiff?.binary
+      ? "Binary file changed."
+      : null;
+  const listedTargets =
+    loadedDiff && primaryDiffPath && preview
+      ? targets.filter((target) => target.text !== primaryDiffPath)
+      : targets;
   const output = whole && whole.toolId === toolId ? whole.text : step.output;
   // A command says where it ran: its own folder, or the Chat's.
   const detail =
@@ -777,6 +789,7 @@ function StepDetail({
               </div>
             </div>
           )}
+          {diffNote && <p className="chat-fine">{diffNote}</p>}
           {step.explored ? (
             <ul>
               {step.explored.files.map((target, index) => (
@@ -812,11 +825,11 @@ function StepDetail({
               ))}
             </ul>
           ) : (
-            (targets.length > 2 ||
+            (listedTargets.length > 2 ||
               ((step.omitted_files || (preview && diff)) &&
-                targets.length > 0)) && (
+                listedTargets.length > 0)) && (
               <ul>
-                {targets.map((target, index) => (
+                {listedTargets.map((target, index) => (
                   <li key={index}>
                     {files ? (
                       <FileName
@@ -1627,8 +1640,13 @@ const TurnView = memo(function TurnView({
       backgroundTasks.some((task) => task.tool_id === each.step.toolId));
   const summaryOnly =
     density === "summary" && !turn.live && !turn.unconfirmed && !searched;
+  const rowVisible = (each: TurnRow) =>
+    density === "verbose" ||
+    each.kind !== "step" ||
+    !isContextInjectionStep(each.step);
+  const visibleRows = turn.rows.filter(rowVisible);
   // Their Steps still count as work the line folds; they just stay visible beneath it.
-  const folds = turn.rows.some((row) => row.kept !== true);
+  const folds = visibleRows.some((row) => row.kept !== true);
   const showRow = !summaryOnly && !turn.live && folds;
   const open =
     !showRow ||
@@ -1657,28 +1675,31 @@ const TurnView = memo(function TurnView({
   );
   const blocks = turn.blocks.map((block) =>
     block.kind === "stretch" ? (
-      <StretchView
-        key={block.key}
-        stretch={block}
-        chatId={chatId}
-        harness={harness}
-        readOnly={readOnly}
-        actions={actions}
-        live={rowLive}
-        // A stretch of only background task Steps has nothing to summarise: they stay visible.
-        open={turn.unconfirmed || block.rows.every(keeps)}
-        defaultOpen={density === "verbose"}
-        revealed={revealed}
-        found={searched?.stretch === block.key}
-      />
-    ) : (
+      block.rows.some(rowVisible) ? (
+        <StretchView
+          key={block.key}
+          stretch={block}
+          chatId={chatId}
+          harness={harness}
+          readOnly={readOnly}
+          actions={actions}
+          live={rowLive}
+          // A stretch of only background task Steps has nothing to summarise: they stay visible;
+          // finished turns fold at one level behind the turn's work row.
+          open={showRow || turn.unconfirmed || block.rows.every(keeps)}
+          defaultOpen={density === "verbose"}
+          revealed={revealed}
+          found={searched?.stretch === block.key}
+        />
+      ) : null
+    ) : rowVisible(block) ? (
       row(block)
-    ),
+    ) : null,
   );
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
-  const hasKeptWork = turn.rows.some(keeps);
+  const hasKeptWork = visibleRows.some(keeps);
   // A turn that shows nothing of its work (only its answer) has no work part.
-  const work = summaryOnly ? hasKeptWork : showRow || turn.rows.length > 0;
+  const work = summaryOnly ? hasKeptWork : showRow || visibleRows.length > 0;
   return (
     // One unit: its parts sit 12px apart, and 40px separates it from what
     // follows, where its reply actions show.
@@ -1797,6 +1818,7 @@ const TurnView = memo(function TurnView({
           {/* Never folded; "N more" opens the fold, where each is a step row. */}
           <ReceiptRow
             changes={turn.changes}
+            turnKey={turn.key}
             onMore={() => {
               // Each change is a step row, inside the stretch that holds it: open those too.
               for (const block of turn.blocks)
@@ -1845,20 +1867,17 @@ function StopMarker({
   detailShown?: boolean;
 }) {
   const subAgent = useContext(InSubAgent);
-  const words = markerText(item, harness, detailShown);
+  const text = stopMarkerText(item, harness, detailShown, subAgent);
   // Stop all with no turn: the same quiet row a sub-agent's ending has.
   if (item.reason === "sub_agents_stopped")
     return (
-      <p className="chat-line chat-end-marker">
+      <p className="chat-line chat-end-marker" data-chat-search={item.id}>
         <span className="chat-row-icon" aria-hidden="true">
           <Square size={12} fill="currentColor" className="chat-stop-mark" />
         </span>
-        <span>{words}</span>
+        <span>{text}</span>
       </p>
     );
-  const text = subAgent
-    ? words.replace("This turn failed.", "This sub-agent failed.")
-    : words;
   if (item.reason === "failed") {
     return (
       <div className="step-error-box" role="status" data-chat-search={item.id}>
