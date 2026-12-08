@@ -931,12 +931,17 @@ test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger
   expect(dialog.textContent).toContain("Depth L2");
   expect(dialog.textContent).toContain("ticketd");
 
+  expect(dialog.className).not.toContain("w-76");
+  expect(dialog.className).toContain("w-72");
+
   const spawnedBy = within(dialog).getByRole("group", { name: "Spawned by" });
   expect(
     within(spawnedBy).getByRole("button", { name: l1.title }),
   ).toBeTruthy();
 
-  fireEvent.click(within(dialog).getByRole("button", { name: "Stop worker" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Stop sub-agent" }),
+  );
   expect(stop).toHaveBeenCalledWith(chat.chat.id, l2.id);
 
   fireEvent.click(
@@ -951,4 +956,81 @@ test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger
     ).getByRole("button", { name: l1.title }),
   );
   expect(await screen.findByRole("heading", { name: l1.title })).toBeTruthy();
+});
+
+test("Sub-agent details Linked records chips navigate cleanly and close the popover without stealing focus", async () => {
+  const user = userEvent.setup();
+  const chat = subAgentFixtures().running;
+  const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
+  const destination = document.createElement("h2");
+  destination.tabIndex = -1;
+  document.body.appendChild(destination);
+  const onBeside = vi.fn(() => {
+    destination.focus();
+  });
+  chat.chat.sub_agents = chat.chat.sub_agents.map((agent) =>
+    agent.id === l1.id
+      ? {
+          ...agent,
+          linked_tickets: [
+            {
+              id: "t-kq29",
+              reference: "T-KQ29",
+              title: "Rate limit the public API",
+              status: "In progress",
+              trashed: false,
+            },
+          ],
+        }
+      : agent,
+  );
+  const client = createMockChatClient({ chats: [chat] });
+  try {
+    render(
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <Asker
+            request={{
+              kind: "open",
+              chatId: chat.chat.id,
+              retention: "active",
+              subAgent: l1.id,
+            }}
+          />
+          <TestReads>
+            <ChatsView beside={null} onBeside={onBeside} />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>,
+    );
+    await ask(chat.chat.title);
+    await screen.findByRole("heading", { name: l1.title });
+
+    const trigger = screen.getByRole("button", {
+      name: /Sub-agent details.*L1/,
+    });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Sub-agent details",
+    });
+    const linked = within(dialog).getByRole("group", {
+      name: "Linked records",
+    });
+    await user.click(
+      within(linked).getByRole("button", {
+        name: "Open T-KQ29 Rate limit the public API",
+      }),
+    );
+
+    expect(onBeside).toHaveBeenCalledWith("T-KQ29", "open", chat.chat.id);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Sub-agent details" }),
+      ).toBeNull(),
+    );
+    expect(document.activeElement).not.toBe(trigger);
+    expect(document.activeElement).toBe(destination);
+  } finally {
+    destination.remove();
+  }
 });

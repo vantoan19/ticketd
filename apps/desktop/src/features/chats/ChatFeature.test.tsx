@@ -8,6 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
@@ -385,8 +387,58 @@ test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px
     within(strip).getByRole("group", { name: "Linked records" }),
   ).toBeTruthy();
 
+  const narrowTrigger = pane.querySelector(
+    "[data-header-context]",
+  ) as HTMLElement;
+  expect(narrowTrigger.textContent).not.toContain("T-UB692");
+  expect(narrowTrigger.textContent).toContain("web-app");
+  fireEvent.click(narrowTrigger);
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(
+    within(popover).getByRole("button", {
+      name: /Open T-UB692/,
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(popover, { key: "Escape" });
+
   resize(layout, 720);
   expect(pane.querySelector(".chat-linked")).toBeNull();
+  expect(
+    (pane.querySelector("[data-header-context]") as HTMLElement).textContent,
+  ).toContain("T-UB692");
+});
+
+test("ChatContext uses Layers icon for a linked Plan", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-plan",
+          title: "Plan Chat",
+          links: [{ kind: "plan", id: "plan-1", title: "Release Q1" }],
+        }),
+        items: [],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Plan Chat/ }));
+  await screen.findByRole("heading", { name: "Plan Chat" });
+  const trigger = document.querySelector(
+    "[data-header-context]",
+  ) as HTMLElement;
+  expect(trigger.textContent).toContain("Release Q1");
+  expect(trigger.querySelector("svg.lucide-layers")).not.toBeNull();
+  expect(trigger.querySelector("svg.lucide-list-checks")).toBeNull();
 });
 
 test("Chat details toggle shows 6px corner attention dot when rail is hidden and attention is needed", async () => {
@@ -397,6 +449,52 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
           id: "c1",
           title: "Needs attention",
           activity: "waiting",
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "c-failed",
+          title: "Failed turn",
+          activity: "failed",
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "c-interrupted",
+          title: "Interrupted turn",
+          activity: "interrupted",
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "c-agent-failed",
+          title: "Failed sub-agent",
+          activity: "idle",
+          sub_agents: [
+            {
+              id: "sa-1",
+              title: "Check logs",
+              status: "failed",
+              started_at: "2026-11-10T10:00:00Z",
+              ended_at: "2026-11-10T10:01:00Z",
+              runs: 1,
+              steps_count: 2,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: false,
+                resume: false,
+                direct_message: false,
+              },
+            },
+          ],
         }),
         items: [],
       },
@@ -417,14 +515,23 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   );
   await screen.findByRole("heading", { name: "Needs attention" });
 
-  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  const toggle = screen.getByRole("button", {
+    name: "Show Chat details, needs attention",
+  });
   expect(toggle.hasAttribute("data-details-toggle")).toBe(true);
+  expect(toggle.getAttribute("data-size")).toBe("icon-sm");
   const dot = toggle.querySelector(
     '[data-slot="status-dot"][data-tone="attention"]',
   ) as HTMLElement | null;
   expect(dot).not.toBeNull();
   expect(dot?.style.width).toBe("6px");
   expect(dot?.style.height).toBe("6px");
+
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => toggle.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe(
+    "Show Chat details · Needs attention",
+  );
 
   fireEvent.click(toggle);
   const header = (
@@ -438,4 +545,68 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   expect(
     hideToggle.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
   ).toBeNull();
+
+  // Failed and interrupted Chats also surface attention on the hidden-rail toggle.
+  for (const title of ["Failed turn", "Interrupted turn"]) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: new RegExp(`^${title}`) }),
+    );
+    await screen.findByRole("heading", { name: title });
+    const attentionToggle = screen.getByRole("button", {
+      name: "Show Chat details, needs attention",
+    });
+    expect(
+      attentionToggle.querySelector(
+        '[data-slot="status-dot"][data-tone="attention"]',
+      ),
+    ).not.toBeNull();
+  }
+
+  // When sub-agent count makes the toggle compact, the attention dot stays inline rather than corner-absolute.
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Failed sub-agent/ }),
+  );
+  await screen.findByRole("heading", { name: "Failed sub-agent" });
+  const compactHeader = screen
+    .getByRole("heading", { name: "Failed sub-agent" })
+    .closest("section")!
+    .querySelector(".detail-header") as HTMLElement;
+  fireEvent.click(
+    within(compactHeader).getByRole("button", { name: "Hide Chat details" }),
+  );
+  const compactToggle = within(compactHeader).getByRole("button", {
+    name: "Show Chat details, needs attention",
+  });
+  expect(compactToggle.getAttribute("data-size")).toBe("compact");
+  expect(compactToggle.textContent).toBe("1");
+  expect(
+    compactToggle.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
+});
+
+test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree chip, and icon-sm corner dot scoping", () => {
+  const rolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  );
+  const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8");
+
+  expect(rolesCss).not.toMatch(
+    /\[data-slot="status-dot"\]\[data-tone="attention"\]/,
+  );
+  expect(rolesCss).not.toMatch(/\.chat-pane \[data-header-context\]\s*\{/);
+  expect(rolesCss).not.toContain("padding: 0 6px;");
+
+  expect(chatsCss).toContain(
+    '[data-details-toggle][data-size="icon-sm"] > [data-slot="status-dot"]',
+  );
+  expect(chatsCss).not.toMatch(
+    /\[data-details-toggle\] > \[data-slot="status-dot"\]\[data-tone="attention"\]/,
+  );
+  expect(chatsCss).toMatch(/\.worktree-chip\s*\{[^}]*height:\s*28px/);
+  expect(chatsCss).toMatch(
+    /\.worktree-chip > svg\s*\{[^}]*width:\s*14px;\s*height:\s*14px;/,
+  );
 });

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Check,
@@ -13,14 +13,17 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { PopoverFooter } from "@/components/ui/popover-footer";
-import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { ChatState, SubAgent } from "@/features/chats/client";
+import type {
+  ChatState,
+  LinkedRecord,
+  SubAgent,
+} from "@/features/chats/client";
+import { RecordChip } from "@/features/chats/LinkPicker";
 import { duration, folderLabel } from "@/features/chats/model";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
 import { useNow } from "@/features/chats/use-now";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { plural } from "@/lib/format";
 
 function statusSummary(status: SubAgent["status"]): {
@@ -31,12 +34,12 @@ function statusSummary(status: SubAgent["status"]): {
     case "running":
       return {
         label: "Running",
-        icon: <LoaderCircle size={12} className="chat-spin" aria-hidden />,
+        icon: <LoaderCircle size={14} className="chat-spin" aria-hidden />,
       };
     case "completed":
       return {
         label: "Done",
-        icon: <Check size={12} aria-hidden />,
+        icon: <Check size={14} aria-hidden />,
       };
     case "failed":
       return {
@@ -62,6 +65,7 @@ export function SubAgentHeaderContext({
   onStop?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const navigating = useRef(false);
   const { agent, ancestors } = view;
   const depth = ancestors.length + 1;
   const running = agent.status === "running";
@@ -76,23 +80,25 @@ export function SubAgentHeaderContext({
   const branchName = chat.folder.branch?.name;
   const folder = folderLabel(chat.folder);
   const linkedTickets = agent.linked_tickets ?? [];
-  const linkedRecords =
+  const linkedRecords: LinkedRecord[] =
     linkedTickets.length > 0
       ? linkedTickets.map((ticket) => ({
-          key: `ticket:${ticket.id}`,
+          kind: "ticket",
+          id: ticket.id,
           reference: ticket.reference,
           title: ticket.title,
           status: ticket.status,
         }))
-      : chat.links.map((link) => ({
-          key: `${link.kind}:${link.id}`,
-          reference: link.kind === "ticket" ? link.reference : null,
-          title: link.title,
-          status: link.kind === "ticket" ? link.status : null,
-        }));
+      : chat.links;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) navigating.current = false;
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -101,17 +107,21 @@ export function SubAgentHeaderContext({
           data-header-context=""
           aria-label={`Sub-agent details, L${depth}`}
         >
-          <GitBranch size={12} aria-hidden />
+          <GitBranch size={14} aria-hidden />
           <span className="tabular-nums">L{depth}</span>
-          <ChevronDown size={12} aria-hidden />
+          <ChevronDown size={14} aria-hidden />
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        collisionPadding={8}
         variant="form-footer"
-        className="w-76"
         aria-label="Sub-agent details"
+        onCloseAutoFocus={(event) => {
+          if (navigating.current) {
+            navigating.current = false;
+            event.preventDefault();
+          }
+        }}
       >
         <div className="chat-pop">
           <div className="chat-subagent-pop-group">
@@ -163,11 +173,12 @@ export function SubAgentHeaderContext({
               variant="ghost"
               size="popover-row"
               onClick={() => {
+                navigating.current = true;
                 setOpen(false);
                 onSelectParent(parent?.id ?? null);
               }}
             >
-              <ArrowLeft size={13} aria-hidden />
+              <ArrowLeft size={14} aria-hidden />
               <span className="truncate">{parentLabel}</span>
             </Button>
           </div>
@@ -178,14 +189,18 @@ export function SubAgentHeaderContext({
               className="chat-subagent-pop-group"
             >
               <p className="chat-subagent-pop-label">Linked records</p>
-              <ul className="chat-subagent-pop-links">
-                {linkedRecords.map((item) => (
-                  <li key={item.key} className="chat-subagent-pop-link">
-                    {item.status && (
-                      <StatusIcon status={item.status} decorative />
-                    )}
-                    {item.reference && <Reference>{item.reference}</Reference>}
-                    <span className="truncate">{item.title}</span>
+              <ul className="chat-pop-linked-list">
+                {linkedRecords.map((record) => (
+                  <li key={`${record.kind}:${record.id}`}>
+                    <RecordChip
+                      record={record}
+                      backLabel={`Back to ${chat.title}`}
+                      chatTitle={chat.title}
+                      onNavigate={() => {
+                        navigating.current = true;
+                        setOpen(false);
+                      }}
+                    />
                   </li>
                 ))}
               </ul>
@@ -205,7 +220,7 @@ export function SubAgentHeaderContext({
                   onStop();
                 }}
               >
-                Stop worker
+                Stop sub-agent
               </Button>
             ),
           })}

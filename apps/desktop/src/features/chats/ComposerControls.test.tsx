@@ -15,6 +15,7 @@ import {
   ComposerControls,
   HarnessPicker,
 } from "@/features/chats/ComposerControls";
+import { ProblemNotice } from "@/features/chats/ChatDetail";
 
 afterEach(cleanup);
 
@@ -252,5 +253,75 @@ test("T-UB713: unready harness tab shows a persistent 6px warning dot without cl
   fireEvent.click(codexTab);
   expect(screen.getByRole("tabpanel").textContent).toContain(
     "Sign in required for codex",
+  );
+  const dialog = screen.getByRole("dialog", { name: "Harness and model" });
+  expect(dialog.getAttribute("data-variant")).toBe("form-footer");
+});
+
+test("ProblemNotice renders .harness-cmd-box when flat with a command and omits duplicate leading Copy command", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+
+  render(
+    <ProblemNotice
+      flat
+      harness="Codex"
+      problem={{
+        kind: "not_signed_in",
+        title: "Codex isn't signed in",
+        blocks_send: true,
+        command: "codex login",
+      }}
+      onAction={() => {}}
+    />,
+  );
+
+  const alert = screen.getByRole("alert");
+  const cmdBox = alert.querySelector(".harness-cmd-box");
+  expect(cmdBox).not.toBeNull();
+  expect(cmdBox?.querySelector("code")?.textContent).toBe("codex login");
+
+  const copyButtons = within(alert).getAllByRole("button", {
+    name: "Copy command",
+  });
+  expect(copyButtons).toHaveLength(1);
+  expect(
+    within(cmdBox as HTMLElement).getByRole("button", { name: "Copy command" }),
+  ).toBe(copyButtons[0]);
+  const actionsLeading = alert.querySelector(
+    '[data-slot="alert-actions-leading"]',
+  );
+  expect(actionsLeading).toBeNull();
+
+  fireEvent.click(copyButtons[0]!);
+  await act(async () => {});
+  expect(writeText).toHaveBeenCalledWith("codex login");
+  expect(
+    within(cmdBox as HTMLElement).getByRole("button", { name: "Copied" }),
+  ).toBeTruthy();
+
+  const rolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  );
+  expect(rolesCss).toContain(".harness-cmd-box");
+  expect(rolesCss).toContain("var(--recessed)");
+  expect(rolesCss).toContain("var(--radius-card)");
+  expect(rolesCss).toContain("var(--font-mono)");
+  expect(rolesCss).toContain("var(--text-caption)");
+});
+
+test("HarnessPicker CSS pads sections internally so hairlines span full-bleed inside form-footer", () => {
+  expect(css).toMatch(/\.chat-picker-head\s*\{[^}]*padding:\s*8px/);
+  expect(css).toMatch(/\.chat-picker-effort\s*\{[^}]*padding:\s*12px 16px/);
+  expect(css).toMatch(/\.chat-picker-models\s*\{[^}]*padding:\s*0 8px 8px/);
+  expect(css).toMatch(
+    /\.chat-picker-body > \.chat-picker-label\s*\{[^}]*padding:/,
+  );
+  expect(css).toMatch(
+    /\.chat-picker-body > \.chat-picker-note\s*\{[^}]*padding:/,
+  );
+  expect(css).not.toMatch(
+    /\.chat-picker-body > \[data-slot="alert"\]\s*\{\s*padding-inline:\s*0/,
   );
 });

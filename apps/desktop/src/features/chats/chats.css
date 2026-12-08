@@ -289,12 +289,6 @@
   ) {
   padding-left: 4px;
 }
-/* S2 (T-UB716): Right-anchored context trigger in .detail-actions; keeps title clean and never pushes into actions. */
-.chat-pane [data-header-context][data-context] {
-  flex: 0 1 auto;
-  min-width: 0;
-  gap: 6px;
-}
 .chat-context-ref,
 .chat-context-extra {
   flex: none;
@@ -1027,13 +1021,20 @@
   padding: 6px 8px;
 }
 /* Normally only the model list scrolls (CH-18). When the controls and a
-   model row cannot fit, scroll the picker as well, inside the popover inset. */
+   model row cannot fit, scroll the picker as well, inside the popover. */
 .chat-picker {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: calc(var(--radix-popover-content-available-height) - 16px);
+  gap: 0;
+  max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
+}
+.chat-picker-head {
+  flex: none;
+  padding: 8px;
+}
+.chat-picker-head:has(> [data-variant="plain"]) {
+  padding: 8px 16px;
 }
 /* S2 (T-UB713): Harness tabs keep one strip without inline status prose
    so narrow 3-up segments never clip mid-phrase. Unready harnesses show a
@@ -1052,11 +1053,20 @@
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-height: 0;
 }
 .chat-picker[data-switch] .chat-picker-body {
   height: 272px;
+}
+.chat-picker[data-switch] .chat-picker-body > [data-slot="alert"] {
+  flex: 1;
+}
+.chat-picker[data-switch]
+  .chat-picker-body
+  > [data-slot="alert"]
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  margin-top: auto;
 }
 .chat-picker-models {
   display: flex;
@@ -1064,6 +1074,7 @@
   flex-direction: column;
   gap: 2px;
   min-height: 48px;
+  padding: 0 8px 8px;
   overflow-y: auto;
 }
 .chat-picker-model-list {
@@ -1083,16 +1094,11 @@
 .chat-picker-skeleton-row {
   height: 28px;
 }
-.chat-picker-label,
-.chat-picker-model,
-.chat-picker-note {
-  padding-inline: 8px;
-}
 .chat-picker-model {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-block: 6px;
+  padding: 6px 8px;
 }
 .chat-picker-model-line {
   display: flex;
@@ -1111,7 +1117,7 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 8px;
+  padding: 12px 16px;
 }
 /* Every effort the harness lists shows, in equal segments that never wrap. */
 .chat-picker-effort > [data-slot="segmented-control"] {
@@ -1120,10 +1126,11 @@
 }
 .chat-picker-body > .chat-picker-label {
   flex: none;
+  padding: 12px 16px 4px;
 }
 .chat-picker-body > .chat-picker-note {
   flex: none;
-  padding-top: 8px;
+  padding: 10px 16px 12px;
 }
 /* A trigger whose change waits for the turn to end: a small clock, with what
    applies next in its tooltip; the value itself is never squeezed (CH-19). */
@@ -1156,15 +1163,26 @@
   container-type: inline-size;
 }
 /* Every section above the message box ends in a hairline. */
-/* In the picker the flat notice sits on the popover's own 16px edge. */
-.chat-picker-body > [data-slot="alert"] {
-  padding-inline: 0;
+.harness-cmd-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 6px 6px 12px;
 }
-.chat-picker-body
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"] {
-  margin-inline: 0;
-  padding-inline: 0;
+.harness-cmd-box > code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.harness-cmd-box > code::-webkit-scrollbar {
+  display: none;
+}
+.harness-cmd-box > [data-slot="button"] {
+  flex: none;
 }
 .chat-activity:empty {
   display: none;
@@ -2707,15 +2725,15 @@
   gap: 6px;
   min-width: 0;
   max-width: 14rem;
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
   white-space: nowrap;
   cursor: pointer;
 }
 .worktree-chip > svg {
   flex: none;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 :where(.chat-pane[data-width~="max-400"]) .worktree-chip-prefix {
   display: none;
@@ -2728,11 +2746,13 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 0 8px;
   white-space: nowrap;
 }
 .chat-pane [data-header-context] > svg {
   flex: none;
+}
+.chat-subagent-pop-role {
+  padding: 0 6px;
 }
 .chat-subagent-pop-group {
   display: flex;
@@ -2749,23 +2769,6 @@
 }
 .chat-subagent-pop-meta {
   margin: 0;
-}
-.chat-subagent-pop-links {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.chat-subagent-pop-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.chat-subagent-pop-link > svg {
-  flex: none;
 }
 
 /* S2 (T-UB716): Header LinkedRecords popover section & Chat details corner dot. */
@@ -2803,11 +2806,8 @@
 [data-details-toggle] {
   position: relative;
 }
-[data-details-toggle] > [data-slot="status-dot"][data-tone="attention"] {
+[data-details-toggle][data-size="icon-sm"] > [data-slot="status-dot"] {
   position: absolute;
   top: 4px;
   right: 4px;
-  width: 6px;
-  height: 6px;
-  pointer-events: none;
 }

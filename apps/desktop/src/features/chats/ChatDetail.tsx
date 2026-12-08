@@ -15,7 +15,9 @@ import {
 } from "react";
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
+  Copy,
   Maximize2,
   Minimize2,
   LoaderCircle,
@@ -259,9 +261,10 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const hasCommandBox = flat && Boolean(problem.command);
   const leadingActions = notice.actions.filter(
     (action): action is "help" | "copy-command" | "discard" =>
-      action === "copy-command" ||
+      (action === "copy-command" && !hasCommandBox) ||
       action === "discard" ||
       (action === "help" && Boolean(problem.help_url)),
   );
@@ -284,6 +287,20 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
+      {hasCommandBox && problem.command && (
+        <div className="harness-cmd-box">
+          <code>{problem.command}</code>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => void copy("Command", problem.command ?? "")}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            <span>{copied ? "Copied" : ACTION_LABEL["copy-command"]}</span>
+          </Button>
+        </div>
+      )}
       {hasFooter && (
         <AlertActions
           leading={
@@ -1745,6 +1762,8 @@ export function ChatDetail({
     (approvalCount > 0 ||
       toggleSignal?.signal === "attention" ||
       chat.activity === "waiting" ||
+      chat.activity === "failed" ||
+      chat.activity === "interrupted" ||
       items?.some(
         (item) => item.kind === "request" && item.state === "pending",
       ) ||
@@ -1977,6 +1996,7 @@ export function ChatDetail({
               chat={chat}
               asOf={lastAsk(snapshot?.items ?? [])}
               onFailure={setFailure}
+              compact={showLinkedStrip}
             />
           )}
           {snapshot && (
@@ -2040,7 +2060,15 @@ export function ChatDetail({
               content={
                 sidebarOpen
                   ? "Hide Chat details"
-                  : (toggleSignal?.words ?? "Show Chat details")
+                  : toggleSignal
+                    ? anyNeedsAttention && toggleSignal.signal !== "attention"
+                      ? `${toggleSignal.words} · Needs attention`
+                      : toggleSignal.words
+                    : anyNeedsAttention
+                      ? approvalCount > 0
+                        ? "Show Chat details · Approval needed"
+                        : "Show Chat details · Needs attention"
+                      : "Show Chat details"
               }
             >
               <Button
@@ -2060,15 +2088,20 @@ export function ChatDetail({
                   sidebarOpen
                     ? "Hide Chat details"
                     : toggleSignal
-                      ? `Show Chat details. ${toggleSignal.words}`
-                      : `Show Chat details${approvalCount ? ", approval needed" : ""}`
+                      ? `Show Chat details. ${
+                          anyNeedsAttention &&
+                          toggleSignal.signal !== "attention"
+                            ? `${toggleSignal.words}, needs attention`
+                            : toggleSignal.words
+                        }`
+                      : anyNeedsAttention
+                        ? `Show Chat details, ${
+                            approvalCount > 0
+                              ? "approval needed"
+                              : "needs attention"
+                          }`
+                        : "Show Chat details"
                 }
-                {...(!sidebarOpen &&
-                  !toggleSignal &&
-                  !approvalCount &&
-                  anyNeedsAttention && {
-                    "aria-description": "Needs attention",
-                  })}
                 aria-controls={sidebarOpen ? sidebarId : undefined}
                 aria-expanded={sidebarOpen}
                 onClick={() => setSidebarPreference(!sidebarOpen)}

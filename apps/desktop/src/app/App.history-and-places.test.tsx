@@ -42,47 +42,16 @@ import {
   bridge,
   bulkTicket,
   counted,
+  findChatContextTrigger,
   graphAvailability,
+  openChatContext,
+  openLinkedTicketFromHeader,
   projectForRemote,
   setupAppTestLifecycle,
   viewportState,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
-
-async function findChatContextTrigger(
-  scope?: HTMLElement,
-): Promise<HTMLElement> {
-  return waitFor(() => {
-    const candidates = [
-      ...(scope ?? document).querySelectorAll<HTMLElement>(
-        "[data-header-context]",
-      ),
-    ];
-    const trigger = candidates.find((element) => !element.closest("[hidden]"));
-    if (!trigger) throw new Error("Missing [data-header-context] trigger");
-    return trigger;
-  });
-}
-
-async function openChatContext(scope?: HTMLElement): Promise<HTMLElement> {
-  fireEvent.click(await findChatContextTrigger(scope));
-  return screen.findByRole("dialog", { name: "Chat context" });
-}
-
-async function openLinkedTicketFromHeader(
-  reference: string,
-  title: string,
-  scope?: HTMLElement,
-): Promise<HTMLElement> {
-  const trigger = await findChatContextTrigger(scope);
-  fireEvent.click(trigger);
-  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: `Open ${reference} ${title}` }),
-  );
-  return trigger;
-}
 
 test("a Project keeps its tag filter and open ticket across a visit to the Inbox", async () => {
   const user = userEvent.setup();

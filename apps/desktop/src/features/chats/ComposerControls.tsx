@@ -425,8 +425,7 @@ export function HarnessPicker({
         align="start"
         side="top"
         sideOffset={8}
-        collisionPadding={8}
-        variant="compact-form"
+        variant="form-footer"
         className="w-80"
         aria-label="Harness and model"
         onCloseAutoFocus={(event) => {
@@ -435,41 +434,43 @@ export function HarnessPicker({
         }}
       >
         <div className="chat-picker" data-switch={locked ? undefined : ""}>
-          <SegmentedTabList
-            ref={tabList}
-            plain={tabs.length === 1}
-            className="w-full shrink-0"
-            aria-label="Harness"
-            onKeyDown={onTabKey}
-          >
-            {tabs.map((item) => (
-              <SegmentedTab
-                key={item.id}
-                data-harness={item.id}
-                aria-selected={item.id === tab?.id}
-                tabIndex={item.id === tab?.id ? 0 : -1}
-                data-dim={item.ready ? undefined : ""}
-                onClick={() => choose(item.id)}
-              >
-                <HarnessMark
-                  harness={item.id}
-                  markId={item.markId}
-                  name={item.name}
-                  dim={!item.ready}
-                  decorative
-                />
-                <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                  <span className="chat-picker-harness-name max-w-full shrink-0 truncate">
-                    {item.name}
+          <div className="chat-picker-head">
+            <SegmentedTabList
+              ref={tabList}
+              plain={tabs.length === 1}
+              className="w-full shrink-0"
+              aria-label="Harness"
+              onKeyDown={onTabKey}
+            >
+              {tabs.map((item) => (
+                <SegmentedTab
+                  key={item.id}
+                  data-harness={item.id}
+                  aria-selected={item.id === tab?.id}
+                  tabIndex={item.id === tab?.id ? 0 : -1}
+                  data-dim={item.ready ? undefined : ""}
+                  onClick={() => choose(item.id)}
+                >
+                  <HarnessMark
+                    harness={item.id}
+                    markId={item.markId}
+                    name={item.name}
+                    dim={!item.ready}
+                    decorative
+                  />
+                  <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                    <span className="chat-picker-harness-name max-w-full shrink-0 truncate">
+                      {item.name}
+                    </span>
+                    {!item.ready && <StatusDot tone="attention" size={6} />}
+                    {!item.ready && item.word && (
+                      <span className="sr-only"> ({item.word})</span>
+                    )}
                   </span>
-                  {!item.ready && <StatusDot tone="attention" size={6} />}
-                  {!item.ready && item.word && (
-                    <span className="sr-only"> ({item.word})</span>
-                  )}
-                </span>
-              </SegmentedTab>
-            ))}
-          </SegmentedTabList>
+                </SegmentedTab>
+              ))}
+            </SegmentedTabList>
+          </div>
           <div ref={body} className="chat-picker-body" role="tabpanel">
             {tab && !tab.ready && notice ? (
               notice(tab.id)

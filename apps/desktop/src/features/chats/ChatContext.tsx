@@ -17,7 +17,7 @@ import {
   Folder,
   FolderX,
   GitBranch,
-  ListChecks,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -619,15 +619,17 @@ export function ChatContext({
   chat,
   asOf,
   onFailure,
+  compact = false,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
   onFailure?: (failure: ChatFailureNotice | null) => void;
+  compact?: boolean | undefined;
 }) {
   const { folder, links } = chat;
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const primary = links[0];
-  const extra = links.length - 1;
+  const primary = compact ? undefined : links[0];
+  const extra = compact ? 0 : links.length - 1;
   const primaryText = primary
     ? primary.kind === "ticket"
       ? primary.reference
@@ -670,7 +672,7 @@ export function ChatContext({
                     project={{ id: primary.id, title: primary.title }}
                   />
                 ) : primary.kind === "plan" ? (
-                  <ListChecks size={14} aria-hidden />
+                  <Layers size={14} aria-hidden />
                 ) : (
                   <FileText size={14} aria-hidden />
                 )}
