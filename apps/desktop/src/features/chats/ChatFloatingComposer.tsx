@@ -27,7 +27,6 @@ import {
   composerPlaceholder,
   isLive,
   stopWords,
-  turnRuns,
 } from "@/features/chats/model";
 import {
   clearQuotes,
@@ -278,7 +277,7 @@ export function FloatingComposerPill({
         }
         {...(showStop && { onStop: handleStop })}
         stopLabel={stopWords(chat)}
-        stopKey={turnRuns(chat)}
+        stopKey={false}
         stopping={stopping}
         leading={
           <ComposerControls

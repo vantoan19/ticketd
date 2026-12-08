@@ -364,6 +364,7 @@ export function RightChatSidebar({
     return true;
   }, []);
   const closedFromInspecting = useRef(false);
+  const focusComposerOnClose = useRef(false);
   useLayoutEffect(() => {
     const opener = ticketOpener.current;
     if (!opener) return;
@@ -815,6 +816,10 @@ export function RightChatSidebar({
             onBackToDetails={onBackToDetails}
             onToggleMaximize={onToggleMaximize}
             onClose={onCloseInspector}
+            onSendReviewClose={() => {
+              focusComposerOnClose.current = true;
+              onCloseInspector();
+            }}
           />
         </>
       )}
@@ -890,6 +895,26 @@ export function RightChatSidebar({
           if (!restoreTicketLink()) drawerTitle.current?.focus();
         }}
         onCloseAutoFocus={(event) => {
+          if (focusComposerOnClose.current) {
+            focusComposerOnClose.current = false;
+            closedFromInspecting.current = false;
+            event.preventDefault();
+            requestAnimationFrame(() => {
+              const target = (
+                drawerHost ?? returnFocus.current?.closest(".chat-layout")
+              )?.querySelector<HTMLTextAreaElement>(
+                ".chat-pane form.chat-composer textarea",
+              );
+              if (target && !target.closest("[inert], [hidden]")) {
+                target.focus({ preventScroll: true });
+                target.setSelectionRange(
+                  target.value.length,
+                  target.value.length,
+                );
+              }
+            });
+            return;
+          }
           if (closedFromInspecting.current) {
             closedFromInspecting.current = false;
             if (onReturnFileFocus()) {

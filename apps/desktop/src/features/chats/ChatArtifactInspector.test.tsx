@@ -31,6 +31,7 @@ import {
 } from "@/features/chats/mock-client";
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
+import { closeBackLayer } from "@/lib/back-layers";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -1522,4 +1523,92 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
   await waitFor(() => {
     expect(gitStatusSpy.mock.calls.length).toBeGreaterThan(callsAfterCommit);
   });
+});
+
+test("useBackLayer steps back while linked ticket is open in inspector and Escape closes Find before inspector", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+
+  // Open linked ticket T-KQ29 inside inspector and verify Find closes before inspector on Escape.
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(within(rail).getByRole("button", { name: /Open T-KQ29/ }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await within(inspector).findByRole("heading", { name: "T-KQ29" });
+
+  // Maximize inspector while besideTicket is active -> closeBackLayer() restores maximize instead of bypassing inspector.
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const layout = document.querySelector(".chat-layout")!;
+  expect(layout.hasAttribute("data-inspector-maximized")).toBe(true);
+  act(() => {
+    expect(closeBackLayer()).toBe(true);
+  });
+  expect(layout.hasAttribute("data-inspector-maximized")).toBe(false);
+  expect(
+    screen.getByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // Open Find in Chat, focus inside inspector header button, press Escape -> closes Find BEFORE returning to Chat details.
+  await user.click(screen.getByRole("button", { name: /^Find in Chat/i }));
+  expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
+  const closeInspectorBtn = within(inspector).getByRole("button", {
+    name: "Close Artifact inspector",
+  });
+  closeInspectorBtn.focus();
+  fireEvent.keyDown(closeInspectorBtn, { key: "Escape" });
+  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
+  expect(
+    screen.getByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // Next Escape steps back to Chat details.
+  fireEvent.keyDown(closeInspectorBtn, { key: "Escape" });
+  expect(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  ).toBeTruthy();
+});
+
+test("compact drawer Send review closes drawer and moves focus to un-inert main composer", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  await screen.findByRole("complementary", { name: "Artifact inspector" });
+
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    await within(drawer).findByRole("button", {
+      name: "Add review comment on line 1",
+    }),
+  );
+  const draftInput = within(drawer).getByLabelText("Review comment for line 1");
+  draftInput.focus();
+  await user.keyboard("Extract helper");
+  await user.click(within(drawer).getByRole("button", { name: "Add comment" }));
+
+  await user.click(within(drawer).getByRole("button", { name: "Send review" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Artifact inspector" }),
+    ).toBeNull(),
+  );
+  const mainComposer = screen.getByRole("textbox") as HTMLTextAreaElement;
+  await waitFor(() => expect(document.activeElement).toBe(mainComposer));
+  expect(mainComposer.value).toContain("Extract helper");
 });

@@ -609,7 +609,13 @@ function createInspectorComposerBridge() {
 
 function isInspectorEditableTarget(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
-  if (target.closest(".floating-composer-pill")) return false;
+  if (target.closest(".floating-composer-pill")) {
+    return Boolean(
+      target.closest(
+        'input, select, [contenteditable]:not([contenteditable="false"])',
+      ),
+    );
+  }
   return Boolean(
     target.closest(
       'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .git-commit-drawer, .diff-comment-draft',
@@ -2146,8 +2152,7 @@ export function ChatDetail({
   const parent = path.at(-2)?.id ?? null;
   // A ticket beside the Chat (outside the inspector) has its own Back step and closes first.
   useBackLayer(
-    !besideContext &&
-      (drawerOpen || (visible && (inspecting || Boolean(current)))),
+    !beside && (drawerOpen || (visible && (inspecting || Boolean(current)))),
     () => {
       if (drawerOpen) {
         if (inspecting && openedFromDetails) backToDetails();
@@ -2595,6 +2600,10 @@ export function ChatDetail({
                     event.key === "Escape" &&
                     dispatchInspectorEscape(layout.current)
                   ) {
+                    return;
+                  }
+                  if (event.key === "Escape" && find.search) {
+                    closeFind();
                     return;
                   }
                   if (event.key !== "Escape" && view) {

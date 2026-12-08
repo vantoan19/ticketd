@@ -150,6 +150,7 @@ export function ChatArtifactInspector({
   onBackToDetails,
   onToggleMaximize,
   onClose,
+  onSendReviewClose,
 }: {
   snapshot: ChatSnapshot;
   store: ChatFileTabStore;
@@ -167,6 +168,7 @@ export function ChatArtifactInspector({
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onClose: () => void;
+  onSendReviewClose?: (() => void) | undefined;
 }) {
   const client = useChatClient();
   const { chat, items } = snapshot;
@@ -490,6 +492,10 @@ export function ChatArtifactInspector({
     const nextTokens = trimmedBefore ? current.tokens : [];
     if (!draft.setText(nextText, nextTokens)) return;
     clearReviewComments(chat.id);
+    if (compact && !showFloatingComposer && onSendReviewClose) {
+      onSendReviewClose();
+      return;
+    }
     const target = showFloatingComposer
       ? inspectorRoot?.querySelector<HTMLTextAreaElement>(
           ".floating-composer-pill textarea",
