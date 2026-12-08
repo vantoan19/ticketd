@@ -122,16 +122,24 @@ export function WorktreeControls({
     }
   }, [choosingRef]);
 
+  const worktreeLabel = enabled ? options.branch.trim() || baseName : "Off";
+
   return (
     <>
-      <label className="flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 has-disabled:text-muted-foreground">
+      <label className="worktree-chip" data-active={enabled ? "" : undefined}>
         <input
           type="checkbox"
+          aria-label="New worktree"
+          className="sr-only"
           checked={enabled}
           disabled={disabled}
           onChange={(event) => onToggle(event.currentTarget.checked)}
         />
-        New worktree
+        <GitBranch aria-hidden />
+        <span className="truncate">
+          <span className="worktree-chip-prefix">Worktree · </span>
+          {worktreeLabel}
+        </span>
       </label>
       {enabled && (
         <Popover

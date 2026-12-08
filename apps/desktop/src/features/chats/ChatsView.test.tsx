@@ -3109,15 +3109,21 @@ test("a linked ticket whose title is the Chat's title shows its reference alone"
       links: [demoTicket],
     }),
   );
-  const linked = within(screen.getByRole("group", { name: "Linked records" }));
+  fireEvent.click(button(/^T-12/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  const linked = within(
+    within(popover).getByRole("group", { name: "Linked records" }),
+  );
   const chip = linked.getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12");
 });
 
 test("a linked ticket with another title keeps its title on the chip", async () => {
   await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
+  fireEvent.click(button(/^T-12/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
+    within(popover).getByRole("group", { name: "Linked records" }),
   ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12Design the attachment review");
 });
@@ -4338,8 +4344,12 @@ test("the link picker can attach a Plan to an existing Chat and open it", async 
     { target: { value: "release check" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: "Release check" }));
+  fireEvent.click(button(/^Release check/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Open the Plan Release check" }),
+    await within(popover).findByRole("button", {
+      name: "Open the Plan Release check",
+    }),
   );
   expect(openPlan).toHaveBeenCalledWith("plan1");
 });
@@ -4355,8 +4365,10 @@ test("records are linked by title and unlinked from their chip", async () => {
     { target: { value: "wait" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /T-14/ }));
+  fireEvent.click(button(/^T-14/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const links = within(
-    await screen.findByRole("group", { name: "Linked records" }),
+    await within(popover).findByRole("group", { name: "Linked records" }),
   );
   expect(
     await links.findByRole("button", {
@@ -4369,7 +4381,11 @@ test("records are linked by title and unlinked from their chip", async () => {
     }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull(),
+    expect(
+      within(popover).queryByRole("button", {
+        name: "Remove the link to T-14 Show the remaining wait time",
+      }),
+    ).toBeNull(),
   );
 });
 
@@ -4658,6 +4674,10 @@ test("the context popover holds the harness, folder, branch and the other Chats 
   await user.tab();
   expect(document.activeElement).toBe(
     within(popover).getByRole("button", { name: "Copy path" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Link a record" }),
   );
   await user.tab();
   expect(document.activeElement).toBe(
@@ -5010,8 +5030,10 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     { target: { value: "store" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
+  fireEvent.click(button(/^Storefront/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const links = within(
-    await screen.findByRole("group", { name: "Linked records" }),
+    await within(popover).findByRole("group", { name: "Linked records" }),
   );
   expect(await links.findByText("Storefront")).toBeTruthy();
   fireEvent.click(
@@ -5024,7 +5046,11 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull(),
+    expect(
+      within(popover).queryByRole("button", {
+        name: "Remove the link to the Project Storefront",
+      }),
+    ).toBeNull(),
   );
 });
 

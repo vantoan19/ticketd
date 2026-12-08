@@ -13,9 +13,11 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileText,
   Folder,
   FolderX,
   GitBranch,
+  ListChecks,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -48,6 +50,9 @@ import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import { contextLabel, folderLabel } from "@/features/chats/model";
+import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
   clockTime,
   contextWords,
@@ -427,16 +432,73 @@ function PlacesGroup({
   );
 }
 
+function LinkedRecordsGroup({
+  chat,
+  onFailure,
+}: {
+  chat: ChatState;
+  onFailure?: ((failure: ChatFailureNotice | null) => void) | undefined;
+}) {
+  const client = useChatClient();
+  const links = chat.links;
+  const settle = (name: string, action: () => Promise<void>): void =>
+    void action().then(
+      () => onFailure?.(null),
+      (reason: unknown) =>
+        onFailure?.(chatFailure(reason, name, () => settle(name, action))),
+    );
+  return (
+    <div role="group" aria-label="Linked records" className="chat-pop-linked">
+      <div className="chat-pop-linked-head">
+        <span className="chat-pop-linked-title">Linked records</span>
+        <LinkPicker
+          linked={links}
+          onPick={(record) =>
+            settle(`link ${record.title}`, () =>
+              client.addLink(chat.id, { kind: record.kind, id: record.id }),
+            )
+          }
+        />
+      </div>
+      {links.length > 0 ? (
+        <ul className="chat-pop-linked-list">
+          {links.map((record) => (
+            <li key={`${record.kind}:${record.id}`}>
+              <RecordChip
+                record={record}
+                backLabel={`Back to ${chat.title}`}
+                chatTitle={chat.title}
+                onRemove={() =>
+                  settle(`remove the link to ${record.title}`, () =>
+                    client.removeLink(chat.id, {
+                      kind: record.kind,
+                      id: record.id,
+                    }),
+                  )
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <small>No linked records</small>
+      )}
+    </div>
+  );
+}
+
 /** Both context entry points share the same panel and guide editor. */
 function ContextPopover({
   chat,
   asOf,
+  onFailure,
   children,
   returnTo,
   focusContext = false,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
+  onFailure?: ((failure: ChatFailureNotice | null) => void) | undefined;
   children: ReactNode;
   returnTo: RefObject<HTMLElement | null>;
   focusContext?: boolean;
@@ -498,6 +560,9 @@ function ContextPopover({
                 groupRef={group}
               />
             )}
+            {chat.retention !== "trashed" && (
+              <LinkedRecordsGroup chat={chat} onFailure={onFailure} />
+            )}
           </div>
           <PlacesGroup
             chat={chat}
@@ -540,26 +605,83 @@ function ContextPopover({
 export function ChatContext({
   chat,
   asOf,
+  onFailure,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
+  onFailure?: (failure: ChatFailureNotice | null) => void;
 }) {
-  const { folder } = chat;
+  const { folder, links } = chat;
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const primary = links[0];
+  const extra = links.length - 1;
+  const primaryText = primary
+    ? primary.kind === "ticket"
+      ? primary.reference
+      : primary.title
+    : null;
+  const primaryWords = primary
+    ? primary.kind === "ticket"
+      ? `${primary.reference} ${primary.title}`
+      : primary.title
+    : null;
+  const label = primaryWords
+    ? `${primaryWords}${extra > 0 ? `, +${extra} more` : ""}, ${contextLabel(chat)}`
+    : contextLabel(chat);
+  const tip = primaryText ? `${primaryText} · ${folder.path}` : folder.path;
+
   return (
-    <ContextPopover chat={chat} asOf={asOf} returnTo={trigger}>
-      <Tooltip content={folder.path}>
+    <ContextPopover
+      chat={chat}
+      asOf={asOf}
+      onFailure={onFailure}
+      returnTo={trigger}
+    >
+      <Tooltip content={tip}>
         <PopoverTrigger asChild>
           <Button
             ref={trigger}
             variant="ghost"
-            size="sm"
+            size="compact-caption"
+            data-header-context=""
             data-context=""
             data-missing={folder.missing ? "" : undefined}
-            aria-label={contextLabel(chat)}
+            aria-label={label}
           >
-            <FolderLead chat={chat} />
-            <span className="chat-context-name">{folderLabel(folder)}</span>
+            {primary ? (
+              <>
+                {primary.kind === "ticket" ? (
+                  <StatusIcon status={primary.status} decorative />
+                ) : primary.kind === "project" ? (
+                  <ProjectIcon
+                    project={{ id: primary.id, title: primary.title }}
+                  />
+                ) : primary.kind === "plan" ? (
+                  <ListChecks size={14} aria-hidden />
+                ) : (
+                  <FileText size={14} aria-hidden />
+                )}
+                <span
+                  className={
+                    primary.kind === "ticket"
+                      ? "font-mono chat-context-ref"
+                      : "chat-context-name"
+                  }
+                >
+                  {primaryText}
+                </span>
+                {extra > 0 && (
+                  <span className="chat-context-extra tabular-nums">
+                    +{extra}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <FolderLead chat={chat} />
+                <span className="chat-context-name">{folderLabel(folder)}</span>
+              </>
+            )}
             <ChevronDown aria-hidden />
           </Button>
         </PopoverTrigger>

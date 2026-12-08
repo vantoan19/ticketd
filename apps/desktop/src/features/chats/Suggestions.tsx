@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
 import { Reference } from "@/components/ui/reference";
 import { useChatClient, type Suggestion } from "@/features/chats/client";
-import { chatTime } from "@/features/chats/model";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 
 /** Placeholders show only when suggestions take longer than this. */
@@ -17,7 +16,6 @@ function Row({
   suggestion: Suggestion;
   onChoose: () => void;
 }) {
-  const time = suggestion.at ? chatTime(suggestion.at) : "";
   return (
     <li>
       <Item asChild>
@@ -39,7 +37,6 @@ function Row({
               </span>
             </>
           )}
-          {time && <span className="chat-fine">{time}</span>}
         </button>
       </Item>
     </li>
