@@ -116,22 +116,81 @@ const hiddenBelow = (selector: string) => {
   return widths[0];
 };
 
-test("Permissions drops its label before the picker gives up the effort's word", () => {
+test("Permissions drops its label at 420px before the picker gives up the effort's word at 380px, keeping Ask before edits unclipped", () => {
   const permission = hiddenBelow(".chat-permission-label");
   const word = hiddenBelow(".chat-control-effort");
-  expect(word).toBe(459);
+  expect(word).toBe(380);
   expect(permission).toBeGreaterThan(word ?? 0);
-  // Measured: the longest label beside the widest effort word needs 506px, and
-  // "Full access" beside "Medium" 462px; the label went at 600px, far too early.
-  expect(permission).toBe(509);
+  expect(permission).toBe(420);
+  expect(css).toMatch(
+    /\.chat-controls > \[data-control="permission"\]\s*\{[^}]*flex:\s*none;/,
+  );
 });
 
-test("the bars replace the effort's word below 460px, and show nowhere else", () => {
-  expect(css).toMatch(/\[data-control\] \.effort-glyph \{\s*display: none;/);
-  const narrow = /@container \(max-width: 459px\) \{([\s\S]*?\n)\}\n/.exec(css);
-  expect(narrow?.[1]).toMatch(
-    /\.chat-control-effort \{\s*display: none;[\s\S]*\.effort-glyph \{\s*display: block;/,
+test("the bars show beside the effort word at every width and stay visible when the word hides below 380px", () => {
+  expect(css).not.toMatch(
+    /\[data-control\] \.effort-glyph \{\s*display: none;/,
   );
+  expect(css).toMatch(/\[data-control\] \.effort-glyph \{\s*display: block;/);
+  const narrow = /@container \(max-width: 380px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  expect(narrow?.[1]).toMatch(/\.chat-control-effort \{\s*display: none;/);
+});
+
+test("model and permission triggers render with compact-caption sizing", () => {
+  render(
+    <ComposerControls
+      chat={
+        {
+          id: "c1",
+          harness: { id: "claude-code", name: "Claude Code" },
+          settings: {
+            model: {
+              current: "opus-4.6",
+              changeable: true,
+              options: [
+                {
+                  id: "opus-4.6",
+                  label: "Opus 4.6",
+                  is_default: true,
+                  allowed: true,
+                },
+              ],
+            },
+            effort: {
+              current: "high",
+              changeable: true,
+              options: efforts,
+            },
+            permission: {
+              current: "ask",
+              changeable: true,
+              options: [
+                {
+                  id: "ask",
+                  label: "Ask before edits",
+                  is_default: true,
+                  allowed: true,
+                  permission: "ask",
+                },
+              ],
+            },
+          },
+        } as never
+      }
+      inputRef={createRef<HTMLTextAreaElement>()}
+      openers={{
+        model: createRef<(() => void) | null>(),
+        permission: createRef<(() => void) | null>(),
+      }}
+      onChange={vi.fn()}
+    />,
+  );
+  const model = document.querySelector('[data-control="model"]')!;
+  const permission = document.querySelector('[data-control="permission"]')!;
+  expect(model.getAttribute("data-size")).toBe("compact-caption");
+  expect(permission.getAttribute("data-size")).toBe("compact-caption");
+  expect(model.querySelector(".effort-glyph")).toBeTruthy();
+  expect(model.querySelector(".chat-control-effort")?.textContent).toBe("High");
 });
 
 test("PermissionPicker gives every permission mode a leading icon and marks the active choice", async () => {

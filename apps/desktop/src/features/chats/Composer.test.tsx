@@ -10,6 +10,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { LinkedRecord } from "@/features/chats/client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { Composer } from "@/features/chats/Composer";
 import {
@@ -503,4 +505,40 @@ test("CH-46: Enter while the # menu has no row to insert never sends", async () 
   fireEvent.keyDown(box, { key: "Enter" });
   expect(onSend).not.toHaveBeenCalled();
   expect(box.value).toBe("Look at #zzz");
+});
+
+test("renders optional queue slot inside the composer form before above and the input field", () => {
+  render(
+    <Composer
+      placeholder="Message"
+      queue={<div data-testid="embedded-queue">Queued row</div>}
+      above={<div data-testid="quote-above">Quoted snippet</div>}
+      controls={() => ({ send: "send", enabled: false })}
+      onSend={vi.fn(async () => {})}
+    />,
+  );
+  const form = document.querySelector<HTMLFormElement>("form.chat-composer")!;
+  const queueEl = screen.getByTestId("embedded-queue");
+  const aboveEl = screen.getByTestId("quote-above");
+  const fieldEl = form.querySelector<HTMLElement>(".chat-composer-field")!;
+  expect(form.contains(queueEl)).toBe(true);
+  expect(
+    queueEl.compareDocumentPosition(aboveEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    aboveEl.compareDocumentPosition(fieldEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("in a tray, the mention menu anchors above the full tray without clipping on the composer card", () => {
+  const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-tray \.chat-composer,\s*\.chat-tray \.chat-composer-field\s*\{\s*position:\s*static;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-tray \.chat-menu\s*\{[^}]*bottom:\s*calc\(100% \+ 8px\);[^}]*left:\s*0;[^}]*z-index:\s*35;/,
+  );
 });

@@ -8,6 +8,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -17,6 +18,9 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownRight,
   CornerUpRight,
   LoaderCircle,
   MessageCircleQuestion,
@@ -109,6 +113,8 @@ function Request({
   request,
   position,
   count,
+  onStep,
+  restorePagerFocus = null,
   onAnswer,
   onLeave,
   onAnswered,
@@ -126,6 +132,8 @@ function Request({
   asker?: RequestAsker;
   position: number;
   count: number;
+  onStep?: (direction: "prev" | "next", byKeyboard: boolean) => void;
+  restorePagerFocus?: "prev" | "next" | null;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
   /** In a sub-agent, the approval shares the compact footer status row. */
@@ -144,6 +152,8 @@ function Request({
   const commandId = useId();
   const subjectId = useId();
   const title = useRef<HTMLHeadingElement>(null);
+  const prevButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const heading = title.current;
     if (
@@ -152,6 +162,17 @@ function Request({
     )
       heading.focus();
   }, [focusTitle]);
+  useLayoutEffect(() => {
+    if (!restorePagerFocus) return;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement !== null
+    )
+      return;
+    const button =
+      restorePagerFocus === "prev" ? prevButton.current : nextButton.current;
+    button?.focus({ preventScroll: true });
+  }, [restorePagerFocus]);
   const sending = answerDraft?.pending ?? null;
   const text = answerDraft?.text ?? "";
   const [error, setError] = useState<FailureDescription | null>(null);
@@ -356,7 +377,7 @@ function Request({
       ) : compactApproval ? (
         <StatusDot tone="attention" size={6} />
       ) : (
-        <StatusDot tone="attention" className="mt-1.5" />
+        <StatusDot tone="attention" />
       )}
       {/* Focusable so a notification can bring the person straight to it. */}
       <h3
@@ -385,8 +406,36 @@ function Request({
         </span>
       )}
       {count > 1 && (
-        <span className="chat-request-count">
-          {position} of {count}
+        <span className="chat-request-pager">
+          <span className="chat-request-count">
+            {position} of {count}
+          </span>
+          {onStep && (
+            <>
+              <IconButton
+                ref={prevButton}
+                type="button"
+                variant="ghost"
+                size="icon-card"
+                label="Previous request"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => onStep("prev", event.detail === 0)}
+              >
+                <ChevronLeft aria-hidden />
+              </IconButton>
+              <IconButton
+                ref={nextButton}
+                type="button"
+                variant="ghost"
+                size="icon-card"
+                label="Next request"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => onStep("next", event.detail === 0)}
+              >
+                <ChevronRight aria-hidden />
+              </IconButton>
+            </>
+          )}
         </span>
       )}
       {compactApproval?.actions}
@@ -625,6 +674,7 @@ function QueueCard({
             {move && (
               <>
                 <IconButton
+                  type="button"
                   label="Move queued message up"
                   aria-describedby={textId}
                   disabled={!move.up}
@@ -633,6 +683,7 @@ function QueueCard({
                   <ArrowUp aria-hidden />
                 </IconButton>
                 <IconButton
+                  type="button"
                   label="Move queued message down"
                   aria-describedby={textId}
                   disabled={!move.down}
@@ -644,6 +695,7 @@ function QueueCard({
             )}
             {canSendNow && (
               <IconButton
+                type="button"
                 label="Send now"
                 aria-describedby={textId}
                 onClick={() => {
@@ -657,6 +709,7 @@ function QueueCard({
             )}
             {!adopted && (
               <IconButton
+                type="button"
                 label="Edit in the message box"
                 aria-describedby={textId}
                 onClick={onEdit}
@@ -665,6 +718,7 @@ function QueueCard({
               </IconButton>
             )}
             <IconButton
+              type="button"
               label="Remove from queue"
               disabled={!canRemove}
               aria-describedby={textId}
@@ -706,6 +760,7 @@ export function ActivityDock({
   onRemove,
   onReorder,
   onResume,
+  showQueue = true,
   focusRequest = false,
   approvalHeading,
 }: {
@@ -733,35 +788,36 @@ export function ActivityDock({
   questionDrafts: QuestionDrafts;
   onLeave: () => void;
   onAnswered?: (requestId: string, origin: Element | null) => void;
-  onSendNow: (queuedId: string) => Promise<void>;
-  queueEdits: readonly string[];
-  draftLocked: boolean;
-  onEdit: (queuedId: string) => void;
-  onRemove: (queuedId: string) => void;
+  showQueue?: boolean;
+  onSendNow?: (queuedId: string) => Promise<void>;
+  queueEdits?: readonly string[];
+  draftLocked?: boolean;
+  onEdit?: (queuedId: string) => void;
+  onRemove?: (queuedId: string) => void;
   onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
-  onResume: () => void;
+  onResume?: () => void;
 }) {
-  const request = requests[0];
-  const { queue, queue_paused: paused } = chat;
-  const [moving, setMoving] = useState(false);
-  const canMove = !moving && !draftLocked;
-  const reorder = (index: number, by: -1 | 1) => {
-    const item = queue[index];
-    const other = queue[index + by];
-    if (!onReorder || !canMove || !item || !other) return;
-    const expected = queue.map(({ id }) => id);
-    const order = [...expected];
-    order[index] = other.id;
-    order[index + by] = item.id;
-    setMoving(true);
-    void onReorder(expected, order).then(
-      () => setMoving(false),
-      () => setMoving(false),
-    );
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
+    null,
+  );
+  const [pagerFocus, setPagerFocus] = useState<{
+    id: string;
+    dir: "prev" | "next";
+  } | null>(null);
+  const selectedIndex = selectedRequestId
+    ? requests.findIndex((item) => item.id === selectedRequestId)
+    : -1;
+  const activeIndex = selectedIndex >= 0 ? selectedIndex : 0;
+  const request = requests[activeIndex];
+  const stepRequest = (direction: "prev" | "next", byKeyboard: boolean) => {
+    if (requests.length < 2) return;
+    const delta = direction === "next" ? 1 : -1;
+    const nextIndex = (activeIndex + delta + requests.length) % requests.length;
+    const next = requests[nextIndex];
+    if (!next) return;
+    setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
+    setSelectedRequestId(next.id);
   };
-  const waiting = queue.filter((queued) => !queued.editing).length;
-  // During a turn that cannot be steered, a queued message can only wait.
-  const live = chat.activity === "working" || chat.activity === "waiting";
   // Always drawn (empty it takes no room): a request or the queue that leaves
   // fades out here while the tray closes its space (DockSlot).
   return (
@@ -773,8 +829,12 @@ export function ActivityDock({
           <Request
             key={request.id}
             request={request}
-            position={1}
+            position={activeIndex + 1}
             count={requests.length}
+            onStep={stepRequest}
+            restorePagerFocus={
+              pagerFocus?.id === request.id ? pagerFocus.dir : null
+            }
             onAnswer={(answer) => onAnswer(request.id, answer)}
             answerInComposer={composerQuestion === request.id}
             answerDraft={answerDraft}
@@ -800,76 +860,152 @@ export function ActivityDock({
           {tasks}
         </section>
       )}
-      <Presence initial={false}>
-        {queue.length > 0 && (
-          <QueueSection key="queue">
-            <div className="chat-queue-head">
-              {waiting ? (
-                <span>
-                  Queued <Count>{waiting}</Count> ·{" "}
-                  {paused ? "Paused" : "After this turn"}
-                </span>
-              ) : (
-                <span>Saved for editing</span>
-              )}
-              {paused && waiting > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={onResume}
-                >
-                  Resume
-                </Button>
-              )}
-            </div>
-            <ol aria-label="Queued messages">
-              <Presence initial={false}>
-                {queue.map((queued, index) => (
-                  <QueueCard
-                    key={queued.id}
-                    queued={queued}
-                    adopted={queueEdits.includes(queued.id)}
-                    canRemove={!draftLocked}
-                    move={
-                      onReorder && queue.length > 1
-                        ? {
-                            up: canMove && index > 0,
-                            down: canMove && index < queue.length - 1,
-                            run: (by) => reorder(index, by),
-                          }
-                        : undefined
-                    }
-                    canSendNow={
-                      !queued.editing &&
-                      (!live ||
-                        canSteer(
-                          chat,
-                          queued.attachments?.some((file) =>
-                            file.media_type.startsWith("image/"),
-                          ),
-                        ))
-                    }
-                    onSendNow={() => onSendNow(queued.id)}
-                    onEdit={() => onEdit(queued.id)}
-                    onRemove={() => onRemove(queued.id)}
-                  />
-                ))}
-              </Presence>
-            </ol>
-          </QueueSection>
-        )}
-      </Presence>
+      {showQueue && onSendNow && onEdit && onRemove && onResume && (
+        <ChatQueueSection
+          chat={chat}
+          onSendNow={onSendNow}
+          queueEdits={queueEdits ?? []}
+          draftLocked={draftLocked ?? false}
+          onEdit={onEdit}
+          onRemove={onRemove}
+          {...(onReorder && { onReorder })}
+          onResume={onResume}
+        />
+      )}
     </div>
   );
 }
 
+/** Queued follow-up messages section, embedded inside the composer or dock. */
+export function ChatQueueSection({
+  chat,
+  onSendNow,
+  queueEdits,
+  draftLocked,
+  onEdit,
+  onRemove,
+  onReorder,
+  onResume,
+}: {
+  chat: ChatState;
+  onSendNow: (queuedId: string) => Promise<void>;
+  queueEdits: readonly string[];
+  draftLocked: boolean;
+  onEdit: (queuedId: string) => void;
+  onRemove: (queuedId: string) => void;
+  onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
+  onResume: () => void;
+}) {
+  const { queue, queue_paused: paused } = chat;
+  const [moving, setMoving] = useState(false);
+  const canMove = !moving && !draftLocked;
+  const reorder = (index: number, by: -1 | 1) => {
+    const item = queue[index];
+    const other = queue[index + by];
+    if (!onReorder || !canMove || !item || !other) return;
+    const expected = queue.map(({ id }) => id);
+    const order = [...expected];
+    order[index] = other.id;
+    order[index + by] = item.id;
+    setMoving(true);
+    void onReorder(expected, order).then(
+      () => setMoving(false),
+      () => setMoving(false),
+    );
+  };
+  const waiting = queue.filter((queued) => !queued.editing).length;
+  // During a turn that cannot be steered, a queued message can only wait.
+  const live = chat.activity === "working" || chat.activity === "waiting";
+  const single =
+    queue.length === 1 &&
+    !paused &&
+    !queue[0]?.editing &&
+    !queue[0]?.refused_steer &&
+    !queueEdits.includes(queue[0]?.id ?? "");
+  return (
+    <Presence initial={false}>
+      {queue.length > 0 && (
+        <QueueSection key="queue" single={single}>
+          <div className="chat-queue-head">
+            <CornerDownRight
+              size={12}
+              className="chat-queue-icon shrink-0"
+              aria-hidden="true"
+            />
+            {waiting ? (
+              <span>
+                Queued <Count>{waiting}</Count> ·{" "}
+                {paused ? "Paused" : "After this turn"}
+              </span>
+            ) : (
+              <span>Saved for editing</span>
+            )}
+            {paused && waiting > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-auto"
+                onClick={onResume}
+              >
+                Resume
+              </Button>
+            )}
+          </div>
+          <ol aria-label="Queued messages">
+            <Presence initial={false}>
+              {queue.map((queued, index) => (
+                <QueueCard
+                  key={queued.id}
+                  queued={queued}
+                  adopted={queueEdits.includes(queued.id)}
+                  canRemove={!draftLocked}
+                  move={
+                    onReorder && queue.length > 1
+                      ? {
+                          up: canMove && index > 0,
+                          down: canMove && index < queue.length - 1,
+                          run: (by) => reorder(index, by),
+                        }
+                      : undefined
+                  }
+                  canSendNow={
+                    !queued.editing &&
+                    (!live ||
+                      canSteer(
+                        chat,
+                        queued.attachments?.some((file) =>
+                          file.media_type.startsWith("image/"),
+                        ),
+                      ))
+                  }
+                  onSendNow={() => onSendNow(queued.id)}
+                  onEdit={() => onEdit(queued.id)}
+                  onRemove={() => onRemove(queued.id)}
+                />
+              ))}
+            </Presence>
+          </ol>
+        </QueueSection>
+      )}
+    </Presence>
+  );
+}
+
 /** The queue's section: it fades up with its first card and out with its last. */
-function QueueSection({ children }: { children: ReactNode }) {
+function QueueSection({
+  children,
+  single = false,
+}: {
+  children: ReactNode;
+  single?: boolean;
+}) {
   return (
     <Space>
       <Rise>
-        <section className="chat-queue">{children}</section>
+        <section className="chat-queue" data-single={single ? "" : undefined}>
+          {children}
+        </section>
       </Rise>
     </Space>
   );

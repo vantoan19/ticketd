@@ -73,7 +73,7 @@ import { useCopy } from "@/components/ui/use-copy";
 import { workspaceClient } from "@/lib/api/workspace";
 import { PathText } from "@/components/ui/path-text";
 import { withoutVerbatim } from "@/lib/paths";
-import { ActivityDock } from "@/features/chats/ActivityDock";
+import { ActivityDock, ChatQueueSection } from "@/features/chats/ActivityDock";
 import { focusFirstChoice } from "@/features/chats/dock-focus";
 import { DockSlot } from "@/features/chats/DockSlot";
 import {
@@ -1309,6 +1309,7 @@ function Conversation({
                 )}
                 <ActivityDock
                   chat={chat}
+                  showQueue={false}
                   focusRequest={
                     requestTarget && pending[0]?.id === requestTarget.id
                       ? requestTarget.n
@@ -1320,46 +1321,6 @@ function Conversation({
                           : false
                   }
                   requests={pending}
-                  {...(plan && { plan: <PlanPill item={plan} /> })}
-                  {...(runningAgents(chat) > 0 && {
-                    strip: (
-                      <SubAgentStrip
-                        agents={chat.sub_agents}
-                        heldRef={stripFocus}
-                        onOpen={(agent) => showSubAgent(agent.id, STRIP_OPENER)}
-                        onStop={(agent) =>
-                          quietly(
-                            client.stopSubAgent(id, agent.id),
-                            `stop ${agent.title}`,
-                          )
-                        }
-                      />
-                    ),
-                  })}
-                  {...(taskPill &&
-                    liveTasks(chat).length > 0 && {
-                      tasks: (
-                        <BackgroundTaskPill
-                          chat={chat}
-                          onOpen={(task, opener) =>
-                            openPreview(
-                              {
-                                kind: "background-task",
-                                taskId: task.id,
-                                title: taskTitle(task),
-                              },
-                              opener,
-                            )
-                          }
-                          onStop={(task) =>
-                            quietly(
-                              client.stopBackgroundTask(id, task.id),
-                              `stop ${taskTitle(task)}`,
-                            )
-                          }
-                        />
-                      ),
-                    })}
                   {...(chat.restart_notice && {
                     lead: (
                       <RestartNotice
@@ -1384,56 +1345,11 @@ function Conversation({
                     setAnswered({ id: requestId, origin })
                   }
                   onLeave={() => messageBox.current?.focus()}
-                  onSendNow={(queuedId) =>
-                    run(
-                      client.sendQueuedNow(id, queuedId),
-                      "send the queued message",
-                    ).then(() => {})
-                  }
-                  onReorder={(expected, order) =>
-                    run(
-                      client.reorderQueued(id, expected, order),
-                      "reorder the queued messages",
-                    )
-                  }
-                  queueEdits={queueEdits}
-                  draftLocked={draftLocked}
-                  onEdit={edit}
-                  onRemove={(queuedId) => {
-                    const remove = () => {
-                      if (draft.locked()) return;
-                      draft.rememberQueueRemoval(queuedId);
-                      const origin = document.activeElement;
-                      void run(
-                        client.removeQueued(id, queuedId),
-                        "remove the queued message",
-                        remove,
-                      )
-                        .then(() => {
-                          if (!draft.belongsToWorkspace()) return;
-                          draft.settleQueueEdits({
-                            saved: [],
-                            removed: [queuedId],
-                          });
-                          if (
-                            document.activeElement === origin ||
-                            document.activeElement === document.body
-                          )
-                            messageBox.current?.focus();
-                        })
-                        .catch(() => {});
-                    };
-                    remove();
-                  }}
-                  onResume={() =>
-                    quietly(client.resumeQueue(id), "resume the queue")
-                  }
                 />
               </DockSlot>
               <Composer
                 retryRef={retrySend}
                 key={id}
-                framed={false}
                 inputRef={messageBox}
                 placeholder={composerPlaceholder(
                   chat,
@@ -1444,6 +1360,55 @@ function Conversation({
                 draft={draft}
                 answeringQuestion={answering ? question?.id : undefined}
                 mentions={mentions}
+                queue={
+                  <ChatQueueSection
+                    chat={chat}
+                    onSendNow={(queuedId) =>
+                      run(
+                        client.sendQueuedNow(id, queuedId),
+                        "send the queued message",
+                      ).then(() => {})
+                    }
+                    onReorder={(expected, order) =>
+                      run(
+                        client.reorderQueued(id, expected, order),
+                        "reorder the queued messages",
+                      )
+                    }
+                    queueEdits={queueEdits}
+                    draftLocked={draftLocked}
+                    onEdit={edit}
+                    onRemove={(queuedId) => {
+                      const remove = () => {
+                        if (draft.locked()) return;
+                        draft.rememberQueueRemoval(queuedId);
+                        const origin = document.activeElement;
+                        void run(
+                          client.removeQueued(id, queuedId),
+                          "remove the queued message",
+                          remove,
+                        )
+                          .then(() => {
+                            if (!draft.belongsToWorkspace()) return;
+                            draft.settleQueueEdits({
+                              saved: [],
+                              removed: [queuedId],
+                            });
+                            if (
+                              document.activeElement === origin ||
+                              document.activeElement === document.body
+                            )
+                              messageBox.current?.focus();
+                          })
+                          .catch(() => {});
+                      };
+                      remove();
+                    }}
+                    onResume={() =>
+                      quietly(client.resumeQueue(id), "resume the queue")
+                    }
+                  />
+                }
                 above={
                   <>
                     {transfer === "adopting" && (
@@ -1558,6 +1523,65 @@ function Conversation({
                   ),
                 })}
               />
+              {(() => {
+                const whisper: ReactNode[] = [];
+                if (plan) whisper.push(<PlanPill key="plan" item={plan} />);
+                if (runningAgents(chat) > 0) {
+                  whisper.push(
+                    <SubAgentStrip
+                      key="strip"
+                      agents={chat.sub_agents}
+                      heldRef={stripFocus}
+                      onOpen={(agent) => showSubAgent(agent.id, STRIP_OPENER)}
+                      onStop={(agent) =>
+                        quietly(
+                          client.stopSubAgent(id, agent.id),
+                          `stop ${agent.title}`,
+                        )
+                      }
+                    />,
+                  );
+                }
+                if (taskPill && liveTasks(chat).length > 0) {
+                  whisper.push(
+                    <BackgroundTaskPill
+                      key="tasks"
+                      chat={chat}
+                      onOpen={(task, opener) =>
+                        openPreview(
+                          {
+                            kind: "background-task",
+                            taskId: task.id,
+                            title: taskTitle(task),
+                          },
+                          opener,
+                        )
+                      }
+                      onStop={(task) =>
+                        quietly(
+                          client.stopBackgroundTask(id, task.id),
+                          `stop ${taskTitle(task)}`,
+                        )
+                      }
+                    />,
+                  );
+                }
+                if (whisper.length === 0) return null;
+                return (
+                  <div className="chat-tray-whisper">
+                    {whisper.map((item, index) => (
+                      <Fragment key={index}>
+                        {index > 0 && (
+                          <span className="chat-whisper-sep" aria-hidden="true">
+                            ·
+                          </span>
+                        )}
+                        {item}
+                      </Fragment>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

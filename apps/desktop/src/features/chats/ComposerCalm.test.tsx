@@ -7,12 +7,17 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  backgroundTaskSchema,
   ChatClientContext,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { subAgentPartFixtures } from "@/features/chats/sub-agent-part-fixtures";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { StatusLineContext } from "@/components/ui/use-status-line";
@@ -170,4 +175,244 @@ test("a Chat asks the pane's status line to rise from its tray, not from the pan
     .map(([element]) => element as HTMLElement | null)
     .filter((element) => element !== null);
   expect(asked.at(-1)?.classList.contains("chat-tray")).toBe(true);
+});
+
+const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
+  /\/\*[\s\S]*?\*\//g,
+  "",
+);
+const chatsRoles = readFileSync(
+  join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+  "utf8",
+).replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("bottom tray uses pure --surface with a 28px scroll fade and transcript scroll clearance", () => {
+  const dockRoles = /\.chat-dock \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
+  expect(dockRoles).toContain("background: var(--surface)");
+  expect(dockRoles).not.toContain("border-top");
+  expect(chatsRoles).toMatch(
+    /\.chat-dock::before \{[^}]*linear-gradient\(to bottom, transparent, var\(--surface\)\)/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-dock::before \{[^}]*height: 28px;[^}]*pointer-events: none;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 28px;[^}]*scroll-padding-bottom: 28px;/,
+  );
+  expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
+  const trayRoles = /\.chat-tray \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
+  expect(trayRoles).toContain("background: transparent");
+  expect(trayRoles).toContain("box-shadow: none");
+});
+
+test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .chat-tray-whisper below the composer", async () => {
+  const base = subAgentPartFixtures().plan;
+  const monitor = backgroundTaskSchema.parse({
+    id: "watch",
+    native_id: "native-watch",
+    kind: "monitor",
+    state: "running",
+    title: "Watch the deploy log",
+    started_at: at,
+    stoppable: true,
+  });
+  await open({
+    ...base,
+    chat: {
+      ...base.chat,
+      background_tasks: [monitor],
+    },
+  });
+  const hideDetails = screen.queryAllByRole("button", {
+    name: /^Hide Chat details/,
+  })[0];
+  if (hideDetails) fireEvent.click(hideDetails);
+  const tray = document.querySelector<HTMLElement>(".chat-tray")!;
+  const form = tray.querySelector<HTMLFormElement>("form.chat-composer")!;
+  const whisper = tray.querySelector<HTMLElement>(".chat-tray-whisper")!;
+  expect(whisper).toBeTruthy();
+  expect(
+    form.compareDocumentPosition(whisper) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const plan = within(whisper).getByRole("button", { name: /2 of 4 done/ });
+  const strip = within(whisper).getByRole("button", {
+    name: "2 sub-agents running",
+  });
+  const taskPill = within(whisper).getByRole("button", {
+    name: /Watch the deploy log/,
+  });
+  expect(plan.parentElement).toBe(strip.parentElement);
+  expect(taskPill.parentElement).toBe(whisper);
+  expect(whisper.textContent).not.toMatch(/\bworkers?\b/i);
+  expect(whisper.querySelectorAll(".chat-whisper-sep")).toHaveLength(2);
+});
+
+test("queued items embed transparently inside form.chat-composer above the field, collapsing 1 item to a single row", async () => {
+  await open(working([]));
+  const box = screen.getByLabelText("Steer Codex");
+  const isMac = /Mac/i.test(navigator.platform);
+  fireEvent.change(box, { target: { value: "then run the build" } });
+  fireEvent.keyDown(box, {
+    key: "Enter",
+    ctrlKey: !isMac,
+    metaKey: isMac,
+  });
+
+  const form = document.querySelector<HTMLFormElement>(
+    ".chat-tray form.chat-composer",
+  )!;
+  const queue = await within(form).findByRole("list", {
+    name: "Queued messages",
+  });
+  const queueWrap = queue.closest<HTMLElement>(".chat-queue")!;
+  expect(queueWrap.hasAttribute("data-single")).toBe(true);
+  const field = form.querySelector<HTMLElement>(".chat-composer-field")!;
+  expect(
+    queueWrap.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    within(queueWrap).getByRole("button", { name: "Send now" }),
+  ).toBeTruthy();
+  expect(
+    within(queueWrap).getByRole("button", { name: "Edit in the message box" }),
+  ).toBeTruthy();
+  expect(
+    within(queueWrap).getByRole("button", { name: "Remove from queue" }),
+  ).toBeTruthy();
+
+  fireEvent.change(box, { target: { value: "and write release notes" } });
+  fireEvent.keyDown(box, {
+    key: "Enter",
+    ctrlKey: !isMac,
+    metaKey: isMac,
+  });
+  await waitFor(() =>
+    expect(queueWrap.hasAttribute("data-single")).toBe(false),
+  );
+});
+
+test("pending requests show a 1 of N pager with Previous and Next controls that cycle requests without stealing composer focus", async () => {
+  const req2: TranscriptItem = {
+    id: "req-2",
+    at,
+    kind: "request",
+    request: "approval",
+    title: "Codex wants to run",
+    subject: "git status",
+    options: [
+      { id: "once", label: "Allow once" },
+      { id: "deny", label: "Deny" },
+    ],
+    free_text: false,
+    state: "pending",
+  };
+  await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [approval, req2],
+  });
+  const box = screen.getByRole("textbox", { name: /Codex/ });
+  act(() => box.focus());
+  expect(document.activeElement).toBe(box);
+
+  await screen.findByText("1 of 2");
+  expect(screen.getByText("npm install demo-package")).toBeTruthy();
+  const prev = screen.getByRole("button", { name: "Previous request" });
+  const next = screen.getByRole("button", { name: "Next request" });
+  expect(prev.closest(".chat-request-pager")).toBe(
+    next.closest(".chat-request-pager"),
+  );
+
+  // Mouse clicks preserve focus in the composer.
+  const down = fireEvent.mouseDown(next);
+  expect(down).toBe(false);
+  fireEvent.click(next);
+  await screen.findByText("2 of 2");
+  expect(screen.getByText("git status")).toBeTruthy();
+  expect(document.activeElement).toBe(box);
+
+  // Previous wraps/steps back to the first request cleanly.
+  fireEvent.click(screen.getByRole("button", { name: "Previous request" }));
+  await screen.findByText("1 of 2");
+  expect(screen.getByText("npm install demo-package")).toBeTruthy();
+});
+
+test("approval card command well is single-line horizontally scrollable on --recessed with F2 8px 16px footer", async () => {
+  const approvalWithCommand: TranscriptItem = {
+    ...approval,
+    command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
+  };
+  await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [approvalWithCommand],
+  });
+  const cmdBox = document.querySelector<HTMLElement>(".chat-approval-command")!;
+  expect(cmdBox.querySelector("pre.chat-out")?.textContent).toBe(
+    "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
+  );
+  expect(
+    within(cmdBox).getByRole("button", { name: "Copy command" }),
+  ).toBeTruthy();
+  expect(document.querySelector('[data-slot="approval-footer"]')).toBeTruthy();
+
+  expect(chatsRoles).toMatch(
+    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--recessed\);[^}]*box-shadow:\s*var\(--shadow-border-base\);/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-request-footer\s*\{[^}]*padding:\s*8px 16px;/,
+  );
+  expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
+  expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
+});
+
+test("sub-agent view puts ActivityDock above its hairline card and keeps calm Stop and Steer controls", async () => {
+  const base = subAgentPartFixtures().reply;
+  await open({
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? {
+              ...agent,
+              capabilities: { ...agent.capabilities, direct_message: true },
+            }
+          : agent,
+      ),
+    },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  );
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const subFooter = screen.getByRole("region", {
+    name: "Sub-agent status and actions",
+  });
+  const trayEl = subFooter.querySelector<HTMLElement>(".chat-tray")!;
+  const dockSlot = trayEl.querySelector<HTMLElement>(".chat-tray-top")!;
+  const form = trayEl.querySelector<HTMLFormElement>("form.chat-composer")!;
+  expect(form.hasAttribute("data-bare")).toBe(false);
+  expect(
+    dockSlot.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const statusFoot = form.querySelector<HTMLElement>(".chat-subagent-foot")!;
+  expect(statusFoot).toBeTruthy();
+  expect(
+    within(statusFoot)
+      .getByRole("button", { name: "Stop Find limiter bypasses" })
+      .querySelector(".chat-stop-mark"),
+  ).toBeTruthy();
+  expect(
+    within(statusFoot).getByRole("button", {
+      name: "Steer Find limiter bypasses",
+    }),
+  ).toBeTruthy();
+  expect(chatsRoles).toMatch(
+    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);[^}]*background:\s*var\(--surface\);[^}]*box-shadow:\s*var\(--shadow-border-base\);/,
+  );
 });
