@@ -383,7 +383,7 @@ export function HarnessPicker({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="compact-caption"
             data-control="model"
             aria-label={held ? `${name}, from your next message` : name}
             aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
@@ -601,7 +601,7 @@ function ReadOnly({
       <Button
         type="button"
         variant="ghost"
-        size="compact"
+        size="compact-caption"
         data-control="permission"
         readOnly
         aria-disabled="true"
@@ -687,7 +687,7 @@ function PermissionPicker({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="compact-caption"
             data-control="permission"
             aria-label={
               held
@@ -858,7 +858,7 @@ function CheckingHarnesses() {
         <Button
           type="button"
           variant="ghost"
-          size="compact"
+          size="compact-caption"
           data-control="model"
           aria-disabled="true"
           aria-label="Checking which harnesses are installed…"

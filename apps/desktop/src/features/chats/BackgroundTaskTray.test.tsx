@@ -345,3 +345,15 @@ test("the sent message carries a caption that opens to the exact note", async ()
   await user.click(caption);
   expect(screen.getByText(text)).toBeTruthy();
 });
+
+test("a quiet monitoring task renders a calm monitoring StatusDot in .chat-tray-whisper", async () => {
+  await open(chatOf([monitor]));
+  const whisper = tray().querySelector<HTMLElement>(".chat-tray-whisper");
+  expect(whisper).toBeTruthy();
+  const pill = within(whisper!).getByRole("button", {
+    name: /Watch the deploy log/,
+  });
+  expect(
+    pill.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
+  ).toBe("monitoring");
+});

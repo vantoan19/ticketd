@@ -52,6 +52,7 @@ export function Composer({
   onText,
   answeringQuestion,
   mentions,
+  queue,
   above,
   onSend,
   onQueue,
@@ -85,6 +86,8 @@ export function Composer({
   onText?: (text: string, tokens: Token[]) => void;
   /** The `#`, `@` and `/` menus; without it the box is plain text. */
   mentions?: ComposerMentions | undefined;
+  /** Shown at the top of the box above quotes and the text input. */
+  queue?: ReactNode;
   /** Shown inside the box above the text, such as quotes added to the Chat. */
   above?: ReactNode;
   /**
@@ -220,7 +223,7 @@ export function Composer({
       submit(onSend);
   });
   const primary = state.send === "queue" ? onQueue : onSend;
-  const queue = () => {
+  const submitQueue = () => {
     if (state.queues) submit(onQueue);
   };
   const addPickedFiles = (input: HTMLInputElement) => {
@@ -289,6 +292,7 @@ export function Composer({
         }
       }}
     >
+      {queue}
       {above}
       {items.length > 0 && (
         <ul
@@ -381,7 +385,7 @@ export function Composer({
           const queueShortcut = event.metaKey || event.ctrlKey;
           if (answeringQuestion && queueShortcut) return;
           event.preventDefault();
-          if (queueShortcut && state.queues !== undefined) queue();
+          if (queueShortcut && state.queues !== undefined) submitQueue();
           else if (state.enabled) submit(primary);
         }}
       />
@@ -458,7 +462,7 @@ export function Composer({
             controls={state}
             busy={busy}
             onSteer={() => submit(onSend)}
-            onQueue={queue}
+            onQueue={submitQueue}
           />
         </div>
       </div>
