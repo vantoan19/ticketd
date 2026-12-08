@@ -1,7 +1,7 @@
 import * as React from "react";
 import { m } from "motion/react";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { Expand, Presence } from "@/components/ui/motion";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
 
@@ -12,10 +12,17 @@ type ItemProps = Omit<React.ComponentProps<typeof m.li>, "children">;
  * line, as on a GitHub issue. Its children are `CommentRow`s and `EventRow`s;
  * the line runs behind their badges.
  */
-function Timeline({ className, ...props }: React.ComponentProps<"ol">) {
+function Timeline({
+  variant = "default",
+  className,
+  ...props
+}: React.ComponentProps<"ol"> & {
+  variant?: "default" | "spine";
+}) {
   return (
     <ol
       data-slot="timeline"
+      data-variant={variant === "spine" ? "spine" : undefined}
       className={cn("ui-timeline", className)}
       {...props}
     />
@@ -73,6 +80,7 @@ function EventGroup({
   icon: Icon,
   summary,
   time,
+  chevron = false,
   layoutDependency,
   transformTemplate,
   children,
@@ -80,6 +88,7 @@ function EventGroup({
   icon: LucideIcon;
   summary: string;
   time: React.ReactNode;
+  chevron?: boolean;
   /** Changes when the timeline's order does: the group is measured then only. */
   layoutDependency?: string;
   transformTemplate?: ItemProps["transformTemplate"];
@@ -106,6 +115,12 @@ function EventGroup({
             <Icon aria-hidden="true" />
           </span>
           <span className="ui-event-group-summary">{summary}</span>
+          {chevron && (
+            <ChevronRight
+              className="ui-event-group-chevron"
+              aria-hidden="true"
+            />
+          )}
         </button>
         <span className="ui-event-row-time">{time}</span>
       </div>
@@ -175,4 +190,38 @@ function CommentRow({
   );
 }
 
-export { Timeline, EventRow, EventGroup, CommentRow };
+/**
+ * Compact node row centered on a `1px` spine timeline: an 18px circular node,
+ * flexible interactive content, optional trailing controls and trailing time.
+ */
+function SpineRow({
+  icon: Icon,
+  time,
+  trailing,
+  className,
+  children,
+  ...props
+}: ItemProps & {
+  icon: LucideIcon;
+  time?: React.ReactNode;
+  trailing?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <m.li
+      data-slot="spine-row"
+      className={cn("ui-spine-row", className)}
+      {...glide()}
+      {...props}
+    >
+      <span data-slot="spine-node" className="ui-spine-node">
+        <Icon aria-hidden="true" />
+      </span>
+      <div className="ui-spine-row-body">{children}</div>
+      {trailing && <div className="ui-spine-row-trailing">{trailing}</div>}
+      {time && <span className="ui-event-row-time">{time}</span>}
+    </m.li>
+  );
+}
+
+export { Timeline, EventRow, EventGroup, CommentRow, SpineRow };

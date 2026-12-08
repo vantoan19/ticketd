@@ -1,7 +1,10 @@
+import type { MouseEventHandler, ReactNode } from "react";
 import { progressBrief } from "./progress-brief";
-import { Bot, User } from "lucide-react";
+import { ArrowUp, Bot, User } from "lucide-react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Time } from "@/components/ui/time";
+import { SpineRow } from "@/components/ui/timeline";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { LatestUpdate as Update } from "@/lib/api/progress";
 import { formatDateTime, relativeDateTime } from "@/lib/format";
@@ -137,5 +140,54 @@ function Preview({
         <small className="rail-note">No update reported</small>
       )}
     </RailSection>
+  );
+}
+
+/**
+ * Quiet circular `↑` spine node in Activity linking back up to the update shown
+ * in the top decision card.
+ */
+export function LatestUpdateSpineNode({
+  update,
+  author,
+  details,
+  actions,
+  confirming = false,
+  onJump,
+}: {
+  update: Update;
+  author: string | null;
+  details?: ReactNode;
+  actions?: ReactNode;
+  confirming?: boolean;
+  onJump: MouseEventHandler<HTMLButtonElement>;
+}) {
+  return (
+    <SpineRow
+      icon={ArrowUp}
+      data-update-id={update.activity_id}
+      data-open={confirming || undefined}
+      trailing={
+        (details || actions) && (
+          <>
+            {details}
+            {actions}
+          </>
+        )
+      }
+      time={<Time value={update.reported_at} format="compact" />}
+    >
+      <button type="button" className="ui-spine-action" onClick={onJump}>
+        <span>
+          {author ? (
+            <>
+              Latest update from <strong>{author}</strong> · shown above
+            </>
+          ) : (
+            "Latest update · shown above"
+          )}
+        </span>
+      </button>
+    </SpineRow>
   );
 }

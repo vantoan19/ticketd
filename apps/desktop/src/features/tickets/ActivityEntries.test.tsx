@@ -115,11 +115,12 @@ test("an edited update keeps its original author and work location", async () =>
   const update = await screen.findByRole("article", {
     name: "Update by Codex",
   });
-  expect(within(update).getByText("Codex")).toBeTruthy();
+  const header = update.querySelector(".ui-comment-row-header") as HTMLElement;
+  expect(within(header).getByText("Codex")).toBeTruthy();
   expect(
-    within(update).getByText("Ticketd CLI · Studio Mac · sign-in-timeout"),
+    within(header).getByText("Ticketd CLI · Studio Mac · sign-in-timeout"),
   ).toBeTruthy();
-  expect(within(update).getByText("edited")).toBeTruthy();
+  expect(within(header).getByText("edited by Later editor")).toBeTruthy();
 });
 
 test("an older edited update names the editor without assuming authorship", async () => {
@@ -141,7 +142,8 @@ test("an older edited update names the editor without assuming authorship", asyn
 
   render(<Activity {...props} reference="T-KQ20" />);
   const update = await screen.findByRole("article", { name: "Update" });
-  expect(within(update).getByText("Last edited by Known editor")).toBeTruthy();
+  const header = update.querySelector(".ui-comment-row-header") as HTMLElement;
+  expect(within(header).getByText("edited by Known editor")).toBeTruthy();
 });
 
 test("opens on the newest three updates and remembers All for the next ticket", async () => {
@@ -170,12 +172,14 @@ test("opens on the newest three updates and remembers All for the next ticket", 
     expect.stringContaining("Update 3"),
   ]);
   const earlier = screen.getByRole("button", {
-    name: "2 earlier updates",
+    name: "Show 2 earlier updates",
     expanded: false,
   });
+  expect(earlier.closest('[data-slot="spine-row"]')).not.toBeNull();
   fireEvent.click(earlier);
   expect(await screen.findByText("Update 1")).toBeTruthy();
   expect(earlier.getAttribute("aria-expanded")).toBe("true");
+  expect(earlier.textContent).toContain("Hide 2 earlier updates");
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
   first.unmount();
   render(<Activity {...props} reference="T-KQ21" />);
@@ -218,7 +222,7 @@ test("counts earlier authored updates even when recorded changes fill the All fe
   render(<Activity {...props} reference="T-KQ20" />);
   await screen.findByText("Authored update 0");
   const earlier = await screen.findByRole("button", {
-    name: "49 earlier updates",
+    name: "Show 49 earlier updates",
     expanded: false,
   });
   expect(screen.getAllByRole("article")).toHaveLength(3);
@@ -229,7 +233,10 @@ test("counts earlier authored updates even when recorded changes fill the All fe
   await screen.findByText("Authored update 49");
   await screen.findByText("Authored update 51");
   expect(
-    screen.getByRole("button", { name: "49 earlier updates", expanded: true }),
+    screen.getByRole("button", {
+      name: "Hide 49 earlier updates",
+      expanded: true,
+    }),
   ).toBe(earlier);
   expect(bridge.invoke).toHaveBeenCalledWith("activity_feed", {
     reference: "T-KQ20",
@@ -271,7 +278,7 @@ test("Earlier uses the authored feed when the last count is stale", async () => 
   const signal = fakeChangeSignal();
   render(<Activity {...props} reference="T-KQ20" signal={signal} />);
   const earlier = await screen.findByRole("button", {
-    name: "47 earlier updates",
+    name: "Show 47 earlier updates",
   });
   // A full page can also be the last one, so let the first count arrive.
   await act(async () => {});
@@ -333,7 +340,7 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
   expect(reads).toEqual(["current", "pending"]);
 
   fireEvent.click(
-    await screen.findByRole("button", { name: "49 earlier updates" }),
+    await screen.findByRole("button", { name: "Show 49 earlier updates" }),
   );
   await screen.findByRole("button", { name: "Attached: earlier" });
   expect(reads).toEqual(["current", "pending", "earlier"]);
@@ -398,32 +405,51 @@ test("reopening a cached ticket retries its failed detail Document read", async 
   expect(showDocument).toHaveBeenCalledTimes(2);
 });
 
-test("an update that occupies seven lines offers Show more", async () => {
-  const brief = "An update that fills seven rendered lines.";
+test("an update that occupies five lines clamps at four lines and offers Show full update, while four lines does not", async () => {
+  const longBrief = "An update that fills five rendered lines.";
+  const shortBrief = "An update that fits in four rendered lines.";
   const height = vi
     .spyOn(HTMLElement.prototype, "scrollHeight", "get")
     .mockImplementation(function (this: HTMLElement) {
-      return this.textContent === brief ? 140 : 0;
+      if (this.textContent === longBrief) return 100;
+      if (this.textContent === shortBrief) return 80;
+      return 0;
     });
   const computedStyle = window.getComputedStyle;
   const style = vi
     .spyOn(window, "getComputedStyle")
     .mockImplementation((element, pseudo) => {
       const result = computedStyle(element, pseudo);
-      if (element.textContent === brief) result.lineHeight = "20px";
+      if (
+        element.textContent === longBrief ||
+        element.textContent === shortBrief
+      )
+        result.lineHeight = "20px";
       return result;
     });
   try {
     bridge.invoke.mockImplementation(async (command: string) => {
       if (command === "activity_feed")
-        return [{ type: "authored", activity: { ...note, brief } }];
+        return [
+          {
+            type: "authored",
+            activity: { ...note, id: "long", brief: longBrief },
+          },
+          {
+            type: "authored",
+            activity: { ...note, id: "short", brief: shortBrief },
+          },
+        ];
       throw new Error(`Unexpected ${command}`);
     });
     render(<Activity {...props} reference="T-KQ20" />);
     const more = await screen.findByRole("button", {
-      name: "Show more",
+      name: "Show full update",
       expanded: false,
     });
+    expect(
+      screen.getAllByRole("button", { name: "Show full update" }),
+    ).toHaveLength(1);
     fireEvent.click(more);
     expect(
       screen.getByRole("button", { name: "Show less", expanded: true }),
@@ -570,10 +596,10 @@ test.each([false, true])(
       </div>
     );
     const page = render(screenAt(true));
-    await screen.findByText(/is shown above/);
+    await screen.findByText(/shown above/);
     if (expanded) {
       fireEvent.click(
-        await screen.findByRole("button", { name: "2 earlier updates" }),
+        await screen.findByRole("button", { name: "Show 2 earlier updates" }),
       );
       await screen.findByText("Update 1");
     }
@@ -585,8 +611,7 @@ test.each([false, true])(
     let rowHeight = 80;
     let offset = 0;
     const rows = () => within(activity).queryAllByRole("article");
-    const headerHeight = () =>
-      screen.queryByText(/is shown above/) ? 136 : 96;
+    const headerHeight = () => (screen.queryByText(/shown above/) ? 136 : 96);
     const activityHeight = () =>
       headerHeight() +
       rows().length * rowHeight +
@@ -638,7 +663,7 @@ test.each([false, true])(
 
     page.rerender(screenAt(false));
     expect(landmarkTop()).toBe(top);
-    expect(screen.queryByText(/is shown above/)).toBeNull();
+    expect(screen.queryByText(/shown above/)).toBeNull();
 
     fireEvent.wheel(scroller, { deltaY: -100 });
     scroller.scrollTop -= 100;
@@ -755,6 +780,63 @@ test("changes made together share one row, and Updates hides the rows", async ()
   fireEvent.click(screen.getByRole("radio", { name: "Updates" }));
   expect(screen.queryByText(/Added evidence/)).toBeNull();
   expect(screen.getByText("Body")).toBeTruthy();
+});
+
+test("consecutive system mutations fold into an expandable N changes group on the 1px spine", async () => {
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "activity_feed"
+      ? [
+          {
+            type: "automatic",
+            id: 1,
+            event: {
+              kind: "status",
+              from_value: "Todo",
+              to_value: "In review",
+              timestamp: "2026-10-31T11:02:00Z",
+              editing_agent: "claude-code",
+            },
+          },
+          {
+            type: "automatic",
+            id: 2,
+            event: {
+              kind: "tag",
+              from_value: "",
+              to_value: "reliability",
+              timestamp: "2026-10-31T11:01:00Z",
+              editing_agent: "claude-code",
+            },
+          },
+          {
+            type: "automatic",
+            id: 3,
+            event: {
+              kind: "evidence",
+              from_value: "",
+              to_value: "PR #418",
+              timestamp: "2026-10-31T11:00:00Z",
+              editing_agent: "claude-code",
+            },
+          },
+        ]
+      : [],
+  );
+  render(<Activity {...props} reference="T-KQ22" />);
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+
+  const toggle = await screen.findByRole("button", { name: /^3 changes:/ });
+  expect(
+    toggle.closest('[data-slot="timeline"]')?.getAttribute("data-variant"),
+  ).toBe("spine");
+  expect(toggle.querySelector(".ui-event-group-chevron")).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(await screen.findByText("Status Todo → In review")).toBeTruthy();
+  expect(screen.getByText("Added tag reliability")).toBeTruthy();
+  expect(screen.getByText("Added evidence “PR #418”")).toBeTruthy();
 });
 
 test("says no updates, not no activity, when the Updates filter hides only history (DB-21)", async () => {

@@ -10,27 +10,14 @@
 .activity [data-activity-scroll-anchor] {
   --activity-row-transform: none;
 }
-.activity-latest-stub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-}
-.activity-latest-stub p {
-  flex: 1;
-  margin: 0;
-}
-.activity-latest-stub .activity-details-chip {
+[data-slot="spine-row"][data-update-id] .activity-details-chip {
   margin-top: 0;
-}
-.activity-new-divider,
-.activity-earlier {
-  margin-left: 40px;
 }
 .activity-new-divider {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: 36px;
 }
 .activity-new-divider::after {
   content: "";
@@ -44,26 +31,33 @@
   min-width: 0;
   max-width: 100%;
 }
-/* Every part keeps its width but the credit chip, which gives way with an
-   ellipsis, so the time and Latest never sit under it. */
+/* Every part keeps its width except the sub-agent chip and origin context,
+   which truncate cleanly so time, New dot and Latest never clip. */
 .activity-author > * {
   flex: none;
 }
-.activity-author > :last-child {
+.activity-author > .activity-origin {
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Who did a recorded change, after its sentence. */
 .activity-agent::before {
   content: "· ";
 }
 
-/* One 44px frame at rest and on focus; the shared composer Card owns its
-   visual anatomy while content and Details grow in place. */
+/* One 44px frame at rest; opened, it holds the editor, inline feedback,
+   and a recessed bottom action tray. */
 .activity-composer,
 .activity-edit {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.activity-composer[data-open] {
+  overflow: hidden;
 }
 /* Long drafts scroll inside the frame from 40vh on. */
 .activity-composer .rich-document,
@@ -76,7 +70,7 @@
   align-items: center;
   height: 44px;
   justify-content: space-between;
-  padding: 0 12px;
+  padding: 0 14px;
 }
 .activity-composer-prompt {
   display: inline-flex;
@@ -87,6 +81,14 @@
   width: 16px;
   height: 16px;
 }
+.activity-composer-feedback {
+  min-width: 0;
+  padding: 0 12px 10px;
+}
+.activity-composer-feedback > [data-slot="alert"] {
+  width: 100%;
+  max-width: 100%;
+}
 /* The bottom row: "Draft saved" · controls · + · Discard · Post ⌘↵. */
 .activity-composer-row {
   display: flex;
@@ -94,6 +96,11 @@
   gap: 4px;
   min-height: 40px;
   padding: 0 6px 6px 12px;
+}
+.activity-composer > .activity-composer-row {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 8px 12px;
 }
 .activity-caption {
   flex: 1 1 auto;
@@ -132,7 +139,22 @@
 }
 .activity-attached {
   display: flex;
-  padding: 0 12px 4px;
+  padding: 0 12px 8px;
+}
+
+.activity-reply-sheet {
+  gap: 0;
+}
+.activity-reply-sheet [data-slot="textarea"] {
+  min-height: 64px;
+  padding: 10px 12px;
+}
+.activity-reply-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
 }
 
 .activity-note {
@@ -157,9 +179,13 @@
   display: inline-flex;
   pointer-events: none;
 }
-.activity-latest-stub:hover .activity-row-actions,
-.activity-latest-stub:focus-within .activity-row-actions,
-.activity-latest-stub[data-open] .activity-row-actions,
+.activity [data-slot="spine-row"][data-update-id]:hover .activity-row-actions,
+.activity
+  [data-slot="spine-row"][data-update-id]:focus-within
+  .activity-row-actions,
+.activity
+  [data-slot="spine-row"][data-update-id][data-open]
+  .activity-row-actions,
 .activity [data-slot="comment-row"]:hover .activity-row-actions,
 .activity [data-slot="comment-row"]:focus-within .activity-row-actions,
 .activity [data-slot="comment-row"][data-open] .activity-row-actions,
@@ -173,7 +199,7 @@
   }
 }
 
-/* Editing controls float in the existing pane bar; focus never inserts a row. */
+/* Editing controls sit inside the composer tray; focus never inserts a row. */
 .activity-composer {
   min-height: 44px;
 }
@@ -186,7 +212,7 @@
   padding-block: 12px;
 }
 
-/* An Activity credited to a sub-agent: a quiet second name after its author. */
+/* An Activity credited to a sub-agent: a quiet chip after its author. */
 .activity-author > .activity-subagent {
   flex: 0 1 auto;
 }
@@ -200,7 +226,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 21px;
   min-width: 0;
+  padding: 0 6px;
 }
 .activity-subagent svg {
   width: 14px;
@@ -218,4 +246,125 @@
 .activity-note [data-slot="clamp"] > .ui-clamp-body {
   margin: -2px;
   padding: 2px;
+}
+
+/* 5D 1px Spine-Aligned Timeline layout. */
+.ui-timeline[data-variant="spine"] {
+  gap: 18px;
+}
+.ui-timeline[data-variant="spine"]::before {
+  top: 12px;
+  bottom: 12px;
+  left: 11.5px;
+  width: 1px;
+}
+.ui-timeline[data-variant="spine"] .ui-comment-row > .ui-event-row-badge {
+  width: 24px;
+  height: 24px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 24px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-node,
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle .ui-event-row-badge,
+.ui-timeline[data-variant="spine"] > .ui-event-row > .ui-event-row-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-inline: 3px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-node svg,
+.ui-timeline[data-variant="spine"]
+  .ui-event-group-toggle
+  .ui-event-row-badge
+  svg {
+  width: 12px;
+  height: 12px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-row-trailing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 24px;
+  margin-inline-start: -6px;
+  padding: 0 6px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-header {
+  min-height: 24px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle {
+  flex: 0 1 auto;
+  gap: 12px;
+  min-height: 24px;
+  padding-inline-end: 6px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-header > .ui-event-row-time,
+.ui-timeline[data-variant="spine"] .ui-spine-row > .ui-event-row-time {
+  margin-inline-start: auto;
+  padding-top: 0;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-chevron,
+.ui-timeline[data-variant="spine"] .ui-event-group-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-chevron[data-open] {
+  transform: rotate(180deg);
+}
+.ui-timeline[data-variant="spine"]
+  .ui-event-group-toggle[aria-expanded="true"]
+  .ui-event-group-chevron {
+  transform: rotate(90deg);
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details {
+  gap: 4px;
+  margin: 6px 0 0 36px;
+  padding-inline-start: 11px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row {
+  gap: 6px;
+  min-height: 20px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row-badge {
+  width: auto;
+  height: auto;
+  margin-inline: 0;
+  padding-top: 2px;
+}
+.ui-timeline[data-variant="spine"]
+  .ui-event-group-details
+  .ui-event-row-badge
+  svg {
+  width: 12px;
+  height: 12px;
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row-text,
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row-time {
+  padding-top: 0;
+}
+
+@media (pointer: coarse) {
+  .activity-composer > .activity-composer-row .ui-button,
+  .ui-timeline[data-variant="spine"] .ui-spine-action,
+  .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
+    min-height: 40px;
+  }
 }

@@ -1,9 +1,7 @@
-import { RecordOriginLine } from "./RecordOriginLine";
 import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
-import { FloatingEditBar } from "@/features/markdown/FloatingEditBar";
 import { onTicketUpdate } from "./activity-composer-request";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
@@ -20,22 +18,24 @@ import {
   Fragment,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { chatSource } from "@/features/chats/quotes";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
-import { Clamp } from "@/components/ui/disclosure";
+import { renderedLines } from "@/components/ui/rendered-lines";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -58,7 +58,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Bot,
-  ChevronRight,
+  ChevronDown,
   FileText,
   History,
   Link2,
@@ -78,6 +78,7 @@ import {
   CommentRow,
   EventRow,
   EventGroup,
+  SpineRow,
   Timeline,
 } from "@/components/ui/timeline";
 import {
@@ -102,6 +103,7 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
 import { updateClampLines } from "./update-clamp";
 import { NewUpdateDot } from "./NewUpdateDot";
+import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
 import type { LatestUpdate } from "@/lib/api/progress";
 import {
@@ -318,6 +320,7 @@ function RecoveredActivity({
     (activity.value === undefined && activity.failure === null) ||
     (readHistory && all.value === undefined && all.failure === null);
   const [error, setError] = useState<FailureDescription | null>(null);
+  const [editError, setEditError] = useState<FailureDescription | null>(null);
   const [saved, setSaved] = useState<Draft>(
     () =>
       recovery.read(recoveryOwner, recoveryDraftSchema) ??
@@ -500,9 +503,12 @@ function RecoveredActivity({
       !hasVisibleText(edit ? edit.content : draft)
     )
       return;
+    const focusedInComposer =
+      !edit && Boolean(composerRef.current?.contains(document.activeElement));
     busy.current = true;
     setPending(true);
-    setError(null);
+    if (edit) setEditError(null);
+    else setError(null);
     let reported: Promise<void> | null = null;
     try {
       await recovery.flush();
@@ -568,6 +574,7 @@ function RecoveredActivity({
           .put(`activity-edit:${ticketId}`, null, [])
           .catch(() => {});
         setEdit(null);
+        setEditError(null);
       } else {
         clearDraft();
         if (recovery.active) await recovery.put(requestKey, null, []);
@@ -575,13 +582,47 @@ function RecoveredActivity({
       }
       await (reported ?? changed());
     } catch (reason) {
-      setError(
-        describeFailure(reason, edit ? "save the update" : "post the update"),
+      const failure = describeFailure(
+        reason,
+        edit ? "save the update" : "post the update",
       );
+      if (edit) {
+        setEditError(failure);
+      } else {
+        setError(failure);
+        if (focusedInComposer) restoreComposerFocus();
+      }
     } finally {
       busy.current = false;
       setPending(false);
     }
+  }
+  function restoreComposerFocus() {
+    const focusEditor = () => {
+      const form = composerRef.current;
+      if (!form) return;
+      if (
+        document.activeElement &&
+        document.activeElement !== document.body &&
+        form.contains(document.activeElement)
+      )
+        return;
+      if (controlsOwner === "details") {
+        form
+          .querySelector<HTMLElement>(
+            ".activity-details .cm-content, .activity-details .rich-document, .activity-details textarea",
+          )
+          ?.focus();
+      } else {
+        const target = form.querySelector<HTMLElement>(
+          ":scope > .markdown-editor .cm-content, :scope > .markdown-editor .rich-document, :scope > .markdown-editor textarea",
+        );
+        if (target) target.focus();
+        else setFocusUpdate((count) => count + 1);
+      }
+    };
+    focusEditor();
+    window.requestAnimationFrame(focusEditor);
   }
   async function remove(note: AuthoredActivity) {
     if (busy.current) return;
@@ -930,6 +971,7 @@ function RecoveredActivity({
         chromeHost={editControlsHost}
         autoFocus
       />
+      {editError && <FailureAlert size="compact" failure={editError} />}
       <div className="activity-composer-row">
         <span ref={setEditControlsHost} className="activity-controls" />
         <Button
@@ -937,7 +979,10 @@ function RecoveredActivity({
           variant="ghost"
           size="sm"
           disabled={pending}
-          onClick={() => setEdit(null)}
+          onClick={() => {
+            setEditError(null);
+            setEdit(null);
+          }}
         >
           Cancel edit
         </Button>
@@ -957,8 +1002,10 @@ function RecoveredActivity({
     confirmingId: confirmDelete,
     failure: deleteError,
     onReply: reply,
-    onEdit: (note: AuthoredActivity) =>
-      setEdit({ id: note.id, original: note.brief, content: note.brief }),
+    onEdit: (note: AuthoredActivity) => {
+      setEditError(null);
+      setEdit({ id: note.id, original: note.brief, content: note.brief });
+    },
     onConfirm: (id: string, open: boolean) => {
       if (open) setDeleteError(null);
       setConfirmDelete(open ? id : null);
@@ -976,17 +1023,24 @@ function RecoveredActivity({
       <DetailsChip info={detailDocuments[id]} open={() => openDocument?.(id)} />
     );
   const earlier = view === "updates" && earlierCount > 0 && (
-    <li key="earlier" className="activity-earlier">
+    <SpineRow key="earlier" icon={History} data-earlier="">
       <button
         type="button"
-        className="ui-disclosure-trigger"
+        className="ui-spine-action"
         aria-expanded={earlierOpen}
         onClick={() => setEarlierOpen(!earlierOpen)}
       >
-        <ChevronRight aria-hidden="true" />
-        <span>{plural(earlierCount, "earlier update")}</span>
+        <span>
+          {earlierOpen ? "Hide" : "Show"}{" "}
+          {plural(earlierCount, "earlier update")}
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="ui-spine-chevron"
+          data-open={earlierOpen || undefined}
+        />
       </button>
-    </li>
+    </SpineRow>
   );
   const firstEarlierIndex = entries.findIndex(
     (entry) => entry.type === "note" && entry.note.id === firstEarlierNote?.id,
@@ -999,12 +1053,20 @@ function RecoveredActivity({
       entry.note.id !== stub?.activity_id &&
       isNewUpdate(entry.note, seenTime),
   );
-  const rows = entries.map((item, index) =>
-    item.type === "note" ? (
-      item.note.id === stub?.activity_id ? null : (
+  const rows = entries.map((item, index) => {
+    if (item.type === "note") {
+      if (item.note.id === stub?.activity_id) return null;
+      const author = updateAuthor(item.note);
+      const origin = originContext(item.note.origin);
+      const editedLabel = wasEdited(item.note)
+        ? item.note.editing_agent
+          ? `edited by ${item.note.editing_agent}`
+          : "edited"
+        : null;
+      return (
         <Fragment key={`note-${item.note.id}`}>
           {index === firstNewIndex && (
-            <li className="activity-new-divider activity-muted">
+            <li className="activity-new-divider">
               <span>New since you last looked</span>
             </li>
           )}
@@ -1013,22 +1075,22 @@ function RecoveredActivity({
             transformTemplate={activityRowTransform}
             arriving={shownThrough !== null && item.timestamp > shownThrough}
             icon={
-              updateAuthor(item.note) && item.note.origin?.actor !== "Person"
+              author && item.note.origin?.actor !== "Person"
                 ? Bot
                 : MessageSquare
             }
             mark={
-              editingHarness(updateAuthor(item.note)) ? (
+              editingHarness(author) ? (
                 <HarnessMark
-                  harness={editingHarness(updateAuthor(item.note))}
-                  name={updateAuthor(item.note) ?? ""}
+                  harness={editingHarness(author)}
+                  name={author ?? ""}
                   decorative
                 />
               ) : undefined
             }
             label={
-              updateAuthor(item.note)
-                ? `Update by ${updateAuthor(item.note)}`
+              author
+                ? `Update by ${author}`
                 : wasEdited(item.note) || item.note.origin
                   ? "Update"
                   : "Update by you"
@@ -1046,10 +1108,9 @@ function RecoveredActivity({
             data-update-id={item.note.id}
             data-open={confirmDelete === item.note.id || undefined}
             header={
-              // One line: who · when · edited, then Latest (DB-12, DB-18).
               <span className="activity-author">
                 <strong>
-                  {updateAuthor(item.note) ??
+                  {author ??
                     (wasEdited(item.note) || item.note.origin
                       ? "Update"
                       : "You")}
@@ -1061,7 +1122,7 @@ function RecoveredActivity({
                 <span aria-hidden="true">·</span>
                 <Time value={item.note.reported_at} />
                 {isNewUpdate(item.note, seenTime) && <NewUpdateDot />}
-                {item.note.updated_at !== item.note.reported_at && (
+                {editedLabel && (
                   <>
                     <span aria-hidden="true">·</span>
                     <Tooltip
@@ -1073,7 +1134,15 @@ function RecoveredActivity({
                         .filter(Boolean)
                         .join(" ")}
                     >
-                      <span tabIndex={0}>edited</span>
+                      <span tabIndex={0}>{editedLabel}</span>
+                    </Tooltip>
+                  </>
+                )}
+                {origin && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <Tooltip content={origin}>
+                      <span className="activity-origin">{origin}</span>
                     </Tooltip>
                   </>
                 )}
@@ -1096,16 +1165,6 @@ function RecoveredActivity({
               )
             }
           >
-            <RecordOriginLine
-              parts={[
-                originContext(item.note.origin),
-                !item.note.origin &&
-                wasEdited(item.note) &&
-                item.note.editing_agent
-                  ? `Last edited by ${item.note.editing_agent}`
-                  : null,
-              ]}
-            />
             {edit?.id === item.note.id ? (
               // Edit in place: the row's body becomes the editor (DB-08).
               editForm(edit, item.note.brief)
@@ -1117,29 +1176,26 @@ function RecoveredActivity({
                 })}
               >
                 <div className="markdown-preview activity-note">
-                  <Clamp
-                    lines={updateClampLines(
-                      item.note.brief,
-                      view === "updates" ? 6 : 8,
-                    )}
-                  >
+                  <UpdateClamp lines={updateClampLines(item.note.brief, 4)}>
                     <MarkdownDocument
                       source={item.note.brief}
                       select={select}
                       revision={revision}
                       attachmentCards
                     />
-                  </Clamp>
+                  </UpdateClamp>
                 </div>
               </div>
             )}
             {detailsFor(item.note.supporting_document_id)}
           </CommentRow>
         </Fragment>
-      )
-    ) : (
+      );
+    }
+    return (
       <EventGroup
         key={`history-${item.id}`}
+        chevron
         layoutDependency={order}
         transformTemplate={activityRowTransform}
         icon={History}
@@ -1177,7 +1233,33 @@ function RecoveredActivity({
           </EventRow>
         ))}
       </EventGroup>
-    ),
+    );
+  });
+  const stubAuthor =
+    stub &&
+    (updateAuthor(stub) ??
+      (stub.origin || stub.updated_at !== stub.reported_at ? null : "You"));
+  const stubNode = stub && (
+    <LatestUpdateSpineNode
+      key={`stub-${stub.activity_id}`}
+      update={stub}
+      author={stubAuthor}
+      confirming={confirmDelete === stub.activity_id}
+      details={detailsFor(stub.supporting_document_id)}
+      actions={
+        !trashed &&
+        stubNote && <UpdateActions {...updateActions} note={stubNote} />
+      }
+      onJump={(event) => {
+        const card = event.currentTarget
+          .closest(".detail-content, .ticket-detail")
+          ?.querySelector<HTMLElement>(".ticket-decision-card");
+        if (!card) return;
+        if (card.closest(".detail-scroll")) revealInDetail(card);
+        else card.scrollIntoView?.({ block: "nearest" });
+        card.focus({ preventScroll: true });
+      }}
+    />
   );
   return (
     <ActivityScrollSection
@@ -1195,6 +1277,7 @@ function RecoveredActivity({
         !composing &&
         !edit &&
         !error &&
+        !editError &&
         !loadError &&
         !targetMissing &&
         !stub
@@ -1351,54 +1434,48 @@ function RecoveredActivity({
                     </Badge>
                   </div>
                 )}
-                <FloatingEditBar
-                  status={hasDraft(saved) ? "Draft saved" : ""}
-                  controlsRef={setControlsHost}
-                  feedback={
-                    error && (
-                      <FailureAlert
-                        size="compact"
-                        failure={error}
-                        onRetry={() => composerRef.current?.requestSubmit()}
-                      />
-                    )
-                  }
-                  actions={
-                    <>
-                      {plus}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => {
-                          if (hasDraft(saved)) clearDraft();
-                          setPicking(false);
-                          setComposing(false);
-                        }}
-                      >
-                        {hasDraft(saved) ? "Discard draft" : "Cancel"}
-                      </Button>
-                      <Button
-                        type="button"
-                        onClick={() => composerRef.current?.requestSubmit()}
-                        size="sm"
-                        disabled={pending || !hasText}
-                        aria-describedby={!hasText ? postHintId : undefined}
-                      >
-                        {pending ? "Saving…" : "Post update"}
-                        {!pending && (
-                          <Kbd tone="inverted" aria-hidden="true">
-                            {submitHint}
-                          </Kbd>
-                        )}
-                      </Button>
-                      <span id={postHintId} className="sr-only">
-                        Write an update to post.
-                      </span>
-                    </>
-                  }
-                />
+                {error && (
+                  <div className="activity-composer-feedback">
+                    <FailureAlert
+                      size="compact"
+                      failure={error}
+                      onRetry={() => composerRef.current?.requestSubmit()}
+                    />
+                  </div>
+                )}
+                <div className="activity-composer-row">
+                  <span className="activity-caption">
+                    {hasDraft(saved) ? "Draft saved" : ""}
+                  </span>
+                  <span ref={setControlsHost} className="activity-controls" />
+                  {plus}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    disabled={pending}
+                    onClick={() => {
+                      setError(null);
+                      if (hasDraft(saved)) clearDraft();
+                      setPicking(false);
+                      setComposing(false);
+                    }}
+                  >
+                    {hasDraft(saved) ? "Discard draft" : "Cancel"}
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="compact"
+                    disabled={pending || !hasText}
+                    aria-describedby={!hasText ? postHintId : undefined}
+                  >
+                    {pending ? "Saving…" : "Post update"}
+                    {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+                  </Button>
+                  <span id={postHintId} className="sr-only">
+                    Write an update to post.
+                  </span>
+                </div>
               </>
             ) : (
               <button
@@ -1424,21 +1501,6 @@ function RecoveredActivity({
         !displayedNotes.some((note) => note.id === edit.id) &&
         // A recovered edit of an update not on this page is never lost.
         editForm(edit, edit.original)}
-      {stub && (
-        <div
-          className="activity-latest-stub activity-muted"
-          data-update-id={stub.activity_id}
-          data-open={confirmDelete === stub.activity_id || undefined}
-        >
-          <p>
-            ↑ Latest update, <Time value={stub.reported_at} />, is shown above
-          </p>
-          {detailsFor(stub.supporting_document_id)}
-          {!trashed && stubNote && (
-            <UpdateActions {...updateActions} note={stubNote} />
-          )}
-        </div>
-      )}
       {loading && entries.length === 0 && !stub ? (
         <p className="activity-muted" role="status">
           Loading activity…
@@ -1468,8 +1530,9 @@ function RecoveredActivity({
           />
         )
       ) : (
-        (rows.some(Boolean) || earlier) && (
-          <Timeline aria-label="Activity timeline">
+        (stubNode || rows.some(Boolean) || earlier) && (
+          <Timeline variant="spine" aria-label="Activity timeline">
+            {stubNode}
             {rows.slice(0, earlierIndex)}
             {earlier}
             {rows.slice(earlierIndex)}
@@ -1489,6 +1552,56 @@ function RecoveredActivity({
         />
       )}
     </ActivityScrollSection>
+  );
+}
+
+function UpdateClamp({
+  lines = 4,
+  children,
+}: {
+  lines?: number;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || expanded) return;
+    const measure = () => setOverflows(renderedLines(element) > lines);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [expanded, children, lines]);
+  const id = useId();
+  return (
+    <div data-slot="clamp">
+      <div
+        ref={box}
+        id={id}
+        className="ui-clamp-body"
+        data-clamped={expanded ? undefined : ""}
+        data-overflows={overflows && !expanded ? "" : undefined}
+        style={{ "--clamp-lines": lines } as React.CSSProperties}
+      >
+        {children}
+      </div>
+      {(overflows || expanded) && (
+        <div className="ui-clamp-toggle">
+          <Button
+            variant="link"
+            size="inline"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Show less" : "Show full update"}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -65,6 +65,14 @@ let workspace: string;
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   workspace = "my-workspace";
   record = ticket;
   updates = [update("old", "Previous report", 21, "codex")];
@@ -113,6 +121,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await Promise.resolve();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   bridge.invoke.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
@@ -168,13 +177,21 @@ function addNewUpdates() {
 const card = () =>
   within(screen.getByRole("region", { name: "Latest update" }));
 const activity = () => within(screen.getByRole("region", { name: "Activity" }));
-const stub = /^↑ Latest update,/;
+const stub = /Latest update.*shown above/;
 
-test("uses a stub only while the card shows the update", async () => {
+test("uses a spine-aligned node only while the card shows the update and jumps back to the decision card", async () => {
   render(<Detail />);
-  await screen.findByRole("region", { name: "Latest update" });
+  const decisionCard = await screen.findByRole("region", {
+    name: "Latest update",
+  });
   expect(await card().findByText("Previous report")).toBeTruthy();
-  expect(await activity().findByText(stub)).toBeTruthy();
+  const stubButton = (await activity().findByText(stub)).closest("button")!;
+  expect(
+    stubButton.closest('[data-slot="timeline"]')?.getAttribute("data-variant"),
+  ).toBe("spine");
+  expect(stubButton.closest('[data-slot="spine-row"]')).not.toBeNull();
+  fireEvent.click(stubButton);
+  expect(document.activeElement).toBe(decisionCard);
   expect(activity().queryByText("Previous report")).toBeNull();
   expect(screen.queryByRole("img", { name: "New" })).toBeNull();
 
@@ -279,9 +296,13 @@ test.each(["close", "switch", "quit"] as const)(
     await screen.findByRole("region", { name: "Latest update" });
     await card().findByText("Most recent report");
     expect(await card().findByRole("img", { name: "New" })).toBeTruthy();
+    const divider = await activity().findByText("New since you last looked");
+    expect(divider).toBeTruthy();
     expect(
-      await activity().findByText("New since you last looked"),
-    ).toBeTruthy();
+      divider
+        .closest(".activity-new-divider")
+        ?.classList.contains("activity-muted"),
+    ).toBe(false);
     const anotherReport = activity().getByRole("article", {
       name: "Update by claude",
     });

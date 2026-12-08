@@ -3,13 +3,23 @@
 .activity-muted {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  line-height: 16px;
+  line-height: var(--text-caption-line);
+}
+.activity-new-divider {
+  color: var(--status-unread);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--text-caption-line);
 }
 .activity-new-divider::after {
-  background: var(--group-hairline);
+  background: color-mix(in srgb, var(--status-unread) 28%, transparent);
 }
 .activity-author {
   white-space: nowrap;
+}
+.activity-origin {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
 }
 .activity-edit {
   border-radius: var(--radius-panel);
@@ -27,6 +37,30 @@
 .activity-edit .markdown-editor:has(.rich-document:focus-visible) {
   outline: none;
 }
+
+/* 5D Elevated 10px Sheet Composer & recessed F2 action tray. */
+.activity-composer {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  transition: box-shadow var(--dur-2) var(--ease-out);
+}
+.activity-composer:not([data-open]):hover {
+  box-shadow: var(--shadow-sheet-hover);
+}
+.activity-composer[data-open]:focus-within {
+  box-shadow: var(--shadow-sheet);
+  outline: 1px solid var(--input-focus);
+  outline-offset: 0;
+}
+.activity-composer:has(> .activity-composer-idle:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.activity-composer > .activity-composer-row {
+  background: var(--well-tray);
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
 .activity-composer-idle {
   border: 0;
   border-radius: inherit;
@@ -36,18 +70,46 @@
   line-height: 20px;
   text-align: start;
   cursor: text;
+  transition: color var(--dur-2) var(--ease-out);
+}
+.activity-composer-idle:hover {
+  color: var(--muted-foreground);
 }
 .activity-composer-idle:focus-visible {
   outline: none;
 }
+
+/* Harmonized Reply sheet inside TicketDecisionCard. */
+.activity-reply-sheet {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.activity-reply-sheet:focus-within {
+  outline: 1px solid var(--input-focus);
+  outline-offset: 0;
+}
+.activity-reply-sheet [data-slot="textarea"] {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.activity-reply-sheet [data-slot="textarea"]:focus-visible {
+  outline: none;
+}
+.activity-reply-tray {
+  background: var(--well-tray);
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+
 .activity-caption {
-  color: var(--muted-foreground);
+  color: var(--disabled-foreground);
   font-size: var(--text-caption);
   line-height: 16px;
   white-space: nowrap;
 }
 .activity-details {
-  box-shadow: 0 -1px 0 var(--group-hairline);
+  box-shadow: 0 -1px 0 var(--hairline);
 }
 .activity-details-label {
   color: var(--muted-foreground);
@@ -59,12 +121,25 @@
   font-size: var(--text-reading);
   line-height: 24px;
 }
+.activity-note .ui-clamp-body[data-overflows] {
+  mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
+}
+.activity-note .ui-clamp-toggle .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
 .activity-row-actions {
   opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
 }
-.activity-latest-stub:hover .activity-row-actions,
-.activity-latest-stub:focus-within .activity-row-actions,
-.activity-latest-stub[data-open] .activity-row-actions,
+.activity [data-slot="spine-row"][data-update-id]:hover .activity-row-actions,
+.activity
+  [data-slot="spine-row"][data-update-id]:focus-within
+  .activity-row-actions,
+.activity
+  [data-slot="spine-row"][data-update-id][data-open]
+  .activity-row-actions,
 .activity [data-slot="comment-row"]:hover .activity-row-actions,
 .activity [data-slot="comment-row"]:focus-within .activity-row-actions,
 .activity [data-slot="comment-row"][data-open] .activity-row-actions,
@@ -80,12 +155,94 @@
 
 .activity-subagent {
   color: var(--muted-foreground);
-  border-radius: var(--radius-segment);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+  border-radius: var(--radius);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  transition:
+    color var(--dur-2) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out);
 }
 .activity-subagent:hover {
   color: var(--foreground);
+  background: var(--hover);
 }
 .activity-subagent:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+/* 5D 1px Spine-Aligned Timeline visual roles. */
+.ui-timeline[data-variant="spine"]::before {
+  background: var(--spine);
+  opacity: 1;
+}
+.ui-timeline[data-variant="spine"] .ui-comment-row > .ui-event-row-badge {
+  border-radius: var(--radius-pill);
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 1px var(--sheet-ring),
+    0 0 0 3px var(--surface);
+  color: var(--foreground);
+}
+.ui-timeline[data-variant="spine"] .ui-spine-node,
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle .ui-event-row-badge,
+.ui-timeline[data-variant="spine"] > .ui-event-row > .ui-event-row-badge {
+  border-radius: var(--radius-pill);
+  background: var(--well-tray);
+  box-shadow:
+    inset 0 0 0 1px var(--well-ring),
+    0 0 0 3px var(--surface);
+  color: var(--disabled-foreground);
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details {
+  border-inline-start: 1px solid var(--spine);
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row-badge {
+  background: transparent;
+  box-shadow: none;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-row {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action,
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle {
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action:hover,
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action:focus-visible,
+.ui-timeline[data-variant="spine"] .ui-event-group-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-chevron,
+.ui-timeline[data-variant="spine"] .ui-event-group-chevron {
+  color: var(--disabled-foreground);
+  transition: transform var(--dur-2) var(--ease-out);
 }

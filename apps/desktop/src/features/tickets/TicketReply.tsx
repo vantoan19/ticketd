@@ -6,9 +6,10 @@ import {
   useState,
 } from "react";
 import { Reply as ReplyIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
+import "./activity.css";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { client } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -183,7 +184,7 @@ export function TicketReply({
   const owner = externalSource(ticket);
   return (
     <form
-      className="ticket-reply"
+      className="ticket-reply activity-reply-sheet"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -209,7 +210,7 @@ export function TicketReply({
         readOnly={pending}
         onChange={(event) => edit(event.target.value)}
       />
-      <div className="ticket-decision-row">
+      <div className="ticket-decision-row activity-reply-tray">
         <Button
           size="compact"
           type="submit"
@@ -217,6 +218,9 @@ export function TicketReply({
           busy={pending}
         >
           Post update
+          {!pending && (
+            <ButtonKeyHint>{shortcutLabel("update-post")}</ButtonKeyHint>
+          )}
         </Button>
         <Button
           variant="ghost"
