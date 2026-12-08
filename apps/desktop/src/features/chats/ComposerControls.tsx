@@ -39,6 +39,7 @@ import {
   SegmentedTabList,
   SegmentedTab,
 } from "@/components/ui/segmented-control";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { shortcutLabel } from "@/lib/shortcuts";
 import type {
@@ -457,11 +458,14 @@ export function HarnessPicker({
                   dim={!item.ready}
                   decorative
                 />
-                <span className="flex min-w-0 items-center gap-1 overflow-hidden">
-                  <span className="chat-picker-harness-name max-w-full shrink-0 truncate">
+                <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                  <span className="chat-picker-harness-name max-w-full min-w-0 truncate">
                     {item.name}
                   </span>
-                  {!item.ready && item.word && <small>· {item.word}</small>}
+                  {!item.ready && <StatusDot tone="attention" size={6} />}
+                  {!item.ready && item.word && (
+                    <span className="sr-only"> ({item.word})</span>
+                  )}
                 </span>
               </SegmentedTab>
             ))}

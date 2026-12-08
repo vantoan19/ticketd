@@ -870,3 +870,85 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
     screen.queryByRole("tablist", { name: "Chat file previews" }),
   ).toBeNull();
 });
+
+test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger, and Sub-agent details popover", async () => {
+  const chat = subAgentFixtures().running;
+  const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
+  const l2 = {
+    ...l1,
+    id: "sa-l2",
+    parent: l1.id,
+    title: "Inspect lock contention",
+    type: "Reviewer",
+    model: "Claude Sonnet 4.5",
+    status: "running" as const,
+    ended_at: null,
+    capabilities: { ...l1.capabilities, model: true, stop: true },
+  };
+  chat.chat.sub_agents = [...chat.chat.sub_agents, l2];
+  chat.chat.folder = {
+    ...chat.chat.folder,
+    path: "/work/ticketd",
+    name: "ticketd",
+    missing: false,
+  };
+
+  const client = show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: l2.id,
+  });
+  const stop = vi.spyOn(client, "stopSubAgent").mockResolvedValue();
+  await ask(chat.chat.title);
+
+  const heading = await screen.findByRole("heading", {
+    name: "Inspect lock contention",
+  });
+  const pane = heading.closest("section") as HTMLElement;
+  const header = pane.querySelector(".detail-header") as HTMLElement;
+  expect(header).not.toBeNull();
+
+  const nav = within(header).getByRole("navigation", {
+    name: "Conversation path",
+  });
+  expect(nav.className).toContain("chat-crumb-path");
+  expect(nav.querySelectorAll('[data-slot="return-crumb"]')).toHaveLength(2);
+  expect(heading.className).toContain("chat-head-title");
+
+  const trigger = within(header).getByRole("button", {
+    name: /Sub-agent details.*L2/,
+  });
+  expect(trigger.hasAttribute("data-header-context")).toBe(true);
+  expect(trigger.textContent).toContain("L2");
+
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  expect(dialog.textContent).toContain("Reviewer");
+  expect(dialog.textContent).toContain("Claude Sonnet 4.5");
+  expect(dialog.textContent).toContain("Depth L2");
+  expect(dialog.textContent).toContain("ticketd");
+
+  const spawnedBy = within(dialog).getByRole("group", { name: "Spawned by" });
+  expect(
+    within(spawnedBy).getByRole("button", { name: l1.title }),
+  ).toBeTruthy();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Stop worker" }));
+  expect(stop).toHaveBeenCalledWith(chat.chat.id, l2.id);
+
+  fireEvent.click(
+    within(header).getByRole("button", { name: /Sub-agent details.*L2/ }),
+  );
+  const reopened = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  fireEvent.click(
+    within(
+      within(reopened).getByRole("group", { name: "Spawned by" }),
+    ).getByRole("button", { name: l1.title }),
+  );
+  expect(await screen.findByRole("heading", { name: l1.title })).toBeTruthy();
+});

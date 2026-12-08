@@ -100,6 +100,7 @@ import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import { ChatContext, ContextCount } from "@/features/chats/ChatContext";
+import { SubAgentHeaderContext } from "@/features/chats/SubAgentHeaderContext";
 import { ComposerControls } from "@/features/chats/ComposerControls";
 import {
   labelOf,
@@ -509,6 +510,7 @@ function Conversation({
   openPreview,
   searchClosedAt,
   taskPill,
+  showLinkedStrip,
 }: {
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
@@ -525,6 +527,8 @@ function Conversation({
   searchClosedAt: Readonly<{ current: number }>;
   /** Chat details is hidden or a drawer: running background tasks show as a pill in the tray. */
   taskPill: boolean;
+  /** Compact strip shown only when pane width <= 560px (T-UB711). */
+  showLinkedStrip: boolean;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -1096,7 +1100,7 @@ function Conversation({
   return (
     <OverlayBoundary element={body}>
       <div ref={setBody} className="chat-body" onKeyDown={onPaneKey}>
-        {!trashed && !picked && (
+        {showLinkedStrip && !trashed && !picked && (
           <LinkedRecords
             chat={chat}
             scrolled={scrolled}
@@ -1690,6 +1694,7 @@ export function ChatDetail({
   // Dragging the Chats list wide can also leave too little of the reader
   // for both its 400px conversation and the 288px rail.
   const compactChat = useNarrowPane(layout, 688);
+  const compactLinks = useNarrowPane(layout, 561);
   const compact = compactWorkspace || compactChat;
   const [sidebarPreference, setSidebarPreference] = useState<boolean>();
   const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
@@ -1704,10 +1709,24 @@ export function ChatDetail({
   const sidebarOpen =
     !beside && visible && Boolean(sidebarPreference ?? autoOpen);
   const drawerOpen = compact && sidebarOpen;
-  // While Chat details is hidden, the toggle carries the running background tasks.
+  // While Chat details is hidden, the toggle carries background tasks or attention state.
   const toggleSignal = useMemo(
     () => (chat && !sidebarOpen ? detailsSignal(chat, approvalCount) : null),
     [chat, sidebarOpen, approvalCount],
+  );
+  const anyNeedsAttention = Boolean(
+    !sidebarOpen &&
+    chat &&
+    (approvalCount > 0 ||
+      toggleSignal?.signal === "attention" ||
+      chat.activity === "waiting" ||
+      items?.some(
+        (item) => item.kind === "request" && item.state === "pending",
+      ) ||
+      agents?.some(
+        (agent) => agent.status === "failed" || agent.status === "lost",
+      ) ||
+      backgroundTasks?.some((task) => task.state === "failed")),
   );
   function closeSidebar() {
     setSidebarPreference(false);
@@ -1912,16 +1931,29 @@ export function ChatDetail({
                   {chat?.title ?? (title || "Chat")}
                 </h2>
               </Tooltip>
-              {chat && (
-                <ChatContext
-                  chat={chat}
-                  asOf={lastAsk(snapshot?.items ?? [])}
-                />
-              )}
             </>
           )}
         </div>
         <div className="detail-actions">
+          {view && chat && (
+            <SubAgentHeaderContext
+              chat={chat}
+              view={view}
+              onSelectParent={goToAncestor}
+              onStop={() =>
+                retain(`stop ${view.agent.title}`, () =>
+                  client.stopSubAgent(id, view.agent.id),
+                )
+              }
+            />
+          )}
+          {!view && chat && (
+            <ChatContext
+              chat={chat}
+              asOf={lastAsk(snapshot?.items ?? [])}
+              onFailure={setFailure}
+            />
+          )}
           {snapshot && (
             <IconButton
               ref={searchButton}
@@ -1988,6 +2020,7 @@ export function ChatDetail({
             >
               <Button
                 ref={sidebarToggle}
+                data-details-toggle=""
                 variant={
                   sidebarOpen || !(toggleSignal || agents?.length)
                     ? "ghost"
@@ -2005,22 +2038,24 @@ export function ChatDetail({
                       ? `Show Chat details. ${toggleSignal.words}`
                       : `Show Chat details${approvalCount ? ", approval needed" : ""}`
                 }
+                {...(!sidebarOpen &&
+                  !toggleSignal &&
+                  !approvalCount &&
+                  anyNeedsAttention && {
+                    "aria-description": "Needs attention",
+                  })}
                 aria-controls={sidebarOpen ? sidebarId : undefined}
                 aria-expanded={sidebarOpen}
                 onClick={() => setSidebarPreference(!sidebarOpen)}
               >
-                {toggleSignal?.signal === "working" && (
+                {toggleSignal?.signal === "working" && !anyNeedsAttention && (
                   <LoaderCircle className="chat-spin" aria-hidden />
                 )}
-                {toggleSignal?.signal === "attention" && (
-                  <StatusDot tone="attention" size={8} />
-                )}
-                {toggleSignal?.signal === "monitoring" && (
-                  <StatusDot tone="monitoring" size={8} />
-                )}
-                {!toggleSignal && !sidebarOpen && approvalCount > 0 && (
-                  <StatusDot tone="attention" size={6} />
-                )}
+                {toggleSignal?.signal === "monitoring" &&
+                  !anyNeedsAttention && (
+                    <StatusDot tone="monitoring" size={8} />
+                  )}
+                {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
                 <PanelRight aria-hidden />
                 {Boolean(toggleSignal || agents?.length) && !sidebarOpen && (
                   <span
@@ -2145,6 +2180,7 @@ export function ChatDetail({
                 openPreview={openPreview}
                 searchClosedAt={searchClosedAt}
                 taskPill={!sidebarOpen || compact}
+                showLinkedStrip={compactLinks}
               />
             )}
           </ChatFileTabs>

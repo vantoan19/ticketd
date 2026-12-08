@@ -808,6 +808,48 @@ test("suggestions that fail to load say so and try again", async () => {
   expect(await screen.findByRole("region", { name: "Suggested" })).toBeTruthy();
 });
 
+test("New Chat Suggested rows omit relative timestamps and git folders show compact worktree-chip", async () => {
+  const client = await show(
+    [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
+    { suggestions },
+  );
+  client.projectCheckouts = [
+    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+  ];
+  vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main", "release"],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  const suggested = await screen.findByRole("region", { name: "Suggested" });
+  expect(suggested.querySelector(".chat-suggestion .chat-fine")).toBeNull();
+  const rows = within(suggested).getAllByRole("button");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).not.toContain("Nov");
+
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: /^(Scratch folder|Folder: )/ }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Storefront /work/storefront",
+    }),
+  );
+  const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", {
+    name: "New worktree",
+  });
+  const chip = checkbox.closest(".worktree-chip");
+  expect(chip).not.toBeNull();
+  expect(chip?.textContent).toBe("Worktree · Off");
+
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(true);
+  expect(chip?.textContent).toMatch(/^Worktree · .+/);
+  expect(chip?.textContent).not.toBe("Worktree · Off");
+  expect(button("Worktree options: From main")).toBeTruthy();
+});
+
 test("a message that the pane later narrows to more than four lines offers Show more", async () => {
   await show([
     {

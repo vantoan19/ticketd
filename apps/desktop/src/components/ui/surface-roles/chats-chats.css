@@ -82,19 +82,26 @@
   white-space: nowrap;
 }
 .detail-header h2.chat-head-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 .chat-head-mark {
   color: var(--foreground);
 }
-.chat-pane .detail-title-group > [data-context] {
+.chat-pane [data-header-context][data-context] {
   color: var(--muted-foreground);
 }
-.chat-pane
-  .detail-title-group
-  > [data-context][data-missing]
-  > svg:first-child {
+.chat-pane [data-header-context][data-context][data-missing] > svg:first-child {
   color: var(--foreground);
+}
+.chat-context-ref,
+.chat-context-extra {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-context-extra {
+  color: var(--muted-foreground);
 }
 .chat-context-name {
   white-space: nowrap;
@@ -434,10 +441,11 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.chat-picker [role="tab"] small {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+/* S2 (T-UB713): persistent 6px caution indicator on unready harness tabs. */
+.chat-picker [role="tab"] [data-slot="status-dot"][data-tone="attention"],
+.chat-subagent-pop-status > [data-slot="status-dot"][data-tone="attention"] {
+  background: var(--icon-caution);
+  border-radius: var(--radius-pill);
 }
 .chat-picker [role="tab"][data-dim] .chat-picker-harness-name {
   color: var(--muted-foreground);
@@ -1257,4 +1265,109 @@ button.chat-steps:hover .chat-step-command {
 .chat-task-clock[data-clock] {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+}
+
+/* S2 (T-UB716): Calm New Chat on flat --surface and compact worktree chip. */
+.chat-new {
+  background: var(--surface);
+}
+.worktree-chip {
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.worktree-chip:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.worktree-chip[data-active] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.worktree-chip:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.worktree-chip:has(:disabled) {
+  color: var(--disabled-foreground);
+  cursor: default;
+  pointer-events: none;
+}
+
+/* S2 (T-UB716): ChatBreadcrumbs 13px/400 ancestors + .header-context-ghost + Sub-agent details popover. */
+.chat-crumb-path > [data-slot="return-crumb"],
+.chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+.chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"]:hover {
+  color: var(--foreground);
+}
+.chat-pane [data-header-context] {
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  transition:
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.chat-pane [data-header-context]:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.chat-subagent-pop-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.chat-subagent-pop-role {
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  padding: 0 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.chat-subagent-pop-model {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
+}
+.chat-subagent-pop-status,
+.chat-subagent-pop-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-subagent-pop-link {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+/* S2 (T-UB716): Header LinkedRecords popover roles + Chat details corner attention dot. */
+.chat-pop-linked-title {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.chat-pop-linked-list .chat-chip > button[data-chat-link-remove] {
+  opacity: 1;
+}
+[data-details-toggle] > [data-slot="status-dot"][data-tone="attention"] {
+  background: var(--icon-caution);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 2px var(--surface);
 }

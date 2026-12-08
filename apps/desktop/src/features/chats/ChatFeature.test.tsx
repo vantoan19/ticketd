@@ -12,12 +12,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatsView } from "@/features/chats/ChatsView";
 import { LinkPicker } from "@/features/chats/LinkPicker";
 import {
   chatState,
   createMockChatClient,
   type MockChatClient,
 } from "@/features/chats/mock-client";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { selectAutomationView } from "@/test/automation-navigation";
 
@@ -31,11 +33,31 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@/features/tickets/DependencyGraph", () => ({ default: () => null }));
 Element.prototype.scrollIntoView = () => {};
+const resizeListeners = new Map<Element, ResizeObserverCallback[]>();
 window.ResizeObserver = class {
-  observe() {}
+  constructor(private callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    const callbacks = resizeListeners.get(target) ?? [];
+    callbacks.push(this.callback);
+    resizeListeners.set(target, callbacks);
+  }
   unobserve() {}
   disconnect() {}
 };
+function resize(target: Element, width: number) {
+  Object.defineProperty(target, "clientWidth", {
+    configurable: true,
+    value: width,
+  });
+  act(() => {
+    for (const callback of resizeListeners.get(target) ?? []) {
+      callback(
+        [{ target, contentRect: { width } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    }
+  });
+}
 Object.defineProperty(window, "matchMedia", {
   value: () => ({
     matches: false,
@@ -47,6 +69,7 @@ Object.defineProperty(window, "matchMedia", {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resizeListeners.clear();
   expect(unknownCommands).toEqual([]);
 });
 
@@ -224,4 +247,195 @@ test("a clicked notification opens its Chat on the first visit to Chats", async 
   await screen.findByRole("button", { name: "Chats" });
   act(() => client.requestOpen({ chat_id: "c1", retention: "active" }));
   expect(await screen.findByRole("heading", { name: "Limiter" })).toBeTruthy();
+});
+
+test("S2: desktop Chat moves LinkedRecords into right-anchored .header-context-ghost popover", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Calmer header",
+          folder: {
+            name: "ticketd",
+            path: "/work/ticketd",
+            branch: { kind: "branch", name: "feat/calmer-chat" },
+          },
+          links: [
+            {
+              kind: "ticket",
+              id: "t1",
+              reference: "T-UB692",
+              title: "Stop dev build from migrating live workspace",
+              status: "In progress",
+            },
+            {
+              kind: "ticket",
+              id: "t2",
+              reference: "T-UB697",
+              title: "Audit CSS tokens",
+              status: "In review",
+            },
+          ],
+        }),
+        items: [],
+      },
+    ],
+  });
+  const removeLink = vi.spyOn(client, "removeLink");
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Calmer header/ }),
+  );
+  const heading = await screen.findByRole("heading", { name: "Calmer header" });
+  const pane = heading.closest("section") as HTMLElement;
+  const header = pane.querySelector(".detail-header") as HTMLElement;
+  const actions = header.querySelector(".detail-actions") as HTMLElement;
+
+  // Desktop (> 560px) omits the pinned LinkedRecords bar above transcript.
+  expect(pane.querySelector(".chat-linked")).toBeNull();
+
+  // [data-header-context] sits inside right-side .detail-actions before Find.
+  const trigger = within(actions).getByRole("button", { name: /T-UB692/ });
+  expect(trigger.hasAttribute("data-header-context")).toBe(true);
+  expect(trigger.textContent).toContain("T-UB692");
+  expect(trigger.textContent).toContain("+1");
+  const findBtn = within(actions).getByRole("button", { name: "Find in Chat" });
+  expect(
+    trigger.compareDocumentPosition(findBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent.click(trigger);
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(
+    within(popover).getByRole("region", { name: "Folder" }).textContent,
+  ).toContain("feat/calmer-chat");
+  const linked = within(popover).getByRole("group", { name: "Linked records" });
+  expect(
+    within(linked).getByRole("button", {
+      name: "Open T-UB692 Stop dev build from migrating live workspace",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(linked).getByRole("button", {
+      name: "Remove the link to T-UB697 Audit CSS tokens",
+    }),
+  );
+  expect(removeLink).toHaveBeenCalledWith("c1", { kind: "ticket", id: "t2" });
+});
+
+test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px and hides on desktop", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Narrow links",
+          links: [
+            {
+              kind: "ticket",
+              id: "t1",
+              reference: "T-UB692",
+              title:
+                "Very long ticket title that should truncate without colliding",
+              status: "In progress",
+            },
+            {
+              kind: "ticket",
+              id: "t2",
+              reference: "T-UB697",
+              title: "Second linked ticket",
+              status: "In review",
+            },
+          ],
+        }),
+        items: [],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Narrow links/ }));
+  const heading = await screen.findByRole("heading", { name: "Narrow links" });
+  const pane = heading.closest("section") as HTMLElement;
+  const layout = pane.closest(".chat-layout") as HTMLElement;
+  expect(pane.querySelector(".chat-linked")).toBeNull();
+
+  resize(layout, 480);
+  const strip = pane.querySelector(".chat-linked") as HTMLElement;
+  expect(strip).not.toBeNull();
+  expect(
+    within(strip).getByRole("group", { name: "Linked records" }),
+  ).toBeTruthy();
+
+  resize(layout, 720);
+  expect(pane.querySelector(".chat-linked")).toBeNull();
+});
+
+test("Chat details toggle shows 6px corner attention dot when rail is hidden and attention is needed", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Needs attention",
+          activity: "waiting",
+        }),
+        items: [],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Needs attention/ }),
+  );
+  await screen.findByRole("heading", { name: "Needs attention" });
+
+  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  expect(toggle.hasAttribute("data-details-toggle")).toBe(true);
+  const dot = toggle.querySelector(
+    '[data-slot="status-dot"][data-tone="attention"]',
+  ) as HTMLElement | null;
+  expect(dot).not.toBeNull();
+  expect(dot?.style.width).toBe("6px");
+  expect(dot?.style.height).toBe("6px");
+
+  fireEvent.click(toggle);
+  const header = (
+    await screen.findByRole("heading", { name: "Needs attention" })
+  )
+    .closest("section")!
+    .querySelector(".detail-header") as HTMLElement;
+  const hideToggle = await within(header).findByRole("button", {
+    name: "Hide Chat details",
+  });
+  expect(
+    hideToggle.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).toBeNull();
 });

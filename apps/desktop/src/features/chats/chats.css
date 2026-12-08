@@ -282,15 +282,16 @@
   ) {
   padding-left: 4px;
 }
-/* The header's one context button (#368): the Project icon (else a folder),
-   the folder's name capped at 18ch, and the chevron. It holds nothing else, so
-   it never pushes into the title or the actions; below 460px only the icon
-   and the chevron stay. Everything else is in its popover. */
-.chat-pane .detail-title-group > [data-context] {
+/* S2 (T-UB716): Right-anchored context trigger in .detail-actions; keeps title clean and never pushes into actions. */
+.chat-pane [data-header-context][data-context] {
   flex: 0 1 auto;
   min-width: 0;
-  margin-left: auto;
   gap: 6px;
+}
+.chat-context-ref,
+.chat-context-extra {
+  flex: none;
+  white-space: nowrap;
 }
 .chat-context-name {
   flex: 0 1 auto;
@@ -1027,19 +1028,14 @@
   max-height: calc(var(--radix-popover-content-available-height) - 16px);
   overflow-y: auto;
 }
-/* Harness tabs: one equal-width segmented strip that never wraps; a status
-   word truncates inside its tab before the name does (CH-17). */
+/* S2 (T-UB713): Harness tabs keep one strip without inline status prose
+   so narrow 3-up segments never clip mid-phrase. Unready harnesses show a
+   persistent 6px caution dot and move prose into the active panel alert. */
 .chat-picker
   [data-slot="segmented-control"]:not([data-variant="plain"])
   > :is([role="tab"], [role="radio"]) {
   gap: 4px;
-  padding-inline: 0;
-}
-.chat-picker [role="tab"] small {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding-inline: 4px;
 }
 /* In a Chat (one harness) the body is as tall as its content. In New Chat,
    where tabs switch, it keeps one height for every tab and while models
@@ -1440,8 +1436,8 @@
   max-width: var(--chat-column);
   margin: 0 auto;
 }
-/* One line of chips: those that wrap below it are clipped and counted into
-   "N more". The inset keeps focus rings inside the clip. */
+/* S2 (T-UB711): One line of chips in narrow <= 560px mode; chips shrink cleanly
+   before sibling "N more" with no negative margin overlap. */
 .chat-linked-line {
   display: flex;
   flex: 0 1 auto;
@@ -1449,9 +1445,18 @@
   gap: 6px;
   min-width: 0;
   height: 36px;
-  margin: -4px;
+  margin: 0;
   padding: 4px;
   overflow: hidden;
+}
+.chat-linked > div > button {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-linked-line > .chat-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(280px, 100%);
 }
 .chat-linked-all {
   display: flex;
@@ -1486,8 +1491,10 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
   height: 100%;
   padding: 0 8px;
+  overflow: hidden;
 }
 /* Remove shows on hover or focus, over the chip's end. */
 .chat-chip > button[data-chat-link-remove] {
@@ -1504,6 +1511,8 @@
   flex: none;
 }
 .chat-chip-title {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1822,7 +1831,7 @@
 .chat-suggestion-words .ui-reference {
   margin-inline: 4px;
 }
-.chat-suggestion > span:not(.chat-suggestion-words):not(.chat-fine) {
+.chat-suggestion > span:not(.chat-suggestion-words) {
   flex: 1;
 }
 .chat-suggestion-skel {
@@ -2349,7 +2358,7 @@
 }
 
 .chat-crumb-path > [data-slot="return-crumb"] {
-  flex: 0 1 auto;
+  flex: 0 2 auto;
   min-width: 0;
   max-width: 11rem;
 }
@@ -2358,8 +2367,10 @@
   flex-shrink: 0;
 }
 
+/* S2 (T-UB716): Keep current sub-agent title readable beside ancestor crumbs. */
 .chat-crumb-path > .chat-head-title {
-  flex: 1 1 auto;
+  min-width: 128px;
+  flex: 1 1 128px;
 }
 
 .chat-crumb-path > svg {
@@ -2666,4 +2677,117 @@
 /* A single task's long title gives way before its clock. */
 .chat-task-pill .chat-plan-pill-count.chat-task-name {
   flex: 0 1 auto;
+}
+
+/* S2 (T-UB716): Quiet New Chat worktree-chip layout. */
+.worktree-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 14rem;
+  height: 30px;
+  padding: 0 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.worktree-chip > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+:where(.chat-pane[data-width~="max-400"]) .worktree-chip-prefix {
+  display: none;
+}
+
+/* S2 (T-UB716): Right-anchored [data-header-context] & Sub-agent details popover. */
+.chat-pane [data-header-context] {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.chat-pane [data-header-context] > svg {
+  flex: none;
+}
+.chat-subagent-pop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-subagent-pop-label {
+  margin: 0;
+}
+.chat-subagent-pop-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-subagent-pop-meta {
+  margin: 0;
+}
+.chat-subagent-pop-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-subagent-pop-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat-subagent-pop-link > svg {
+  flex: none;
+}
+
+/* S2 (T-UB716): Header LinkedRecords popover section & Chat details corner dot. */
+.chat-pop-linked {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-pop-linked-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-pop-linked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-pop-linked-list .chat-chip {
+  display: flex;
+  max-width: none;
+  width: 100%;
+}
+.chat-pop-linked-list .chat-chip > button:first-child {
+  flex: 1 1 auto;
+}
+.chat-pop-linked-list .chat-chip > button[data-chat-link-remove] {
+  position: static;
+}
+[data-details-toggle] {
+  position: relative;
+}
+[data-details-toggle] > [data-slot="status-dot"][data-tone="attention"] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
 }

@@ -193,3 +193,64 @@ test("PermissionPicker gives every permission mode a leading icon and marks the 
   fireEvent.click(items[1]!);
   expect(onChange).toHaveBeenCalledWith("permission", "full");
 });
+
+test("T-UB713: unready harness tab shows a persistent 6px warning dot without clipped status prose", () => {
+  render(
+    <HarnessPicker
+      harnesses={[
+        { id: "claude-code", name: "Claude Code", ready: true },
+        {
+          id: "codex",
+          name: "Codex",
+          ready: false,
+          word: "Not signed in",
+        },
+        {
+          id: "opencode",
+          name: "OpenCode",
+          ready: true,
+        },
+      ]}
+      harnessId="claude-code"
+      locked={false}
+      models={[]}
+      model={null}
+      efforts={[]}
+      effort={null}
+      onModel={() => {}}
+      onEffort={() => {}}
+      onHarness={() => {}}
+      notice={(id) => <div role="status">Sign in required for {id}</div>}
+      changeable
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+  const tabs = screen.getByRole("tablist", { name: "Harness" });
+  const claudeTab = within(tabs).getByRole("tab", { name: "Claude Code" });
+  const codexTab = within(tabs).getByRole("tab", {
+    name: /Codex.*Not signed in/,
+  });
+
+  expect(codexTab.querySelector("small")).toBeNull();
+  const srText = codexTab.querySelector(".sr-only");
+  expect(srText?.textContent).toContain("Not signed in");
+
+  const dot = codexTab.querySelector(
+    '[data-slot="status-dot"][data-tone="attention"]',
+  ) as HTMLElement | null;
+  expect(dot).not.toBeNull();
+  expect(dot?.getAttribute("aria-hidden")).toBe("true");
+  expect(dot?.style.width).toBe("6px");
+  expect(dot?.style.height).toBe("6px");
+
+  expect(
+    claudeTab.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).toBeNull();
+
+  fireEvent.click(codexTab);
+  expect(screen.getByRole("tabpanel").textContent).toContain(
+    "Sign in required for codex",
+  );
+});

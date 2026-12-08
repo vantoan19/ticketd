@@ -18,6 +18,9 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -29,6 +32,12 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient, type Retention } from "@/features/chats/client";
 import { validateChatTitle } from "./chat-title";
 import { chatFailure, type ChatFailureNotice } from "./failure";
+import {
+  TRANSCRIPT_DETAIL_OPTIONS,
+  isTranscriptDetail,
+  setTranscriptDetail,
+  useTranscriptDetail,
+} from "./transcript-detail";
 
 /** What the menu needs to know about the Chat it acts on. */
 export type ActionTarget = {
@@ -70,6 +79,7 @@ export function ChatActionsMenu({
 }) {
   const client = useChatClient();
   const statusLine = useStatusLine();
+  const detail = useTranscriptDetail();
   const act = (
     name: string,
     action: () => Promise<void>,
@@ -134,6 +144,29 @@ export function ChatActionsMenu({
           movingFocus.current = false;
         }}
       >
+        {!rowAction && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Transcript detail</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={detail}
+                onValueChange={(value) => {
+                  if (isTranscriptDetail(value)) setTranscriptDetail(value);
+                }}
+              >
+                {TRANSCRIPT_DETAIL_OPTIONS.map((option) => (
+                  <DropdownMenuRadioItem
+                    key={option.value}
+                    value={option.value}
+                  >
+                    {option.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuGroup>
           <DropdownMenuItem
             onSelect={() =>
