@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { GitCompare } from "lucide-react";
 import {
   Alert,
@@ -20,10 +20,16 @@ export function NeedsReviewNotice({
   kind,
   id,
   className,
+  primary = true,
+  hidden = false,
+  onPresenceChange,
 }: {
   kind: RecordKind;
   id: string;
   className?: string;
+  primary?: boolean;
+  hidden?: boolean;
+  onPresenceChange?: (present: boolean) => void;
 }) {
   const { conflicts, reload } = useConflicts();
   // Kept while its comparison is open: a conflict that sync withdraws meanwhile
@@ -32,9 +38,16 @@ export function NeedsReviewNotice({
   const conflict = conflicts.find(
     (item) => item.kind === kind && item.id === id,
   );
+  const hasConflict = Boolean(conflict);
+  const reportPresence = useEffectEvent((present: boolean) => {
+    onPresenceChange?.(present);
+  });
+  useLayoutEffect(() => {
+    reportPresence(hasConflict);
+  }, [hasConflict]);
   return (
     <>
-      {conflict && (
+      {conflict && !hidden && (
         <Alert
           tone="attention"
           role="region"
@@ -49,7 +62,11 @@ export function NeedsReviewNotice({
           </AlertDescription>
           <AlertActions
             trailing={
-              <Button size="sm" onClick={() => setReviewing(conflict)}>
+              <Button
+                size="compact"
+                variant={primary ? "default" : "outline"}
+                onClick={() => setReviewing(conflict)}
+              >
                 <GitCompare aria-hidden="true" />
                 Review changes
               </Button>

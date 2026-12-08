@@ -1,3 +1,4 @@
+import "./description.css";
 import { Card, CardHeader } from "@/components/ui/card";
 import { useState, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
@@ -107,52 +108,59 @@ export function SourceDescription({
           className="source-description"
           aria-label={`Description from ${source.provider_name}, read-only`}
         >
-          <CardHeader>
-            <span className="source-card-summary">
-              <span>{source.provider_name} issue</span>
-              <span className="ticket-source-state">
-                <span aria-hidden="true">·</span>
-                {state.tone && <StatusDot tone={state.tone} />}
-                {state.text}
-              </span>
-              {(source.created_at || source.author) && (
-                <span className="source-card-opening">
+          <CardHeader asChild>
+            <div className="source-readonly-bar">
+              <span className="source-card-summary">
+                <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{source.provider_name} issue</span>
+                <span className="ticket-source-state">
                   <span aria-hidden="true">·</span>
-                  {" opened"}
-                  {source.created_at && (
-                    <>
-                      {" "}
-                      <time dateTime={source.created_at}>
-                        {new Date(source.created_at).toLocaleDateString(
-                          undefined,
-                          { dateStyle: "medium" },
-                        )}
-                      </time>
-                    </>
-                  )}
-                  {source.author && ` by ${source.author}`}
+                  {state.tone && <StatusDot tone={state.tone} />}
+                  <span>{state.text}</span>
                 </span>
-              )}
-            </span>
-            <span className="source-card-actions">
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  aria-label="Explain read-only description"
-                >
-                  <LockKeyhole data-icon="inline-start" />
-                  Read-only
-                </Button>
-              </PopoverTrigger>
-              <Button asChild variant="link" size="compact-wrap">
-                <SourceLink url={source.url}>
-                  <span>
-                    {label} on {source.provider_name}
+                {(source.created_at || source.author) && (
+                  <span className="source-card-opening">
+                    <span aria-hidden="true">·</span>
+                    {" opened"}
+                    {source.created_at && (
+                      <>
+                        {" "}
+                        <time dateTime={source.created_at}>
+                          {new Date(source.created_at).toLocaleDateString(
+                            undefined,
+                            { dateStyle: "medium" },
+                          )}
+                        </time>
+                      </>
+                    )}
+                    {source.author && ` by ${source.author}`}
                   </span>
-                </SourceLink>
-              </Button>
-            </span>
+                )}
+                <span className="source-readonly-note">
+                  <span aria-hidden="true">·</span> local notes stay editable
+                </span>
+              </span>
+              <span className="source-card-actions">
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    aria-label="Explain read-only description"
+                  >
+                    <LockKeyhole data-icon="inline-start" aria-hidden="true" />
+                    <span>Read-only</span>
+                    <span> on {source.provider_name}</span>
+                  </Button>
+                </PopoverTrigger>
+                <Button asChild variant="outline" size="compact">
+                  <SourceLink url={source.url}>
+                    <span>
+                      {label} on {source.provider_name}
+                    </span>
+                  </SourceLink>
+                </Button>
+              </span>
+            </div>
           </CardHeader>
           <div
             className="markdown-preview description-document"

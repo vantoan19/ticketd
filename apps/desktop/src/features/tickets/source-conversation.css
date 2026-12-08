@@ -1,15 +1,61 @@
+@import "../../components/ui/surface-roles/tickets-description.css";
+
 .source-conversation {
-  margin-top: 48px;
+  margin-top: 38px;
 }
-.source-conversation [data-slot="section-header"] {
-  margin-bottom: 12px;
+.source-conversation-card {
+  overflow: hidden;
 }
-.source-conversation [data-slot="section-header"] .source-caption {
+.source-conversation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.source-conversation-heading {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
 }
-.source-conversation [data-slot="section-header"] .source-link {
+.source-conversation-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+}
+.source-conversation-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.source-conversation-toggle > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.source-conversation-freshness {
+  flex: none;
+}
+.source-conversation-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding-inline-end: 12px;
+}
+.source-conversation-actions .source-link {
   min-height: 28px;
-  font-size: var(--text-caption);
+}
+.source-conversation-error {
+  padding: 0 12px 10px;
+}
+.source-conversation-body {
+  padding: 12px 14px 14px;
 }
 .source-conversation .description-document {
   padding: 0;

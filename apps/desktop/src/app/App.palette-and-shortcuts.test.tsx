@@ -43,6 +43,7 @@ import {
   bridge,
   bulkTicket,
   counted,
+  dialogAnimationSignals,
   paletteTickets,
   renderBulk,
   setupAppTestLifecycle,
@@ -2092,4 +2093,147 @@ test("checked rows keep their live-update positions through idle until selection
   fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(screen.queryByRole("heading", { name: "Todo" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Done" })).toBeTruthy();
+});
+
+test("T-UB728: Escape while TicketEditor is active and focus is on #detail-heading exits TicketEditor without closing the ticket", async () => {
+  const current = bulkTicket(1, {
+    reference: "T-FV1",
+    title: "Editable ticket",
+    body: "Body prose",
+  });
+  bridge.invoke.mockImplementation((command: string) => {
+    if (command === "find_tickets") return [current];
+    if (command === "show_ticket") return current;
+    return bridgeDefault(command);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Editable ticket/ }),
+  );
+  await screen.findByRole("textbox", { name: "Title" });
+
+  fireEvent.click(
+    await screen.findByRole("group", { name: "Read description" }),
+  );
+  await screen.findByRole("button", { name: "Done editing" });
+  const heading = document.getElementById("detail-heading")!;
+  heading.focus();
+  fireEvent.keyDown(heading, { key: "Escape" });
+
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull(),
+  );
+  // Ticket remains open after exiting editor!
+  expect(screen.getByRole("textbox", { name: "Title" })).toBeTruthy();
+
+  // Second Escape (now in reading mode) closes the ticket cleanly.
+  heading.focus();
+  fireEvent.keyDown(heading, { key: "Escape" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull(),
+  );
+});
+
+test("T-UB732: rapid overlay Escape -> P opens Project palette even while a closing dialog or popover is still in its 150ms exit transition", async () => {
+  const { finishExit, restore } = dialogAnimationSignals([
+    "dialog-content",
+    "dialog-overlay",
+    "popover-content",
+  ]);
+
+  try {
+    const current = bulkTicket(1, {
+      reference: "T-FV1",
+      title: "Rapid shortcut target",
+    });
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "find_tickets") return [current];
+      if (command === "show_ticket") return current;
+      return bridgeDefault(command);
+    });
+    render(<App />);
+    const row = await screen.findByRole("button", {
+      name: /Rapid shortcut target/,
+    });
+    fireEvent.click(row);
+    await screen.findByRole("textbox", { name: "Title" });
+
+    // 1. Closing dialog (Create ticket C -> Escape) must not block pressing P during exit transition.
+    fireEvent.keyDown(document.body, { key: "c" });
+    const createDialog = await screen.findByRole("dialog", {
+      name: /New ticket/i,
+    });
+    expect(createDialog.getAttribute("data-state")).toBe("open");
+    fireEvent.keyDown(createDialog, { key: "Escape" });
+    await waitFor(() =>
+      expect(createDialog.getAttribute("data-state")).toBe("closed"),
+    );
+    expect(createDialog.isConnected).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "p" });
+    expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
+
+    finishExit(createDialog);
+    await waitFor(() => expect(createDialog.isConnected).toBe(false));
+
+    // Dismiss Project palette and finish its exit animation.
+    const paletteInput = await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+    const projectDialog = paletteInput.closest('[role="dialog"]')!;
+    fireEvent.keyDown(paletteInput, { key: "Escape" });
+    await waitFor(() =>
+      expect(projectDialog.getAttribute("data-state")).toBe("closed"),
+    );
+    finishExit(projectDialog);
+    await waitFor(() => expect(projectDialog.isConnected).toBe(false));
+
+    // 2. Closing popover (Status chip -> Escape) must not block pressing P during exit transition.
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Status: Todo" }),
+    );
+    const statusChoices = await screen.findByText("Status of T-FV1");
+    const popover = statusChoices.closest('[data-slot="popover-content"]')!;
+    expect(popover.getAttribute("data-state")).toBe("open");
+
+    fireEvent.keyDown(popover, { key: "Escape" });
+    await waitFor(() =>
+      expect(popover.getAttribute("data-state")).toBe("closed"),
+    );
+    expect(popover.isConnected).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "p" });
+    expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
+
+    finishExit(popover);
+    await waitFor(() => expect(popover.isConnected).toBe(false));
+
+    // 3. Reopening CommandPalette during its own closing exit transition (S -> Escape -> P) updates scope cleanly.
+    const nextInput = await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+    const nextDialog = nextInput.closest('[role="dialog"]')!;
+    fireEvent.keyDown(nextInput, { key: "Escape" });
+    await waitFor(() =>
+      expect(nextDialog.getAttribute("data-state")).toBe("closed"),
+    );
+    finishExit(nextDialog);
+    await waitFor(() => expect(nextDialog.isConnected).toBe(false));
+
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect(await screen.findByText("Status of T-FV1")).toBeTruthy();
+    const statusInput = await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+    const statusDialog = statusInput.closest('[role="dialog"]')!;
+    fireEvent.keyDown(statusInput, { key: "Escape" });
+    await waitFor(() =>
+      expect(statusDialog.getAttribute("data-state")).toBe("closed"),
+    );
+    expect(statusDialog.isConnected).toBe(true);
+    fireEvent.keyDown(document.body, { key: "p" });
+    expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
+  } finally {
+    restore();
+  }
 });

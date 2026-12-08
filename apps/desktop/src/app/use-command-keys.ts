@@ -24,8 +24,19 @@ const destinations: Record<string, GoTo> = {
 };
 export const typing =
   "input, textarea, select, [contenteditable]:not([contenteditable=false])";
-export const overlays =
-  "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-slot=popover-content]";
+// Exclude Radix overlays in their exit transition and nested widgets inside them (e.g. role="listbox").
+export const overlays = [
+  "[role=dialog]",
+  "[role=alertdialog]",
+  "[role=menu]",
+  "[role=listbox]",
+  "[data-slot=popover-content]",
+]
+  .map(
+    (selector) =>
+      `${selector}:not([data-state="closed"], [data-state="closed"] *)`,
+  )
+  .join(", ");
 
 /** The shell owns navigation; sequences never escape typing or overlay contexts. */
 export function useCommandKeys(

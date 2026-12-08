@@ -802,3 +802,93 @@ test("clicking the description starts editing in place", () => {
   expect(screen.queryByRole("group", { name: "Read description" })).toBeNull();
   expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
 });
+
+test("T-UB728: Escape inside #detail outside contenteditable exits TicketEditor without bubbling to window, and respects open overlays", async () => {
+  const windowKey = vi.fn();
+  window.addEventListener("keydown", windowKey);
+  try {
+    render(
+      <div id="detail">
+        <div className="ticket-detail">
+          <h2 id="detail-heading" tabIndex={-1}>
+            T-KQ1
+          </h2>
+          <TicketEditor
+            ticket={{ ...initial, body: "Some text" }}
+            onSaved={vi.fn()}
+          />
+        </div>
+      </div>,
+    );
+
+    await editDescription();
+    const bold = await screen.findByRole("button", { name: "Bold" });
+    bold.focus();
+
+    fireEvent.keyDown(bold, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(windowKey).not.toHaveBeenCalled();
+
+    // Open again and focus heading outside TicketEditor DOM subtree (still inside #detail).
+    await editDescription();
+    const heading = document.getElementById("detail-heading")!;
+    heading.focus();
+    fireEvent.keyDown(heading, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(windowKey).not.toHaveBeenCalled();
+
+    // When a portaled dialog/popover is open, Escape must NOT exit TicketEditor.
+    await editDescription();
+    const popover = document.createElement("div");
+    popover.setAttribute("data-slot", "popover-content");
+    popover.setAttribute("data-state", "open");
+    document.body.appendChild(popover);
+    try {
+      heading.focus();
+      fireEvent.keyDown(heading, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
+    } finally {
+      popover.remove();
+    }
+  } finally {
+    window.removeEventListener("keydown", windowKey);
+  }
+});
+
+test("T-UB730: body conflict editing clears negative margins so Your unsaved draft never collides with editor focus border", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+
+  localStorage.setItem(
+    "ticketd:ticket-draft:1",
+    JSON.stringify({
+      title: "First",
+      body: "My unsaved words",
+      baseTitle: "First",
+      baseBody: "Old",
+    }),
+  );
+  render(
+    <TicketEditor
+      ticket={{ ...initial, body: "Agent saved text" }}
+      onSaved={vi.fn()}
+    />,
+  );
+  await editDescription();
+
+  const body = document.querySelector(".editor-body") as HTMLElement;
+  expect(body.getAttribute("data-conflict")).toBe("true");
+  const savedSection = body.querySelector(".conflict-saved");
+  const draftSection = body.querySelector(".conflict-draft-section");
+  expect(savedSection?.textContent).toContain("Saved text");
+  expect(draftSection?.textContent).toContain("Your unsaved draft");
+  expect(draftSection?.querySelector(".markdown-editor")).toBeTruthy();
+
+  const descriptionCss = readFileSync(
+    join(__dirname, "description.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(descriptionCss).toMatch(
+    /\.editor-body\[data-conflict\]\s*\.markdown-editor\[data-chrome="floating"\][^{]*\{[^}]*margin:\s*0\b/,
+  );
+});

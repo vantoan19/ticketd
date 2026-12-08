@@ -39,7 +39,12 @@ export function RunNotices({
   runs,
   error,
   reload,
-}: ReturnType<typeof useTicketRuns>) {
+  primary = true,
+  visibleCount,
+}: ReturnType<typeof useTicketRuns> & {
+  primary?: boolean;
+  visibleCount?: number;
+}) {
   const openRun = useContext(RunNavigation);
   const [failure, setFailure] = useState<{
     description: FailureDescription;
@@ -51,6 +56,10 @@ export function RunNotices({
   const [all, setAll] = useState(false);
   const waiting = runs.filter((run) => run.needs_you);
   const folded = all ? 0 : Math.max(0, waiting.length - SHOWN);
+  const visibleWaiting =
+    visibleCount === undefined
+      ? waiting.slice(0, waiting.length - folded)
+      : waiting.slice(0, visibleCount);
   const act = (
     action: () => Promise<unknown>,
     verb: string,
@@ -89,75 +98,83 @@ export function RunNotices({
 
   return (
     <>
-      {waiting.slice(0, waiting.length - folded).map((run) => (
-        <Alert
-          key={run.id}
-          tone="attention"
-          role="region"
-          aria-label={`${nameOf(run)} needs attention`}
-          className="mb-6"
-        >
-          <AlertTitle>
-            {nameOf(run)} needs attention · {chatTime(run.created_at)}
-          </AlertTitle>
-          {(run.reason || run.automation_deleted) && (
-            <AlertDescription>
-              {[
-                run.reason,
-                run.automation_deleted && "Its Automation was deleted.",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            </AlertDescription>
-          )}
-          <AlertActions
-            leading={
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    () => automationsClient.dismissRun(run.id),
-                    "dismiss this run",
-                  )
-                }
-              >
-                Dismiss
-              </Button>
-            }
-            trailing={
-              <>
+      {visibleWaiting.map((run, index) => {
+        const isPrimary = primary && index === 0;
+        return (
+          <Alert
+            key={run.id}
+            tone="attention"
+            role="region"
+            aria-label={`${nameOf(run)} needs attention`}
+            className="mb-6"
+          >
+            <AlertTitle>
+              {nameOf(run)} needs attention · {chatTime(run.created_at)}
+            </AlertTitle>
+            {(run.reason || run.automation_deleted) && (
+              <AlertDescription>
+                {[
+                  run.reason,
+                  run.automation_deleted && "Its Automation was deleted.",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              </AlertDescription>
+            )}
+            <AlertActions
+              leading={
                 <Button
-                  variant={run.automation_deleted ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => openRun?.(run.id)}
+                  variant="ghost"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() =>
+                    act(
+                      () => automationsClient.dismissRun(run.id),
+                      "dismiss this run",
+                    )
+                  }
                 >
-                  <ArrowUpRight aria-hidden="true" />
-                  Open run
+                  Dismiss
                 </Button>
-                {!run.automation_deleted && (
+              }
+              trailing={
+                <>
                   <Button
-                    size="sm"
-                    disabled={busy || needsCheck}
-                    onClick={() =>
-                      act(
-                        () => automationsClient.runAgain(run.id),
-                        "run this Automation again",
-                        false,
-                      )
+                    variant={
+                      run.automation_deleted && isPrimary
+                        ? "default"
+                        : "outline"
                     }
+                    size="compact"
+                    onClick={() => openRun?.(run.id)}
                   >
-                    <RotateCw aria-hidden="true" />
-                    Run again
+                    <ArrowUpRight aria-hidden="true" />
+                    Open run
                   </Button>
-                )}
-              </>
-            }
-          />
-        </Alert>
-      ))}
-      {folded > 0 && (
+                  {!run.automation_deleted && (
+                    <Button
+                      variant={isPrimary ? "default" : "outline"}
+                      size="compact"
+                      disabled={busy || needsCheck}
+                      onClick={() =>
+                        act(
+                          () => automationsClient.runAgain(run.id),
+                          "run this Automation again",
+                          false,
+                        )
+                      }
+                    >
+                      <RotateCw aria-hidden="true" />
+                      Run again
+                    </Button>
+                  )}
+                </>
+              }
+            />
+          </Alert>
+        );
+      })}
+      {visibleCount === undefined && folded > 0 && (
         <Button
           variant="ghost"
           size="sm"

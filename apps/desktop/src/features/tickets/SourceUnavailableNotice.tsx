@@ -21,9 +21,13 @@ import { externalSource, unavailableNotice } from "./ticket-source";
 export function SourceUnavailableNotice({
   ticket,
   refresh,
+  primary = true,
+  hidden = false,
 }: {
   ticket: Ticket;
   refresh: () => Promise<void>;
+  primary?: boolean;
+  hidden?: boolean;
 }) {
   const {
     running: retrying,
@@ -32,7 +36,7 @@ export function SourceUnavailableNotice({
   } = useTicketRefresh(ticket.reference, refresh);
   const source = externalSource(ticket);
   const notice = source ? unavailableNotice(source) : null;
-  if (!source || !notice) return null;
+  if (!source || !notice || hidden) return null;
   const name = source.provider_name;
   return (
     <Alert
@@ -77,7 +81,8 @@ export function SourceUnavailableNotice({
             />
             {notice.canRetry !== false && (
               <Button
-                size="sm"
+                size="compact"
+                variant={primary ? "default" : "outline"}
                 disabled={retrying}
                 onClick={() => void retry(true)}
               >

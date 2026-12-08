@@ -1,6 +1,7 @@
-import { RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import "./notices.css";
 import {
   useContext,
   useCallback,
@@ -43,7 +44,10 @@ import {
 } from "@/features/automations/TicketRuns";
 import { useTicketRuns } from "@/features/automations/use-ticket-runs";
 import { PublicationNotice } from "@/features/tickets/PublishToSource";
-import { externalSource } from "@/features/tickets/ticket-source";
+import {
+  externalSource,
+  unavailableNotice,
+} from "@/features/tickets/ticket-source";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import { useTicketTrash } from "@/features/tickets/use-ticket-trash";
 import type { Project } from "@/lib/api/client";
@@ -55,7 +59,7 @@ import {
 } from "./use-ticket-review-decision";
 import { useTicketSeenTime } from "./ticket-seen-time";
 import { revealTicketDescription } from "./description-navigation";
-import { plural } from "@/lib/format";
+import { noun, plural } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
@@ -160,6 +164,60 @@ export function TicketPage({
   const source = externalSource(ticket);
   // The source owns the title and description, so they are read, never edited.
   const contentLocked = Boolean(source?.content_locked);
+  const [conflictState, setConflictState] = useState<{
+    id: string;
+    present: boolean;
+  }>({ id: ticket.id, present: false });
+  const hasConflict =
+    active && conflictState.id === ticket.id && conflictState.present;
+  const [noticesState, setNoticesState] = useState<{
+    id: string;
+    open: boolean;
+  }>({ id: ticket.id, open: false });
+  const noticesExpanded = noticesState.id === ticket.id && noticesState.open;
+  const unavailable = active && source ? unavailableNotice(source) : null;
+  const hasUnresolvedPublication =
+    active && ticket.publication?.state === "unresolved";
+  const waitingRuns = active
+    ? ticketRuns.runs.filter((run) => run.needs_you)
+    : [];
+  const activeNotices: Array<{ key: string; label: string }> = [
+    ...(hasConflict ? [{ key: "conflict", label: "Sync conflict" }] : []),
+    ...(hasUnresolvedPublication
+      ? [{ key: "publication", label: "Publish outcome unknown" }]
+      : []),
+    ...(unavailable ? [{ key: "unavailable", label: unavailable.title }] : []),
+    ...waitingRuns.map((run) => ({
+      key: `run:${run.id}`,
+      label: run.automation_name.trim() || "Automation run",
+    })),
+    ...(ticket.trashed ? [{ key: "trash", label: "In Trash" }] : []),
+  ];
+  const totalNotices = activeNotices.length;
+  const foldNotices = totalNotices >= 2;
+  const primaryNoticeKey = activeNotices[0]?.key;
+  const hiddenNotices =
+    foldNotices && !noticesExpanded ? activeNotices.slice(1) : [];
+  const hiddenPreview =
+    hiddenNotices
+      .slice(0, 2)
+      .map((item) => item.label)
+      .join(", ") + (hiddenNotices.length > 2 ? "…" : "");
+  const conflictHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "conflict";
+  const publicationHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "publication";
+  const unavailableHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "unavailable";
+  const visibleRunsCount =
+    !foldNotices || noticesExpanded
+      ? waitingRuns.length
+      : primaryNoticeKey?.startsWith("run:")
+        ? 1
+        : 0;
+  const trashVisible =
+    ticket.trashed &&
+    (!foldNotices || noticesExpanded || primaryNoticeKey === "trash");
   const linked = useRef<HTMLDivElement>(null);
   const linkedWork = useRef<LinkedWorkHandle>(null);
   const linkedFocus = useRef<LinkedWorkRowFocus | null>(null);
@@ -358,34 +416,92 @@ export function TicketPage({
           the breakpoint never remounts an open review and drops its state. */}
       {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
       <div className="detail-document" ref={readingColumn}>
-        {/* One notice for the whole state; the header and rail keep their shape. */}
-        {ticket.trashed && (
-          <Alert role="status" className="mb-6">
-            <AlertDescription>
-              In Trash. Relationships are kept.
-            </AlertDescription>
-            <AlertActions
-              trailing={
-                <Button
-                  size="sm"
-                  disabled={trash.pending}
-                  onClick={() => void trash.setTrashed(ticket.reference, false)}
-                >
-                  <RotateCcw aria-hidden="true" />
-                  Restore
-                </Button>
+        <div className="ticket-notices">
+          {active && (
+            <NeedsReviewNotice
+              kind="ticket"
+              id={ticket.id}
+              primary={primaryNoticeKey === "conflict"}
+              hidden={conflictHidden}
+              onPresenceChange={(present) =>
+                setConflictState({ id: ticket.id, present })
               }
             />
-          </Alert>
-        )}
-        {active && (
-          <NeedsReviewNotice kind="ticket" id={ticket.id} className="mb-6" />
-        )}
-        {active && (
-          <SourceUnavailableNotice ticket={ticket} refresh={changed} />
-        )}
-        {active && <PublicationNotice ticket={ticket} refresh={changed} />}
-        {active && <RunNotices {...ticketRuns} />}
+          )}
+          {active && (
+            <PublicationNotice
+              ticket={ticket}
+              refresh={changed}
+              primary={primaryNoticeKey === "publication"}
+              hidden={publicationHidden}
+            />
+          )}
+          {active && (
+            <SourceUnavailableNotice
+              ticket={ticket}
+              refresh={changed}
+              primary={primaryNoticeKey === "unavailable"}
+              hidden={unavailableHidden}
+            />
+          )}
+          {active && (
+            <RunNotices
+              {...ticketRuns}
+              primary={primaryNoticeKey?.startsWith("run:") ?? false}
+              visibleCount={visibleRunsCount}
+            />
+          )}
+          {trashVisible && (
+            <Alert role="status">
+              <AlertDescription>
+                In Trash. Relationships are kept.
+              </AlertDescription>
+              <AlertActions
+                trailing={
+                  <Button
+                    size="compact"
+                    variant={
+                      primaryNoticeKey === "trash" ? "default" : "outline"
+                    }
+                    disabled={trash.pending}
+                    onClick={() =>
+                      void trash.setTrashed(ticket.reference, false)
+                    }
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    Restore
+                  </Button>
+                }
+              />
+            </Alert>
+          )}
+          {foldNotices && (
+            <button
+              type="button"
+              className="ticket-notices-fold"
+              aria-expanded={noticesExpanded}
+              onClick={() =>
+                setNoticesState({ id: ticket.id, open: !noticesExpanded })
+              }
+            >
+              <span className="ticket-notices-fold-lead">
+                {noticesExpanded ? (
+                  <ChevronUp aria-hidden="true" />
+                ) : (
+                  <ChevronDown aria-hidden="true" />
+                )}
+                <span className="truncate">
+                  {noticesExpanded
+                    ? "Collapse extra notices"
+                    : `+${hiddenNotices.length} more ${noun(hiddenNotices.length, "notice")} · ${hiddenPreview}`}
+                </span>
+              </span>{" "}
+              <span className="ticket-notices-fold-total">
+                {totalNotices} total
+              </span>
+            </button>
+          )}
+        </div>
         {parent && (
           <TicketParentLine
             parent={parent}
@@ -435,6 +551,7 @@ export function TicketPage({
         ) : (
           <TicketEditor
             ticket={ticket}
+            active={active && !leaving}
             readOnly={opening}
             onSaved={changed}
             select={select}

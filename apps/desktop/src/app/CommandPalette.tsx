@@ -338,6 +338,16 @@ export function CommandPalette({
     void actions.apply(value);
   }
   const [highlight, setHighlight] = useState<string | undefined>();
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setHighlight(undefined);
+      setQuery("");
+      setScope(initialScope);
+      setCustom(false);
+    }
+  }
   const navigated = useRef(false);
   const search = useTicketSearch(
     query,

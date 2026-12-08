@@ -1,0 +1,110 @@
+@import "../../components/ui/surface-roles/tickets-notices.css";
+
+.ticket-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.ticket-notices:empty {
+  display: none;
+}
+
+.ticket-notices .ui-notice {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 36px;
+  margin-bottom: 0;
+  padding: 5px 8px 5px 12px;
+  overflow: visible;
+}
+.ticket-notices .ui-notice-title {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.ticket-notices .ui-notice-description {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: none;
+}
+.ticket-notices .ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  gap: 4px 6px;
+  margin: 0 0 0 auto;
+  padding: 0;
+}
+.ticket-notices .ui-footer-leading,
+.ticket-notices .ui-footer-trailing {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+/* Publication notices with inline resolution panels stay stacked vertically. */
+.ticket-notices .ui-notice:has(.publication-candidate-panel) {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.ticket-notices
+  .ui-notice:has(.publication-candidate-panel)
+  .ui-notice-description {
+  flex: 0 0 auto;
+}
+
+.ticket-notices-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px 4px 12px;
+}
+.ticket-notices-fold-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ticket-notices-fold-lead > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ticket-notices-fold-total {
+  flex: none;
+}
+
+:where(.ticket-detail[data-width~="max-480"]) .ticket-notices .ui-notice {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-notices
+  .ui-notice
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  width: 100%;
+  justify-content: flex-end;
+  margin-inline-start: 0;
+}
+@media (max-width: 480px) {
+  .ticket-notices .ui-notice {
+    align-items: flex-start;
+    padding: 8px 10px;
+  }
+  .ticket-notices
+    .ui-notice
+    > [data-slot="alert-actions"][data-layout="footer"] {
+    width: 100%;
+    justify-content: flex-end;
+    margin-inline-start: 0;
+  }
+}

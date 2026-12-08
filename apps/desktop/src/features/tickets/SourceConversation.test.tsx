@@ -116,6 +116,11 @@ test("comments and events share one connected timeline in source order", async (
   ]);
   render(view(source()));
 
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /GitHub conversation.*1 comment/i,
+    }),
+  );
   const card = await screen.findByRole("article", {
     name: "Comment by alice on GitHub",
   });
@@ -144,10 +149,12 @@ test("comments and events share one connected timeline in source order", async (
 test("the conversation heading counts comments and only the heading links to GitHub", async () => {
   conversation([comment("501", "alice", "hello")]);
   render(view(source()));
-  await screen.findByRole("article");
+  await screen.findByRole("button", {
+    name: /GitHub conversation.*1 comment/i,
+  });
 
   expect(
-    screen.getByRole("heading", { name: "GitHub conversation 1" }),
+    screen.getByRole("heading", { name: /GitHub conversation · 1 comment/i }),
   ).toBeTruthy();
   expect(screen.queryByRole("link", { name: "View on GitHub" })).toBeNull();
   const link = screen.getByRole("link", { name: "Comment on GitHub" });
@@ -163,6 +170,11 @@ test("the conversation heading counts comments and only the heading links to Git
 test("an externally owned ticket with no conversation says so and still links to the source", async () => {
   conversation([]);
   render(view(source()));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /GitHub conversation.*0 comments/i,
+    }),
+  );
   expect(await screen.findByText("No comments on GitHub yet.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Comment on GitHub" })).toBeTruthy();
 });
@@ -176,6 +188,11 @@ test("a ticket whose ownership was taken shows retained entries, or nothing", as
 
   conversation([comment("501", "alice", "kept")]);
   render(view(source({ ownership: "local" })));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /GitHub conversation.*1 comment/i,
+    }),
+  );
   expect(await screen.findByText("kept")).toBeTruthy();
   // Provenance only: it is no longer the source's ticket to comment on.
   expect(screen.queryByRole("link", { name: "Comment on GitHub" })).toBeNull();
@@ -184,6 +201,11 @@ test("a ticket whose ownership was taken shows retained entries, or nothing", as
 test("a refresh keeps the cards in place and a failed reload keeps what was retrieved", async () => {
   conversation([comment("501", "alice", "first")]);
   const { rerender } = render(view(source()));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /GitHub conversation.*1 comment/i,
+    }),
+  );
   const card = await screen.findByRole("article");
 
   conversation([
@@ -202,4 +224,28 @@ test("a refresh keeps the cards in place and a failed reload keeps what was retr
   );
   expect(screen.getByText("first")).toBeTruthy();
   expect(screen.getByText("second")).toBeTruthy();
+});
+
+test("renders collapsed by default with comment count and freshness and expands on click", async () => {
+  conversation([
+    comment("501", "alice", "First comment"),
+    comment("502", "bob", "Second comment"),
+  ]);
+  render(view(source()));
+
+  const toggle = await screen.findByRole("button", {
+    name: /GitHub conversation.*2 comments/i,
+  });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText(/Synced/)).toBeTruthy();
+  expect(screen.queryByText("First comment")).toBeNull();
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("First comment")).toBeTruthy();
+  expect(screen.getByText("Second comment")).toBeTruthy();
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("First comment")).toBeNull();
 });
