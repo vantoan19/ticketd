@@ -98,6 +98,17 @@
   --outline-scroll-margin: 24px;
   /* The width of a scrollbar (the rule near the end of this file), for layouts that give it back. */
   --scrollbar-size: 10px;
+  --scrollbar-thumb-idle: transparent;
+  --scrollbar-thumb-hover: color-mix(
+    in srgb,
+    var(--foreground) 16%,
+    transparent
+  );
+  --scrollbar-thumb-active: color-mix(
+    in srgb,
+    var(--foreground) 28%,
+    transparent
+  );
   --text-doc: 15px;
   --text-doc-line: 24px;
   --text-ticket-title: 26px;
@@ -114,9 +125,14 @@
   background: var(--background);
   color-scheme: light;
   --background: #fafafa;
+  --stage-background: #f1f1f2;
   --card: #ffffff;
   --card-hover: #fbfbfb;
   --well: #f5f5f5;
+  --well-tray: #f5f5f5;
+  --well-ring: #0000000f;
+  --sheet: #ffffff;
+  --sheet-ring: #00000012;
   --track: #e8e8e8;
   --faint: #8f8f8f;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
@@ -146,6 +162,13 @@
   --shadow-card: 0 0 0 1px #0000000f, 0 1px 2px #0000000d;
   --shadow-card-lift:
     0 0 0 1px #00000014, 0 12px 28px -8px #00000033, 0 4px 8px -4px #0000001a;
+  --shadow-tray: 0 0 0 1px var(--well-ring);
+  --shadow-sheet: 0 0 0 1px var(--sheet-ring), 0 1px 2px #00000007;
+  --shadow-sheet-hover: 0 0 0 1px #00000020, 0 4px 12px -4px #00000012;
+  --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
+  --hairline: #0000000e;
+  --spine: #00000016;
+  --chip-well: #0000000b;
   --surface: #fff;
   --recessed: #f2f2f2;
   --segmented-track: var(--recessed);
@@ -197,7 +220,9 @@
   --header-control-height: 28px;
   --icon-stroke: 1.75;
   --radius-segment: 4px;
+  --radius-sheet: 10px;
   --radius-panel: 12px;
+  --radius-tray: 14px;
   --radius-pill: 9999px;
   --font-mono:
     "Geist Mono", ui-monospace, SFMono-Regular, "Roboto Mono", monospace;
@@ -471,19 +496,35 @@
 :root[data-theme="dark"],
 [data-theme-preview="dark"] {
   color-scheme: dark;
-  --background: #0a0a0a;
-  --card: #1f1f1f;
-  --card-hover: #242424;
-  --well: #1b1b1b;
-  --track: #2e2e2e;
-  --faint: #5c5c5c;
-  --seg-done: #ededed;
-  --seg-review: #8f8f8f;
-  --seg-progress: #4f4f4f;
-  --shadow-panel: 0 0 0 1px #ffffff17;
-  --shadow-card: 0 0 0 1px #ffffff12, 0 1px 2px #00000066;
+  --background: #151515;
+  --stage-background: #0c0c0c;
+  --card: #252525;
+  --card-hover: #2c2c2c;
+  --well: #1e1e1e;
+  --well-tray: #1c1c1c;
+  --well-ring: #ffffff1d;
+  --sheet: #252525;
+  --sheet-ring: #ffffff25;
+  --track: #343434;
+  --faint: #8e8e8e;
+  --seg-done: #f5f5f5;
+  --seg-review: #a3a3a3;
+  --seg-progress: #595959;
+  --shadow-panel: 0 0 0 1px #ffffff1f;
+  --shadow-card:
+    0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff12, 0 2px 6px -2px #00000066;
   --shadow-card-lift:
-    0 0 0 1px #ffffff24, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
+    0 0 0 1px #ffffff2e, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
+  --shadow-tray: 0 0 0 1px var(--well-ring);
+  --shadow-sheet:
+    0 0 0 1px var(--sheet-ring), inset 0 1px 0 #ffffff14,
+    0 2px 8px -2px #00000073;
+  --shadow-sheet-hover:
+    0 0 0 1px #ffffff38, inset 0 1px 0 #ffffff1a, 0 6px 16px -4px #0000008c;
+  --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
+  --hairline: #ffffff1c;
+  --spine: #ffffff2e;
+  --chip-well: #ffffff16;
   --tag-red-mark: #ff6166;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
@@ -496,45 +537,45 @@
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
   --tag-purple-tint: #362545;
-  --surface: #171717;
-  --popover: #1f1f1f;
+  --surface: #1a1a1a;
+  --popover: #2f2f2f;
   --scrim-soft: #00000066;
   --scrim-blur: 8px;
-  --hover: #1f1f1f;
+  --hover: #2d2d2d;
   --tooltip: #2e2e2e;
-  --tooltip-foreground: #ededed;
-  --link-foreground: #52aeff;
-  --recessed: #1a1a1a;
-  --segmented-track: #212121;
-  --segmented-thumb: #333333;
-  --footer-band: #1b1b1b;
-  --shadow-segmented-thumb: 0 0 0 1px #ffffff14;
-  --workspace-band: #1d1d1d;
-  --foreground: #ededed;
-  --muted-foreground: #a1a1a1;
-  --disabled-foreground: #8a8a8a;
-  --primary: #ededed;
-  --primary-foreground: #171717;
-  --primary-hover: #d4d4d4;
-  --secondary: #1a1a1a;
-  --secondary-foreground: #a1a1a1;
-  --accent: #262626;
-  --accent-foreground: #ededed;
-  --muted: #1a1a1a;
-  /* Board K: pane and section dividers are white at 12% (#272727 on the rail,
-     #333333 on the list); rings and inputs stay at 14% via --shadow-border-base. */
-  --border: #ffffff1f;
-  --group-hairline: #ffffff14;
-  --input: #ffffff24;
-  --header-boundary: #ffffff1f;
-  --control-boundary: #6b6b6b;
-  --error-surface: #2b1414;
-  --error-foreground: #fecaca;
-  /* Destructive labels on neutral surfaces: 6.2:1 on #171717, 5.6:1 on the
-     #1f1f1f popover. Text on --error-surface keeps --error-foreground. */
-  --destructive: #ff6166;
+  --tooltip-foreground: #f5f5f5;
+  --link-foreground: #58b4ff;
+  --recessed: #1c1c1c;
+  --segmented-track: #1c1c1c;
+  --segmented-thumb: #2f2f2f;
+  --footer-band: #1e1e1e;
+  --shadow-segmented-thumb: 0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff14;
+  --workspace-band: #1e1e1e;
+  --foreground: #f5f5f5;
+  --muted-foreground: #c6c6c6;
+  --disabled-foreground: #a3a3a3;
+  --primary: #f5f5f5;
+  --primary-foreground: #151515;
+  --primary-hover: #dcdcdc;
+  --secondary: #222222;
+  --secondary-foreground: #c6c6c6;
+  --accent: #2d2d2d;
+  --accent-foreground: #f5f5f5;
+  --muted: #222222;
+  /* Calm elevation ladder (#151515 -> #1a1a1a -> #1c1c1c -> #252525 -> #2f2f2f)
+     with WCAG AA/AAA ink contrast and crisp hairline/input boundaries. */
+  --border: #ffffff24;
+  --group-hairline: #ffffff1c;
+  --input: #ffffff29;
+  --header-boundary: #ffffff24;
+  --control-boundary: #8e8e8e;
+  --error-surface: #36191b;
+  --error-foreground: #ffd4d6;
+  /* Destructive labels on neutral surfaces: 6.91:1 on #1a1a1a, 5.32:1 on the
+     #2f2f2f popover. Text on --error-surface keeps --error-foreground. */
+  --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
-  /* The reference's black-alpha drop layers vanish on #0a0a0a and #171717, so
+  /* The reference's black-alpha drop layers vanish on #151515 and #1a1a1a, so
      dark overlays carry deeper ones. The 14% ring comes from
      --shadow-border-base (and gives the dark tooltip chip its edge). */
   --shadow-tooltip:
@@ -552,11 +593,11 @@
   --status-ready: #45a557;
   --status-checked: #45a557;
   --status-blocked: #ff990a;
-  --status-unread: #0062d1;
+  --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5cd675;
-  --icon-caution: #f5b14c;
-  --violet: #bf89ec;
+  --icon-positive: #5ce09e;
+  --icon-caution: #ffbe55;
+  --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;
   --syntax-keyword: #d2a8ff;
@@ -2142,6 +2183,30 @@ body:has([data-slot="dialog-overlay"])
 ::-webkit-scrollbar-thumb:hover {
   border-width: 2px;
   background-color: color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+/* Quiet overlay-style scrollbars: transparent thumb at rest, revealed on
+   hover or active scroll (uses WebKit rules only; scrollbar-width would turn
+   these off in Chromium). */
+.q-scroll::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+.q-scroll::-webkit-scrollbar-track,
+.q-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.q-scroll::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb-idle) padding-box;
+}
+.q-scroll:hover::-webkit-scrollbar-thumb,
+.q-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover) padding-box;
+}
+.q-scroll::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: var(--scrollbar-thumb-active) padding-box;
 }
 /* The in-app title bar (WindowBar), where the native one is off: it sits on
    the canvas above the shell, which gives up its height. */
