@@ -959,3 +959,130 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
     screen.getAllByRole("button", { name: "Open assets/logo.png" }),
   ).toHaveLength(2);
 });
+
+test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, opens Changes diff, and runs Open PR ↗", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-git-turn",
+          title: "Git Commit Card Chat",
+          folder: {
+            path: "/repo/ticketd",
+            missing: false,
+            managed: false,
+            branch: { kind: "branch", name: "chat-7277" },
+          },
+        }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "steps-git",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                state: "done",
+                target: "src/storage.rs",
+                targets: [{ text: "src/storage.rs" }],
+                added_lines: 42,
+                removed_lines: 8,
+              },
+              {
+                kind: "run",
+                state: "done",
+                target: 'git commit -m "perf: enable WAL checkpoint"',
+                command: 'git commit -m "perf: enable WAL checkpoint"',
+                output:
+                  "[chat-7277 a4f2c91] perf: enable WAL checkpoint\n 1 file changed, 42 insertions(+), 8 deletions(-)",
+                exit_code: 0,
+              },
+              {
+                kind: "run",
+                state: "done",
+                target: "cargo test",
+                command: "cargo test",
+                result: "passed",
+                exit_code: 0,
+              },
+            ],
+          },
+          {
+            id: "files-1",
+            at,
+            kind: "files",
+            turn_id: "turn-1",
+            state: "ended",
+            files: [
+              {
+                path: "src/storage.rs",
+                open_path: "/repo/ticketd/src/storage.rs",
+                kind: "modified",
+                confirmed: true,
+                added_lines: 42,
+                removed_lines: 8,
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+    gitStatus: {
+      "c-git-turn": {
+        is_git_repo: true,
+        branch: "chat-7277",
+        detached: false,
+        ahead: 1,
+        behind: 0,
+        dirty_count: 0,
+        staged_count: 0,
+        pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+      },
+    },
+  });
+  vi.spyOn(client, "fileDiff").mockResolvedValue({
+    path: "/repo/ticketd/src/storage.rs",
+    binary: false,
+    hunks: [],
+  });
+  const openPrSpy = vi.spyOn(client, "gitOpenPr");
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Git Commit Card Chat/ }),
+  );
+  await screen.findByRole("heading", { name: "Git Commit Card Chat" });
+
+  const card = await screen.findByRole("article", { name: "Commit a4f2c91" });
+  expect(within(card).getByText("a4f2c91").className).toContain("git-sha-pill");
+  expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
+  expect(within(card).getByText("↑1")).toBeTruthy();
+  expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
+    "1 file (+42 \u22128)",
+  );
+  expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
+  expect(within(card).getByText(/passed/)).toBeTruthy();
+
+  fireEvent.click(within(card).getByRole("button", { name: "Open PR ↗" }));
+  await waitFor(() => {
+    expect(openPrSpy).toHaveBeenCalledWith("c-git-turn", "chat-7277");
+  });
+
+  fireEvent.click(within(card).getByRole("button", { name: "View diff" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(within(inspector).getByRole("tab", { name: "Changes" })).toBeTruthy();
+});

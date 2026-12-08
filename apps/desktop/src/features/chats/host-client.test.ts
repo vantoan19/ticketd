@@ -594,4 +594,67 @@ describe("the desktop Chat client", () => {
       },
     );
   });
+
+  it("reads Git telemetry, runs user-confirmed commit, and opens PR links via structured commands", async () => {
+    const gitStatus = {
+      is_git_repo: true,
+      branch: "chat-7277",
+      detached: false,
+      ahead: 2,
+      behind: 0,
+      dirty_count: 3,
+      staged_count: 1,
+      pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+    };
+    const commitResult = {
+      sha: "a4f2c91d0b8e7f6a5c4d3e2f1a0b9c8d7e6f5a4b",
+      short_sha: "a4f2c91",
+      summary: "feat(core): refuse live workspace in debug builds",
+      files_changed: 3,
+      added: 84,
+      removed: 19,
+      status: {
+        ...gitStatus,
+        ahead: 3,
+        dirty_count: 0,
+        staged_count: 0,
+      },
+    };
+    const stub = stubBridge({
+      chat_git_status: gitStatus,
+      chat_git_commit: commitResult,
+      chat_git_open_pr:
+        "https://github.com/org/repo/compare/chat-7277?expand=1",
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    expect(await client.gitStatus("c1")).toEqual(gitStatus);
+    expect(
+      await client.gitCommit(
+        "c1",
+        "feat(core): refuse live workspace in debug builds",
+      ),
+    ).toEqual(commitResult);
+    expect(await client.gitOpenPr("c1", "chat-7277")).toBe(
+      "https://github.com/org/repo/compare/chat-7277?expand=1",
+    );
+    expect(stub.invoke.mock.calls).toEqual([
+      ["chat_git_status", { chatId: "c1" }],
+      [
+        "chat_git_commit",
+        {
+          chatId: "c1",
+          message: "feat(core): refuse live workspace in debug builds",
+        },
+      ],
+      ["chat_git_open_pr", { chatId: "c1", branch: "chat-7277" }],
+    ]);
+
+    const malformed = stubBridge({
+      chat_git_status: { is_git_repo: "yes" },
+    });
+    await expect(
+      createHostChatClient(malformed.bridge).gitStatus("c1"),
+    ).rejects.toThrow();
+  });
 });

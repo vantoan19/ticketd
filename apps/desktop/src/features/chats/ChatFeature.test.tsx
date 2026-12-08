@@ -610,3 +610,119 @@ test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree ch
     /\.worktree-chip > svg\s*\{[^}]*width:\s*14px;\s*height:\s*14px;/,
   );
 });
+
+test("T-AX238: header Folder popover and Chat details Context rail render branch ahead and changed counts", async () => {
+  localStorage.clear();
+  const gitChat = chatState({
+    id: "c-git-tele",
+    title: "Git telemetry chat",
+    folder: {
+      path: "/repo/ticketd",
+      missing: false,
+      managed: false,
+      branch: { kind: "branch", name: "chat-7277" },
+    },
+  });
+  const plainChat = chatState({
+    id: "c-plain-tele",
+    title: "Plain folder chat",
+    folder: {
+      path: "/tmp/plain",
+      missing: false,
+      managed: false,
+    },
+  });
+  const client = createMockChatClient({
+    chats: [
+      { chat: gitChat, items: [] },
+      { chat: plainChat, items: [] },
+    ],
+    gitStatus: {
+      "c-git-tele": {
+        is_git_repo: true,
+        branch: "chat-7277",
+        detached: false,
+        ahead: 2,
+        behind: 0,
+        dirty_count: 3,
+        staged_count: 1,
+        pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+      },
+    },
+  });
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Git telemetry chat/ }),
+  );
+  await screen.findByRole("heading", { name: "Git telemetry chat" });
+  const workspace = document.querySelector(".plan-workspace");
+  if (workspace) resize(workspace, 1500);
+  const pane = screen
+    .getByRole("heading", { name: "Git telemetry chat" })
+    .closest("section") as HTMLElement;
+  const layout = pane.closest(".chat-layout") as HTMLElement;
+  resize(layout, 1280);
+  const showDetailsBtn = within(pane).queryByRole("button", {
+    name: /^Show Chat details/,
+  });
+  if (showDetailsBtn) fireEvent.click(showDetailsBtn);
+
+  const rail = await screen.findByRole(
+    "complementary",
+    { name: "Chat details" },
+    { timeout: 1500 },
+  );
+  const contextSection = within(rail).getByRole("region", { name: "Context" });
+  await waitFor(
+    () => {
+      expect(within(contextSection).getByText("↑2")).toBeTruthy();
+    },
+    { timeout: 1500 },
+  );
+
+  fireEvent.click(
+    pane.querySelector("[data-header-context]") as HTMLButtonElement,
+  );
+  const popover = await screen.findByRole(
+    "dialog",
+    { name: "Chat context" },
+    { timeout: 1500 },
+  );
+  const folderRegion = within(popover).getByRole("region", { name: "Folder" });
+  expect(within(folderRegion).getByText("↑2")).toBeTruthy();
+  expect(within(folderRegion).getByText("3 changed")).toBeTruthy();
+  fireEvent.keyDown(popover, { key: "Escape" });
+
+  // Non-git folder omits Git ahead/changed badges cleanly.
+  fireEvent.click(screen.getByRole("button", { name: /^Plain folder chat/ }));
+  await screen.findByRole(
+    "heading",
+    { name: "Plain folder chat" },
+    { timeout: 1500 },
+  );
+  const plainPane = screen
+    .getByRole("heading", { name: "Plain folder chat" })
+    .closest("section") as HTMLElement;
+  const plainLayout = plainPane.closest(".chat-layout") as HTMLElement;
+  resize(plainLayout, 1280);
+  const plainToggle = within(plainPane).queryByRole("button", {
+    name: /^Show Chat details/,
+  });
+  if (plainToggle) fireEvent.click(plainToggle);
+  const plainRail = await screen.findByRole(
+    "complementary",
+    { name: "Chat details" },
+    { timeout: 1500 },
+  );
+  expect(within(plainRail).queryByText(/↑/)).toBeNull();
+});

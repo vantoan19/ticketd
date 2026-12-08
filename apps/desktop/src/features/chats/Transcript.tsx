@@ -61,6 +61,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
 import { TranscriptMarkdown } from "./ChatMarkdown";
 import { ChatSentAttachment, ChatWorkspaceImage } from "./ChatTranscriptMedia";
+import { ChatGitCommitCards } from "./ChatGitCommitCard";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 import {
   DocumentNavigation,
@@ -1596,6 +1597,7 @@ function savedToggle(prefix: string, ids: readonly string[]) {
  */
 const TurnView = memo(function TurnView({
   turn,
+  chat,
   chatId,
   harness,
   readOnly,
@@ -1604,6 +1606,7 @@ const TurnView = memo(function TurnView({
   searched,
 }: {
   turn: Turn;
+  chat: ChatState;
   chatId: string;
   harness: string;
   readOnly: boolean;
@@ -1697,6 +1700,19 @@ const TurnView = memo(function TurnView({
     ) : null,
   );
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
+  const openCommitDiff = useCallback(
+    (target: { path: string; title: string; toolId?: string }) => {
+      if (!actions.openPreview) return;
+      const title = target.title.split(/[/\\]/).at(-1) || target.title;
+      actions.openPreview({
+        kind: "diff",
+        path: target.path,
+        title,
+        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
+      });
+    },
+    [actions],
+  );
   const hasKeptWork = visibleRows.some(keeps);
   // A turn that shows nothing of its work (only its answer) has no work part.
   const work = summaryOnly ? hasKeptWork : showRow || visibleRows.length > 0;
@@ -1833,6 +1849,13 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      <ChatGitCommitCards
+        chat={chat}
+        turn={turn}
+        {...(actions.openPreview !== undefined && {
+          onOpenDiff: openCommitDiff,
+        })}
+      />
       {turn.final && (
         <ReplyActions item={turn.final} readOnly={readOnly} actions={actions} />
       )}
@@ -2464,6 +2487,7 @@ export function Transcript({
                         {marker}
                         <TurnView
                           turn={part.turn}
+                          chat={chat}
                           chatId={chat.id}
                           harness={harness}
                           readOnly={readOnly}

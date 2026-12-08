@@ -36,7 +36,9 @@ import {
 } from "@/features/chats/ChatArtifactInspector";
 import type { InspectorComposerBridgeStore } from "@/features/chats/ChatFloatingComposer";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
+import { useChatGitStatus } from "@/features/chats/chat-git";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
+import "./chat-git.css";
 import {
   isArchivedProjectRecord,
   type ChatSnapshot,
@@ -228,6 +230,7 @@ export function RightChatSidebar({
   onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
+  const { status: gitStatus } = useChatGitStatus(chat);
   const {
     open: openTabs,
     active: activeTabKey,
@@ -685,16 +688,25 @@ export function RightChatSidebar({
                     </button>
                   </Tooltip>
                 )}
-                {chat.folder.branch?.name && (
+                {(chat.folder.branch?.name ||
+                  (gitStatus?.is_git_repo && gitStatus.branch)) && (
                   <div className="rail-row" data-static="">
                     <span className="rail-row-icon" aria-hidden="true">
                       <GitBranch aria-hidden />
                     </span>
                     <span className="rail-row-label truncate">
-                      <bdo dir="ltr">{chat.folder.branch.name}</bdo>
+                      <bdo dir="ltr">
+                        {chat.folder.branch?.name ?? gitStatus?.branch}
+                      </bdo>
                     </span>
-                    {chat.folder.branch.kind === "detached" && (
+                    {(chat.folder.branch?.kind === "detached" ||
+                      (!chat.folder.branch && gitStatus?.detached)) && (
                       <span className="rail-row-meta">Detached</span>
+                    )}
+                    {gitStatus?.is_git_repo && gitStatus.ahead > 0 && (
+                      <span className="rail-row-meta chat-git-ahead">
+                        {`↑${gitStatus.ahead}`}
+                      </span>
                     )}
                   </div>
                 )}
@@ -819,7 +831,7 @@ export function RightChatSidebar({
               !target.closest(".floating-composer-pill") &&
               Boolean(
                 target.closest(
-                  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-view-field], [data-find-input]',
+                  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-view-field], [data-find-input], .git-commit-drawer',
                 ),
               ))
           ) {
