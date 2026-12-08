@@ -67,7 +67,7 @@ import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { chatTime, emphasised, isLive } from "@/features/chats/model";
+import { chatTime, emphasised, isLive, needsYou } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
@@ -83,7 +83,7 @@ const EMPTY = {
   archived: "chats-archived",
   trashed: "chats-trash",
 } as const;
-/** The list pane's 300px plus the detail pane's 480px: below this one pane shows. */
+/** Below 780px the Chat workspace stacks to a single pane with a ReturnCrumb. */
 const STACK_MIN_WIDTH = 780;
 /** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
 const BESIDE_MIN_WIDTH = 1000;
@@ -92,12 +92,14 @@ const PANEL_STYLE = {
   flexDirection: "column",
   overflow: "hidden",
 } as const;
-type ChatFilter = "all" | "working" | "unread";
+type ChatFilter = "all" | "needs_you" | "active" | "unread";
+const TRIAGE_GROUPS = ["Pinned", "Needs you & Active", "Settled"] as const;
 
 function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
+  if (chat.sub_agent) return false;
   if (
-    // Monitoring Chats are under Working too; their row says Monitoring.
-    (filter === "working" &&
+    (filter === "needs_you" && !needsYou(chat.status)) ||
+    (filter === "active" &&
       !isLive(chat) &&
       chat.status.rank !== "monitoring") ||
     (filter === "unread" && !chat.status.unseen)
@@ -464,13 +466,20 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope);
+  const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
-  const placed = (list?.chats ?? [])
+  const placed = rootChats
     .filter((chat) => matchesChat(chat, term, filter))
     .map((chat) => {
       const group =
-        chat.pinned && chat.retention === "active" ? 0 : isLive(chat) ? 1 : 2;
-      return { chat, group: scope === "active" ? group : 2 };
+        chat.pinned && chat.retention === "active"
+          ? (0 as const)
+          : needsYou(chat.status) ||
+              isLive(chat) ||
+              chat.status.rank === "monitoring"
+            ? (1 as const)
+            : (2 as const);
+      return { chat, group: scope === "active" ? group : (2 as const) };
     })
     .sort(
       (a, b) =>
@@ -478,6 +487,9 @@ export function ChatsView({
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
+  const groupCounts = new Map<0 | 1 | 2, number>();
+  for (const item of placed)
+    groupCounts.set(item.group, (groupCounts.get(item.group) ?? 0) + 1);
   const order = placed.map(({ chat, group }) => `${chat.id}:${group}`).join();
   const tabId = placed.some(({ chat }) => chat.id === openChatId)
     ? openChatId
@@ -596,24 +608,11 @@ export function ChatsView({
     setQuery("");
     setSearchOpen(false);
   };
-  const workingCount = (list?.chats ?? []).filter(
-    (chat) => isLive(chat) || chat.status.rank === "monitoring",
-  ).length;
-  const unreadCount = (list?.chats ?? []).filter(
-    (chat) => chat.status.unseen,
-  ).length;
   const filterOptions: SegmentedOption<ChatFilter>[] = [
     { value: "all", label: "All" },
-    {
-      value: "working",
-      label: "Working",
-      ...(workingCount > 0 && { count: workingCount }),
-    },
-    {
-      value: "unread",
-      label: "Unread",
-      ...(unreadCount > 0 && { unread: `${unreadCount} unread` }),
-    },
+    { value: "needs_you", label: "Needs you" },
+    { value: "active", label: "Active" },
+    { value: "unread", label: "Unread" },
   ];
 
   const listPane = (
@@ -777,10 +776,10 @@ export function ChatsView({
       {list?.error && !list.known && (
         <FailureState failure={list.error} onRetry={list.retry} />
       )}
-      {list && !list.error && list.chats.length === 0 && (
+      {list && !list.error && rootChats.length === 0 && (
         <ChatListEmpty scope={scope} />
       )}
-      {list && !list.error && list.chats.length > 0 && placed.length === 0 && (
+      {list && !list.error && rootChats.length > 0 && placed.length === 0 && (
         <EmptyState size="hint" className="my-12" title="No matching Chats" />
       )}
       <ul className="chat-rows" aria-label="Chats">
@@ -788,11 +787,11 @@ export function ChatsView({
           placed.map(({ chat, group }, index) => (
             <Fragment key={chat.id}>
               {scope === "active" && placed[index - 1]?.group !== group && (
-                <li
-                  className="chat-list-group text-xs text-muted-foreground"
-                  role="presentation"
-                >
-                  {["Pinned Chats", "Working", "Not working"][group]}
+                <li className="chat-list-group" role="presentation">
+                  <span className="chat-list-group-label">
+                    {TRIAGE_GROUPS[group]}
+                  </span>
+                  <Count>{groupCounts.get(group) ?? 0}</Count>
                 </li>
               )}
               <ChatRow
@@ -882,7 +881,7 @@ export function ChatsView({
         }
       >
         {rail && (
-          <div className="flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
             <IconButton
               ref={expandButton}
               label="Expand Chat list"
@@ -903,7 +902,7 @@ export function ChatsView({
           // library would still claim presses near it.
           disabled={single || rail}
         >
-          <ResizablePanel id="chat-list" minSize={300} defaultSize={300}>
+          <ResizablePanel id="chat-list" minSize={248} defaultSize={248}>
             {listPane}
           </ResizablePanel>
           <ResizableHandle aria-label="Resize Chat list" />
