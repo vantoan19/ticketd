@@ -1,0 +1,324 @@
+@import "../../components/ui/surface-roles/chats-rich-blocks.css";
+
+/* S7 (T-AX237): Layout, responsive grids, spacing, focus outlines, and coarse targets for rich transcript blocks. */
+
+.rich-media-group {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.rich-media-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rich-media-grid > li {
+  display: flex;
+  min-width: 0;
+}
+
+.rich-media-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.rich-media-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.media-thumb-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+}
+
+.rich-media-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.rich-media-pdf-still {
+  width: 64%;
+  height: auto;
+  max-height: 92%;
+  object-fit: contain;
+  margin-top: 8px;
+}
+
+.rich-media-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+}
+
+.rich-media-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.rich-media-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rich-media-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rich-media-badge {
+  flex: none;
+  padding: 1px 6px;
+}
+
+.rich-media-caption {
+  min-width: 0;
+  overflow: hidden;
+}
+
+@container (max-width: 560px) {
+  .rich-media-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .rich-media-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Workspace Entity Card & ReceiptRow strip */
+.chat-records-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rich-entity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rich-entity-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.rich-entity-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.rich-entity-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rich-entity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rich-entity-project {
+  padding: 0 6px;
+}
+
+.rich-entity-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich-entity-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich-entity-open {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+}
+
+/* Sandboxed Interactive Inline Visual Card */
+.rich-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rich-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+}
+
+.rich-card-head-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rich-card-views {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+}
+
+.rich-card-view-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+}
+
+.rich-card-view-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.rich-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.rich-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.rich-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.rich-chart-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.rich-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.rich-visual-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  max-height: 420px;
+  overflow: hidden;
+}
+
+.rich-visual-unusable {
+  padding: 16px;
+}
+
+.rich-card-footer {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+}
+
+.rich-card-footer-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rich-card-footer-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.rich-card-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 14px 0;
+  padding: 8px 10px;
+}
+
+@media (pointer: coarse) {
+  .rich-media-card,
+  .rich-card-view-btn,
+  .rich-entity-open > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .rich-media-card,
+  .rich-entity-card,
+  .rich-card {
+    outline: 1px solid CanvasText;
+  }
+}

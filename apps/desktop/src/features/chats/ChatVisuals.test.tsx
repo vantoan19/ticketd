@@ -936,3 +936,45 @@ test("a one-line message whose mention pokes past its line offers no Show more",
   act(() => watching.get(box)?.([], {} as unknown as ResizeObserver));
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
+
+test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens Preview tab", async () => {
+  await show([
+    {
+      chat: chatState({ id: "c1", title: "Sent Media" }),
+      items: [
+        {
+          id: "u1",
+          at,
+          kind: "user",
+          text: "Proof files attached.",
+          delivery: "delivered",
+          attachments: [
+            {
+              id: "s1",
+              name: "before.png",
+              media_type: "image/png",
+            },
+            {
+              id: "s2",
+              name: "audit.pdf",
+              media_type: "application/pdf",
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+
+  const list = screen.getByRole("list", { name: "Sent attachments" });
+  expect(list.className).toContain("rich-media-grid");
+  expect(within(list).getByText("PNG")).toBeTruthy();
+  expect(within(list).getByText("PDF")).toBeTruthy();
+
+  fireEvent.click(button("Open audit.pdf"));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+});
