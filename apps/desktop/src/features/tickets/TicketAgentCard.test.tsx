@@ -828,3 +828,77 @@ test("clicking Open Chat on a running linked sub-agent opens SubAgentView direct
     subAgent: subAgent.sub_agent,
   });
 });
+
+test("InspectingChatId suppresses primary Open Chat and filters inspecting chat from others in TrackedWork", async () => {
+  const { InspectingChatId } = await import("./navigation");
+  const { TicketAgentCard } = await import("./TicketAgentCard");
+  const primarySelf = {
+    ...main,
+    id: "chat-self",
+    chat_id: "chat-self",
+    chat_title: "Self chat",
+    model: null,
+    harness_name: "Self agent",
+    work: {
+      id: "w-self",
+      task: "Self task",
+      state: "working" as const,
+      unidentified_sub_agent: false,
+    },
+  };
+  const otherChat = {
+    ...main,
+    id: "chat-other",
+    chat_id: "chat-other",
+    chat_title: "Other chat",
+    model: null,
+    harness_name: "Other agent",
+    work: {
+      id: "w-other",
+      task: "Other task",
+      state: "working" as const,
+      unidentified_sub_agent: false,
+    },
+  };
+
+  render(
+    <ChatClientContext value={createHostChatClient()}>
+      <ChatFeatureContext
+        value={{
+          requestChat,
+          overview: NO_CHAT_OVERVIEW,
+          revision: 0,
+          openRequest: null,
+          chatRequest: null,
+        }}
+      >
+        <InspectingChatId.Provider value="chat-self">
+          <TicketAgentCard
+            state={{ kind: "working", agents: [primarySelf, otherChat] }}
+            reference={ticket.reference}
+            active
+            compact={false}
+            report={null}
+            onOpenUpdate={vi.fn()}
+            onDismiss={vi.fn(async () => {})}
+          />
+          <TicketAgentCard
+            state={{ kind: "working", agents: [otherChat, primarySelf] }}
+            reference={ticket.reference}
+            active
+            compact={false}
+            report={null}
+            onOpenUpdate={vi.fn()}
+            onDismiss={vi.fn(async () => {})}
+          />
+        </InspectingChatId.Provider>
+      </ChatFeatureContext>
+    </ChatClientContext>,
+  );
+
+  // First card: primary is chat-self -> no Open Chat button; otherChat remains shown.
+  // Second card: primary is chat-other -> Open Chat shown; primarySelf filtered from others.
+  expect(screen.getAllByRole("button", { name: "Open Chat" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Other agent" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Self agent" })).toBeNull();
+});

@@ -123,7 +123,11 @@ function actionStore(client: ChatClient) {
 
 function setActionState(client: ChatClient, key: string, state: ActionState) {
   const store = actionStore(client);
-  store.states.set(key, state);
+  if (!state.busy && !state.failure) {
+    store.states.delete(key);
+  } else {
+    store.states.set(key, state);
+  }
   for (const listener of store.listeners) listener();
 }
 

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { ticketFor } from "@/features/tickets/open-ticket/parts/ticket-fixture";
@@ -255,12 +257,11 @@ test("unified 440px Artifact inspector keeps center stream live, switches mode t
     within(tablist).getByRole("tab", { name: "Changes", selected: true }),
   ).toBeTruthy();
   expect(inspector.querySelector(".inspect-stage")).toBeTruthy();
-  expect(inspector.querySelector(".inspect-footer")).toBeTruthy();
+  expect(inspector.querySelector(".inspect-footer")).toBeNull();
 
-  const switcher = inspector.querySelector(
-    ".diff-file-switcher",
-  ) as HTMLElement;
-  expect(switcher).toBeTruthy();
+  const switcher = within(inspector).getByRole("group", {
+    name: "Changed files",
+  });
   await user.click(
     within(switcher).getByRole("button", { name: /workspace\.rs/ }),
   );
@@ -347,12 +348,14 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   const inspector = await screen.findByRole("complementary", {
     name: "Artifact inspector",
   });
+  const centerPane = screen.getByRole("region", {
+    name: "Inspector conversation",
+  });
   await user.click(
     within(inspector).getByRole("button", { name: "Maximize inspector" }),
   );
 
   const layout = document.querySelector(".chat-layout")!;
-  const centerPane = layout.querySelector(":scope > .chat-pane")!;
   expect(layout.hasAttribute("data-inspector-maximized")).toBe(true);
   expect(centerPane.hasAttribute("inert")).toBe(true);
 
@@ -378,11 +381,12 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
-test("Chats list auto-collapses under 1440px while inspecting and restores when closing, preserving draft across 1440 <-> 1024 <-> 480", async () => {
+test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use Sheet drawer at 784 and 480", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  const { workspace, layout } = await openChat("Inspector conversation", 1280);
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
 
+  // At 1200px workspace (1440px window), list and inline rail stay open.
   expect(
     screen.getByRole("button", { name: "Collapse Chat list" }),
   ).toBeTruthy();
@@ -398,27 +402,41 @@ test("Chats list auto-collapses under 1440px while inspecting and restores when 
   );
   await screen.findByRole("complementary", { name: "Artifact inspector" });
   expect(
-    await screen.findByRole("button", { name: "Expand Chat list" }),
+    screen.getByRole("button", { name: "Collapse Chat list" }),
   ).toBeTruthy();
 
-  // Resize into drawer mode (1024px -> 480px) and verify Maximize is hidden and draft persists.
-  resize(workspace, 480);
-  if (layout) resize(layout, 480);
-  const drawer = await screen.findByRole("dialog", {
+  // At 1040px workspace (1280px window), list auto-collapses while inline inspector remains docked.
+  resize(workspace, 1040);
+  if (layout) resize(layout, 992);
+  expect(
+    await screen.findByRole("button", { name: "Expand Chat list" }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // At 784px workspace (1024px window), inspector switches to slide-over Sheet drawer.
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  const tabletDrawer = await screen.findByRole("dialog", {
     name: "Artifact inspector",
   });
   expect(
-    within(drawer).queryByRole("button", { name: /Maximize inspector/i }),
+    within(tabletDrawer).queryByRole("button", { name: /Maximize inspector/i }),
   ).toBeNull();
-  expect(
-    document.querySelector<HTMLTextAreaElement>(
-      ".chat-layout > .chat-pane textarea",
-    )?.value,
-  ).toBe("Keep across resizes");
 
-  // Resize back to 1280px and close inspector: list restores expanded!
-  resize(workspace, 1280);
-  if (layout) resize(layout, 1020);
+  // At 480px workspace, narrow drawer stays open and preserves draft.
+  resize(workspace, 480);
+  if (layout) resize(layout, 480);
+  const narrowDrawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  expect(narrowDrawer).toBeTruthy();
+  expect(composer.value).toBe("Keep across resizes");
+
+  // Resize back to 1200px and close inspector: list restores expanded!
+  resize(workspace, 1200);
+  if (layout) resize(layout, 940);
   const restoredInspector = await screen.findByRole("complementary", {
     name: "Artifact inspector",
   });
@@ -432,11 +450,7 @@ test("Chats list auto-collapses under 1440px while inspecting and restores when 
       screen.getByRole("button", { name: "Collapse Chat list" }),
     ).toBeTruthy(),
   );
-  expect(
-    document.querySelector<HTMLTextAreaElement>(
-      ".chat-layout > .chat-pane textarea",
-    )?.value,
-  ).toBe("Keep across resizes");
+  expect(composer.value).toBe("Keep across resizes");
 });
 
 test("maximized Escape does not cancel a running turn until inspector is restored", async () => {
@@ -497,4 +511,342 @@ test("maximized Escape does not cancel a running turn until inspector is restore
       .querySelector(".chat-layout")
       ?.hasAttribute("data-inspector-maximized"),
   ).toBe(false);
+});
+
+test("preserves maximized state, selected mode tab, and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  let inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  // Also open notes.txt and switch to Ticket tab, then switch back to Preview and scroll.
+  await user.click(
+    within(
+      screen.getByRole("region", { name: "Inspector conversation" }),
+    ).getByRole("button", { name: "notes.txt" }),
+  );
+  await screen.findByText("Side-by-side attachment preview");
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(true);
+
+  const scrollBox = inspector.querySelector(
+    ".inspect-stage-scroll:not([hidden])",
+  ) as HTMLElement;
+  Object.defineProperty(scrollBox, "scrollTop", {
+    configurable: true,
+    writable: true,
+    value: 140,
+  });
+  fireEvent.scroll(scrollBox);
+
+  // Switch into compact Sheet drawer (784px -> 480px) and verify selected mode & scrollTop survive.
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  let drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(drawer).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+  const drawerScroll = drawer.querySelector(
+    ".inspect-stage-scroll:not([hidden])",
+  ) as HTMLElement;
+  expect(drawerScroll.scrollTop).toBe(140);
+
+  resize(workspace, 480);
+  if (layout) resize(layout, 480);
+  drawer = await screen.findByRole("dialog", { name: "Artifact inspector" });
+  expect(
+    within(drawer).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+
+  // Resize back to 1200px: maximized state and scrollTop restore automatically.
+  resize(workspace, 1200);
+  if (layout) resize(layout, 940);
+  inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(true);
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+  const restoredScroll = inspector.querySelector(
+    ".inspect-stage-scroll:not([hidden])",
+  ) as HTMLElement;
+  expect(restoredScroll.scrollTop).toBe(140);
+  expect(
+    inspector.querySelector(".inspect-floating-dock .floating-composer-pill"),
+  ).toBeTruthy();
+});
+
+test("re-clicking an already-active artifact from transcript while viewing Ticket switches mode back to that artifact", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(within(rail).getByRole("button", { name: /Open T-KQ29/ }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
+  ).toBeTruthy();
+
+  // Open notes.txt -> switches to Preview, then manually switch back to T-KQ29 Ticket tab.
+  const conversation = screen.getByRole("region", {
+    name: "Inspector conversation",
+  });
+  const notesBtn = within(conversation).getByRole("button", {
+    name: "notes.txt",
+  });
+  await user.click(notesBtn);
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+
+  const ticketTab = within(inspector).getByRole("tab", { name: "T-KQ29" });
+  fireEvent.mouseDown(ticketTab, { button: 0 });
+  fireEvent.click(ticketTab);
+  expect(
+    within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
+  ).toBeTruthy();
+
+  // Re-click the already-active notes.txt artifact: selectedMode switches back to Preview!
+  await user.click(notesBtn);
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await within(inspector).findByText("Side-by-side attachment preview"),
+  ).toBeTruthy();
+
+  // Manual Tabs.List arrow-key switching moves focus and activates on Enter.
+  const previewTab = within(inspector).getByRole("tab", { name: "Preview" });
+  previewTab.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(
+    within(inspector).getByRole("tab", { name: "T-KQ29" }),
+  );
+  await user.keyboard("{Enter}");
+  expect(
+    within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
+  ).toBeTruthy();
+});
+
+test("floating composer pill sits in non-overlapping dock, reflects answering state, surfaces failures, and hides inside a sub-agent", async () => {
+  const base = inspectorChat();
+  const chatWithQuestion: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      activity: "waiting",
+      turn_running: true,
+    },
+    items: [
+      ...(base.items ?? []),
+      {
+        id: "req-question",
+        kind: "request",
+        request: "question",
+        turn_id: "t1",
+        owner: null,
+        title: "Preferred database engine?",
+        options: [{ id: "pg", label: "Postgres" }],
+        free_text: true,
+        state: "pending",
+        at: "2026-12-08T12:00:00Z",
+      },
+    ],
+  };
+  const { client } = setup(chatWithQuestion);
+  const answerSpy = vi
+    .spyOn(client, "answer")
+    .mockRejectedValueOnce(new Error("Answer refused"));
+  const stopSpy = vi
+    .spyOn(client, "stop")
+    .mockRejectedValueOnce(new Error("Stop refused"));
+  const user = userEvent.setup();
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+
+  // Dock sits outside tabpanel stage so pill never overlaps stage content.
+  const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
+  expect(dock).toBeTruthy();
+  const changesStage = within(inspector).getByRole("tabpanel", {
+    name: "Changes",
+  });
+  expect(within(changesStage).queryByRole("textbox")).toBeNull();
+  const pill = within(dock)
+    .getByRole("textbox")
+    .closest(".floating-composer-pill") as HTMLElement;
+  expect(pill).toBeTruthy();
+
+  // Reflects live answering state from Conversation bridge.
+  const pillInput = within(pill).getByRole("textbox") as HTMLTextAreaElement;
+  expect(pillInput.placeholder).toMatch(/Answer|other/i);
+  pillInput.focus();
+  await user.keyboard("SQLite");
+  expect(pillInput.value).toBe("SQLite");
+  const sendButton = within(pill).getByRole("button", {
+    name: "Send",
+  }) as HTMLButtonElement;
+  expect(sendButton.disabled).toBe(false);
+  fireEvent.click(sendButton);
+  await waitFor(() =>
+    expect(answerSpy).toHaveBeenCalledWith("chat-insp", "req-question", {
+      text: "SQLite",
+    }),
+  );
+  expect(await within(pill).findByRole("alert")).toBeTruthy();
+
+  // Stop refusal surfaces compact FailureAlert locally in the pill rather than hiding behind inert.
+  await user.click(within(pill).getByRole("button", { name: /Stop/i }));
+  expect(stopSpy).toHaveBeenCalledWith("chat-insp");
+  expect(within(pill).getByRole("alert").textContent).toMatch(
+    /Couldn(?:'|’)t stop the turn/i,
+  );
+
+  // Un-maximize, navigate into a sub-agent, then re-maximize: Main Chat floating composer must stay hidden.
+  await user.click(
+    within(inspector).getByRole("button", { name: "Restore inspector" }),
+  );
+  await user.click(
+    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+  );
+  const railAgain = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(railAgain).getByRole("button", {
+      name: /^Check limiter test coverage/i,
+    }),
+  );
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+  const railInSubAgent = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(railInSubAgent).getByRole("button", {
+      name: /Open src\/storage\.rs/i,
+    }),
+  );
+  const subInspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(subInspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  expect(subInspector.querySelector(".floating-composer-pill")).toBeNull();
+});
+
+test("desktop Escape steps cleanly through maximize -> Chat details and exempts editable inputs inside embedded inspector", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const fileRow = within(rail).getByRole("button", {
+    name: /Open src\/storage\.rs/i,
+  });
+  await user.click(fileRow);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  // Switch to embedded Ticket pane and type in editable filter input inside embedded ticket if present, or input element: Escape inside an editable input must NOT un-maximize or close.
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const editable = document.createElement("input");
+  within(inspector)
+    .getByRole("tabpanel", { name: "Changes" })
+    .appendChild(editable);
+  editable.focus();
+  fireEvent.keyDown(editable, { key: "Escape" });
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(true);
+  editable.remove();
+
+  // Now press Escape from the stage: 1st Escape restores maximize, 2nd steps back to Chat details focusing fileRow.
+  const stage = inspector.querySelector(
+    ".inspect-stage-scroll:not([hidden])",
+  ) as HTMLElement;
+  stage.focus();
+  fireEvent.keyDown(stage, { key: "Escape" });
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(false);
+  expect(
+    screen.getByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  fireEvent.keyDown(stage, { key: "Escape" });
+  const restoredRail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  expect(restoredRail).toBeTruthy();
+  expect(document.activeElement).toBe(fileRow);
+});
+
+test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and non-overlapping floating dock", () => {
+  const css = readFileSync(join(__dirname, "chats.css"), "utf8");
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{[\s\S]*?\.inspect-tabs \{\s*height: auto;\s*min-height: 44px;/,
+  );
+  expect(css).toMatch(
+    /\.inspect-tab \{\s*min-width: 44px;\s*justify-content: center;/,
+  );
+  expect(css).toMatch(
+    /\[data-chat-rail\] \.rail-row-more,[\s\S]*?min-height: 44px;/,
+  );
+  expect(css).toMatch(
+    /\[data-chat-rail\] \.rail-tab-quiet \{\s*min-width: 44px;\s*justify-content: center;/,
+  );
+  expect(css).toMatch(
+    /\[data-chat-rail\] \.rail-sublist\[data-flat\] \.rail-row \{\s*padding-inline: 8px 16px;/,
+  );
+  expect(css).toMatch(
+    /\.inspect-floating-dock \{\s*display: flex;\s*flex: none;\s*justify-content: center;/,
+  );
 });

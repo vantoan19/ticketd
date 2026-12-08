@@ -49,7 +49,6 @@ function Tree({
   const [state, setState] = useState<AgentTreeState>({
     filter: "all",
     showEarlier: false,
-    expanded: new Map(),
     earlierTasks: new Set(),
   });
   return (
@@ -102,7 +101,7 @@ test("the section header is quiet without count pills, uses borderless radio lin
     "rail-row",
   );
   expect(
-    document.querySelector('[aria-label="Activity"] .rail-sublist'),
+    leaf(/^Shell Run the API tests, running, 2m/).closest("ul"),
   ).toBeTruthy();
   expect(leaf(/^Shell Run the API tests, running, 2m/)).toBeTruthy();
   expect(leaf(/^Monitor Watch the deploy log, monitoring$/)).toBeTruthy();
@@ -325,4 +324,57 @@ test("waiting sub-agents render StatusDot attention and quiet Review ink using s
   expect(
     screen.getByRole("region", { name: "Activity" }).textContent,
   ).not.toMatch(/\bworker\b/i);
+});
+
+test("flattens nested branch lists from depth 2 onward and marks Tasks owner rows static", async () => {
+  const user = userEvent.setup();
+  const base = claudeTasks();
+  const template = base.chat.chat.sub_agents[0]!;
+  const nested = [
+    { ...template, id: "l1", title: "Root investigator", parent: null },
+    { ...template, id: "l2", title: "Child investigator", parent: "l1" },
+    { ...template, id: "l3", title: "Grandchild investigator", parent: "l2" },
+  ];
+  const nestedChat = {
+    ...base.chat.chat,
+    sub_agents: nested,
+  };
+  const openFile = vi.fn<OpenChatFile>();
+  function NestedTree() {
+    const [state, setState] = useState<AgentTreeState>({
+      filter: "all",
+      showEarlier: false,
+      earlierTasks: new Set(),
+    });
+    return (
+      <SubAgentTree
+        chat={nestedChat}
+        branches={agentBranches(nestedChat.sub_agents, []).branches}
+        selected={null}
+        select={() => {}}
+        openFile={openFile}
+        state={state}
+        setState={setState}
+      />
+    );
+  }
+  render(
+    <ChatClientContext value={createMockChatClient({ chats: [base.chat] })}>
+      <NestedTree />
+    </ChatClientContext>,
+  );
+
+  const l1List = leaf(/^Root investigator/)
+    .closest("li")
+    ?.querySelector("ul");
+  const l2List = leaf(/^Child investigator/)
+    .closest("li")
+    ?.querySelector("ul");
+  expect(l1List?.hasAttribute("data-flat")).toBe(false);
+  expect(l2List?.hasAttribute("data-flat")).toBe(true);
+
+  await user.click(filter("Tasks"));
+  const activity = within(screen.getByRole("region", { name: "Activity" }));
+  const ownerRow = activity.getByText("Main Chat").closest("[data-static]");
+  expect(ownerRow).toBeTruthy();
 });

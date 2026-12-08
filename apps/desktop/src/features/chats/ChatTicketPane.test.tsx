@@ -8,6 +8,7 @@ import { ChatTicketPane } from "./ChatTicketPane";
 
 type DetailsProps = {
   selected: string;
+  embedded?: boolean;
   mention: FollowedMention | null;
   setSelected: (value: string | null, mention?: MentionTarget) => void;
   onMentionReady: (reference: string) => void;
@@ -149,6 +150,7 @@ test("embedded mode suppresses standalone window Escape listener and marks data-
       .querySelector(".chat-beside-ticket")
       ?.hasAttribute("data-embedded"),
   ).toBe(true);
+  expect(details.embedded).toBe(true);
   const chip = getByRole("button", { name: "Chat chip" });
   chip.focus();
   fireEvent.keyDown(chip, { key: "Escape" });

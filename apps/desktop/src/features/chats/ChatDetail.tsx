@@ -38,10 +38,11 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusDot } from "@/components/ui/status-dot";
-import {
-  type BesideTicketProps,
-  type InspectorComposerBridge,
-} from "@/features/chats/ChatArtifactInspector";
+import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
+import type {
+  InspectorComposerBridge,
+  InspectorComposerBridgeStore,
+} from "@/features/chats/ChatFloatingComposer";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
@@ -538,6 +539,84 @@ function AdoptQueueEdit({ adopt }: { adopt: () => void }) {
   return null;
 }
 
+type ComposerBridgeControl = ReturnType<typeof createInspectorComposerBridge>;
+
+function createInspectorComposerBridge() {
+  type BridgeHandlers = Pick<
+    InspectorComposerBridge,
+    "onSend" | "onQueue" | "onStop" | "onChangeSetting"
+  >;
+  type BridgeState = Pick<
+    InspectorComposerBridge,
+    | "answering"
+    | "answeringQuestion"
+    | "questionPending"
+    | "denied"
+    | "stopping"
+  >;
+  let handlers: BridgeHandlers | null = null;
+  let current: InspectorComposerBridge | null = null;
+  const listeners = new Set<() => void>();
+  const onSend: InspectorComposerBridge["onSend"] = (...args) =>
+    handlers!.onSend(...args);
+  const onQueue: InspectorComposerBridge["onQueue"] = (...args) =>
+    handlers!.onQueue(...args);
+  const onStop = () => handlers?.onStop?.();
+  const onChangeSetting: InspectorComposerBridge["onChangeSetting"] = (
+    setting,
+    value,
+  ) => handlers!.onChangeSetting(setting, value);
+  return {
+    store: {
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      snapshot: () => current,
+    } satisfies InspectorComposerBridgeStore,
+    set(nextHandlers: BridgeHandlers | null, state: BridgeState | null) {
+      handlers = nextHandlers;
+      if (!nextHandlers || !state) {
+        if (current !== null) {
+          current = null;
+          for (const listener of listeners) listener();
+        }
+        return;
+      }
+      const hasStop = Boolean(nextHandlers.onStop);
+      if (
+        current &&
+        current.answering === state.answering &&
+        current.answeringQuestion === state.answeringQuestion &&
+        current.questionPending === state.questionPending &&
+        current.denied === state.denied &&
+        current.stopping === state.stopping &&
+        Boolean(current.onStop) === hasStop
+      ) {
+        return;
+      }
+      current = {
+        onSend,
+        onQueue,
+        ...(hasStop && { onStop }),
+        onChangeSetting,
+        ...state,
+      };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function isInspectorEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(".floating-composer-pill")) return false;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+    ),
+  );
+}
+
 function Conversation({
   snapshot,
   items,
@@ -555,7 +634,7 @@ function Conversation({
   taskPill,
   showLinkedStrip,
   inspectorMaximized = false,
-  composerBridgeRef,
+  composerBridge,
 }: {
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
@@ -575,8 +654,7 @@ function Conversation({
   /** Compact strip shown only when pane width <= 560px (T-UB711). */
   showLinkedStrip: boolean;
   inspectorMaximized?: boolean | undefined;
-  composerBridgeRef?:
-    React.RefObject<InspectorComposerBridge | null> | undefined;
+  composerBridge?: ComposerBridgeControl | undefined;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -806,12 +884,15 @@ function Conversation({
     !restored;
   const stoppable =
     isLive(chat) && !chat.stopping && !unconfirmedStart && chat.has_composer;
+  const stopTurn = () => {
+    // A refused change is about the session Stop ends, or the run it takes over.
+    setAsked(null);
+    return run(client.stop(id), "stop the turn").then(() => undefined);
+  };
   /** Stops the turn; the Stop button leaves, so the message box takes focus. */
   const stop = () => {
     messageBox.current?.focus();
-    // A refused change is about the session Stop ends, or the run it takes over.
-    setAsked(null);
-    quietly(client.stop(id), "stop the turn");
+    void stopTurn().catch(() => {});
   };
   // When a menu, popover or picker last took an Esc: the next Esc a moment
   // later is the same habit (closing things), not a request to stop.
@@ -1130,34 +1211,50 @@ function Conversation({
   ) => submitMessage("queue", text, linksToSend, attachmentsToSend);
   const canStopFromComposer =
     isLive(chat) || chat.can_retry_stop || liveTasks(chat).length > 0;
-  const changeSettingFromComposer = (
+  const changeSetting = (
     setting: "model" | "effort" | "permission",
     value: string,
   ) =>
-    void client.changeSetting(id, setting, value).then(
+    run(client.changeSetting(id, setting, value), "change the setting").then(
       (outcome) => {
-        setFailure(null);
         setAsked({
           setting,
           outcome,
           label: labelOf(chat.settings?.[setting], value),
         });
       },
-      (reason: unknown) =>
-        setFailure(chatFailure(reason, "change the setting")),
     );
+  const changeSettingFromComposer = (
+    setting: "model" | "effort" | "permission",
+    value: string,
+  ) => void changeSetting(setting, value).catch(() => {});
   useLayoutEffect(() => {
-    if (!composerBridgeRef) return;
-    composerBridgeRef.current = {
-      onSend: sendFromComposer,
-      onQueue: queueFromComposer,
-      ...(canStopFromComposer && { onStop: stop }),
-      onChangeSetting: changeSettingFromComposer,
-    };
-    return () => {
-      composerBridgeRef.current = null;
-    };
+    if (!composerBridge) return;
+    composerBridge.set(
+      {
+        onSend: sendFromComposer,
+        onQueue: queueFromComposer,
+        ...(canStopFromComposer && { onStop: stopTurn }),
+        onChangeSetting: changeSetting,
+      },
+      {
+        answering,
+        ...(answering &&
+          question?.id !== undefined && {
+            answeringQuestion: question.id,
+          }),
+        questionPending: Boolean(questionDraft?.pending),
+        denied: denied && pending.length === 0,
+        stopping: chat.stopping || unconfirmedStart,
+      },
+    );
   });
+  useLayoutEffect(
+    () => () => {
+      composerBridge?.set(null, null);
+    },
+    [composerBridge],
+  );
   const messageCount = items.filter(isMessage).length;
   const pickableMessageCount = picked
     ? items.filter(canPickHistoryMessage).length
@@ -1726,10 +1823,16 @@ export function ChatDetail({
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
   }, [inspecting, onInspectingChange]);
+  useLayoutEffect(
+    () => () => {
+      onInspectingChange?.(false);
+    },
+    [id, onInspectingChange],
+  );
 
   const besideContext = useContext(BesideTicket) !== null;
   const beside = besideContext && !besideTicket;
-  const composerBridgeRef = useRef<InspectorComposerBridge | null>(null);
+  const [composerBridge] = useState(createInspectorComposerBridge);
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -1786,17 +1889,24 @@ export function ChatDetail({
     element.focus({ preventScroll: true });
     return true;
   }, [id]);
+  const [openedByDetails, setOpenedByDetails] = useState(false);
+  if (!inspecting && openedByDetails) {
+    setOpenedByDetails(false);
+  }
   const openPreview = useCallback<OpenChatFile>(
     (file, opener) => {
       fileOpener.current = { chatId: id, ...(opener && { element: opener }) };
+      if (!opener?.closest(".chat-inspector")) {
+        setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
+      }
       tabs.open(file);
     },
     [id, tabs],
   );
 
-  // The workspace width includes the Chats list; drawer switches cleanly below 1080px
-  // or when the chat layout drops below 820px (inspecting) / 688px (details).
-  const compactWorkspace = useNarrowPane(workspace, 1080);
+  // The workspace width includes the Chats list; drawer switches below 840px
+  // (1080px less the 240px workspace rail) or below 820px (inspecting) / 688px (details).
+  const compactWorkspace = useNarrowPane(workspace, 840);
   const compactChat = useNarrowPane(layout, inspecting ? 820 : 688);
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
@@ -1816,21 +1926,41 @@ export function ChatDetail({
   const sidebarOpen = detailsOpen;
   const drawerOpen = compact && panelOpen;
   const [inspectorMaximized, setInspectorMaximized] = useState(false);
-  if ((!inspecting || compact) && inspectorMaximized) {
+  if (!inspecting && inspectorMaximized) {
     setInspectorMaximized(false);
   }
   const maximized = visible && inspecting && !compact && inspectorMaximized;
-  const [inspectOrigin, setInspectOrigin] = useState({
-    inspecting: false,
-    fromDetails: false,
-  });
-  if (inspectOrigin.inspecting !== inspecting) {
-    setInspectOrigin({
-      inspecting,
-      fromDetails: inspecting ? detailsOpen : false,
-    });
-  }
-  const openedFromDetails = inspecting && inspectOrigin.fromDetails;
+  const openedFromDetails = inspecting && openedByDetails;
+  const pendingRestoreRef = useRef<"back" | "close" | null>(null);
+  useLayoutEffect(() => {
+    if (inspecting) return;
+    const pendingRestore = pendingRestoreRef.current;
+    if (!pendingRestore) return;
+    pendingRestoreRef.current = null;
+    const sidebar = layout.current?.querySelector<HTMLElement>(
+      "[data-chat-sidebar]",
+    );
+    if (pendingRestore === "back") {
+      if (sidebar?.contains(document.activeElement)) return;
+      const opener =
+        fileOpener.current?.chatId === id
+          ? fileOpener.current.element
+          : undefined;
+      if (
+        opener?.isConnected &&
+        opener.closest("[data-chat-sidebar]") &&
+        !opener.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        opener.focus({ preventScroll: true });
+        return;
+      }
+      sidebar
+        ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    restoreFileFocus();
+  }, [id, inspecting, restoreFileFocus]);
   const toggleSignal = useMemo(
     () => (chat && !panelOpen ? detailsSignal(chat, approvalCount) : null),
     [chat, panelOpen, approvalCount],
@@ -1856,32 +1986,24 @@ export function ChatDetail({
     if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
   }
   function backToDetails() {
+    pendingRestoreRef.current = "back";
     setInspectorMaximized(false);
     setSidebarPreference(true);
-    setInspectOrigin({ inspecting: false, fromDetails: false });
+    setOpenedByDetails(false);
     tabs.select(null);
-    besideTicket?.onClose();
+    besideTicket?.onClose("back");
   }
-  function closeInspector() {
+  function closeInspector(hideSidebar = true) {
     const shouldRestoreFile =
       previewActive &&
       (!besideTicket?.reference ||
         Boolean(document.activeElement?.closest("[data-chat-file-preview]")));
+    pendingRestoreRef.current = shouldRestoreFile ? "close" : null;
     setInspectorMaximized(false);
-    setSidebarPreference(false);
+    if (hideSidebar) setSidebarPreference(false);
+    setOpenedByDetails(false);
     tabs.select(null);
-    besideTicket?.onClose();
-    if (shouldRestoreFile) restoreFileFocus();
-  }
-  function dismissInspector() {
-    const shouldRestoreFile =
-      previewActive &&
-      (!besideTicket?.reference ||
-        Boolean(document.activeElement?.closest("[data-chat-file-preview]")));
-    setInspectorMaximized(false);
-    tabs.select(null);
-    besideTicket?.onClose();
-    if (shouldRestoreFile) restoreFileFocus();
+    besideTicket?.onClose("dismiss");
   }
   const [selected, setSelected] = useState<string | null>(null);
   const [requestTarget, setRequestTarget] = useState<{
@@ -1989,7 +2111,7 @@ export function ChatDetail({
       openers.current.set(agent, { from: selected, row });
       setSelected(agent);
     },
-    [selected, tabs, restoreFileFocus],
+    [selected, tabs, restoreFileFocus, setRequestTarget, setSelected],
   );
   const openSubAgent = useCallback(
     (item: ItemOf<"sub_agent">) => showSubAgent(item.sub_agent, item.id),
@@ -1997,7 +2119,7 @@ export function ChatDetail({
   );
   function goToAncestor(agent: string | null) {
     if (!current) {
-      if (inspecting) dismissInspector();
+      if (inspecting) closeInspector(false);
       return;
     }
     tabs.select(null);
@@ -2018,11 +2140,13 @@ export function ChatDetail({
     () => {
       if (drawerOpen) {
         if (inspecting && openedFromDetails) backToDetails();
-        else if (inspecting) closeInspector();
+        else if (inspecting) closeInspector(true);
         else closeSidebar();
       } else if (maximized) setInspectorMaximized(false);
-      else if (inspecting) dismissInspector();
-      else goToAncestor(parent);
+      else if (inspecting) {
+        if (openedFromDetails) backToDetails();
+        else closeInspector(false);
+      } else goToAncestor(parent);
     },
   );
   useLayoutEffect(() => {
@@ -2358,7 +2482,7 @@ export function ChatDetail({
               taskPill={!sidebarOpen || compact}
               showLinkedStrip={showLinkedStrip}
               inspectorMaximized={maximized}
-              composerBridgeRef={composerBridgeRef}
+              composerBridge={composerBridge}
             />
           )}
         </>
@@ -2384,7 +2508,6 @@ export function ChatDetail({
           snapshot={snapshot}
           tabStore={tabs}
           besideTicket={besideTicket}
-          onOpenFile={actionsOf.openFile}
           onPreview={(file, opener) => openPreview(file, opener)}
           branches={branches}
           selected={from}
@@ -2399,13 +2522,19 @@ export function ChatDetail({
           openedFromDetails={openedFromDetails}
           compact={compact}
           maximized={maximized}
-          composerBridgeRef={composerBridgeRef}
+          allowFloatingComposer={
+            !view &&
+            Boolean(chat?.has_composer) &&
+            chat?.retention !== "trashed"
+          }
+          composerBridge={composerBridge.store}
           drawerHost={compact ? drawerHost : null}
           returnFocus={sidebarToggle}
           close={closeSidebar}
+          onTicketFromDetails={() => setOpenedByDetails(true)}
           onBackToDetails={backToDetails}
           onToggleMaximize={() => setInspectorMaximized((current) => !current)}
-          onCloseInspector={closeInspector}
+          onCloseInspector={() => closeInspector(true)}
           onReturnFileFocus={restoreFileFocus}
         />
       )}
@@ -2421,10 +2550,17 @@ export function ChatDetail({
       onKeyDown={
         !beside && !drawerOpen && (view || inspecting || maximized)
           ? (event) => {
+              if (
+                event.key === "Escape" &&
+                (event.defaultPrevented ||
+                  ((maximized || inspecting) &&
+                    isInspectorEditableTarget(event.target)))
+              ) {
+                return;
+              }
               if (maximized) {
                 if (
                   event.key === "Escape" &&
-                  !event.defaultPrevented &&
                   !event.nativeEvent.isComposing &&
                   !document.querySelector(LAYER)
                 ) {
@@ -2435,20 +2571,13 @@ export function ChatDetail({
                 return;
               }
               if (inspecting) {
-                if (
-                  event.key === "Escape" &&
-                  event.target instanceof Element &&
-                  event.target.closest(
-                    'input, textarea, select, [contenteditable="true"]',
-                  )
-                ) {
-                  return;
-                }
                 backKey(event, () => {
                   if (event.key !== "Escape" && view) {
                     goToAncestor(parent);
+                  } else if (openedFromDetails) {
+                    backToDetails();
                   } else {
-                    dismissInspector();
+                    closeInspector(false);
                   }
                 });
                 return;

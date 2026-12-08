@@ -43,6 +43,7 @@ function newest(
 
 export function TicketDetails({
   selected,
+  embedded = false,
   hidden = false,
   mention,
   inboxTarget,
@@ -65,6 +66,7 @@ export function TicketDetails({
   leaving = false,
   peek = false,
 }: {
+  embedded?: boolean;
   outsideResults?: boolean;
   readReviewQueue?: ReadReviewQueue | undefined;
   /** The pane is fading out after the ticket closed: it takes no input. */
@@ -191,6 +193,7 @@ export function TicketDetails({
               <TicketHeader
                 selected={selected}
                 ticket={ticket}
+                {...(embedded && { embedded })}
                 scrolled={selected !== null && scrolledReference === selected}
                 narrow={narrowHeader}
                 compactCopy={compactCopy}

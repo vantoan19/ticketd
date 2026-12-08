@@ -882,9 +882,9 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
     ).getByRole("button", { name: /^Check limiter test coverage/ }),
   );
   await screen.findByRole("heading", { name: "Check limiter test coverage" });
-  const childPane = document.querySelector(
-    ".chat-layout > .chat-pane",
-  ) as HTMLElement;
+  const childPane = screen.getByRole("region", {
+    name: "Check limiter test coverage",
+  });
   await user.click(
     within(childPane).getByRole("button", { name: "Child notes.txt" }),
   );
@@ -1167,38 +1167,44 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
   expect(heading.className).not.toContain("font-semibold");
   expect(rail.querySelector(".rail-scroll")).toBeTruthy();
 
-  const filesToggle = within(rail).getByRole("button", { name: "Files" });
+  const filesSection = within(rail).getByRole("region", { name: "Files" });
+  const filesToggle = within(filesSection).getByRole("button", {
+    name: "Files",
+  });
   expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
-  expect(filesToggle.closest(".rail-section-head")?.textContent).toContain("1");
-  expect(within(rail).getByText("+42 \u22128")).toBeTruthy();
+  expect(within(filesSection).getByText("1")).toBeTruthy();
+  expect(within(filesSection).getByText("+42 \u22128")).toBeTruthy();
 
-  const planToggle = within(rail).getByRole("button", { name: "Plan" });
+  const planSection = within(rail).getByRole("region", { name: "Plan" });
+  const planToggle = within(planSection).getByRole("button", { name: "Plan" });
   expect(planToggle.getAttribute("aria-expanded")).toBe("false");
-  expect(planToggle.closest(".rail-section-head")?.textContent).toContain(
-    "1/3",
-  );
-  expect(rail.querySelector(".plan-split-bar")).toBeTruthy();
-  expect(within(rail).queryByText("Audit rail")).toBeNull();
+  expect(within(planSection).getByText("1/3")).toBeTruthy();
+  expect(planSection.querySelector(".plan-split-bar")).toBeTruthy();
+  expect(within(planSection).queryByText("Audit rail")).toBeNull();
   fireEvent.click(planToggle);
-  expect(within(rail).getByText("Audit rail")).toBeTruthy();
+  expect(within(planSection).getByText("Audit rail")).toBeTruthy();
 
-  const contextToggle = within(rail).getByRole("button", { name: "Context" });
+  const contextSection = within(rail).getByRole("region", { name: "Context" });
+  const contextToggle = within(contextSection).getByRole("button", {
+    name: "Context",
+  });
   expect(contextToggle.getAttribute("aria-expanded")).toBe("true");
-  expect(contextToggle.closest(".rail-section-head")?.textContent).toContain(
-    "69k / 1M",
-  );
-  const folderRow = within(rail).getByRole("button", {
+  expect(within(contextSection).getByText("69k / 1M")).toBeTruthy();
+  const folderRow = within(contextSection).getByRole("button", {
     name: /ticketd-wt.*Local/,
   });
   fireEvent.click(folderRow);
   expect(writeText).toHaveBeenCalledWith("/work/ticketd-wt");
   expect(
-    within(rail).getByText("chat-7277").closest(".rail-row")?.textContent,
+    within(contextSection).getByText("chat-7277").closest("[data-static]")
+      ?.textContent,
   ).toContain("Detached");
   expect(
-    within(rail).getByRole("button", { name: /Open T-UB692/ }),
+    within(contextSection).getByRole("button", { name: /Open T-UB692/ }),
   ).toBeTruthy();
   expect(
-    within(rail).getByRole("button", { name: /Instructions.*AGENTS\.md/ }),
+    within(contextSection).getByRole("button", {
+      name: /Instructions.*AGENTS\.md/,
+    }),
   ).toBeTruthy();
 });

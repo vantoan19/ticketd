@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
 import {
@@ -32,11 +33,10 @@ import { cardWorkspace } from "@/features/attachments/card-preview";
 import {
   ChatArtifactInspector,
   type BesideTicketProps,
-  type InspectorComposerBridge,
 } from "@/features/chats/ChatArtifactInspector";
+import type { InspectorComposerBridgeStore } from "@/features/chats/ChatFloatingComposer";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import { ATTACHMENT_LINK_PREFIX } from "@/features/markdown/attachment-order";
 import {
   isArchivedProjectRecord,
   type ChatSnapshot,
@@ -68,11 +68,13 @@ import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   focusChatFilePreview,
+  modeOfTab,
   type ChatFileTabStore,
   type ChatFileTarget,
+  type InspectMode,
   type OpenChatFile,
 } from "./chat-file-tabs";
-import { conversationFiles } from "./files";
+import { conversationFiles, filterLinkedFiles } from "./files";
 
 function RailRecordRow({
   record,
@@ -191,9 +193,10 @@ export function RightChatSidebar({
   returnFocus,
   tabStore,
   besideTicket,
-  composerBridgeRef,
-  onOpenFile,
+  allowFloatingComposer,
+  composerBridge,
   onPreview,
+  onTicketFromDetails,
   onBackToDetails,
   onToggleMaximize,
   onCloseInspector,
@@ -215,19 +218,73 @@ export function RightChatSidebar({
   returnFocus: RefObject<HTMLButtonElement | null>;
   tabStore: ChatFileTabStore;
   besideTicket?: BesideTicketProps | undefined;
-  composerBridgeRef?: RefObject<InspectorComposerBridge | null> | undefined;
-  onOpenFile: (path: string) => Promise<void>;
+  allowFloatingComposer?: boolean | undefined;
+  composerBridge?: InspectorComposerBridgeStore | undefined;
   onPreview: OpenChatFile;
+  onTicketFromDetails?: (() => void) | undefined;
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onCloseInspector: () => void;
   onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
+  const {
+    open: openTabs,
+    active: activeTabKey,
+    selectionVersion,
+  } = useSyncExternalStore(tabStore.subscribe, tabStore.snapshot);
+  const activeTab = useMemo(
+    () =>
+      activeTabKey
+        ? (openTabs.find((tab) => tab.key === activeTabKey) ?? null)
+        : null,
+    [activeTabKey, openTabs],
+  );
+  const tabMode = modeOfTab(activeTab);
+  const ticketRef = besideTicket?.reference ?? null;
+  const [trackedTabKey, setTrackedTabKey] = useState<string | null>(
+    activeTab?.key ?? null,
+  );
+  const [trackedSelectionVersion, setTrackedSelectionVersion] =
+    useState<number>(selectionVersion);
+  const [trackedTicketRef, setTrackedTicketRef] = useState<string | null>(
+    ticketRef,
+  );
+  const [selectedMode, setSelectedMode] = useState<InspectMode | null>(() =>
+    ticketRef && !tabMode ? "ticket" : tabMode,
+  );
+  if (
+    trackedTabKey !== (activeTab?.key ?? null) ||
+    trackedSelectionVersion !== selectionVersion
+  ) {
+    setTrackedTabKey(activeTab?.key ?? null);
+    setTrackedSelectionVersion(selectionVersion);
+    if (tabMode) setSelectedMode(tabMode);
+    else if (ticketRef) setSelectedMode("ticket");
+  }
+  if (trackedTicketRef !== ticketRef) {
+    setTrackedTicketRef(ticketRef);
+    if (ticketRef) setSelectedMode("ticket");
+    else if (tabMode) setSelectedMode(tabMode);
+  }
+  const scrollPositionsRef = useRef(new Map<string, number>());
+  const railScrollRef = useRef<HTMLDivElement | null>(null);
+  const attachRailScroll = useCallback((element: HTMLDivElement | null) => {
+    railScrollRef.current = element;
+    if (!element) return;
+    const saved = scrollPositionsRef.current.get("rail");
+    if (saved !== undefined) element.scrollTop = saved;
+  }, []);
+  useLayoutEffect(() => {
+    if (inspecting || !open) return;
+    const saved = scrollPositionsRef.current.get("rail");
+    if (railScrollRef.current && saved !== undefined) {
+      railScrollRef.current.scrollTop = saved;
+    }
+  }, [inspecting, open]);
   const [tree, setTree] = useState<AgentTreeState>(() => ({
     filter: "all",
     showEarlier: false,
-    expanded: new Map(),
     earlierTasks: new Set(),
   }));
   const { files, attachments, images, links } = useMemo(
@@ -249,11 +306,9 @@ export function RightChatSidebar({
       shown = false;
     };
   }, [needsWorkspace]);
-  const knownImages = new Set(
-    images.map((file) => `${ATTACHMENT_LINK_PREFIX}${workspace}/${file.id}`),
-  );
-  const linkedFiles = links.filter(
-    ([key]) => !workspace || !knownImages.has(key),
+  const linkedFiles = useMemo(
+    () => filterLinkedFiles(links, images, workspace),
+    [images, links, workspace],
   );
   const fileCount =
     files.length + attachments.length + images.length + linkedFiles.length;
@@ -283,6 +338,7 @@ export function RightChatSidebar({
   const guideButton = useRef<HTMLButtonElement>(null);
   const [guideEditor, setGuideEditor] = useState<Document | null>(null);
   const guide = useOpenChatGuide(setGuideEditor);
+  const sheetContentRef = useRef<HTMLDivElement>(null);
   const contextLinks = useRef<HTMLDivElement>(null);
   const drawerTitle = useRef<HTMLHeadingElement>(null);
   const ticketOpener = useRef<{ reference: string; beside: boolean } | null>(
@@ -310,22 +366,27 @@ export function RightChatSidebar({
       opener.beside = true;
       return;
     }
-    if (!opener.beside || !open || inspecting) return;
+    if (!open) {
+      ticketOpener.current = null;
+      return;
+    }
+    if (!opener.beside || inspecting) return;
     if (drawerHost) {
       // Drawer stays open when stepping back from Ticket to Chat details.
       const frame = window.requestAnimationFrame(() => {
         if (!ticketOpener.current?.beside) return;
-        if (!restoreTicketLink()) drawerTitle.current?.focus();
+        if (!restoreTicketLink())
+          drawerTitle.current?.focus({ preventScroll: true });
       });
       return () => window.cancelAnimationFrame(frame);
     }
-    // The ticket changes the Chat width. Wait for the restored rail to take
-    // its place after the workspace restores its own focus.
+    // Inbox beside-ticket restores workspace focus synchronously on commit;
+    // yield one frame so the restored rail chip wins cleanly.
     const frame = window.requestAnimationFrame(() => {
       if (!ticketOpener.current?.beside || restoreTicketLink()) return;
       returnFocus.current
         ?.closest(".chat-layout")
-        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
         ?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
@@ -356,17 +417,35 @@ export function RightChatSidebar({
     <div className="rail-details-view" hidden={inspecting}>
       <div className="detail-header">
         {drawerHost && !inspecting ? (
-          <SheetTitle ref={drawerTitle} tabIndex={-1}>
+          <SheetTitle
+            data-chat-sidebar-heading=""
+            ref={drawerTitle}
+            tabIndex={-1}
+          >
             Chat details
           </SheetTitle>
         ) : (
-          <h2 className="font-medium">Chat details</h2>
+          <h2
+            id="chat-sidebar-heading"
+            data-chat-sidebar-heading=""
+            className="font-medium"
+            tabIndex={-1}
+          >
+            Chat details
+          </h2>
         )}
         <IconButton label="Hide Chat details" onClick={close}>
           <X aria-hidden />
         </IconButton>
       </div>
-      <div className="rail-scroll" data-chat-rail="">
+      <div
+        ref={attachRailScroll}
+        className="rail-scroll"
+        data-chat-rail=""
+        onScroll={(event) => {
+          scrollPositionsRef.current.set("rail", event.currentTarget.scrollTop);
+        }}
+      >
         {hasActivity && (
           <SubAgentTree
             chat={chat}
@@ -412,19 +491,15 @@ export function RightChatSidebar({
                           className="rail-row"
                           aria-label={fileLabel(file, true)}
                           onClick={(event) => {
-                            if (openPreview) {
-                              openPreview(
-                                {
-                                  kind: "diff",
-                                  path: file.open_path,
-                                  title: file.path,
-                                  toolId: reportId,
-                                },
-                                event.currentTarget,
-                              );
-                              return;
-                            }
-                            void onOpenFile(file.open_path);
+                            openPreview(
+                              {
+                                kind: "diff",
+                                path: file.open_path,
+                                title: file.path,
+                                toolId: reportId,
+                              },
+                              event.currentTarget,
+                            );
                           }}
                         >
                           <span className="rail-row-icon" aria-hidden="true">
@@ -638,6 +713,7 @@ export function RightChatSidebar({
                         backLabel={`Back to ${chat.title}`}
                         beforeOpenTicket={(reference) => {
                           ticketOpener.current = { reference, beside: false };
+                          onTicketFromDetails?.();
                         }}
                       />
                     ))}
@@ -699,10 +775,15 @@ export function RightChatSidebar({
           <ChatArtifactInspector
             snapshot={snapshot}
             store={tabStore}
+            workspace={workspace}
             besideTicket={besideTicket}
             compact={compact}
             maximized={maximized}
-            composerBridgeRef={composerBridgeRef}
+            allowFloatingComposer={allowFloatingComposer}
+            composerBridge={composerBridge}
+            selectedMode={selectedMode}
+            onSelectMode={setSelectedMode}
+            scrollPositionsRef={scrollPositionsRef}
             onBackToDetails={onBackToDetails}
             onToggleMaximize={onToggleMaximize}
             onClose={onCloseInspector}
@@ -724,16 +805,23 @@ export function RightChatSidebar({
     >
       <SheetContent
         id={id}
+        ref={sheetContentRef}
         container={drawerHost}
         data-chat-sidebar="drawer"
         data-mode={inspecting ? "inspector" : "details"}
         showCloseButton={false}
         returnFocus={returnFocus}
         onEscapeKeyDown={(event) => {
+          const target = event.target;
           if (
             event.defaultPrevented ||
-            (event.target instanceof HTMLElement &&
-              event.target.closest("[data-view-field], [data-find-input]"))
+            (target instanceof Element &&
+              !target.closest(".floating-composer-pill") &&
+              Boolean(
+                target.closest(
+                  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-view-field], [data-find-input]',
+                ),
+              ))
           ) {
             event.preventDefault();
             return;
@@ -745,9 +833,9 @@ export function RightChatSidebar({
         }}
         onOpenAutoFocus={(event) => {
           if (inspecting) {
-            const preview = document
-              .getElementById(id)
-              ?.querySelector<HTMLElement>("[data-chat-file-preview]");
+            const preview = sheetContentRef.current?.querySelector<HTMLElement>(
+              "[data-chat-file-preview]",
+            );
             if (preview) {
               event.preventDefault();
               focusChatFilePreview(preview);

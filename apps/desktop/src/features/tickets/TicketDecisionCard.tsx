@@ -50,7 +50,7 @@ import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
 import {
   agentCardName,
-  chatTarget,
+  isSolelyInspectingChat,
   showsTrackedWork,
 } from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
@@ -157,7 +157,7 @@ export function TicketDecisionCard({
   const agentState =
     inspectingChatId &&
     rawAgentState &&
-    chatTarget(rawAgentState)?.chatId === inspectingChatId
+    isSolelyInspectingChat(rawAgentState, inspectingChatId)
       ? null
       : rawAgentState;
   const alongsideReview = review && agentState?.kind !== "request";

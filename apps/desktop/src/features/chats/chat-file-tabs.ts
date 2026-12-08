@@ -35,13 +35,28 @@ export function openFileLineTarget(
 
 export type ChatFileTab = ChatFileTarget & { key: string };
 
+export type InspectMode = "changes" | "preview" | "ticket" | "tasklog";
+
+export function modeOfTab(
+  tab: ChatFileTab | null,
+): Exclude<InspectMode, "ticket"> | null {
+  if (!tab) return null;
+  if (tab.kind === "diff") return "changes";
+  if (tab.kind === "background-task" || tab.kind === "output") return "tasklog";
+  return "preview";
+}
+
 export function focusChatFilePreview(panel: HTMLElement | null) {
   const reader = panel?.querySelector<HTMLElement>(".attachment-preview-stage");
   (reader ?? panel)?.focus({ preventScroll: true });
 }
 
-type Snapshot = { open: readonly ChatFileTab[]; active: string | null };
-const EMPTY: Snapshot = { open: [], active: null };
+type Snapshot = {
+  open: readonly ChatFileTab[];
+  active: string | null;
+  selectionVersion: number;
+};
+const EMPTY: Snapshot = { open: [], active: null, selectionVersion: 0 };
 
 function keyFor(file: ChatFileTarget) {
   switch (file.kind) {
@@ -71,6 +86,14 @@ function createTabStore() {
     state = next;
     for (const notify of listeners) notify();
   }
+  function reopen(open: readonly ChatFileTab[], active: string) {
+    publish({
+      open,
+      active,
+      selectionVersion: state.selectionVersion + 1,
+    });
+    return active;
+  }
   return {
     snapshot: () => state,
     subscribe(notify: () => void) {
@@ -89,10 +112,7 @@ function createTabStore() {
           key,
           ...(jumpId !== undefined && { jumpId }),
         };
-        if (!existing) {
-          publish({ open: [...state.open, nextTab], active: key });
-          return key;
-        }
+        if (!existing) return reopen([...state.open, nextTab], key);
         const existingLine =
           existing.kind === "diff" ? existing.line : undefined;
         if (
@@ -100,7 +120,7 @@ function createTabStore() {
           existingLine === undefined &&
           state.active === key
         ) {
-          return key;
+          return reopen(state.open, key);
         }
         const open = state.open.map((tab) => {
           if (tab.key !== key || tab.kind !== "diff") return tab;
@@ -117,13 +137,11 @@ function createTabStore() {
             ...(jumpId !== undefined && { jumpId }),
           };
         });
-        publish({ open, active: key });
-        return key;
+        return reopen(open, key);
       }
-      if (state.active === key) return key;
+      if (state.active === key) return reopen(state.open, key);
       const open = existing ? state.open : [...state.open, { ...file, key }];
-      publish({ open, active: key });
-      return key;
+      return reopen(open, key);
     },
     select(key: string | null) {
       if (
@@ -135,7 +153,11 @@ function createTabStore() {
     close(key: string) {
       const open = state.open.filter((tab) => tab.key !== key);
       if (open.length !== state.open.length)
-        publish({ open, active: state.active === key ? null : state.active });
+        publish({
+          open,
+          active: state.active === key ? null : state.active,
+          selectionVersion: state.selectionVersion,
+        });
     },
   };
 }

@@ -39,7 +39,6 @@ type Filter = "all" | "live" | "tasks";
 export type AgentTreeState = {
   filter: Filter;
   showEarlier: boolean;
-  expanded: ReadonlyMap<string, boolean>;
   /** Owners whose finished tasks are all shown, not the latest few. */
   earlierTasks: ReadonlySet<string>;
 };
@@ -189,7 +188,7 @@ function Branch({
         <ul
           id={listId}
           className="rail-sublist"
-          data-flat={depth >= 4 || undefined}
+          data-flat={depth >= 2 || undefined}
           data-live={liveWork || undefined}
         >
           <Leaves owner={agent.id} leaves={leaves} controls={controls} />
@@ -350,7 +349,7 @@ export function SubAgentTree({
           <ul className="rail-list">
             {owners.map(({ key, branch }) => (
               <li key={key}>
-                <div className="rail-row rail-owner-row">
+                <div className="rail-row rail-owner-row" data-static="">
                   <span className="rail-row-icon" aria-hidden="true">
                     {branch ? (
                       <Bot aria-hidden />

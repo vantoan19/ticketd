@@ -26,9 +26,11 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useLatestUpdateOf, type TicketState } from "./open-ticket";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import {
   agentState,
+  isSolelyInspectingChat,
   showsTrackedWork,
   useOpenTicketAgentChat,
   useAgentActivityTime,
@@ -204,6 +206,7 @@ export function TicketAgentSession({
 
 export function TicketAgentHeader({ reference }: { reference: string }) {
   const agent = useContext(AgentContext);
+  const inspectingChatId = useContext(InspectingChatId);
   const showingCue =
     agent?.ready &&
     agent.openedWithCard === false &&
@@ -211,7 +214,8 @@ export function TicketAgentHeader({ reference }: { reference: string }) {
     !showsTrackedWork(agent.state);
   const state =
     showingCue &&
-    (agent.state?.kind === "working" || agent.state?.kind === "request")
+    (agent.state?.kind === "working" || agent.state?.kind === "request") &&
+    !isSolelyInspectingChat(agent.state, inspectingChatId)
       ? agent.state
       : null;
   const { openChat, setOrigin } = useOpenTicketAgentChat(state, reference);

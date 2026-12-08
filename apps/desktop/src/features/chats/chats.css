@@ -2670,25 +2670,44 @@ button.web-source-pill {
   display: none;
 }
 
-.inspect-footer:empty {
-  display: none;
+.inspect-footer {
+  flex: none;
+}
+
+.inspect-floating-dock {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: 8px 16px 12px;
 }
 
 .floating-composer-pill {
-  position: absolute;
-  inset-inline: 16px;
-  inset-block-end: 16px;
-  z-index: 5;
-  width: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
   max-width: 520px;
-  margin-inline: auto;
+}
+
+.floating-composer-error {
+  padding: 8px 8px 0;
 }
 
 @media (pointer: coarse) {
+  .inspect-tabs {
+    height: auto;
+    min-height: 44px;
+  }
+
   .inspect-back-crumb,
   .inspect-tab,
   .inspect-file-pill {
     min-height: 44px;
+  }
+
+  .inspect-tab {
+    min-width: 44px;
+    justify-content: center;
   }
 }
 
@@ -2746,6 +2765,11 @@ button.web-source-pill {
   gap: 10px;
 }
 
+[data-chat-rail] .rail-tab-quiet {
+  display: inline-flex;
+  align-items: center;
+}
+
 [data-chat-rail] .rail-list,
 [data-chat-rail] .rail-sublist {
   margin: 0;
@@ -2775,7 +2799,7 @@ button.web-source-pill {
 }
 
 [data-chat-rail] .rail-sublist[data-flat] .rail-row {
-  padding-inline: 16px;
+  padding-inline: 8px 16px;
 }
 
 [data-chat-rail] .rail-row-icon {
@@ -2841,9 +2865,15 @@ button.web-source-pill {
 
 @media (pointer: coarse) {
   [data-chat-rail] .rail-row,
+  [data-chat-rail] .rail-row-more,
   [data-chat-rail] .rail-section-toggle,
   [data-chat-rail] .rail-tab-quiet {
     min-height: 44px;
+  }
+
+  [data-chat-rail] .rail-tab-quiet {
+    min-width: 44px;
+    justify-content: center;
   }
 }
 

@@ -146,3 +146,16 @@ export function conversationFiles(items: readonly TranscriptItem[]) {
     links: [...links.entries()],
   };
 }
+
+/** Filters markdown file links so inline workspace images already listed in the rail aren't duplicated. */
+export function filterLinkedFiles(
+  links: readonly [string, ChatFileTarget][],
+  images: readonly Attachment[],
+  workspace: string | undefined,
+): [string, ChatFileTarget][] {
+  if (!workspace || images.length === 0) return [...links];
+  const knownImages = new Set(
+    images.map((file) => `${ATTACHMENT_LINK_PREFIX}${workspace}/${file.id}`),
+  );
+  return links.filter(([key]) => !knownImages.has(key));
+}

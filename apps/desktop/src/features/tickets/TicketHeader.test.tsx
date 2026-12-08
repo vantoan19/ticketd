@@ -572,3 +572,11 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
   );
   expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
 });
+
+test("embedded omits only Close ticket details while keeping Expand ticket intact", () => {
+  header({ embedded: true });
+  expect(
+    screen.queryByRole("button", { name: "Close ticket details" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+});

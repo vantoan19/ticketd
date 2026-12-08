@@ -114,8 +114,14 @@ test("one running task is a pill that names itself and opens its log tab", async
   expect(pill.className).toContain("chat-plan-pill");
   expect(pill.textContent).toMatch(/^Run the API tests·2m \d+s$/);
   fireEvent.click(pill);
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    await screen.findByRole("tab", { name: /Run the API tests/ }),
+    inspector.getByRole("tab", { name: "Task log", selected: true }),
+  ).toBeTruthy();
+  expect(
+    inspector.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 
@@ -155,8 +161,14 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
   await user.click(
     screen.getByRole("button", { name: /^Open Shell Run the API tests/ }),
   );
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    await screen.findByRole("tab", { name: /Run the API tests/ }),
+    inspector.getByRole("tab", { name: "Task log", selected: true }),
+  ).toBeTruthy();
+  expect(
+    inspector.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 

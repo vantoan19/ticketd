@@ -86,6 +86,7 @@ export function ChatTicketPane({
       <StatusLineRegion>
         <TicketDetails
           selected={reference}
+          {...(embedded && { embedded })}
           mention={mention}
           expanded={false}
           onExpand={onExpand}
