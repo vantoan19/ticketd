@@ -1,0 +1,258 @@
+/* Shared visual roles for S7 rich transcript blocks. Visual-only: no layout, spacing, or @media rules. */
+
+.rich-media-card {
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    box-shadow var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out);
+}
+
+.rich-media-card:hover {
+  background: var(--hover);
+  box-shadow: var(--shadow-card-lift);
+}
+
+.media-thumb-stage {
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--well);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  color: var(--muted-foreground);
+}
+
+.rich-media-pdf-still {
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.rich-media-title {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rich-media-badge {
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rich-media-caption,
+.rich-media-fallback {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-media-caption {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rich-entity-card {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+}
+
+.rich-entity-card[data-gone] {
+  background: var(--recessed);
+  color: var(--muted-foreground);
+}
+
+.rich-entity-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-entity-project {
+  border-radius: var(--radius-segment);
+  background: var(--well);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-entity-title {
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
+}
+
+.rich-entity-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-card {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+}
+
+.rich-card-head {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
+.rich-card-title {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+
+.rich-card-subtitle {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-card-views {
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+
+.rich-card-view-btn {
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.rich-card-view-btn:hover {
+  color: var(--foreground);
+}
+
+.rich-card-view-btn[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.rich-kpi-item {
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: var(--shadow-border-base);
+}
+
+.rich-kpi-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+}
+
+.rich-kpi-val {
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.rich-kpi-delta {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.rich-kpi-delta[data-tone="positive"] {
+  color: var(--icon-positive);
+}
+
+.rich-kpi-delta[data-tone="caution"] {
+  color: var(--icon-caution);
+}
+
+.rich-kpi-delta[data-tone="negative"] {
+  color: var(--destructive);
+}
+
+.rich-chart-svg text {
+  font-size: var(--text-caption);
+  fill: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.rich-chart-svg .rich-chart-value {
+  fill: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.rich-chart-track {
+  fill: var(--well);
+}
+
+.rich-chart-bar {
+  fill: var(--foreground);
+}
+
+.rich-chart-bar[data-tone="accent"] {
+  fill: var(--interactive);
+}
+
+.rich-chart-bar[data-tone="positive"] {
+  fill: var(--icon-positive);
+}
+
+.rich-chart-bar[data-tone="caution"] {
+  fill: var(--icon-caution);
+}
+
+.rich-visual-frame {
+  background: var(--well);
+}
+
+.rich-visual-unusable {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.rich-card-footer {
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.rich-card-footer-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.rich-card-error {
+  border-radius: var(--radius-card);
+  background: var(--error-surface);
+  color: var(--error-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

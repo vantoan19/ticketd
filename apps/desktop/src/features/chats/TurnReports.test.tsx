@@ -14,6 +14,9 @@ import {
   ChatClientContext,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { ticketFor } from "@/features/tickets/open-ticket/parts/ticket-fixture";
+import { invoke } from "@tauri-apps/api/core";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { clearQuoteDrafts, quoteDraft } from "@/features/chats/quotes";
@@ -958,4 +961,199 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
   expect(
     screen.getAllByRole("button", { name: "Open assets/logo.png" }),
   ).toHaveLength(2);
+});
+
+test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTicketPane in inspector", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "receipt-card-chat", title: "Receipt Card" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "rec-1",
+            at,
+            kind: "records",
+            turn_id: "turn-1",
+            changes: [
+              {
+                kind: "status",
+                reference: "T-UB692",
+                title: "Guard dev workspace DB",
+                from: "Todo",
+                to: "In review",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "show_ticket") {
+      return ticketFor("T-UB692", {
+        title: "Guard dev workspace DB",
+        status: "In review",
+      });
+    }
+    return null;
+  });
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads
+          primed={{
+            ticket: ticketFor("T-UB692", {
+              title: "Guard dev workspace DB",
+              status: "In review",
+            }),
+          }}
+        >
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Receipt Card/ }));
+  await screen.findByRole("heading", { name: "Receipt Card" });
+
+  const recordsRow = document.querySelector(".chat-records");
+  expect(recordsRow?.textContent).toContain("Moved T-UB692 to In review");
+
+  const card = document.querySelector(".chat-records-group .rich-entity-card");
+  expect(card).not.toBeNull();
+  expect(
+    within(card as HTMLElement).getByText("Guard dev workspace DB"),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "T-UB692", selected: true }),
+  ).toBeTruthy();
+});
+
+test("visual card Send to Chat populates composer draft without auto-submitting", async () => {
+  const visualJson = JSON.stringify({
+    title: "Smoke Metrics",
+    kpis: [{ label: "Suites", value: "18" }],
+    prompt: "Run follow-up verification on T-UB692.",
+  });
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "visual-draft-chat", title: "Visual Draft" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            ...reply,
+            turn_id: "turn-1",
+            text: ["```visual", visualJson, "```"].join("\n"),
+          },
+        ],
+      },
+    ],
+  });
+  const sendSpy = vi.spyOn(client, "send");
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Visual Draft/ }));
+  await screen.findByText("Smoke Metrics");
+
+  fireEvent.click(screen.getByRole("button", { name: "Send to Chat" }));
+  expect(draftOf(client, "visual-draft-chat").snapshot().text).toBe(
+    "Run follow-up verification on T-UB692.",
+  );
+  const input = document.querySelector<HTMLTextAreaElement>(
+    ".chat-composer textarea",
+  );
+  expect(input?.value).toBe("Run follow-up verification on T-UB692.");
+  expect(sendSpy).not.toHaveBeenCalled();
+});
+
+test("2-up PNG and PDF proof grid in assistant response opens Preview tab in Artifact inspector", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "resolve_attachment_uri") {
+      const target = (args as { uri?: string }).uri ?? "";
+      if (target.endsWith("att-pdf")) {
+        return {
+          id: "att-pdf",
+          display_name: "audit-report.pdf",
+          original_filename: "audit-report.pdf",
+          size_bytes: 4096,
+          kind: "local_snapshot",
+          locator: "att-pdf/audit-report.pdf",
+        };
+      }
+    }
+    return null;
+  });
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "proof-chat", title: "Proof Grid" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            ...reply,
+            turn_id: "turn-1",
+            text: [
+              "![Before](before.png)",
+              "",
+              "[Audit PDF](ticketd://attachment/workspace/att-pdf)",
+            ].join("\n"),
+          },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "readLocalImage").mockResolvedValue(
+    "data:image/png;base64,YmVmb3Jl",
+  );
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Proof Grid/ }));
+  await screen.findByRole("heading", { name: "Proof Grid" });
+
+  await waitFor(() => {
+    const grid = document.querySelector(".rich-media-group .rich-media-grid");
+    expect(grid).not.toBeNull();
+    expect(within(grid as HTMLElement).getByText("PNG")).toBeTruthy();
+    expect(
+      [...(grid as HTMLElement).querySelectorAll(".rich-media-badge")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["PNG", "PDF"]);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Open Audit PDF" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
 });

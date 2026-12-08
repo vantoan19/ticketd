@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { ChatMarkdown, ChatSendToChatProvider } from "./ChatMarkdown";
+import { SentLinksContext } from "./files";
 import { ChatClientContext, type ChatClient } from "./client";
 import { createMockChatClient } from "./mock-client";
 
@@ -86,5 +94,114 @@ test("renders clickable file:line chips in prose while preserving inline code an
   expect(onOpen).toHaveBeenCalledWith(
     { kind: "diff", title: "storage.rs", path: "storage.rs", line: 43 },
     chip2,
+  );
+});
+
+test("groups 2+ consecutive local media and PDF proofs into .rich-media-grid and opens preview", async () => {
+  const beforeImg = "data:image/png;base64,YmVmb3Jl";
+  const afterImg = "data:image/png;base64,YWZ0ZXI=";
+  const readLocalImage = vi
+    .fn<ChatClient["readLocalImage"]>()
+    .mockImplementation(async (_chat, path) => {
+      if (path === "art/before.png") return beforeImg;
+      if (path === "art/after.png") return afterImg;
+      throw new Error("Missing");
+    });
+  const onOpen = vi.fn();
+
+  const { container } = render(
+    <ChatClientContext value={{ ...createMockChatClient(), readLocalImage }}>
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source={[
+          "![Before](art/before.png)",
+          "![After](art/after.png)",
+          "[Release Audit](docs/audit.pdf)",
+        ].join("\n\n")}
+        onOpen={onOpen}
+      />
+    </ChatClientContext>,
+  );
+
+  const grid = container.querySelector(".rich-media-group .rich-media-grid");
+  expect(grid).not.toBeNull();
+  expect(within(grid as HTMLElement).getAllByText("PNG")).toHaveLength(2);
+  expect(within(grid as HTMLElement).getByText("PDF")).toBeTruthy();
+
+  const beforeBtn = await screen.findByRole("button", { name: "Open Before" });
+  fireEvent.click(beforeBtn);
+  expect(onOpen).toHaveBeenCalledWith(
+    {
+      kind: "image",
+      title: "before.png",
+      path: "art/before.png",
+      src: beforeImg,
+    },
+    beforeBtn,
+  );
+});
+
+test("renders standalone ticketd://ticket/ block links as WorkspaceEntityCard enriched via SentLinksContext", () => {
+  const openTicket = vi.fn();
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <TicketNavigation.Provider value={openTicket}>
+        <SentLinksContext.Provider
+          value={{
+            links: [
+              {
+                kind: "ticket",
+                id: "t-692",
+                reference: "T-UB692",
+                title: "Add dev workspace guard",
+                status: "In review",
+              },
+            ],
+            trashed: [],
+          }}
+        >
+          <ChatMarkdown
+            chatId="c1"
+            folder="/work/project"
+            source="[T-UB692](ticketd://ticket/T-UB692)"
+            onOpen={vi.fn()}
+          />
+        </SentLinksContext.Provider>
+      </TicketNavigation.Provider>
+    </ChatClientContext>,
+  );
+
+  expect(screen.getByText("Add dev workspace guard")).toBeTruthy();
+  expect(screen.getByText("In review")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  expect(openTicket).toHaveBeenCalledExactlyOnceWith("T-UB692");
+});
+
+test("renders visual and ticketd-visual fenced blocks wired to ChatSendToChatContext", () => {
+  const sendToChat = vi.fn();
+  const payload = JSON.stringify({
+    title: "Diff Summary",
+    kpis: [{ label: "Files", value: "4" }],
+    prompt: "Check the 4 modified files.",
+  });
+
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <ChatSendToChatProvider value={sendToChat}>
+        <ChatMarkdown
+          chatId="c1"
+          folder="/work/project"
+          source={["```visual", payload, "```"].join("\n")}
+          onOpen={vi.fn()}
+        />
+      </ChatSendToChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Send to Chat" }));
+  expect(sendToChat).toHaveBeenCalledExactlyOnceWith(
+    "Check the 4 modified files.",
+    "Diff Summary",
   );
 });

@@ -59,8 +59,16 @@ import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
-import { TranscriptMarkdown } from "./ChatMarkdown";
-import { ChatSentAttachment, ChatWorkspaceImage } from "./ChatTranscriptMedia";
+import {
+  ChatSendToChatProvider,
+  TranscriptMarkdown,
+  type SendToChatHandler,
+} from "./ChatMarkdown";
+import {
+  ChatSentAttachments,
+  ChatWorkspaceImages,
+} from "./ChatTranscriptMedia";
+import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 import {
   DocumentNavigation,
@@ -403,15 +411,7 @@ function UserMessage({
         {item.images &&
           item.images.length > 0 &&
           (preview ? (
-            <div className="flex max-w-full flex-col items-end gap-2">
-              {item.images.map((image) => (
-                <ChatWorkspaceImage
-                  key={image.id}
-                  image={image}
-                  onOpen={preview}
-                />
-              ))}
-            </div>
+            <ChatWorkspaceImages images={item.images} onOpen={preview} />
           ) : (
             <ImageTiles images={item.images} />
           ))}
@@ -433,29 +433,27 @@ function UserMessage({
             </div>
           </div>
         )}
-        {!!item.attachments?.length && (
-          <ul
-            className="flex max-w-full flex-wrap justify-end gap-1"
-            aria-label="Sent attachments"
-          >
-            {item.attachments.map((file) =>
-              preview && chatId ? (
-                <ChatSentAttachment
-                  key={file.id}
-                  file={file}
-                  chatId={chatId}
-                  onOpen={preview}
-                />
-              ) : (
+        {!!item.attachments?.length &&
+          (preview && chatId ? (
+            <ChatSentAttachments
+              chatId={chatId}
+              files={item.attachments}
+              onOpen={preview}
+            />
+          ) : (
+            <ul
+              className="flex max-w-full flex-wrap justify-end gap-1"
+              aria-label="Sent attachments"
+            >
+              {item.attachments.map((file) => (
                 <SentAttachment
                   key={file.id}
                   file={file}
                   exportAttachment={exportAttachment}
                 />
-              ),
-            )}
-          </ul>
-        )}
+              ))}
+            </ul>
+          ))}
         {long && (
           <Button
             variant="ghost"
@@ -2351,6 +2349,21 @@ export function Transcript({
     () => ({ chatId: chat.id, source: chat.title || harness }),
     [chat.id, chat.title, harness],
   );
+  const sendToChat = useMemo<SendToChatHandler | undefined>(() => {
+    if (readOnly || !chat.has_composer) return undefined;
+    return (prompt) => {
+      const draft = draftOf(client, chat.id);
+      if (draft.locked()) return;
+      const current = draft.snapshot().text;
+      const next = current.trim()
+        ? `${current.trimEnd()}\n\n${prompt}`
+        : prompt;
+      draft.setText(next, draft.snapshot().tokens);
+      document
+        .querySelector<HTMLTextAreaElement>(".chat-composer textarea")
+        ?.focus();
+    };
+  }, [client, chat.id, chat.has_composer, readOnly]);
   if (picked)
     return (
       <div className="chat-col" ref={connectContent}>
@@ -2418,144 +2431,151 @@ export function Transcript({
         <ChatQuoteContext.Provider value={quoteSource}>
           <ChatFilesContext.Provider value={files}>
             <SentLinksContext.Provider value={sentLinks}>
-              <UserMessageContext.Provider value={userMessages}>
-                <div className="chat-col" ref={connectContent}>
-                  {empty && !readOnly && (
-                    <p className="chat-empty">Say what you want done.</p>
-                  )}
-                  {lead}
-                  {parts.map((part) => {
-                    if (part.kind === "divider")
-                      return (
-                        <div
-                          key={part.key}
-                          className="chat-line chat-note chat-run-divider"
-                          role="separator"
-                          aria-label={part.label}
-                          data-anchor={part.key}
-                        >
-                          <RotateCcw size={16} aria-hidden />
-                          <span>{part.label}</span>
-                        </div>
-                      );
-                    if (part.kind === "started")
-                      return (
-                        <StartedLine
-                          key={part.key}
-                          by={part.by === "ticketd" ? "ticketd" : harness}
-                          finished={
-                            part.by === "ticketd" || part.subAgent !== undefined
-                          }
-                          agent={chat.sub_agents.find(
-                            (one) => one.id === part.subAgent,
-                          )}
-                          opener={part.key}
-                          onOpen={actions.showSubAgent}
-                        />
-                      );
-                    const marker = newFrom !== undefined &&
-                      (part.kind === "turn"
-                        ? part.turn.ids.includes(newFrom)
-                        : part.item.id === newFrom) && (
-                        <NewMarker key="new" markerRef={markerRef ?? null} />
-                      );
-                    return part.kind === "turn" ? (
-                      <Fragment key={part.turn.key}>
-                        {marker}
-                        <TurnView
-                          turn={part.turn}
-                          chatId={chat.id}
-                          harness={harness}
-                          readOnly={readOnly}
-                          actions={actions}
-                          live={live}
-                          searched={
-                            selectedMatch?.turn === part.turn.key
-                              ? selectedMatch
-                              : undefined
-                          }
-                        />
-                      </Fragment>
-                    ) : (
-                      <Fragment key={part.item.id}>
-                        {marker}
-                        <div
-                          className="chat-part"
-                          data-kind={part.item.kind}
-                          data-anchor={part.item.id}
-                          data-chat-jump={part.item.id}
-                          data-seen={part.item.id}
-                        >
-                          <Item
-                            item={part.item}
+              <ChatSendToChatProvider value={sendToChat}>
+                <UserMessageContext.Provider value={userMessages}>
+                  <div className="chat-col" ref={connectContent}>
+                    {empty && !readOnly && (
+                      <p className="chat-empty">Say what you want done.</p>
+                    )}
+                    {lead}
+                    {parts.map((part) => {
+                      if (part.kind === "divider")
+                        return (
+                          <div
+                            key={part.key}
+                            className="chat-line chat-note chat-run-divider"
+                            role="separator"
+                            aria-label={part.label}
+                            data-anchor={part.key}
+                          >
+                            <RotateCcw size={16} aria-hidden />
+                            <span>{part.label}</span>
+                          </div>
+                        );
+                      if (part.kind === "started")
+                        return (
+                          <StartedLine
+                            key={part.key}
+                            by={part.by === "ticketd" ? "ticketd" : harness}
+                            finished={
+                              part.by === "ticketd" ||
+                              part.subAgent !== undefined
+                            }
+                            agent={chat.sub_agents.find(
+                              (one) => one.id === part.subAgent,
+                            )}
+                            opener={part.key}
+                            onOpen={actions.showSubAgent}
+                          />
+                        );
+                      const marker = newFrom !== undefined &&
+                        (part.kind === "turn"
+                          ? part.turn.ids.includes(newFrom)
+                          : part.item.id === newFrom) && (
+                          <NewMarker key="new" markerRef={markerRef ?? null} />
+                        );
+                      return part.kind === "turn" ? (
+                        <Fragment key={part.turn.key}>
+                          {marker}
+                          <TurnView
+                            turn={part.turn}
+                            chatId={chat.id}
                             harness={harness}
                             readOnly={readOnly}
                             actions={actions}
+                            live={live}
+                            searched={
+                              selectedMatch?.turn === part.turn.key
+                                ? selectedMatch
+                                : undefined
+                            }
                           />
-                        </div>
-                      </Fragment>
-                    );
-                  })}
-                  {trail}
-                  {chat.catching_up && (
-                    <>
-                      <div
-                        className="chat-skel chat-skel-long"
-                        aria-hidden="true"
-                      />
-                      <div
-                        className="chat-skel chat-skel-short"
-                        aria-hidden="true"
-                      />
-                    </>
-                  )}
-                  {chat.catching_up ? (
-                    <WorkingLine label="Catching up…" />
-                  ) : chat.activity === "waiting" && turnOn ? (
-                    // The dock already shows the request; the slot keeps its height.
-                    chat.has_composer && asking ? (
-                      <WorkingSlot />
-                    ) : (
-                      <WorkingLine label="Waiting for you" spinner={false} />
-                    )
-                  ) : working && chat.stopping ? (
-                    <WorkingLine label="Stopping…" spinner={!stepRuns} />
-                  ) : working && chat.opening ? (
-                    <WorkingLine
-                      key="opening"
-                      label={
-                        chat.opening === "resume"
-                          ? `Resuming the ${harness} session…`
-                          : `Starting ${harness}…`
-                      }
-                      fromShown
-                    />
-                  ) : // After an unconfirmed stop the open turn row and the notice say it.
-                  working &&
-                    !parts.some(
-                      (part) => part.kind === "turn" && part.turn.unconfirmed,
-                    ) ? (
-                    <BetweenSteps running={stepRuns}>
-                      {writing ? (
-                        // Words are arriving: the one live line says so, with its own clock.
-                        <WorkingLine key="writing" label="Writing" fromShown />
-                      ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
-                        <WorkingLine
-                          label={chat.doing.label}
-                          since={chat.doing.since}
-                          items={items}
-                        />
+                        </Fragment>
                       ) : (
-                        <WorkingLine label="Working…" />
-                      )}
-                    </BetweenSteps>
-                  ) : (
-                    // While a step row holds the spinner the line's place is kept,
-                    // so the end of the transcript does not bounce between rows.
-                    working && <WorkingSlot />
-                  )}
-                </div>
-              </UserMessageContext.Provider>
+                        <Fragment key={part.item.id}>
+                          {marker}
+                          <div
+                            className="chat-part"
+                            data-kind={part.item.kind}
+                            data-anchor={part.item.id}
+                            data-chat-jump={part.item.id}
+                            data-seen={part.item.id}
+                          >
+                            <Item
+                              item={part.item}
+                              harness={harness}
+                              readOnly={readOnly}
+                              actions={actions}
+                            />
+                          </div>
+                        </Fragment>
+                      );
+                    })}
+                    {trail}
+                    {chat.catching_up && (
+                      <>
+                        <div
+                          className="chat-skel chat-skel-long"
+                          aria-hidden="true"
+                        />
+                        <div
+                          className="chat-skel chat-skel-short"
+                          aria-hidden="true"
+                        />
+                      </>
+                    )}
+                    {chat.catching_up ? (
+                      <WorkingLine label="Catching up…" />
+                    ) : chat.activity === "waiting" && turnOn ? (
+                      // The dock already shows the request; the slot keeps its height.
+                      chat.has_composer && asking ? (
+                        <WorkingSlot />
+                      ) : (
+                        <WorkingLine label="Waiting for you" spinner={false} />
+                      )
+                    ) : working && chat.stopping ? (
+                      <WorkingLine label="Stopping…" spinner={!stepRuns} />
+                    ) : working && chat.opening ? (
+                      <WorkingLine
+                        key="opening"
+                        label={
+                          chat.opening === "resume"
+                            ? `Resuming the ${harness} session…`
+                            : `Starting ${harness}…`
+                        }
+                        fromShown
+                      />
+                    ) : // After an unconfirmed stop the open turn row and the notice say it.
+                    working &&
+                      !parts.some(
+                        (part) => part.kind === "turn" && part.turn.unconfirmed,
+                      ) ? (
+                      <BetweenSteps running={stepRuns}>
+                        {writing ? (
+                          // Words are arriving: the one live line says so, with its own clock.
+                          <WorkingLine
+                            key="writing"
+                            label="Writing"
+                            fromShown
+                          />
+                        ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                          <WorkingLine
+                            label={chat.doing.label}
+                            since={chat.doing.since}
+                            items={items}
+                          />
+                        ) : (
+                          <WorkingLine label="Working…" />
+                        )}
+                      </BetweenSteps>
+                    ) : (
+                      // While a step row holds the spinner the line's place is kept,
+                      // so the end of the transcript does not bounce between rows.
+                      working && <WorkingSlot />
+                    )}
+                  </div>
+                </UserMessageContext.Provider>
+              </ChatSendToChatProvider>
             </SentLinksContext.Provider>
           </ChatFilesContext.Provider>
         </ChatQuoteContext.Provider>
