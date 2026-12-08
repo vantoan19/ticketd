@@ -381,9 +381,11 @@ function SentStage({
 function DiffStage({
   chatId,
   tab,
+  canReview,
 }: {
   chatId: string;
   tab: Extract<ChatFileTab, { kind: "diff" }>;
+  canReview: boolean;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -409,6 +411,8 @@ function DiffStage({
       ) : (
         <InlineDiffView
           diff={result.value}
+          chatId={chatId}
+          canReview={canReview}
           targetLine={tab.line}
           jumpId={tab.jumpId}
         />
@@ -487,10 +491,12 @@ export const ChatFileStage = memo(function ChatFileStage({
   chatId,
   tab,
   active = true,
+  canReview = true,
 }: {
   chatId: string;
   tab: ChatFileTab;
   active?: boolean;
+  canReview?: boolean;
 }) {
   switch (tab.kind) {
     case "attachment":
@@ -498,7 +504,14 @@ export const ChatFileStage = memo(function ChatFileStage({
     case "sent":
       return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
     case "diff":
-      return <DiffStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <DiffStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          canReview={canReview}
+        />
+      );
     case "output":
       return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
     case "background-task":

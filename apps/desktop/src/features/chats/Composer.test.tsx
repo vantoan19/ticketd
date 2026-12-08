@@ -18,6 +18,7 @@ import {
   ComposerAttachments,
   captureChatAttachment,
 } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 
 afterEach(cleanup);
 
@@ -541,4 +542,56 @@ test("in a tray, the mention menu anchors above the full tray without clipping o
   expect(chatsCss).toMatch(
     /\.chat-tray \.chat-menu\s*\{[^}]*bottom:\s*calc\(100% \+ 8px\);[^}]*left:\s*0;[^}]*z-index:\s*35;/,
   );
+});
+
+test("populates ComposerDraft with appended batched review text while preserving existing tokens and never auto-sending", () => {
+  const onSend = vi.fn(async () => {});
+  const draft = new ComposerDraft(
+    new ComposerAttachments(async (file) => captureChatAttachment(file, 1024)),
+    "#T-KQ12 check diff",
+    [
+      {
+        kind: "record",
+        start: 0,
+        end: 7,
+        text: "#T-KQ12",
+        record: {
+          kind: "ticket",
+          id: "t-kq12",
+          reference: "T-KQ12",
+          title: "Rate limit",
+          status: "Todo",
+        },
+      },
+    ],
+  );
+
+  render(
+    <Composer
+      placeholder="Message"
+      draft={draft}
+      controls={(text, hasAttachments) => ({
+        send: "send",
+        enabled: text.trim() !== "" || hasAttachments,
+      })}
+      onSend={onSend}
+    />,
+  );
+
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message",
+  });
+  const current = draft.snapshot();
+  const reviewBlock =
+    "Review comments:\n\n`src/storage.rs`\n- `src/storage.rs:43`: Avoid unwrap.";
+  act(() => {
+    draft.setText(
+      `${current.text.trimEnd()}\n\n${reviewBlock}`,
+      current.tokens,
+    );
+  });
+
+  expect(box.value).toBe(`#T-KQ12 check diff\n\n${reviewBlock}`);
+  expect(draft.snapshot().tokens).toHaveLength(1);
+  expect(onSend).not.toHaveBeenCalled();
 });

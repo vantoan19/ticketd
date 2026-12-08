@@ -19,12 +19,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
   chatState,
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
+import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -145,6 +147,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearReviewComments("chat-insp");
+  clearQuoteDrafts();
   cleanup();
   resizeListeners.clear();
   bridge.invoke.mockReset();
@@ -848,5 +852,253 @@ test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and 
   );
   expect(css).toMatch(
     /\.inspect-floating-dock \{\s*display: flex;\s*flex: none;\s*justify-content: center;/,
+  );
+});
+
+test("batched diff review comments persist across file/mode switches and Send review appends to main composer without auto-sending", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  const sendSpy = vi.spyOn(client, "send");
+  const queueSpy = vi.spyOn(client, "queue");
+  await openChat("Inspector conversation");
+
+  const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
+  composer.focus();
+  await user.keyboard("Keep existing note");
+  expect(composer.value).toBe("Keep existing note");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(inspector.querySelector(".inspect-footer")).toBeNull();
+
+  // Add comment on line 2 of src/storage.rs.
+  const storageGutter = await within(inspector).findByRole("button", {
+    name: "Add review comment on line 2",
+  });
+  await user.click(storageGutter);
+  const storageInput = within(inspector).getByRole("textbox", {
+    name: "Review comment for line 2",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(storageInput);
+  await user.keyboard("Check WAL pragma error handling.");
+  expect(storageInput.value).toBe("Check WAL pragma error handling.");
+  const addBtn = within(inspector).getByRole("button", {
+    name: "Add comment",
+  }) as HTMLButtonElement;
+  expect(addBtn.disabled).toBe(false);
+  fireEvent.click(addBtn);
+  expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
+  expect(inspector.querySelector(".diff-review-thread")).toBeTruthy();
+
+  // Batch bar renders in .inspect-footer with singular count.
+  const footer = inspector.querySelector(".inspect-footer") as HTMLElement;
+  expect(footer).toBeTruthy();
+  const batchBar = footer.querySelector(".review-batch-bar") as HTMLElement;
+  expect(batchBar).toBeTruthy();
+  expect(within(batchBar).getByText("1 review comment")).toBeTruthy();
+
+  // Switch to src/workspace.rs via file switcher and add a second comment.
+  const switcher = within(inspector).getByRole("group", {
+    name: "Changed files",
+  });
+  await user.click(
+    within(switcher).getByRole("button", { name: /workspace\.rs/ }),
+  );
+  const workspaceGutter = await within(inspector).findByRole("button", {
+    name: "Add review comment on line 1",
+  });
+  await user.click(workspaceGutter);
+  const workspaceInput = within(inspector).getByRole("textbox", {
+    name: "Review comment for line 1",
+  }) as HTMLTextAreaElement;
+  workspaceInput.focus();
+  await user.keyboard("Document workspace invariant.");
+  fireEvent.click(
+    within(inspector).getByRole("button", { name: "Add comment" }),
+  );
+  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
+
+  // Switch mode to Preview and back to Changes: both comments & footer survive.
+  await user.click(within(inspector).getByRole("tab", { name: "Preview" }));
+  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
+  await user.click(within(inspector).getByRole("tab", { name: "Changes" }));
+  await user.click(
+    within(switcher).getByRole("button", { name: /storage\.rs/ }),
+  );
+  expect(
+    await within(inspector).findByText("Check WAL pragma error handling."),
+  ).toBeTruthy();
+
+  // Send review populates main composer after blank-line separator, clears batch, focuses composer, and never auto-sends.
+  await user.click(
+    within(batchBar).getByRole("button", { name: "Send review" }),
+  );
+  expect(sendSpy).not.toHaveBeenCalled();
+  expect(queueSpy).not.toHaveBeenCalled();
+  expect(inspector.querySelector(".inspect-footer")).toBeNull();
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe(
+    [
+      "Keep existing note",
+      "",
+      "Review comments:",
+      "",
+      "`src/storage.rs`",
+      "- `src/storage.rs:2`: Check WAL pragma error handling.",
+      "",
+      "`src/workspace.rs`",
+      "- `src/workspace.rs:1`: Document workspace invariant.",
+    ].join("\n"),
+  );
+});
+
+test("Clear empties batched comments, maximized Send review focuses floating pill, and Escape closes only the open draft across modes", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  const sendSpy = vi.spyOn(client, "send");
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  // Open a draft in side-by-side mode and press Escape on Cancel button: stays in Changes inspector.
+  const gutter1 = await within(inspector).findByRole("button", {
+    name: "Add review comment on line 1",
+  });
+  await user.click(gutter1);
+  const cancelBtn = within(inspector).getByRole("button", { name: "Cancel" });
+  cancelBtn.focus();
+  fireEvent.keyDown(cancelBtn, { key: "Escape" });
+  expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(gutter1);
+  expect(
+    screen.getByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // Add a comment, then test Clear.
+  await user.click(gutter1);
+  within(inspector)
+    .getByRole("textbox", { name: "Review comment for line 1" })
+    .focus();
+  await user.keyboard("Temporary note");
+  fireEvent.click(
+    within(inspector).getByRole("button", { name: "Add comment" }),
+  );
+  expect(within(inspector).getByText("1 review comment")).toBeTruthy();
+  await user.click(within(inspector).getByRole("button", { name: "Clear" }));
+  expect(inspector.querySelector(".inspect-footer")).toBeNull();
+  expect(inspector.querySelector(".diff-review-thread")).toBeNull();
+
+  // Maximize inspector, open a draft, press Escape -> keeps maximized; then add comment and Send review -> focuses floating pill.
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const layoutEl = document.querySelector(".chat-layout")!;
+  expect(layoutEl.hasAttribute("data-inspector-maximized")).toBe(true);
+
+  await user.click(gutter1);
+  const maxDraftBox = within(inspector).getByRole("textbox", {
+    name: "Review comment for line 1",
+  });
+  fireEvent.keyDown(maxDraftBox, { key: "Escape" });
+  expect(layoutEl.hasAttribute("data-inspector-maximized")).toBe(true);
+  expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(gutter1);
+
+  await user.click(gutter1);
+  within(inspector)
+    .getByRole("textbox", { name: "Review comment for line 1" })
+    .focus();
+  await user.keyboard("Maximized review note");
+  fireEvent.click(
+    within(inspector).getByRole("button", { name: "Add comment" }),
+  );
+
+  // Verify dock sits cleanly before footer in maximized flow.
+  const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
+  const footer = inspector.querySelector(".inspect-footer") as HTMLElement;
+  expect(dock).toBeTruthy();
+  expect(footer).toBeTruthy();
+  expect(
+    dock.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  await user.click(within(footer).getByRole("button", { name: "Send review" }));
+  expect(sendSpy).not.toHaveBeenCalled();
+  const pillBox = within(dock).getByRole("textbox") as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(pillBox);
+  expect(pillBox.value).toContain("Maximized review note");
+
+  // Restore maximize and switch to compact drawer (784px): Escape on open draft keeps drawer open!
+  await user.click(
+    within(inspector).getByRole("button", { name: "Restore inspector" }),
+  );
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  const drawerGutter = await within(drawer).findByRole("button", {
+    name: "Add review comment on line 1",
+  });
+  await user.click(drawerGutter);
+  const drawerInput = within(drawer).getByRole("textbox", {
+    name: "Review comment for line 1",
+  });
+  fireEvent.keyDown(drawerInput, { key: "Escape" });
+  expect(
+    screen.getByRole("dialog", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+  expect(drawer.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(drawerGutter);
+});
+
+test("diff-review CSS and surface-role CSS enforce visual-only separation, 44px coarse hit targets, outline focus, and >= 12px dock clearance", () => {
+  const diffCss = readFileSync(
+    join(__dirname, "diff-review.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const roleCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-diff-review.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+  expect(diffCss).toContain(
+    '@import "../../components/ui/surface-roles/chats-diff-review.css";',
+  );
+  // surface-roles CSS is strictly visual-only (no layout/spacing/@media).
+  expect(roleCss).not.toMatch(
+    /(?:^|[{;])\s*(?:padding|margin|gap|display|flex|overflow|position|top|right|bottom|left|inset|width|height|min-width|max-width|min-height|max-height)(?:-[a-z-]+)?\s*:|@media/i,
+  );
+  expect(roleCss).toContain("background: var(--surface);");
+  expect(roleCss).toContain("box-shadow: var(--shadow-border-base);");
+  expect(roleCss).toContain("font-variant-numeric: tabular-nums;");
+
+  // Layout CSS enforces outline-offset: 2px, >= 12px dock clearance, scroll clearance, and 44px coarse targets.
+  expect(diffCss).toMatch(
+    /\.diff-line-add:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
+  );
+  expect(diffCss).toMatch(
+    /\.chat-inspector:has\(\.review-batch-bar\)\s*\.inspect-floating-dock\s*\{[^}]*padding-bottom:\s*12px;/,
+  );
+  expect(diffCss).toMatch(
+    /\.diff-review-scroller\[data-reviewable\]\s*\{[^}]*scroll-padding-bottom:\s*24px;/,
+  );
+  expect(diffCss).toMatch(
+    /@media \(pointer: coarse\)\s*\{[\s\S]*?\.diff-line-add\s*\{[^}]*opacity:\s*1;[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
   );
 });

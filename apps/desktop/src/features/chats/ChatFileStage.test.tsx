@@ -8,12 +8,17 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
+import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
 import { ChatClientContext, type ChatClient } from "./client";
+import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
+import { clearQuoteDrafts, quoteDraft } from "./quotes";
 import type { ChatFileTab } from "./chat-file-tabs";
 
 afterEach(() => {
+  clearReviewComments("current-chat");
+  clearQuoteDrafts();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -280,4 +285,165 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
   await waitFor(() =>
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
   );
+});
+
+test("InlineDiffView omits review gutter buttons when chatId is absent, and enables per-line drafts and threads when chatId is passed", async () => {
+  const sampleDiff = {
+    path: "src/storage.rs",
+    binary: false,
+    hunks: [
+      {
+        old_start: 41,
+        old_count: 2,
+        new_start: 41,
+        new_count: 2,
+        lines: [
+          { kind: "context" as const, text: "let conn = open()?;" },
+          { kind: "remove" as const, text: "conn.execute(old_sql);" },
+          {
+            kind: "add" as const,
+            text: "conn.execute_batch(new_sql).unwrap();",
+          },
+        ],
+      },
+    ],
+  };
+
+  const { unmount } = render(<InlineDiffView diff={sampleDiff} />);
+  expect(
+    screen.queryByRole("button", { name: /Add review comment/i }),
+  ).toBeNull();
+  unmount();
+
+  const fileDiff = vi
+    .fn<ChatClient["fileDiff"]>()
+    .mockResolvedValue(sampleDiff);
+  show(
+    {
+      key: "diff-storage",
+      kind: "diff",
+      title: "storage.rs",
+      path: "src/storage.rs",
+    },
+    { fileDiff },
+  );
+
+  const addLine42 = await screen.findByRole("button", {
+    name: "Add review comment on line 42",
+  });
+  const addRemovedLine42 = screen.getByRole("button", {
+    name: "Add review comment on line 42 (removed)",
+  });
+  expect(
+    screen.getByRole("button", { name: "Add review comment on line 41" }),
+  ).toBeTruthy();
+
+  // Open inline draft beneath line 42 (new).
+  fireEvent.click(addLine42);
+  const draft = document.querySelector<HTMLElement>(".diff-comment-draft")!;
+  expect(draft).toBeTruthy();
+  const textarea = screen.getByRole("textbox", {
+    name: "Review comment for line 42",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(textarea);
+
+  const addButton = screen.getByRole("button", {
+    name: "Add comment",
+  }) as HTMLButtonElement;
+  expect(addButton.disabled).toBe(true);
+
+  fireEvent.change(textarea, {
+    target: { value: "Return the SQLite error with context." },
+  });
+  expect(addButton.disabled).toBe(false);
+  fireEvent.click(addButton);
+
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(addLine42);
+
+  const thread = document.querySelector<HTMLElement>(".diff-review-thread")!;
+  expect(thread).toBeTruthy();
+  expect(thread.textContent).toContain("Return the SQLite error with context.");
+
+  // Also add a comment on the removed line 42, then remove only the first comment.
+  fireEvent.click(addRemovedLine42);
+  const removedTextarea = screen.getByRole("textbox", {
+    name: "Review comment for line 42 (removed)",
+  });
+  fireEvent.change(removedTextarea, {
+    target: { value: "Confirm old_sql is unused." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+  const threads = document.querySelectorAll(".diff-review-thread");
+  expect(threads).toHaveLength(2);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove review comment on line 42" }),
+  );
+  expect(document.querySelectorAll(".diff-review-thread")).toHaveLength(1);
+  expect(
+    screen.queryByText("Return the SQLite error with context."),
+  ).toBeNull();
+  expect(screen.getByText("Confirm old_sql is unused.")).toBeTruthy();
+});
+
+test("InlineDiffView supports one-click Quote in composer without typing a comment and isolates Escape to the draft", async () => {
+  const parentKeyDown = vi.fn();
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/app.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 8,
+        old_count: 1,
+        new_start: 8,
+        new_count: 2,
+        lines: [
+          { kind: "context" as const, text: "export function boot() {" },
+          { kind: "add" as const, text: "  return initSqlite();" },
+        ],
+      },
+    ],
+  });
+
+  render(
+    <div onKeyDown={parentKeyDown}>
+      <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+        <ChatFileStage
+          chatId="current-chat"
+          tab={{
+            key: "diff-app",
+            kind: "diff",
+            title: "app.ts",
+            path: "src/app.ts",
+          }}
+        />
+      </ChatClientContext>
+    </div>,
+  );
+
+  const addLine9 = await screen.findByRole("button", {
+    name: "Add review comment on line 9",
+  });
+  fireEvent.click(addLine9);
+
+  // Escape inside .diff-comment-draft dismisses only the draft and restores focus to +.
+  const textarea = screen.getByRole("textbox", {
+    name: "Review comment for line 9",
+  });
+  fireEvent.keyDown(textarea, { key: "Escape" });
+  expect(parentKeyDown).not.toHaveBeenCalled();
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(addLine9);
+
+  // One-click Quote in composer works even with an empty draft body.
+  fireEvent.click(addLine9);
+  fireEvent.click(screen.getByRole("button", { name: "Quote in composer" }));
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(quoteDraft("current-chat")).toHaveLength(1);
+  expect(quoteDraft("current-chat")[0]).toMatchObject({
+    source: "src/app.ts:9",
+    text: "  return initSqlite();",
+    record: null,
+  });
 });

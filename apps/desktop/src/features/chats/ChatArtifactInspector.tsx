@@ -10,6 +10,7 @@ import {
 } from "react";
 import { ArrowLeft, Maximize2, Minimize2, X } from "lucide-react";
 import { Tabs } from "radix-ui";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -19,6 +20,12 @@ import {
   FloatingComposerPill,
   type InspectorComposerBridgeStore,
 } from "@/features/chats/ChatFloatingComposer";
+import {
+  clearReviewComments,
+  formatDiffReviewMessage,
+  useDiffReviewComments,
+} from "@/features/chats/diff-review-drafts";
+import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
   focusChatFilePreview,
@@ -27,10 +34,11 @@ import {
   type ChatFileTarget,
   type InspectMode,
 } from "@/features/chats/chat-file-tabs";
-import type { ChatSnapshot } from "@/features/chats/client";
+import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import "./diff-review.css";
 
 export type BesideTicketProps = {
   reference: string;
@@ -94,6 +102,36 @@ function InspectorSwitcher({
   );
 }
 
+function ReviewBatchBar({
+  count,
+  onClear,
+  onSend,
+}: {
+  count: number;
+  onClear: () => void;
+  onSend: () => void;
+}) {
+  return (
+    <div
+      className="review-batch-bar"
+      role="region"
+      aria-label="Pending review comments"
+    >
+      <span className="review-batch-count">
+        {count} review {count === 1 ? "comment" : "comments"}
+      </span>
+      <div className="review-batch-actions">
+        <Button type="button" variant="ghost" size="sm" onClick={onClear}>
+          Clear
+        </Button>
+        <Button type="button" variant="default" size="sm" onClick={onSend}>
+          Send review
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ChatArtifactInspector({
   snapshot,
   store,
@@ -127,7 +165,10 @@ export function ChatArtifactInspector({
   onToggleMaximize: () => void;
   onClose: () => void;
 }) {
+  const client = useChatClient();
   const { chat, items } = snapshot;
+  const canReview = chat.has_composer && chat.retention !== "trashed";
+  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
   const {
     open: openTabs,
     active,
@@ -421,6 +462,38 @@ export function ChatArtifactInspector({
     }
   };
 
+  const handleSendReview = () => {
+    const formatted = formatDiffReviewMessage(reviewComments);
+    if (!formatted) return;
+    const draft = draftOf(client, chat.id);
+    const current = draft.snapshot();
+    const trimmedBefore = current.text.trimEnd();
+    const nextText = trimmedBefore
+      ? `${trimmedBefore}\n\n${formatted}`
+      : formatted;
+    const nextTokens = trimmedBefore ? current.tokens : [];
+    if (!draft.setText(nextText, nextTokens)) return;
+    clearReviewComments(chat.id);
+    const target = showFloatingComposer
+      ? inspectorRoot?.querySelector<HTMLTextAreaElement>(
+          ".floating-composer-pill textarea",
+        )
+      : inspectorRoot
+          ?.closest(".chat-layout")
+          ?.querySelector<HTMLTextAreaElement>(
+            ".chat-pane form.chat-composer textarea",
+          );
+    if (target && !target.closest("[inert], [hidden]")) {
+      target.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (document.activeElement === target) {
+          target.setSelectionRange(target.value.length, target.value.length);
+        }
+      });
+    }
+  };
+  const hasReviewBar = canReview && reviewComments.length > 0;
+
   return (
     <div className="chat-inspector" ref={setInspectorRoot}>
       <div className="detail-header inspect-header">
@@ -538,6 +611,7 @@ export function ChatArtifactInspector({
                     chatId={chat.id}
                     tab={tab}
                     active={isStageActive}
+                    canReview={canReview}
                   />
                 </div>
               );
@@ -556,7 +630,18 @@ export function ChatArtifactInspector({
           </OverlayBoundary>
         </div>
       )}
-      {footer && <div className="inspect-footer">{footer}</div>}
+      {(hasReviewBar || footer) && (
+        <div className="inspect-footer">
+          {hasReviewBar && (
+            <ReviewBatchBar
+              count={reviewComments.length}
+              onClear={() => clearReviewComments(chat.id)}
+              onSend={handleSendReview}
+            />
+          )}
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

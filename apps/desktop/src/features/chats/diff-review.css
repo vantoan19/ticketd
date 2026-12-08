@@ -1,0 +1,185 @@
+@import "../../components/ui/surface-roles/chats-diff-review.css";
+
+.diff-review-scroller {
+  container-type: inline-size;
+}
+
+.diff-review-scroller[data-reviewable] {
+  scroll-padding-bottom: 24px;
+}
+
+.diff-review-body-wrap {
+  min-width: 100%;
+  width: max-content;
+}
+
+.diff-review-scroller[data-reviewable] .diff-review-body-wrap {
+  padding-bottom: 24px;
+}
+
+.diff-file-header,
+.diff-hunk-header,
+.diff-no-newline {
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.diff-line-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 100%;
+}
+
+.diff-line-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+
+.diff-line-add:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.diff-line-code {
+  flex: 1 0 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.diff-line-slot {
+  position: sticky;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100cqi - 24px));
+  max-width: calc(100cqi - 24px);
+  margin: 6px 0 8px;
+  white-space: normal;
+}
+
+.diff-comment-draft {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.diff-comment-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+}
+
+.diff-comment-draft-body {
+  padding: 8px 12px;
+}
+
+.diff-comment-draft-input {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.diff-comment-draft-input:focus-visible {
+  outline: 1px solid var(--input-focus);
+  outline-offset: 2px;
+}
+
+.diff-comment-draft-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.diff-comment-draft-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.diff-review-thread {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.diff-review-comment {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 10px 12px;
+}
+
+.diff-review-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.diff-review-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+
+.review-batch-count {
+  white-space: nowrap;
+}
+
+.review-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.chat-inspector:has(.review-batch-bar) .inspect-floating-dock {
+  padding-bottom: 12px;
+}
+
+@media (pointer: coarse) {
+  .diff-line-row {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .diff-line-add {
+    opacity: 1;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .diff-review-comment-head button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .diff-comment-draft-footer button,
+  .review-batch-bar button {
+    min-height: 44px;
+  }
+}

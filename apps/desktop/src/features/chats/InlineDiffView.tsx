@@ -1,9 +1,29 @@
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { Plus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   highlightedCode,
   useSyntaxHighlighting,
 } from "@/features/markdown/use-syntax-highlighting";
 import type { ChatFileDiff } from "./client";
+import {
+  addReviewComment,
+  removeReviewComment,
+  useDiffReviewComments,
+  type DiffReviewComment,
+  type DiffReviewSide,
+} from "./diff-review-drafts";
+import { addQuote } from "./quotes";
+import "./diff-review.css";
 
 const prefix = { context: " ", add: "+", remove: "-" } as const;
 const languages = new Map([
@@ -21,17 +41,206 @@ const languages = new Map([
   ["svg", "xml"],
 ]);
 
+type OpenDraft = {
+  hunkIndex: number;
+  lineIndex: number;
+  line: number;
+  side: DiffReviewSide;
+  lineText: string;
+};
+
+function lineLocationLabel(line: number, side: DiffReviewSide) {
+  return side === "old" ? `Line ${line} (removed)` : `Line ${line}`;
+}
+
+function DiffLineAnnotations({
+  chatId,
+  path,
+  displayLine,
+  lineComments,
+  openDraft,
+  draftBody,
+  draftInputRef,
+  onChangeBody,
+  onCommit,
+  onDismiss,
+  onQuote,
+}: {
+  chatId: string;
+  path: string;
+  displayLine: number | undefined;
+  lineComments: readonly DiffReviewComment[] | undefined;
+  openDraft: OpenDraft | null;
+  draftBody: string;
+  draftInputRef: RefObject<HTMLTextAreaElement | null>;
+  onChangeBody: (value: string) => void;
+  onCommit: () => void;
+  onDismiss: () => void;
+  onQuote: () => void;
+}) {
+  if ((!lineComments || lineComments.length === 0) && !openDraft) return null;
+  const draftInputLabel = openDraft
+    ? openDraft.side === "old"
+      ? `Review comment for line ${openDraft.line} (removed)`
+      : `Review comment for line ${openDraft.line}`
+    : "";
+
+  return (
+    <div className="diff-line-slot">
+      {lineComments && lineComments.length > 0 && (
+        <div
+          className="diff-review-thread"
+          role="group"
+          aria-label={`Review comments on line ${displayLine}`}
+        >
+          {lineComments.map((comment) => (
+            <div key={comment.id} className="diff-review-comment">
+              <div className="diff-review-comment-head">
+                <span className="diff-review-meta">
+                  {lineLocationLabel(comment.line, comment.side)}
+                </span>
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label={
+                    comment.side === "old"
+                      ? `Remove review comment on line ${comment.line} (removed)`
+                      : `Remove review comment on line ${comment.line}`
+                  }
+                  onClick={() => removeReviewComment(chatId, comment.id)}
+                >
+                  <X aria-hidden />
+                </IconButton>
+              </div>
+              <p className="diff-review-body">{comment.body}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {openDraft && (
+        <form
+          className="diff-comment-draft"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onCommit();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
+              onDismiss();
+            }
+          }}
+        >
+          <div className="diff-comment-draft-head">
+            <span>{lineLocationLabel(openDraft.line, openDraft.side)}</span>
+          </div>
+          <div className="diff-comment-draft-body">
+            <textarea
+              ref={draftInputRef}
+              className="diff-comment-draft-input"
+              rows={2}
+              aria-label={draftInputLabel}
+              placeholder="Write a review comment…"
+              value={draftBody}
+              onChange={(event) => onChangeBody(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey) &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  onCommit();
+                }
+              }}
+            />
+          </div>
+          <div className="diff-comment-draft-footer">
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={() => {
+                addQuote(chatId, {
+                  source: `${path}:${openDraft.line}`,
+                  text: openDraft.lineText,
+                  record: null,
+                });
+                onQuote();
+              }}
+            >
+              Quote in composer
+            </Button>
+            <div className="diff-comment-draft-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={onDismiss}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="default"
+                size="compact"
+                disabled={!draftBody.trim()}
+              >
+                Add comment
+              </Button>
+            </div>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** The host computed the patch. Display its exact text, including its hunk boundaries. */
 export function InlineDiffView({
   diff,
+  chatId,
+  canReview = true,
   targetLine,
   jumpId,
 }: {
   diff: ChatFileDiff;
+  chatId?: string | undefined;
+  canReview?: boolean | undefined;
   targetLine?: number | undefined;
   jumpId?: number | undefined;
 }) {
+  const reviewEnabled = Boolean(chatId) && canReview;
   const containerRef = useRef<HTMLDivElement>(null);
+  const draftInputRef = useRef<HTMLTextAreaElement>(null);
+  const gutterRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [draft, setDraft] = useState<OpenDraft | null>(null);
+  const [draftBody, setDraftBody] = useState("");
+  const scopeKey = `${chatId ?? ""}\0${diff.path}`;
+  const [trackedScope, setTrackedScope] = useState(scopeKey);
+  if (trackedScope !== scopeKey) {
+    setTrackedScope(scopeKey);
+    if (draft !== null) setDraft(null);
+    if (draftBody !== "") setDraftBody("");
+  }
+
+  const comments = useDiffReviewComments(reviewEnabled ? chatId : undefined);
+  const commentsByLine = useMemo(() => {
+    if (!reviewEnabled || comments.length === 0) return null;
+    const map = new Map<string, DiffReviewComment[]>();
+    for (const comment of comments) {
+      if (comment.path !== diff.path) continue;
+      const key = `${comment.side}:${comment.line}`;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(comment);
+      else map.set(key, [comment]);
+    }
+    return map.size > 0 ? map : null;
+  }, [comments, diff.path, reviewEnabled]);
+
   const extension =
     diff.path.split("/").at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
   const language = languages.get(extension) ?? extension;
@@ -61,7 +270,8 @@ export function InlineDiffView({
         const oldLine = line.kind !== "add" ? oldCursor++ : undefined;
         const newLine = line.kind !== "remove" ? newCursor++ : undefined;
         const displayLine = line.kind === "remove" ? oldLine : newLine;
-        return { line, oldLine, newLine, displayLine };
+        const side: DiffReviewSide = line.kind === "remove" ? "old" : "new";
+        return { line, oldLine, newLine, displayLine, side };
       });
     });
     let match: { hunk: number; line: number } | undefined;
@@ -98,6 +308,36 @@ export function InlineDiffView({
       containerRef.current?.querySelector<HTMLElement>("[data-target-line]");
     el?.scrollIntoView?.({ block: "center" });
   }, [diff, targetLine, jumpId]);
+
+  const openDraftKey = draft ? `${draft.hunkIndex}:${draft.lineIndex}` : null;
+  useLayoutEffect(() => {
+    if (!openDraftKey) return;
+    draftInputRef.current?.focus({ preventScroll: true });
+  }, [openDraftKey]);
+
+  const dismissDraft = (restoreFocus: boolean) => {
+    const key = draft ? `${draft.hunkIndex}:${draft.lineIndex}` : null;
+    setDraft(null);
+    setDraftBody("");
+    if (restoreFocus && key) {
+      gutterRefs.current.get(key)?.focus({ preventScroll: true });
+    }
+  };
+
+  const commitDraft = () => {
+    if (!chatId || !draft) return;
+    const body = draftBody.trim();
+    if (!body) return;
+    addReviewComment(chatId, {
+      path: diff.path,
+      line: draft.line,
+      side: draft.side,
+      lineText: draft.lineText,
+      body,
+    });
+    dismissDraft(true);
+  };
+
   if (diff.baseline_missing)
     return (
       <p className="p-4 text-muted-foreground">
@@ -113,44 +353,111 @@ export function InlineDiffView({
   return (
     <div
       ref={containerRef}
-      className="min-h-0 min-w-0 flex-1 overflow-auto"
+      className="diff-review-scroller min-h-0 min-w-0 flex-1 overflow-auto"
+      data-reviewable={reviewEnabled ? "" : undefined}
       role="region"
       aria-label={`Unified diff for ${diff.path}`}
       tabIndex={0}
     >
-      <pre className="chat-unified-diff min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
-        <span className="block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</span>
-        <span className="block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</span>
+      <div className="chat-unified-diff diff-review-body-wrap min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
+        <div className="diff-file-header block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</div>
+        <div className="diff-file-header block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</div>
         {diff.hunks.map((hunk, index) => (
           <Fragment key={index}>
-            <span className="block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</span>
+            <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
             {hunk.lines.map((line, lineIndex) => {
               const info = numberedHunks.mapped[index]?.[lineIndex];
               const isTarget =
                 numberedHunks.match?.hunk === index &&
                 numberedHunks.match?.line === lineIndex;
+              const rowKey = `${index}:${lineIndex}`;
+              const displayLine = info?.displayLine;
+              const side = info?.side ?? "new";
+              const isDraftOpen =
+                draft?.hunkIndex === index && draft?.lineIndex === lineIndex;
+              const lineComments =
+                displayLine !== undefined
+                  ? commentsByLine?.get(`${side}:${displayLine}`)
+                  : undefined;
+              const gutterLabel =
+                displayLine !== undefined
+                  ? side === "old"
+                    ? `Add review comment on line ${displayLine} (removed)`
+                    : `Add review comment on line ${displayLine}`
+                  : "";
+
               return (
                 <Fragment key={lineIndex}>
-                  <span
-                    data-kind={line.kind}
-                    data-line={info?.displayLine}
-                    data-target-line={isTarget ? "" : undefined}
-                    className="block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground) data-[target-line]:bg-accent"
+                  <div
+                    className="diff-line-row"
+                    data-comment-open={isDraftOpen ? "" : undefined}
                   >
-                    {prefix[line.kind]}
-                    {tokens?.[index]?.[lineIndex] ?? line.text}
-                  </span>
-                  {line.no_newline && (
-                    <span className="block text-muted-foreground">
-                      {"\\ No newline at end of file"}
+                    {reviewEnabled && displayLine !== undefined && (
+                      <button
+                        ref={(node) => {
+                          if (node) gutterRefs.current.set(rowKey, node);
+                          else gutterRefs.current.delete(rowKey);
+                        }}
+                        type="button"
+                        className="diff-line-add"
+                        aria-label={gutterLabel}
+                        aria-expanded={isDraftOpen}
+                        onClick={() => {
+                          if (isDraftOpen) {
+                            draftInputRef.current?.focus({
+                              preventScroll: true,
+                            });
+                            return;
+                          }
+                          setDraft({
+                            hunkIndex: index,
+                            lineIndex,
+                            line: displayLine,
+                            side,
+                            lineText: line.text,
+                          });
+                          setDraftBody("");
+                        }}
+                      >
+                        <Plus size={12} aria-hidden />
+                      </button>
+                    )}
+                    <span
+                      data-kind={line.kind}
+                      data-line={displayLine}
+                      data-target-line={isTarget ? "" : undefined}
+                      className="diff-line-code block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground) data-[target-line]:bg-accent"
+                    >
+                      {prefix[line.kind]}
+                      {tokens?.[index]?.[lineIndex] ?? line.text}
                     </span>
+                  </div>
+                  {line.no_newline && (
+                    <div className="diff-no-newline block text-muted-foreground">
+                      {"\\ No newline at end of file"}
+                    </div>
+                  )}
+                  {chatId && reviewEnabled && (
+                    <DiffLineAnnotations
+                      chatId={chatId}
+                      path={diff.path}
+                      displayLine={displayLine}
+                      lineComments={lineComments}
+                      openDraft={isDraftOpen ? draft : null}
+                      draftBody={draftBody}
+                      draftInputRef={draftInputRef}
+                      onChangeBody={setDraftBody}
+                      onCommit={commitDraft}
+                      onDismiss={() => dismissDraft(true)}
+                      onQuote={() => dismissDraft(true)}
+                    />
                   )}
                 </Fragment>
               );
             })}
           </Fragment>
         ))}
-      </pre>
+      </div>
     </div>
   );
 }
