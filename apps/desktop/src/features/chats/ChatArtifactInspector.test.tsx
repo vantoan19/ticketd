@@ -1613,7 +1613,7 @@ test("compact drawer Send review closes drawer and moves focus to un-inert main 
   expect(mainComposer.value).toContain("Extract helper");
 });
 
-test("unfocused Escape on document.body cascades from maximized inspector to docked inspector to Chat details without stealing outside inputs", async () => {
+test("unfocused Escape on document.body or outer shell landmark cascades from maximized inspector to docked inspector to Chat details without stealing outside inputs", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { layout } = await openChat("Inspector conversation");
@@ -1643,7 +1643,9 @@ test("unfocused Escape on document.body cascades from maximized inspector to doc
     outsideInput.remove();
   }
 
-  fireEvent.keyDown(document.body, { key: "Escape" });
+  // Simulate outer shell container (<main class="content-panel" tabIndex={-1}>) holding focus in WebKit.
+  const outerShell = layout!.parentElement!;
+  fireEvent.keyDown(outerShell, { key: "Escape" });
   expect(layout!.hasAttribute("data-inspector-maximized")).toBe(false);
   expect(
     await screen.findByRole("complementary", { name: "Artifact inspector" }),

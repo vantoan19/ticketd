@@ -2178,14 +2178,9 @@ export function ChatDetail({
         return;
       }
       const target = event.target instanceof Node ? event.target : null;
-      if (target && layout.current?.contains(target)) return;
-      if (
-        target &&
-        target !== document.body &&
-        target !== document.documentElement
-      ) {
-        return;
-      }
+      const root = layout.current;
+      if (!root || root.contains(target)) return;
+      if (target && !target.contains(root)) return;
       event.preventDefault();
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
