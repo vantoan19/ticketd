@@ -1,6 +1,11 @@
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
+  FileLineText,
+  InlineCodeChip,
+  type FileLineOpenHandler,
+} from "@/features/markdown/MarkdownDocument";
+import {
   Fragment,
   createContext,
   memo,
@@ -16,12 +21,14 @@ import {
   type Ref,
 } from "react";
 import {
+  AlertCircle,
   ArrowDown,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
   Download,
+  ExternalLink,
   Eye,
   FilePlus2,
   FileText,
@@ -30,6 +37,7 @@ import {
   LoaderCircle,
   MessageSquareText,
   Pencil,
+  Quote,
   CornerDownRight,
   RotateCcw,
   Search,
@@ -40,6 +48,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { workspaceClient } from "@/lib/api/workspace";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
@@ -61,6 +70,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   useChatClient,
   type ChatAttachment,
+  type ChatFileDiff,
   type ChatState,
   type RecordChange,
   type Step,
@@ -71,6 +81,8 @@ import {
   type SubAgent,
   type ViewResponse,
 } from "@/features/chats/client";
+import { InlineDiffView } from "@/features/chats/InlineDiffView";
+import { useTranscriptDetail } from "@/features/chats/transcript-detail";
 import { NoteCaption } from "@/features/chats/SubAgentNotices";
 import {
   FilesSummary,
@@ -107,6 +119,7 @@ import {
   ChatFilesContext,
   SentLinksContext,
   scopeIsPath,
+  splitStepPath,
 } from "@/features/chats/files";
 import { sentParts } from "@/features/chats/composer-mentions";
 import { inView, useKeptOpen } from "@/features/chats/use-kept-open";
@@ -118,6 +131,7 @@ import { TicketNavigation } from "@/features/tickets/navigation";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import { ImageTiles } from "@/features/chats/ImageTiles";
 import { OutputBox } from "@/features/chats/OutputBox";
+import { addQuote } from "@/features/chats/quotes";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
 import {
@@ -135,7 +149,11 @@ import {
   ChatSearchContext,
   useChatSearchMarks,
 } from "@/features/chats/use-chat-search";
-import type { ChatSearchMatch } from "@/features/chats/chat-transcript-tools";
+import {
+  isContextInjectionStep,
+  visibleStepCount,
+  type ChatSearchMatch,
+} from "@/features/chats/chat-transcript-tools";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
 import {
   InSubAgent,
@@ -226,9 +244,49 @@ function SentMention({
   );
 }
 
+function SentPlainText({
+  text,
+  onOpen,
+}: {
+  text: string;
+  onOpen?: FileLineOpenHandler | undefined;
+}) {
+  const segments = text.split(/(`[^`\n]+`)/g);
+  return (
+    <>
+      {segments.map((segment, index) => {
+        if (
+          segment.length >= 3 &&
+          segment.startsWith("`") &&
+          segment.endsWith("`")
+        ) {
+          return (
+            <InlineCodeChip
+              key={index}
+              text={segment.slice(1, -1)}
+              onOpen={onOpen}
+            />
+          );
+        }
+        return <FileLineText key={index} text={segment} onOpen={onOpen} />;
+      })}
+    </>
+  );
+}
+
 /** A sent message's own words: its quotes as quotes, its mentions as links. */
 function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
+  const { preview, open } = useContext(ChatFilesContext);
+  const openFileLine = useCallback<FileLineOpenHandler>(
+    (path, _line, opener) => {
+      const title = path.split(/[/\\]/).at(-1) || path;
+      if (preview) preview({ kind: "diff", title, path }, opener);
+      else if (open) void open(path);
+    },
+    [preview, open],
+  );
+  const fileLineHandler = preview || open ? openFileLine : undefined;
   const { quotes, parts } = sentParts(text, links);
   return (
     <>
@@ -247,7 +305,11 @@ function SentText({ text }: { text: string }) {
             trashed={trashed.includes(part.record.id)}
           />
         ) : (
-          <Fragment key={index}>{part.text}</Fragment>
+          <SentPlainText
+            key={index}
+            text={part.text}
+            onOpen={fileLineHandler}
+          />
         ),
       )}
     </>
@@ -329,7 +391,7 @@ function UserMessage({
   useLayoutEffect(() => {
     const box = text.current;
     if (!box || more) return;
-    const measure = () => setLong(renderedLines(box) > 4);
+    const measure = () => setLong(renderedLines(box) > 3);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -446,6 +508,11 @@ const Response = memo(function Response({
  * after the turn, shown on hover or focus without taking space (coarse pointers
  * keep them in a row). A progress note has none.
  */
+const ChatQuoteContext = createContext<{
+  chatId: string;
+  source: string;
+} | null>(null);
+
 function ReplyActions({
   item,
   readOnly,
@@ -455,9 +522,10 @@ function ReplyActions({
   readOnly: boolean;
   actions: TranscriptActions;
 }) {
+  const quoteTarget = useContext(ChatQuoteContext);
   if (item.state !== "complete") return null;
   return (
-    <div className="chat-turn-actions">
+    <div className="chat-turn-actions turn-actions-bar">
       <CopyButton text={item.text} label="Copy response" />
       {!readOnly && (
         <Button
@@ -466,6 +534,21 @@ function ReplyActions({
           onClick={() => actions.saveAsDocument(item)}
         >
           <FilePlus2 aria-hidden /> Save as Document
+        </Button>
+      )}
+      {!readOnly && quoteTarget && (
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() =>
+            addQuote(quoteTarget.chatId, {
+              source: quoteTarget.source,
+              text: item.text.trim(),
+              record: null,
+            })
+          }
+        >
+          <Quote aria-hidden /> Quote
         </Button>
       )}
     </div>
@@ -516,7 +599,19 @@ const opensFiles = (step: ViewStep) =>
   step.kind === "edit" ||
   step.kind === "create";
 
-/** An opened step shows its command or targets alongside any tool output. */
+function webCitationHost(text: string): string | null {
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.hostname.replace(/^www\./, "") || text;
+  } catch {
+    return null;
+  }
+}
+
+/** An opened step shows its command, diff hunk, web citations, or targets alongside any tool output. */
 function StepDetail({
   id,
   step,
@@ -526,11 +621,17 @@ function StepDetail({
   step: ViewStep;
   harness: string;
 }) {
+  const client = useChatClient();
   const targets = step.targets ?? [];
   const words = stepWords(step);
   // Opened, a command shows exactly what ran.
   const command = step.kind === "run" ? step.command : undefined;
-  const { folder, output: readOutput, preview } = useContext(ChatFilesContext);
+  const {
+    chatId,
+    folder,
+    output: readOutput,
+    preview,
+  } = useContext(ChatFilesContext);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
   const diff = step.kind === "edit" || step.kind === "create";
@@ -540,6 +641,11 @@ function StepDetail({
   // A step carries only its output's end; opened, it reads the whole of it.
   const toolId = step.full_output?.tool_id;
   const [whole, setWhole] = useState<{ toolId: string; text: string }>();
+  const primaryDiffPath = diff ? targets[0]?.text : undefined;
+  const [diffPreview, setDiffPreview] = useState<{
+    path: string;
+    diff: ChatFileDiff;
+  }>();
   useEffect(() => {
     if (!toolId || !readOutput) return;
     let current = true;
@@ -552,6 +658,26 @@ function StepDetail({
       current = false;
     };
   }, [toolId, readOutput]);
+  useEffect(() => {
+    if (!chatId || !preview || !primaryDiffPath) return;
+    let current = true;
+    client.fileDiff(chatId, primaryDiffPath, step.toolId).then(
+      (loaded) =>
+        current && setDiffPreview({ path: primaryDiffPath, diff: loaded }),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, chatId, preview, primaryDiffPath, step.toolId]);
+  const loadedDiff =
+    diffPreview &&
+    diffPreview.path === primaryDiffPath &&
+    !diffPreview.diff.baseline_missing &&
+    !diffPreview.diff.binary &&
+    diffPreview.diff.hunks.length > 0
+      ? diffPreview.diff
+      : null;
   const output = whole && whole.toolId === toolId ? whole.text : step.output;
   // A command says where it ran: its own folder, or the Chat's.
   const detail =
@@ -582,8 +708,75 @@ function StepDetail({
               ))
           }
         />
+      ) : step.kind === "web" && targets.length > 0 ? (
+        <div className="web-sources-strip" role="list" aria-label="Sources">
+          {targets.map((target, index) => {
+            const host = webCitationHost(target.text);
+            const label = target.scope || host || target.text;
+            if (host) {
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  role="listitem"
+                  className="web-source-pill"
+                  onClick={() => {
+                    if (target.text.startsWith("https://")) {
+                      void workspaceClient
+                        .openLink(target.text)
+                        .catch(() => {});
+                    }
+                  }}
+                >
+                  <ExternalLink size={12} aria-hidden />
+                  <span>{label}</span>
+                  <span className="web-source-domain">{host}</span>
+                </button>
+              );
+            }
+            return (
+              <span key={index} role="listitem" className="web-source-pill">
+                <Globe size={12} aria-hidden />
+                <span>{label}</span>
+                {target.scope && target.scope !== label && (
+                  <span className="web-source-domain">{target.scope}</span>
+                )}
+              </span>
+            );
+          })}
+        </div>
       ) : (
         <>
+          {loadedDiff && primaryDiffPath && preview && (
+            <div className="step-detail-box">
+              <div className="step-detail-head">
+                <span className="step-detail-path">{primaryDiffPath}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={(event) =>
+                    preview(
+                      {
+                        kind: "diff",
+                        title: splitStepPath(primaryDiffPath).name,
+                        path: primaryDiffPath,
+                        ...(step.toolId !== undefined && {
+                          toolId: step.toolId,
+                        }),
+                      },
+                      event.currentTarget,
+                    )
+                  }
+                >
+                  Open full diff →
+                </Button>
+              </div>
+              <div className="step-inline-diff">
+                <InlineDiffView diff={loadedDiff} />
+              </div>
+            </div>
+          )}
           {step.explored ? (
             <ul>
               {step.explored.files.map((target, index) => (
@@ -747,15 +940,25 @@ export const StepRow = memo(function StepRow({
   const task = useStepTask(
     step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
   );
-  const { preview: openFile } = useContext(ChatFilesContext);
+  const { chatId, preview: openFile } = useContext(ChatFilesContext);
   const detail =
     !task &&
     (Boolean(step.explored) ||
       (step.kind === "run" && Boolean(step.command)) ||
+      (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
       Boolean(step.output) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
       Boolean(words.detail || step.result || step.truncated));
+  const diffExpandable =
+    !task &&
+    !detail &&
+    Boolean(
+      openFile &&
+      chatId &&
+      (step.kind === "edit" || step.kind === "create") &&
+      (step.targets?.length ?? 0) > 0,
+    );
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
@@ -900,6 +1103,25 @@ export const StepRow = memo(function StepRow({
       aria-describedby={decision ? described : undefined}
     >
       {line}
+      {diffExpandable && (
+        <button
+          type="button"
+          className="chat-step-inline-toggle"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          aria-label={`Preview ${words.label}`}
+          onClick={(event) => {
+            reading.keep(event.currentTarget);
+            setOpen(!open);
+          }}
+        >
+          {open ? (
+            <ChevronDown size={14} className="chat-chevron" aria-hidden />
+          ) : (
+            <ChevronRight size={14} className="chat-chevron" aria-hidden />
+          )}
+        </button>
+      )}
     </div>
   );
   return (
@@ -912,7 +1134,9 @@ export const StepRow = memo(function StepRow({
           {failure}
         </p>
       )}
-      {open && <StepDetail id={id} step={step} harness={harness} />}
+      {open && (detail || diffExpandable) && (
+        <StepDetail id={id} step={step} harness={harness} />
+      )}
     </>
   );
 });
@@ -976,7 +1200,7 @@ function RecordStep({
       break;
   }
   return (
-    <div className="chat-steps" data-anchor={anchor}>
+    <div className="chat-steps" data-anchor={anchor} data-chat-search={anchor}>
       <RowLine icon={icon}>{words}</RowLine>
     </div>
   );
@@ -999,7 +1223,11 @@ function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
 /** An answered question or an expired request, in regular weight with no fill. */
 function Receipt({ item }: { item: ItemOf<"request"> }) {
   return (
-    <div className="chat-steps chat-receipt" data-anchor={`receipt:${item.id}`}>
+    <div
+      className="chat-steps chat-receipt"
+      data-anchor={`receipt:${item.id}`}
+      data-chat-search={`receipt:${item.id}`}
+    >
       <RowLine
         icon={
           item.state === "expired" ? <Clock size={16} /> : <Check size={16} />
@@ -1043,6 +1271,15 @@ function Warnings({
   const [open, setOpen] = useState(false);
   const reading = useReading();
   const id = useId();
+  const search = useContext(ChatSearchContext);
+  const warningsAnchor = items[0] ? `warnings:${items[0].id}` : undefined;
+  const shown =
+    open ||
+    Boolean(
+      search?.active &&
+      (search.active.anchor === warningsAnchor ||
+        items.some((item) => item.id === search.active?.anchor)),
+    );
   const n = items.length;
   return (
     <>
@@ -1053,8 +1290,9 @@ function Warnings({
           "warnings",
           items.map((item) => item.id),
         )}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        data-chat-search={warningsAnchor}
+        aria-expanded={shown}
+        aria-controls={shown ? id : undefined}
         onClick={(event) => {
           reading.keep(event.currentTarget);
           setOpen(!open);
@@ -1063,16 +1301,18 @@ function Warnings({
         <RowLine icon={<Info size={16} />}>
           {n} {harness} {n === 1 ? "warning" : "warnings"}
         </RowLine>
-        {open ? (
+        {shown ? (
           <ChevronDown size={14} className="chat-chevron" aria-hidden />
         ) : (
           <ChevronRight size={14} className="chat-chevron" aria-hidden />
         )}
       </button>
-      {open && (
+      {shown && (
         <ul id={id} className="chat-steplist chat-warning-list">
           {items.map((item) => (
-            <li key={item.id}>{item.message}</li>
+            <li key={item.id} data-chat-search={item.id}>
+              {item.message}
+            </li>
           ))}
         </ul>
       )}
@@ -1093,8 +1333,12 @@ function Row({
   actions: TranscriptActions;
   live: boolean;
 }) {
+  const density = useTranscriptDetail();
   switch (row.kind) {
     case "step":
+      if (isContextInjectionStep(row.step) && density !== "verbose") {
+        return null;
+      }
       return (
         <Arrives id={row.key}>
           <StepRow
@@ -1159,6 +1403,7 @@ function StretchView({
   actions,
   live,
   open: always,
+  defaultOpen = false,
   revealed,
   found,
 }: {
@@ -1170,6 +1415,7 @@ function StretchView({
   live: boolean;
   /** Its steps show with no row of their own: the turn is its one stretch, or a stop was not confirmed. */
   open: boolean;
+  defaultOpen?: boolean;
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
   found?: boolean | undefined;
@@ -1196,7 +1442,7 @@ function StretchView({
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
   const bare = always || (toggled === undefined && kept);
-  const open = bare || toggled === true || found;
+  const open = bare || (toggled ?? defaultOpen) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -1352,6 +1598,7 @@ const TurnView = memo(function TurnView({
   live: boolean;
   searched?: ChatSearchMatch | undefined;
 }) {
+  const density = useTranscriptDetail();
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
@@ -1378,11 +1625,15 @@ const TurnView = memo(function TurnView({
     (each.kind === "step" &&
       Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
       backgroundTasks.some((task) => task.tool_id === each.step.toolId));
+  const summaryOnly =
+    density === "summary" && !turn.live && !turn.unconfirmed && !searched;
   // Their Steps still count as work the line folds; they just stay visible beneath it.
   const folds = turn.rows.some((row) => row.kept !== true);
-  const showRow = !turn.live && folds;
+  const showRow = !summaryOnly && !turn.live && folds;
   const open =
-    !showRow || Boolean(searched) || (toggled ?? (turn.unconfirmed || kept));
+    !showRow ||
+    Boolean(searched) ||
+    (toggled ?? (density === "verbose" || turn.unconfirmed || kept));
   const toggle = () => {
     const next = !open;
     toggles.set(key, next);
@@ -1416,6 +1667,7 @@ const TurnView = memo(function TurnView({
         live={rowLive}
         // A stretch of only background task Steps has nothing to summarise: they stay visible.
         open={turn.unconfirmed || block.rows.every(keeps)}
+        defaultOpen={density === "verbose"}
         revealed={revealed}
         found={searched?.stretch === block.key}
       />
@@ -1423,8 +1675,10 @@ const TurnView = memo(function TurnView({
       row(block)
     ),
   );
+  const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
+  const hasKeptWork = turn.rows.some(keeps);
   // A turn that shows nothing of its work (only its answer) has no work part.
-  const work = showRow || turn.rows.length > 0;
+  const work = summaryOnly ? hasKeptWork : showRow || turn.rows.length > 0;
   return (
     // One unit: its parts sit 12px apart, and 40px separates it from what
     // follows, where its reply actions show.
@@ -1463,10 +1717,17 @@ const TurnView = memo(function TurnView({
                   <ChevronRight size={14} aria-hidden />
                 )}
               </button>
-              <TurnTime turn={turn} />
+              <span className="chat-fold-meta">
+                {stepCount > 0 && (
+                  <span className="chat-turn-steps">
+                    {stepCount} {stepCount === 1 ? "step" : "steps"}
+                  </span>
+                )}
+                <TurnTime turn={turn} />
+              </span>
             </div>
           )}
-          {open ? (
+          {!summaryOnly && open ? (
             <div
               id={showRow ? bodyId : undefined}
               className="chat-turn-rows"
@@ -1478,7 +1739,7 @@ const TurnView = memo(function TurnView({
             </div>
           ) : (
             // Collapsed, receipts and notes sit under the turn row in order.
-            turn.rows.some(keeps) && (
+            hasKeptWork && (
               <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
             )
           )}
@@ -1486,13 +1747,16 @@ const TurnView = memo(function TurnView({
       )}
       {/* A finished turn with no work shows its time on a quiet line, where its
           work line would be. */}
-      {!work && !turn.live && turn.started && turnClock(turn.started) && (
-        <div className="chat-turnpart" data-fold="" data-quiet="">
-          <div className="chat-foldline">
-            <TurnTime turn={turn} />
+      {(!work || summaryOnly) &&
+        !turn.live &&
+        turn.started &&
+        turnClock(turn.started) && (
+          <div className="chat-turnpart" data-fold="" data-quiet="">
+            <div className="chat-foldline">
+              <TurnTime turn={turn} />
+            </div>
           </div>
-        </div>
-      )}
+        )}
       {turn.plan && (
         <div data-anchor={turn.plan.id}>
           <PlanCard
@@ -1592,15 +1856,22 @@ function StopMarker({
         <span>{words}</span>
       </p>
     );
+  const text = subAgent
+    ? words.replace("This turn failed.", "This sub-agent failed.")
+    : words;
+  if (item.reason === "failed") {
+    return (
+      <div className="step-error-box" role="status" data-chat-search={item.id}>
+        <AlertCircle size={15} aria-hidden />
+        <span>{text}</span>
+      </div>
+    );
+  }
   return (
-    <p className="chat-line">
+    <p className="chat-line" data-chat-search={item.id}>
       {/* Filled, the stop sign does not read as an empty checkbox. */}
       <Square size={12} fill="currentColor" aria-hidden />
-      <span>
-        {subAgent
-          ? words.replace("This turn failed.", "This sub-agent failed.")
-          : words}
-      </span>
+      <span>{text}</span>
     </p>
   );
 }
@@ -2057,6 +2328,10 @@ export function Transcript({
     () => agentBranches(chat.sub_agents, []).branchOf,
     [chat.sub_agents],
   );
+  const quoteSource = useMemo(
+    () => ({ chatId: chat.id, source: chat.title || harness }),
+    [chat.id, chat.title, harness],
+  );
   if (picked)
     return (
       <div className="chat-col" ref={connectContent}>
@@ -2121,148 +2396,150 @@ export function Transcript({
   return (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
-        <ChatFilesContext.Provider value={files}>
-          <SentLinksContext.Provider value={sentLinks}>
-            <UserMessageContext.Provider value={userMessages}>
-              <div className="chat-col" ref={connectContent}>
-                {empty && !readOnly && (
-                  <p className="chat-empty">Say what you want done.</p>
-                )}
-                {lead}
-                {parts.map((part) => {
-                  if (part.kind === "divider")
-                    return (
-                      <div
-                        key={part.key}
-                        className="chat-line chat-note chat-run-divider"
-                        role="separator"
-                        aria-label={part.label}
-                        data-anchor={part.key}
-                      >
-                        <RotateCcw size={16} aria-hidden />
-                        <span>{part.label}</span>
-                      </div>
-                    );
-                  if (part.kind === "started")
-                    return (
-                      <StartedLine
-                        key={part.key}
-                        by={part.by === "ticketd" ? "ticketd" : harness}
-                        finished={
-                          part.by === "ticketd" || part.subAgent !== undefined
-                        }
-                        agent={chat.sub_agents.find(
-                          (one) => one.id === part.subAgent,
-                        )}
-                        opener={part.key}
-                        onOpen={actions.showSubAgent}
-                      />
-                    );
-                  const marker = newFrom !== undefined &&
-                    (part.kind === "turn"
-                      ? part.turn.ids.includes(newFrom)
-                      : part.item.id === newFrom) && (
-                      <NewMarker key="new" markerRef={markerRef ?? null} />
-                    );
-                  return part.kind === "turn" ? (
-                    <Fragment key={part.turn.key}>
-                      {marker}
-                      <TurnView
-                        turn={part.turn}
-                        chatId={chat.id}
-                        harness={harness}
-                        readOnly={readOnly}
-                        actions={actions}
-                        live={live}
-                        searched={
-                          selectedMatch?.turn === part.turn.key
-                            ? selectedMatch
-                            : undefined
-                        }
-                      />
-                    </Fragment>
-                  ) : (
-                    <Fragment key={part.item.id}>
-                      {marker}
-                      <div
-                        className="chat-part"
-                        data-kind={part.item.kind}
-                        data-anchor={part.item.id}
-                        data-chat-jump={part.item.id}
-                        data-seen={part.item.id}
-                      >
-                        <Item
-                          item={part.item}
+        <ChatQuoteContext.Provider value={quoteSource}>
+          <ChatFilesContext.Provider value={files}>
+            <SentLinksContext.Provider value={sentLinks}>
+              <UserMessageContext.Provider value={userMessages}>
+                <div className="chat-col" ref={connectContent}>
+                  {empty && !readOnly && (
+                    <p className="chat-empty">Say what you want done.</p>
+                  )}
+                  {lead}
+                  {parts.map((part) => {
+                    if (part.kind === "divider")
+                      return (
+                        <div
+                          key={part.key}
+                          className="chat-line chat-note chat-run-divider"
+                          role="separator"
+                          aria-label={part.label}
+                          data-anchor={part.key}
+                        >
+                          <RotateCcw size={16} aria-hidden />
+                          <span>{part.label}</span>
+                        </div>
+                      );
+                    if (part.kind === "started")
+                      return (
+                        <StartedLine
+                          key={part.key}
+                          by={part.by === "ticketd" ? "ticketd" : harness}
+                          finished={
+                            part.by === "ticketd" || part.subAgent !== undefined
+                          }
+                          agent={chat.sub_agents.find(
+                            (one) => one.id === part.subAgent,
+                          )}
+                          opener={part.key}
+                          onOpen={actions.showSubAgent}
+                        />
+                      );
+                    const marker = newFrom !== undefined &&
+                      (part.kind === "turn"
+                        ? part.turn.ids.includes(newFrom)
+                        : part.item.id === newFrom) && (
+                        <NewMarker key="new" markerRef={markerRef ?? null} />
+                      );
+                    return part.kind === "turn" ? (
+                      <Fragment key={part.turn.key}>
+                        {marker}
+                        <TurnView
+                          turn={part.turn}
+                          chatId={chat.id}
                           harness={harness}
                           readOnly={readOnly}
                           actions={actions}
+                          live={live}
+                          searched={
+                            selectedMatch?.turn === part.turn.key
+                              ? selectedMatch
+                              : undefined
+                          }
                         />
-                      </div>
-                    </Fragment>
-                  );
-                })}
-                {trail}
-                {chat.catching_up && (
-                  <>
-                    <div
-                      className="chat-skel chat-skel-long"
-                      aria-hidden="true"
-                    />
-                    <div
-                      className="chat-skel chat-skel-short"
-                      aria-hidden="true"
-                    />
-                  </>
-                )}
-                {chat.catching_up ? (
-                  <WorkingLine label="Catching up…" />
-                ) : chat.activity === "waiting" && turnOn ? (
-                  // The dock already shows the request; the slot keeps its height.
-                  chat.has_composer && asking ? (
-                    <WorkingSlot />
-                  ) : (
-                    <WorkingLine label="Waiting for you" spinner={false} />
-                  )
-                ) : working && chat.stopping ? (
-                  <WorkingLine label="Stopping…" spinner={!stepRuns} />
-                ) : working && chat.opening ? (
-                  <WorkingLine
-                    key="opening"
-                    label={
-                      chat.opening === "resume"
-                        ? `Resuming the ${harness} session…`
-                        : `Starting ${harness}…`
-                    }
-                    fromShown
-                  />
-                ) : // After an unconfirmed stop the open turn row and the notice say it.
-                working &&
-                  !parts.some(
-                    (part) => part.kind === "turn" && part.turn.unconfirmed,
-                  ) ? (
-                  <BetweenSteps running={stepRuns}>
-                    {writing ? (
-                      // Words are arriving: the one live line says so, with its own clock.
-                      <WorkingLine key="writing" label="Writing" fromShown />
-                    ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
-                      <WorkingLine
-                        label={chat.doing.label}
-                        since={chat.doing.since}
-                        items={items}
-                      />
+                      </Fragment>
                     ) : (
-                      <WorkingLine label="Working…" />
-                    )}
-                  </BetweenSteps>
-                ) : (
-                  // While a step row holds the spinner the line's place is kept,
-                  // so the end of the transcript does not bounce between rows.
-                  working && <WorkingSlot />
-                )}
-              </div>
-            </UserMessageContext.Provider>
-          </SentLinksContext.Provider>
-        </ChatFilesContext.Provider>
+                      <Fragment key={part.item.id}>
+                        {marker}
+                        <div
+                          className="chat-part"
+                          data-kind={part.item.kind}
+                          data-anchor={part.item.id}
+                          data-chat-jump={part.item.id}
+                          data-seen={part.item.id}
+                        >
+                          <Item
+                            item={part.item}
+                            harness={harness}
+                            readOnly={readOnly}
+                            actions={actions}
+                          />
+                        </div>
+                      </Fragment>
+                    );
+                  })}
+                  {trail}
+                  {chat.catching_up && (
+                    <>
+                      <div
+                        className="chat-skel chat-skel-long"
+                        aria-hidden="true"
+                      />
+                      <div
+                        className="chat-skel chat-skel-short"
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+                  {chat.catching_up ? (
+                    <WorkingLine label="Catching up…" />
+                  ) : chat.activity === "waiting" && turnOn ? (
+                    // The dock already shows the request; the slot keeps its height.
+                    chat.has_composer && asking ? (
+                      <WorkingSlot />
+                    ) : (
+                      <WorkingLine label="Waiting for you" spinner={false} />
+                    )
+                  ) : working && chat.stopping ? (
+                    <WorkingLine label="Stopping…" spinner={!stepRuns} />
+                  ) : working && chat.opening ? (
+                    <WorkingLine
+                      key="opening"
+                      label={
+                        chat.opening === "resume"
+                          ? `Resuming the ${harness} session…`
+                          : `Starting ${harness}…`
+                      }
+                      fromShown
+                    />
+                  ) : // After an unconfirmed stop the open turn row and the notice say it.
+                  working &&
+                    !parts.some(
+                      (part) => part.kind === "turn" && part.turn.unconfirmed,
+                    ) ? (
+                    <BetweenSteps running={stepRuns}>
+                      {writing ? (
+                        // Words are arriving: the one live line says so, with its own clock.
+                        <WorkingLine key="writing" label="Writing" fromShown />
+                      ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                        <WorkingLine
+                          label={chat.doing.label}
+                          since={chat.doing.since}
+                          items={items}
+                        />
+                      ) : (
+                        <WorkingLine label="Working…" />
+                      )}
+                    </BetweenSteps>
+                  ) : (
+                    // While a step row holds the spinner the line's place is kept,
+                    // so the end of the transcript does not bounce between rows.
+                    working && <WorkingSlot />
+                  )}
+                </div>
+              </UserMessageContext.Provider>
+            </SentLinksContext.Provider>
+          </ChatFilesContext.Provider>
+        </ChatQuoteContext.Provider>
       </SubAgentsContext>
     </ArrivalsContext>
   );

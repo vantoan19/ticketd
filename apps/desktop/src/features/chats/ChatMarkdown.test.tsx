@@ -52,3 +52,39 @@ test("Chat Markdown only draws an image accepted by the scoped host, with plain 
     expect.any(HTMLElement),
   );
 });
+
+test("renders clickable file:line chips in prose while preserving inline code and URLs", () => {
+  const onOpen = vi.fn();
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source="See src/auth/tokens.ts:42 and `storage.rs:43`, call `inlineFn()`, and visit https://example.com:8080/foo.ts:12."
+        onOpen={onOpen}
+      />
+    </ChatClientContext>,
+  );
+
+  const chip1 = screen.getByRole("button", { name: "src/auth/tokens.ts:42" });
+  const chip2 = screen.getByRole("button", { name: "storage.rs:43" });
+  expect(chip1.className).toContain("file-line-chip");
+  expect(chip2.className).toContain("file-line-chip");
+
+  const code = screen.getByText("inlineFn()");
+  expect(code.tagName).toBe("CODE");
+  expect(screen.queryByRole("button", { name: /example\.com/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /foo\.ts:12/ })).toBeNull();
+
+  fireEvent.click(chip1);
+  expect(onOpen).toHaveBeenCalledWith(
+    { kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts" },
+    chip1,
+  );
+
+  fireEvent.click(chip2);
+  expect(onOpen).toHaveBeenCalledWith(
+    { kind: "diff", title: "storage.rs", path: "storage.rs" },
+    chip2,
+  );
+});

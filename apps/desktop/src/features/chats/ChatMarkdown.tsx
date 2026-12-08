@@ -1,6 +1,9 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
-import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import {
+  MarkdownDocument,
+  type FileLineOpenHandler,
+} from "@/features/markdown/MarkdownDocument";
 import { chatImageSource, useChatClient } from "./client";
 import { ChatFilesContext, localChatImagePath } from "./files";
 import type { OpenChatFile } from "./chat-file-tabs";
@@ -91,6 +94,13 @@ export function ChatMarkdown({
     ),
     [chatId, folder, onOpen],
   );
+  const openFileLine = useCallback<FileLineOpenHandler>(
+    (path, _line, opener) => {
+      const title = path.split(/[/\\]/).at(-1) || path;
+      onOpen({ kind: "diff", title, path }, opener);
+    },
+    [onOpen],
+  );
   return (
     <AttachmentOpenInPane value={openAttachment}>
       <MarkdownDocument
@@ -98,6 +108,7 @@ export function ChatMarkdown({
         chunkStarts={chunkStarts}
         attachmentCards
         renderUnattachedImage={renderImage}
+        onOpenFileLine={openFileLine}
       />
     </AttachmentOpenInPane>
   );

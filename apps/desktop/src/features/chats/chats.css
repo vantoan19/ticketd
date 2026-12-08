@@ -29,7 +29,7 @@
   /* One reading column (DESIGN 15): 600px of content, so 680px with its
      gutters, about 87 characters a line at 15/24. The transcript, the linked
      records, the tray and the composer all take these two. */
-  --chat-column: 600px;
+  --chat-column: 640px;
   --chat-gutter: 40px;
   /* The styled scrollbar (styles.css, 10px) takes layout width in WebKit and
      Chromium alike. The transcript always keeps its track, and the strip, the
@@ -345,6 +345,10 @@
   overflow-y: scroll;
   overflow-anchor: none;
 }
+/* Keep the Turn Outline rail in the right gutter clear of user bubbles, timestamps, and wide tables. */
+.chat-reading:has(.chat-outline-rail) .chat-scroll {
+  padding-right: calc(var(--chat-gutter) + 28px);
+}
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
   --chat-top-padding: 56px;
@@ -466,12 +470,15 @@
   padding: 10px 14px;
   overflow-wrap: anywhere;
 }
-/* Four lines, then Show more. */
+/* Three lines, then Show more. */
 .chat-you > [data-clamped] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 3;
   overflow: hidden;
+}
+.chat-you code.inline-code {
+  padding: 1px 4px;
 }
 /* Show more sits right under the bubble, on its edge (STATIC-17): set on the Button. */
 /* Copy sits in the free space at the bubble's left, on its bottom line, so the
@@ -520,8 +527,15 @@
 }
 /* A single line break in a reply is a new line, as in other chat apps. A hard
    break already ends in a newline, so its <br> is not drawn twice. */
+.chat-ai {
+  min-width: 0;
+  max-width: 100%;
+}
 .chat-ai p br {
   display: none;
+}
+.chat-ai .markdown-document > * + * {
+  margin-top: 16px;
 }
 .chat-turn > * {
   gap: 8px;
@@ -535,6 +549,9 @@
   gap: 12px;
   min-width: 0;
 }
+.chat-turn-unit > * {
+  min-width: 0;
+}
 .chat-turn-actions {
   position: absolute;
   top: 100%;
@@ -544,6 +561,10 @@
   gap: 2px;
   /* The pointer travels from the answer to the actions without leaving the turn. */
   padding-top: 4px;
+}
+.chat-turn-actions.turn-actions-bar {
+  gap: 4px;
+  flex-wrap: wrap;
 }
 /* What the turn changed: rows 28px each, no gap between them. The 4px inside
    a 28px row is part of the 12px text to text, so the first row takes 8px. */
@@ -675,6 +696,16 @@
   margin-left: -8px;
   padding: 4px 8px;
 }
+.chat-fold-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.chat-turn-steps {
+  white-space: nowrap;
+}
 .chat-turn-time {
   flex: none;
   margin-left: auto;
@@ -754,6 +785,68 @@
 }
 .chat-stretch-steps {
   padding-left: 16px;
+}
+.chat-turn-rows[data-folded] .chat-stretch-steps {
+  padding-left: 0;
+}
+.chat-step-inline-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  cursor: pointer;
+}
+.chat-step-detail,
+.step-detail-box {
+  margin: 4px 0;
+}
+.step-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.step-detail-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step-inline-diff {
+  max-height: 220px;
+  overflow: auto;
+}
+.web-sources-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 2px 0;
+  overflow-x: auto;
+}
+.web-source-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  white-space: nowrap;
+}
+button.web-source-pill {
+  cursor: pointer;
+}
+.step-error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.step-error-box > svg {
+  flex: none;
+  margin-top: 2px;
 }
 /* A lone Explored row's files stand where its row would. */
 .chat-stretch-steps > .chat-steplist {
@@ -1813,7 +1906,7 @@
 /* Expanded: the column is 680px of content at 16/26 (about 91 characters),
    with gutters of at least 48px. */
 .chat-pane[data-expanded] {
-  --chat-column: 680px;
+  --chat-column: 760px;
   --chat-gutter: 48px;
 }
 .chat-pane[data-expanded] .chat-you-box {

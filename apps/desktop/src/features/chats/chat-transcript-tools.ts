@@ -1,15 +1,25 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import type { ItemOf, LinkedRecord, SubAgent, TranscriptItem } from "./client";
+import type {
+  ItemOf,
+  LinkedRecord,
+  RecordChange,
+  SubAgent,
+  TranscriptItem,
+} from "./client";
 import { splitStepPath } from "./files";
 import {
+  failureMarkerMatches,
+  goneWords,
   markerText,
   partsText,
+  receiptLine,
   recordNamer,
   stepWords,
   type TranscriptPart,
   type TurnRow,
+  type ViewStep,
 } from "./model";
 
 export type ChatSearchMatch = {
@@ -56,6 +66,39 @@ function searchPattern(query: string) {
   );
 }
 
+const CONTEXT_INJECTION_PATTERN =
+  /context[_\s-]?inject(?:ion|ed|ing)?|inject(?:ed|ing)\s+(?:workspace\s+|harness\s+|system\s+)?context|frozen\s+workflow\s+guide/i;
+
+/** Internal context-injection and plan bookkeeping steps never count toward user tool totals. */
+export function isContextInjectionStep(step: ViewStep): boolean {
+  if (step.variant === "plan") return true;
+  if (step.kind !== "other") return false;
+  return (
+    CONTEXT_INJECTION_PATTERN.test(step.target) ||
+    Boolean(
+      step.description && CONTEXT_INJECTION_PATTERN.test(step.description),
+    )
+  );
+}
+
+/** Count visible tool steps in a turn while excluding internal context-injection rows. */
+export function visibleStepCount(rows: readonly TurnRow[]): number {
+  return rows.filter(
+    (row) => row.kind === "step" && !isContextInjectionStep(row.step),
+  ).length;
+}
+
+function recordText(change: RecordChange) {
+  switch (change.kind) {
+    case "status":
+      return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to}`;
+    case "update":
+      return `Posted an update on ${change.reference}${goneWords(change.gone)}`;
+    case "document":
+      return `Created the Document ${change.title}${goneWords(change.gone)}`;
+  }
+}
+
 /** Loaded transcript order, including Steps and progress currently behind folds. */
 export function findChatMatches(
   parts: readonly TranscriptPart[],
@@ -72,6 +115,28 @@ export function findChatMatches(
       matches.push({ ...target, occurrence }),
     );
   };
+  const addWarnings = (
+    items: readonly ItemOf<"marker">[],
+    anchorKey: string,
+    turn?: string,
+    stretch?: string,
+  ) => {
+    if (!items.length) return;
+    const context = {
+      ...(turn !== undefined && { turn }),
+      ...(stretch !== undefined && { stretch }),
+    };
+    const count = items.length;
+    add(`${count} ${harness} ${count === 1 ? "warning" : "warnings"}`, {
+      anchor: `warnings:${items[0]?.id ?? anchorKey}`,
+      ...context,
+    });
+    for (const warning of items) {
+      if (warning.message) {
+        add(warning.message, { anchor: warning.id, ...context });
+      }
+    }
+  };
   const rowMatches = (row: TurnRow, turn: string, stretch?: string) => {
     const target = { anchor: row.key, turn, ...(stretch && { stretch }) };
     if (row.kind === "step") {
@@ -87,14 +152,33 @@ export function findChatMatches(
     }
     if (row.kind === "progress") add(replyText(row.item), target);
     if (row.kind === "note") add(markerText(row.item, harness, false), target);
+    if (row.kind === "receipt") {
+      add(receiptLine(row.item), {
+        anchor: `receipt:${row.item.id}`,
+        turn,
+        ...(stretch && { stretch }),
+      });
+    }
+    if (row.kind === "record") {
+      add(recordText(row.change), {
+        anchor: `record:${row.key}`,
+        turn,
+        ...(stretch && { stretch }),
+      });
+    }
+    if (row.kind === "warnings") {
+      addWarnings(row.items, row.key, turn, stretch);
+    }
   };
   for (const part of parts) {
     if (part.kind === "item") {
       const { item } = part;
       if (item.kind === "user") add(item.text, { anchor: item.id });
       if (item.kind === "response") add(replyText(item), { anchor: item.id });
-      if (item.kind === "marker" && item.reason === "note")
-        add(markerText(item, harness, false), { anchor: item.id });
+      if (item.kind === "marker") {
+        if (item.reason === "warning") addWarnings([item], item.id);
+        else add(markerText(item, harness, false), { anchor: item.id });
+      }
     } else if (part.kind === "turn") {
       const { turn } = part;
       for (const block of turn.blocks) {
@@ -103,6 +187,16 @@ export function findChatMatches(
         } else rowMatches(block, turn.key);
       }
       if (turn.final) add(replyText(turn.final), { anchor: turn.final.id });
+      if (turn.marker) {
+        add(
+          markerText(
+            turn.marker,
+            harness,
+            failureMarkerMatches(turn.marker, turn.final?.text),
+          ),
+          { anchor: turn.marker.id },
+        );
+      }
     }
   }
   return matches;

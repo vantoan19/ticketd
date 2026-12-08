@@ -1,5 +1,7 @@
 import {
   Children,
+  cloneElement,
+  Fragment,
   isValidElement,
   createContext,
   createElement,
@@ -10,8 +12,10 @@ import {
   useRef,
   useLayoutEffect,
   useId,
+  type ComponentProps,
   type ReactNode,
 } from "react";
+import "./markdown-document.css";
 import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
@@ -42,7 +46,16 @@ import { cardGaps, cardLinks } from "./attachment-cards";
 import { attachmentOrder, type PlaceMentions } from "./attachment-order";
 import { AttachmentPlace } from "@/features/attachments/attachment-place";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  Lightbulb,
+  type LucideIcon,
+} from "lucide-react";
 import { AttachmentImage as InlineAttachmentImage } from "./InlineImage";
 import { BlockHeader } from "./BlockHeader";
 import type { OutlineHeading } from "./outline";
@@ -59,6 +72,189 @@ import {
 } from "@/features/tickets/mention-passage";
 
 const MarkdownSource = createContext("");
+export type FileLineOpenHandler = (
+  path: string,
+  line: number,
+  opener: HTMLElement,
+) => void;
+const FileLineOpener = createContext<FileLineOpenHandler | null>(null);
+
+const FILE_LINE_PATTERN =
+  /(?:https?:\/\/|ticketd:\/\/|file:\/\/)\S+|((?:[\w.~@-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}):(\d+(?::\d+)?(?:-\d+)?)(?=$|[\s)\].,;!?'"”’])/g;
+
+type FileLineRun =
+  { text: string } | { text: string; path: string; line: number };
+
+function splitFileLineRuns(text: string): FileLineRun[] {
+  FILE_LINE_PATTERN.lastIndex = 0;
+  const runs: FileLineRun[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(FILE_LINE_PATTERN)) {
+    const start = match.index ?? 0;
+    const raw = match[0];
+    const path = match[1];
+    const lineSpec = match[2];
+    const prev = start > 0 ? (text[start - 1] ?? "") : "";
+    const validBoundary = start === 0 || /[\s(["'’‘,]/.test(prev);
+    if (!path || !lineSpec || !validBoundary) continue;
+    const line = Number.parseInt(lineSpec, 10);
+    if (!Number.isFinite(line) || line <= 0) continue;
+    if (start > cursor) runs.push({ text: text.slice(cursor, start) });
+    runs.push({ text: raw, path, line });
+    cursor = start + raw.length;
+  }
+  if (cursor < text.length) runs.push({ text: text.slice(cursor) });
+  return runs;
+}
+
+function renderFileLineChip(
+  label: string,
+  path: string,
+  line: number,
+  open: FileLineOpenHandler | null,
+  key?: number,
+) {
+  return open ? (
+    <button
+      key={key}
+      type="button"
+      className="file-line-chip"
+      onClick={(event) => open(path, line, event.currentTarget)}
+    >
+      {label}
+    </button>
+  ) : (
+    <code key={key} className="file-line-chip">
+      {label}
+    </code>
+  );
+}
+
+/** Split plain prose into text runs and interactive `file:line` chips. */
+export function FileLineText({
+  text,
+  onOpen,
+}: {
+  text: string;
+  onOpen?: FileLineOpenHandler | undefined;
+}) {
+  const openFromContext = useContext(FileLineOpener);
+  const open = onOpen ?? openFromContext;
+  const runs = splitFileLineRuns(text);
+  if (runs.every((run) => !("path" in run))) return <>{text}</>;
+  return (
+    <>
+      {runs.map((run, index) =>
+        "path" in run ? (
+          renderFileLineChip(run.text, run.path, run.line, open, index)
+        ) : (
+          <Fragment key={index}>{run.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+function isFileLineRun(
+  run: FileLineRun | undefined,
+): run is { text: string; path: string; line: number } {
+  return Boolean(run && "path" in run);
+}
+
+/** Render an inline code span as a `file:line` chip when its full text is a file location. */
+export function InlineCodeChip({
+  text,
+  onOpen,
+}: {
+  text: string;
+  onOpen?: FileLineOpenHandler | undefined;
+}) {
+  const openFromContext = useContext(FileLineOpener);
+  const open = onOpen ?? openFromContext;
+  const runs = splitFileLineRuns(text);
+  const single = runs.length === 1 ? runs[0] : undefined;
+  if (isFileLineRun(single) && single.text === text) {
+    return renderFileLineChip(text, single.path, single.line, open);
+  }
+  return <code className="inline-code">{text}</code>;
+}
+
+const CALLOUT_MARKER_RE =
+  /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n?|[ \t]+)?/i;
+
+type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+const CALLOUT_META: Record<CalloutKind, { label: string; icon: LucideIcon }> = {
+  note: { label: "Note", icon: Info },
+  tip: { label: "Tip", icon: Lightbulb },
+  important: { label: "Important", icon: AlertCircle },
+  warning: { label: "Warning", icon: AlertTriangle },
+  caution: { label: "Caution", icon: AlertCircle },
+};
+
+function parseCalloutChildren(
+  children: ReactNode,
+): { kind: CalloutKind; body: ReactNode[] } | null {
+  const list = Children.toArray(children).filter(
+    (node) => typeof node !== "string" || node.trim().length > 0,
+  );
+  const first = list[0];
+  if (!isValidElement<{ children?: ReactNode }>(first)) return null;
+  const firstChildren = Children.toArray(first.props.children);
+  const head = firstChildren[0];
+  if (typeof head !== "string") return null;
+  const match = CALLOUT_MARKER_RE.exec(head);
+  if (!match?.[1]) return null;
+  const kind = match[1].toLowerCase() as CalloutKind;
+  const trimmedHead = head.slice(match[0].length);
+  const nextFirstChildren = [
+    ...(trimmedHead ? [trimmedHead] : []),
+    ...firstChildren.slice(1),
+  ].filter(
+    (node, idx) => !(idx === 0 && isValidElement(node) && node.type === "br"),
+  );
+  const rest = list.slice(1);
+  const hasFirstContent = nextFirstChildren.some((node) =>
+    typeof node === "string" ? node.trim().length > 0 : true,
+  );
+  const body = hasFirstContent
+    ? [cloneElement(first, undefined, ...nextFirstChildren), ...rest]
+    : rest;
+  return { kind, body };
+}
+
+function decorateFileLineNodes(children: ReactNode): ReactNode {
+  return Children.map(children, (child) => {
+    if (typeof child === "string") {
+      const runs = splitFileLineRuns(child);
+      return runs.some((run) => "path" in run) ? (
+        <FileLineText text={child} />
+      ) : (
+        child
+      );
+    }
+    if (!isValidElement<{ children?: ReactNode }>(child)) return child;
+    if (
+      child.type === DocumentLink ||
+      child.type === "a" ||
+      child.type === "button" ||
+      child.type === InlineCode ||
+      child.type === "code" ||
+      child.type === CodeBlock ||
+      child.type === "pre" ||
+      child.type === FileLineText ||
+      child.type === InlineCodeChip
+    ) {
+      return child;
+    }
+    if (child.props.children === undefined) return child;
+    return cloneElement(
+      child,
+      undefined,
+      decorateFileLineNodes(child.props.children),
+    );
+  });
+}
 const ChangeTaskMarker = createContext<
   ((start: number, end: number, checked: boolean) => Promise<void>) | null
 >(null);
@@ -314,6 +510,20 @@ function fenceSource(
   return closing ? body.slice(0, closing.index) : body;
 }
 
+function InlineCode({ children }: { children?: ReactNode } & ExtraProps) {
+  const open = useContext(FileLineOpener);
+  const raw =
+    typeof children === "string"
+      ? children
+      : Array.isArray(children) && children.every((c) => typeof c === "string")
+        ? children.join("")
+        : null;
+  if (open && raw !== null) {
+    return <InlineCodeChip text={raw} onOpen={open} />;
+  }
+  return <code>{children}</code>;
+}
+
 function CodeBlock({ node }: ExtraProps) {
   const source = useContext(MarkdownSource);
   const code = node?.children[0];
@@ -446,6 +656,7 @@ function mentionBlock(tag: string) {
     const cards = useContext(AttachmentCards);
     const anchors = useContext(HeadingAnchors);
     const folding = useContext(Folding);
+    const openFileLine = useContext(FileLineOpener);
     const labelId = useId();
     const offset = (node as PositionedNode | undefined)?.position?.start.offset;
     const outlined =
@@ -528,6 +739,31 @@ function mentionBlock(tag: string) {
       );
 
     // A card is a block: it cannot sit inside a paragraph, so its row is a div.
+    if (!alone && tag === "blockquote") {
+      const callout = parseCalloutChildren(children as ReactNode);
+      if (callout) {
+        const { label, icon: CalloutIcon } = CALLOUT_META[callout.kind];
+        return (
+          <div
+            {...blockAttributes}
+            className="md-callout"
+            data-callout={callout.kind}
+            role="note"
+            aria-label={label}
+          >
+            <div className="md-callout-head">
+              <CalloutIcon size={14} aria-hidden="true" />
+              <span>{label}</span>
+            </div>
+            <div className="md-callout-body">
+              {openFileLine
+                ? decorateFileLineNodes(callout.body)
+                : callout.body}
+            </div>
+          </div>
+        );
+      }
+    }
     return createElement(
       alone && tag === "p" ? "div" : tag,
       blockAttributes,
@@ -540,17 +776,54 @@ function mentionBlock(tag: string) {
               onReplace={replacement(link.node as ExtraProps["node"], link.uri)}
             />
           ))
-        : (children as React.ReactNode),
+        : openFileLine
+          ? decorateFileLineNodes(children as ReactNode)
+          : (children as React.ReactNode),
     );
   };
+}
+
+const MentionBlockquote = mentionBlock("blockquote");
+
+function tableCell<T extends "td" | "th">(tag: T) {
+  return function TableCell({
+    node,
+    children,
+    ...props
+  }: ComponentProps<T> & ExtraProps) {
+    void node;
+    const openFileLine = useContext(FileLineOpener);
+    return createElement(
+      tag,
+      props,
+      openFileLine
+        ? decorateFileLineNodes(children as ReactNode)
+        : (children as ReactNode),
+    );
+  };
+}
+
+function CalloutBlockquote({
+  node,
+  children,
+  ...props
+}: ComponentProps<"blockquote"> & ExtraProps) {
+  return (
+    <MentionBlockquote node={node} {...(props as Record<string, unknown>)}>
+      {children}
+    </MentionBlockquote>
+  );
 }
 
 // React treats each component function as a type. Recreating these functions
 // during workspace polling would remount diagrams and discard their SVG/state.
 const components: Components = {
   a: DocumentLink,
+  code: InlineCode,
   img: AttachmentImage,
   input: CheckGlyph,
+  td: tableCell("td"),
+  th: tableCell("th"),
   table: ({ children }) => (
     <div
       className="markdown-table-scroll"
@@ -566,6 +839,7 @@ const components: Components = {
   ...Object.fromEntries(
     [...MENTION_BLOCKS].map((tag) => [tag, mentionBlock(tag)]),
   ),
+  blockquote: CalloutBlockquote,
 };
 
 function AttachmentImage({
@@ -731,6 +1005,7 @@ export function MarkdownDocument({
   folding,
   ranges,
   renderRange,
+  onOpenFileLine,
 }: {
   source: string;
   select?: ((reference: string) => void) | undefined;
@@ -752,6 +1027,7 @@ export function MarkdownDocument({
   /** Group top-level blocks at these source offsets. */
   ranges?: readonly MarkdownBlockRange[] | undefined;
   renderRange?: RenderBlockRange | undefined;
+  onOpenFileLine?: FileLineOpenHandler | undefined;
 }) {
   const currentSource = useRef(source);
   const recovery = useDraftRecovery();
@@ -869,9 +1145,13 @@ export function MarkdownDocument({
                         <ChangeTaskMarker.Provider
                           value={onChange ? changeTaskMarker : null}
                         >
-                          <UnattachedImage value={renderUnattachedImage}>
-                            {rendered}
-                          </UnattachedImage>
+                          <FileLineOpener.Provider
+                            value={onOpenFileLine ?? null}
+                          >
+                            <UnattachedImage value={renderUnattachedImage}>
+                              {rendered}
+                            </UnattachedImage>
+                          </FileLineOpener.Provider>
                         </ChangeTaskMarker.Provider>
                       </BlockRangeRenderer.Provider>
                     </AttachmentPlace.Provider>
