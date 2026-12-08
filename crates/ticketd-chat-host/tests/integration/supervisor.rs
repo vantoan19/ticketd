@@ -945,6 +945,32 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_waits_through_brief_workspace_commit_contention() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    // Simulate a brief concurrent SQLite write (such as another Chat's
+    // synchronous=FULL journal commit on Windows) that exceeds a single 25ms retry.
+    let path = f.path.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(75));
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let saved = f
+        .host
+        .send(&f.chat.id, None, "during brief commit", SendMode::Auto)
+        .await
+        .unwrap();
+    holder.join().unwrap();
+    assert_eq!(saved.text, "during brief commit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let copy = f._dir.path().join("older-copy.sqlite3");
@@ -9110,6 +9136,142 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
     f.host.stop_all(StopReason::Quit).await;
 
     // 3. Human re-links T-1 while stopped; NativeResume must re-inject [T-1].
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.send("after resume").await;
+    f.wait_for_submissions(2).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Stop again with no further link changes; subsequent NativeResume must not duplicate context.
+    f.host.stop_all(StopReason::Quit).await;
+    f.send("after second resume").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!("linked ids: {}\n\nafter resume", t1.id),
+            "after second resume".to_owned(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native_resume() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    let context_path = path.clone();
+    let drain_blocked = Arc::new(AtomicBool::new(false));
+    let gate = drain_blocked.clone();
+    let (read_tx, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    f.host = ChatHost::with_context(
+        Arc::new(move || {
+            if gate.load(Ordering::SeqCst) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id| {
+            let result = {
+                let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
+                let chat = core.chat(chat_id).map_err(|error| error.to_string())?;
+                let mut ids: Vec<String> = chat.links.into_iter().map(|link| link.id).collect();
+                ids.sort();
+                if ids.is_empty() {
+                    None
+                } else {
+                    Some(format!("linked ids: {}", ids.join(",")))
+                }
+            };
+            let _ = read_tx.send(());
+            Ok(result)
+        })),
+    )
+    .unwrap();
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Start Turn 1, then block the host's Workspace checkout before the harness
+    //    confirms Turn 1 so its context tool record stays pending in the local journal.
+    let release_submit = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    drain_blocked.store(true, Ordering::SeqCst);
+    release_submit.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI while Turn 1's context tool record is still undrained,
+    //    then unblock so the context record drains with a higher chat_changes sequence.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    let silent_seq = f.core().chat_silent_link_change_seq(&f.chat.id).unwrap();
+    drain_blocked.store(false, Ordering::SeqCst);
+    f.host.stop_all(StopReason::Quit).await;
+    let (_, context_position) = f
+        .core()
+        .chat_latest_tool_input_with_position(&f.chat.id, CONTEXT_RECORD_NAME)
+        .unwrap()
+        .expect("Turn 1 context record should have drained during stop_all");
+    assert!(
+        context_position > silent_seq,
+        "test setup requires context tool position ({context_position}) > silent_link_change_seq ({silent_seq})"
+    );
+
+    // 3. Human re-links T-1 while stopped; NativeResume must still re-inject [T-1].
     f.core()
         .set_chat_link(
             &f.chat.id,
