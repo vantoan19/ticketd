@@ -12,3 +12,39 @@
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
+
+.chat-outline-rail {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 6;
+}
+
+.chat-outline-tick {
+  display: block;
+  width: var(--outline-tick-section);
+  height: var(--outline-tick-thickness);
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  transition: background var(--dur-1) var(--ease-out);
+}
+
+.chat-outline-tick[data-sub] {
+  width: var(--outline-tick-subsection);
+}
+
+.chat-outline-tick[data-current] {
+  background: var(--control-boundary);
+}
+
+.chat-outline-trigger:hover .chat-outline-tick,
+.chat-outline-trigger:focus-visible .chat-outline-tick,
+.chat-outline-trigger[aria-expanded="true"] .chat-outline-tick {
+  background: var(--disabled-foreground);
+}
+
+.chat-outline-trigger:hover .chat-outline-tick[data-current],
+.chat-outline-trigger:focus-visible .chat-outline-tick[data-current],
+.chat-outline-trigger[aria-expanded="true"] .chat-outline-tick[data-current] {
+  background: var(--foreground);
+}

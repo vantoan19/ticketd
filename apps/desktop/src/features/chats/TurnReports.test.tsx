@@ -16,6 +16,8 @@ import {
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { clearQuoteDrafts, quoteDraft } from "@/features/chats/quotes";
+import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import {
   chatState,
   createMockChatClient,
@@ -392,4 +394,355 @@ test("saving a merged final response sends all source IDs and joined text", asyn
       sourceIds: ["r1", "r2"],
     }),
   );
+});
+
+test("Find in Chat locates and highlights turn failure StopMarker text (T-UB710)", async () => {
+  await open({
+    chat: chatState({ id: "spend-cap-chat", title: "Spend Cap Repro" }),
+    items: [
+      { ...you, turn_id: "turn-1" },
+      {
+        id: "step-1",
+        at,
+        kind: "steps",
+        turn_id: "turn-1",
+        steps: [{ kind: "read", target: "src/app.ts", state: "done" }],
+      },
+      {
+        id: "fail-1",
+        at,
+        kind: "marker",
+        turn_id: "turn-1",
+        reason: "failed",
+        message: "You hit your spend cap.",
+      },
+    ],
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
+  const search = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(search, { target: { value: "spend cap" } });
+
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  const stopLine = document.querySelector('[data-chat-search="fail-1"]');
+  expect(stopLine).not.toBeNull();
+  expect(stopLine?.textContent).toContain("You hit your spend cap.");
+  expect(stopLine?.hasAttribute("data-chat-active-match")).toBe(true);
+});
+
+test("user bubbles render inline code, file:line chips, and external Show more past 3 lines", async () => {
+  const watchers = new Map<Element, ResizeObserverCallback>();
+  const origObserver = window.ResizeObserver;
+  window.ResizeObserver = class {
+    #cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this.#cb = cb;
+    }
+    observe(target: Element) {
+      watchers.set(target, this.#cb);
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    await open({
+      chat: chatState({ id: "bubble-c", title: "User Bubble Check" }),
+      items: [
+        {
+          id: "u-chips",
+          at,
+          kind: "user",
+          text: "Wire `guard_dev_workspace()` into `storage.rs:43` and check src/tokens.ts:12 across lines.",
+          delivery: "delivered",
+        },
+      ],
+    });
+
+    const bubble = document.querySelector<HTMLElement>(".chat-you")!;
+    expect(bubble.querySelector("code.inline-code")?.textContent).toBe(
+      "guard_dev_workspace()",
+    );
+    expect(
+      within(bubble).getByRole("button", { name: "storage.rs:43" }),
+    ).toBeTruthy();
+    expect(
+      within(bubble).getByRole("button", { name: "src/tokens.ts:12" }),
+    ).toBeTruthy();
+
+    const clampBox = bubble.firstElementChild as HTMLElement;
+    clampBox.style.lineHeight = "24px";
+    Object.defineProperty(clampBox, "clientHeight", {
+      configurable: true,
+      value: 72,
+    });
+    Object.defineProperty(clampBox, "scrollHeight", {
+      configurable: true,
+      value: 72,
+    });
+    act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    Object.defineProperty(clampBox, "scrollHeight", {
+      configurable: true,
+      value: 96,
+    });
+    act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
+    const more = screen.getByRole("button", { name: "Show more" });
+    expect(bubble.contains(more)).toBe(false);
+  } finally {
+    window.ResizeObserver = origObserver;
+  }
+});
+
+test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes context-injection from step counts", async () => {
+  setTranscriptDetail("standard");
+  try {
+    await open({
+      chat: chatState({ id: "detail-density", title: "Density" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "turn-meta",
+          at,
+          kind: "turn",
+          turn_id: "turn-1",
+          outcome: "completed",
+          started_at: at,
+          ended_at: "2026-11-10T10:00:30Z",
+        },
+        {
+          id: "rs-density",
+          at,
+          kind: "reasoning",
+          turn_id: "turn-1",
+          state: "done",
+          started_at: 1_000,
+          ended_at: 5_000,
+          text: "Checked limiter bounds.",
+        },
+        {
+          id: "st-density",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            {
+              kind: "other",
+              target: "context_injection",
+              description: "Injected frozen workflow guide",
+              state: "done",
+            },
+            {
+              kind: "read",
+              target: "src/app.ts",
+              targets: [{ text: "src/app.ts" }],
+              state: "done",
+            },
+            {
+              kind: "edit",
+              target: "src/app.ts",
+              targets: [{ text: "src/app.ts" }],
+              added_lines: 10,
+              removed_lines: 2,
+              state: "done",
+            },
+          ],
+        },
+        { ...reply, turn_id: "turn-1" },
+        {
+          id: "fail-density",
+          at,
+          kind: "marker",
+          turn_id: "turn-1",
+          reason: "failed",
+          message: "You hit your spend cap.",
+        },
+      ],
+    });
+
+    const fold = screen.getByRole("button", { name: "Worked for 30s" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".chat-turn-steps")?.textContent).toBe(
+      "2 steps",
+    );
+    expect(screen.queryByText("Checked limiter bounds.")).toBeNull();
+
+    // Error failure banner stays visible & expanded in every density mode.
+    const errorBox = document.querySelector(".step-error-box");
+    expect(errorBox).not.toBeNull();
+    expect(errorBox?.textContent).toContain("You hit your spend cap.");
+
+    act(() => setTranscriptDetail("summary"));
+    expect(screen.queryByRole("button", { name: "Worked for 30s" })).toBeNull();
+    expect(
+      within(document.querySelector<HTMLElement>(".chat-col")!).getByText(
+        "Added the limiter.",
+      ),
+    ).toBeTruthy();
+    expect(document.querySelector(".step-error-box")).not.toBeNull();
+
+    act(() => setTranscriptDetail("verbose"));
+    expect(
+      screen
+        .getByRole("button", { name: "Worked for 30s" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(screen.getByText("Checked limiter bounds.")).toBeTruthy();
+  } finally {
+    setTranscriptDetail("standard");
+  }
+});
+
+test("expands edit inline diff sub-cards with typographic minus and single-row web citation pills", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "subcard-chat", title: "SubCards" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "st-subcards",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                target: "src/storage.rs",
+                targets: [{ text: "src/storage.rs" }],
+                added_lines: 56,
+                removed_lines: 13,
+                state: "done",
+              },
+              {
+                kind: "web",
+                target: "WAL mode",
+                targets: [
+                  { text: "https://sqlite.org/wal.html", scope: "WAL mode" },
+                  { text: "https://docs.rs/rusqlite", scope: "busy_timeout" },
+                ],
+                state: "done",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "fileDiff").mockResolvedValue({
+    path: "src/storage.rs",
+    binary: false,
+    hunks: [
+      {
+        old_start: 40,
+        old_count: 1,
+        new_start: 40,
+        new_count: 2,
+        lines: [
+          { kind: "remove", text: "    run_migrations(path)?;" },
+          { kind: "add", text: "    guard_dev_workspace(path)?;" },
+          { kind: "add", text: "    run_migrations(path)?;" },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
+  await screen.findByRole("heading", { name: "SubCards" });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+
+  const previewEditStep = screen.getByRole("button", {
+    name: /Preview Edited src\/storage\.rs, 56 lines added, 13 removed/,
+  });
+  const editStepRow = previewEditStep.closest(".chat-steps")!;
+  expect(editStepRow.textContent).toContain("+56 \u221213");
+  expect(editStepRow.textContent).not.toContain("+56 -13");
+
+  fireEvent.click(previewEditStep);
+  expect(
+    await screen.findByRole("region", {
+      name: "Unified diff for src/storage.rs",
+    }),
+  ).toBeTruthy();
+
+  const webStep = screen.getByRole("button", { name: /Searched/ });
+  fireEvent.click(webStep);
+  const pills = document.querySelectorAll(".web-source-pill");
+  expect(pills).toHaveLength(2);
+  expect(pills[0]?.textContent).toContain("sqlite.org");
+  expect(pills[1]?.textContent).toContain("docs.rs");
+
+  const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
+  fireEvent.click(fullDiffBtn);
+  expect(
+    await screen.findByRole("tab", { name: "storage.rs", selected: true }),
+  ).toBeTruthy();
+});
+
+test("turn actions bar offers Copy, Save as Document, and Quote alongside flat ReceiptRow", async () => {
+  clearQuoteDrafts();
+  try {
+    await open({
+      chat: chatState({ id: "quote-chat", title: "Quote Check" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "rec-1",
+          at,
+          kind: "records",
+          turn_id: "turn-1",
+          changes: [
+            {
+              kind: "status",
+              reference: "T-UB717",
+              title: "Calm UI",
+              from: "In progress",
+              to: "Done",
+            },
+          ],
+        },
+        {
+          ...reply,
+          turn_id: "turn-1",
+          text: "Completed the limiter update cleanly.",
+        },
+      ],
+    });
+
+    const receiptRow = document.querySelector(".chat-records");
+    expect(receiptRow?.textContent).toContain("Moved T-UB717 to Done");
+
+    const bar = document.querySelector(".turn-actions-bar");
+    expect(bar).not.toBeNull();
+    expect(
+      within(bar as HTMLElement).getByRole("button", { name: "Copy response" }),
+    ).toBeTruthy();
+    expect(
+      within(bar as HTMLElement).getByRole("button", {
+        name: "Save as Document",
+      }),
+    ).toBeTruthy();
+
+    const quoteBtn = within(bar as HTMLElement).getByRole("button", {
+      name: "Quote",
+    });
+    fireEvent.click(quoteBtn);
+    expect(quoteDraft("quote-chat")).toHaveLength(1);
+    expect(quoteDraft("quote-chat")[0]?.text).toBe(
+      "Completed the limiter update cleanly.",
+    );
+  } finally {
+    clearQuoteDrafts();
+  }
 });

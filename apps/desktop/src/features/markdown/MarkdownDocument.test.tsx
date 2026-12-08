@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -233,4 +234,57 @@ test("marks a paragraph that is only bold so a Chat can set it as a heading", ()
     (paragraph) => paragraph.textContent,
   );
   expect(marked).toEqual(["What the plan does:", "AlphaBeta", "Underscored"]);
+});
+
+test("renders GitHub-style callouts and leaves regular blockquotes unchanged", () => {
+  const { container } = render(
+    <MarkdownDocument
+      source={[
+        "> [!NOTE]\n> Helpful context for readers.",
+        "> [!TIP]\n> Try running fast checks first.",
+        "> [!IMPORTANT]\n> Always run migrations before release.",
+        "> [!WARNING]\n> Lock timeout may expire under load.",
+        "> [!CAUTION]\n> Destructive action cannot be undone.",
+        "> Plain regular blockquote.",
+      ].join("\n\n")}
+    />,
+  );
+
+  const callouts = [
+    ...container.querySelectorAll<HTMLElement>("[data-callout]"),
+  ];
+  expect(callouts.map((el) => el.dataset.callout)).toEqual([
+    "note",
+    "tip",
+    "important",
+    "warning",
+    "caution",
+  ]);
+  expect(
+    callouts.map((el) => el.querySelector(".md-callout-head")?.textContent),
+  ).toEqual(["Note", "Tip", "Important", "Warning", "Caution"]);
+  expect(callouts[0]?.getAttribute("role")).toBe("note");
+  expect(callouts[0]?.querySelector(".md-callout-body")?.textContent).toBe(
+    "Helpful context for readers.",
+  );
+  expect(callouts[3]?.querySelector(".md-callout-body")?.textContent).toBe(
+    "Lock timeout may expire under load.",
+  );
+
+  const plainQuotes = container.querySelectorAll("blockquote");
+  expect(plainQuotes).toHaveLength(1);
+  expect(plainQuotes[0]?.textContent?.trim()).toBe("Plain regular blockquote.");
+});
+
+test("wraps wide GFM tables in a locally scrollable region", () => {
+  render(
+    <MarkdownDocument
+      source={
+        "| Col A | Col B | Col C | Col D | Col E |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |"
+      }
+    />,
+  );
+  const region = screen.getByRole("region", { name: "Table" });
+  expect(region.className).toContain("markdown-table-scroll");
+  expect(within(region).getByRole("table")).toBeTruthy();
 });
