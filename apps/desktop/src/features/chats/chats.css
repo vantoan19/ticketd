@@ -156,6 +156,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 48%;
   margin-left: auto;
 }
 .chat-row-context > svg {

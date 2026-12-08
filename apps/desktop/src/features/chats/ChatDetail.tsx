@@ -2165,6 +2165,53 @@ export function ChatDetail({
       } else goToAncestor(parent);
     },
   );
+  // In WebKit/WKWebView clicking an inspector button leaves focus on document.body; handle unfocused Escape locally without stealing focus from inputs outside .chat-layout.
+  const handleWindowInspectorEscape = useEffectEvent(
+    (event: globalThis.KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        document.querySelector(LAYER)
+      ) {
+        return;
+      }
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && layout.current?.contains(target)) return;
+      if (
+        target &&
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (maximized) {
+        if (dispatchInspectorEscape(layout.current)) return;
+        setInspectorMaximized(false);
+        return;
+      }
+      if (inspecting) {
+        if (dispatchInspectorEscape(layout.current)) return;
+        if (find.search) {
+          closeFind();
+          return;
+        }
+        if (openedFromDetails) backToDetails();
+        else closeInspector(false);
+      }
+    },
+  );
+  const windowInspectorEscapeActive =
+    visible && !beside && !drawerOpen && (maximized || inspecting);
+  useEffect(() => {
+    if (!windowInspectorEscapeActive) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) =>
+      handleWindowInspectorEscape(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [windowInspectorEscapeActive]);
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
@@ -2600,10 +2647,6 @@ export function ChatDetail({
                     event.key === "Escape" &&
                     dispatchInspectorEscape(layout.current)
                   ) {
-                    return;
-                  }
-                  if (event.key === "Escape" && find.search) {
-                    closeFind();
                     return;
                   }
                   if (event.key !== "Escape" && view) {

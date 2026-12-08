@@ -1554,20 +1554,20 @@ test("useBackLayer steps back while linked ticket is open in inspector and Escap
     screen.getByRole("complementary", { name: "Artifact inspector" }),
   ).toBeTruthy();
 
-  // Open Find in Chat, focus inside inspector header button, press Escape -> closes Find BEFORE returning to Chat details.
+  // Open Find in Chat -> Escape from Find/center/unfocused body closes Find BEFORE stepping back to Chat details.
   await user.click(screen.getByRole("button", { name: /^Find in Chat/i }));
   expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
-  const closeInspectorBtn = within(inspector).getByRole("button", {
-    name: "Close Artifact inspector",
-  });
-  closeInspectorBtn.focus();
-  fireEvent.keyDown(closeInspectorBtn, { key: "Escape" });
+  fireEvent.keyDown(document.body, { key: "Escape" });
   expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
   expect(
     screen.getByRole("complementary", { name: "Artifact inspector" }),
   ).toBeTruthy();
 
-  // Next Escape steps back to Chat details.
+  // Next Escape inside inspector steps back to Chat details.
+  const closeInspectorBtn = within(inspector).getByRole("button", {
+    name: "Close Artifact inspector",
+  });
+  closeInspectorBtn.focus();
   fireEvent.keyDown(closeInspectorBtn, { key: "Escape" });
   expect(
     await screen.findByRole("complementary", { name: "Chat details" }),
@@ -1611,4 +1611,46 @@ test("compact drawer Send review closes drawer and moves focus to un-inert main 
   const mainComposer = screen.getByRole("textbox") as HTMLTextAreaElement;
   await waitFor(() => expect(document.activeElement).toBe(mainComposer));
   expect(mainComposer.value).toContain("Extract helper");
+});
+
+test("unfocused Escape on document.body cascades from maximized inspector to docked inspector to Chat details without stealing outside inputs", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  const { layout } = await openChat("Inspector conversation");
+  expect(layout).toBeTruthy();
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  expect(layout!.hasAttribute("data-inspector-maximized")).toBe(true);
+
+  const outsideInput = document.createElement("input");
+  document.body.appendChild(outsideInput);
+  try {
+    outsideInput.focus();
+    fireEvent.keyDown(outsideInput, { key: "Escape" });
+    expect(layout!.hasAttribute("data-inspector-maximized")).toBe(true);
+  } finally {
+    outsideInput.remove();
+  }
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(layout!.hasAttribute("data-inspector-maximized")).toBe(false);
+  expect(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  ).toBeTruthy();
 });
