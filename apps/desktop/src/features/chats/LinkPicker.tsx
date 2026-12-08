@@ -75,6 +75,7 @@ export function RecordChip({
   chatTitle,
   onRemove,
   beforeOpenTicket,
+  onNavigate,
 }: {
   record: LinkedRecord;
   /** Names where a Document reader returns to. */
@@ -83,6 +84,8 @@ export function RecordChip({
   chatTitle?: string;
   onRemove?: () => void;
   beforeOpenTicket?: (reference: string) => void;
+  /** Called right before navigating away from a popover/chip so the opener can close cleanly. */
+  onNavigate?: (() => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
@@ -125,13 +128,19 @@ export function RecordChip({
           onClick={() => {
             switch (record.kind) {
               case "ticket":
-                if (openTicket) beforeOpenTicket?.(record.reference);
+                if (openTicket) {
+                  onNavigate?.();
+                  beforeOpenTicket?.(record.reference);
+                }
                 return openTicket?.(record.reference);
               case "project":
+                if (openProject) onNavigate?.();
                 return openProject?.(record.id);
               case "plan":
+                if (openPlan) onNavigate?.();
                 return openPlan?.(record.id);
               case "document":
+                if (openDocument) onNavigate?.();
                 return openDocument?.(record.id, backLabel);
             }
           }}

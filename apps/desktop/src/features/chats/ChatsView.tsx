@@ -560,7 +560,11 @@ export function ChatsView({
         ?.focus({ preventScroll: true });
     } else if (closingBeside.current) {
       closingBeside.current = false;
-      const chip = opener.current?.isConnected ? opener.current : null;
+      const chip = opener.current?.isConnected
+        ? opener.current
+        : workspaceRef.current?.querySelector<HTMLElement>(
+            "[data-header-context]",
+          );
       (chip ?? document.getElementById("chat-heading"))?.focus();
     }
   }, [showsBeside]);

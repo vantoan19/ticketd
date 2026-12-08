@@ -55,6 +55,40 @@ import {
 
 setupAppTestLifecycle();
 
+async function findChatContextTrigger(
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  return waitFor(() => {
+    const candidates = [
+      ...(scope ?? document).querySelectorAll<HTMLElement>(
+        "[data-header-context]",
+      ),
+    ];
+    const trigger = candidates.find((element) => !element.closest("[hidden]"));
+    if (!trigger) throw new Error("Missing [data-header-context] trigger");
+    return trigger;
+  });
+}
+
+async function openChatContext(scope?: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(await findChatContextTrigger(scope));
+  return screen.findByRole("dialog", { name: "Chat context" });
+}
+
+async function openLinkedTicketFromHeader(
+  reference: string,
+  title: string,
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  const trigger = await findChatContextTrigger(scope);
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: `Open ${reference} ${title}` }),
+  );
+  return trigger;
+}
+
 test("Documents folds local search in its header and navigates one row stop without replacing the reader metadata", async () => {
   localStorage.setItem(
     "ticketd.preferences",
@@ -376,7 +410,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     await within(pane).findByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   list.mockRejectedValueOnce(new Error("Synthetic read failure"));
   await act(async () => client.patch("known", { title: "Known Chat" }));
   expect(
@@ -385,7 +419,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     within(pane).getByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   fireEvent.click(within(pane).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(within(pane).queryByRole("button", { name: "Retry" })).toBeNull(),
@@ -2253,9 +2287,7 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   fireEvent.click(
     await screen.findByRole("button", { name: /^Approve the first ticket/ }),
   );
-  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
-  chip.focus();
-  fireEvent.click(chip);
+  const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
   const heading = await screen.findByRole("heading", { name: "T-KQ1" });
   expect(document.activeElement).toBe(heading);
@@ -2268,10 +2300,19 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
   // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the very same chip element is still mounted.
-  const sameChip = screen.getByRole("button", { name: "Open T-KQ1 First" });
-  expect(sameChip).toBe(chip);
-  expect(sameChip.getAttribute("aria-current")).toBe("true");
+  // pending state stay: the header context trigger stays mounted and its
+  // linked chip marks T-KQ1 as current.
+  expect(await findChatContextTrigger()).toBe(trigger);
+  const contextDialog = await openChatContext();
+  expect(
+    within(contextDialog)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.keyDown(contextDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(

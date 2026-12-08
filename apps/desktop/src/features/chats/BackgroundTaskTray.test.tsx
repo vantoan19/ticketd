@@ -204,7 +204,7 @@ test("Monitoring never blocks the composer", async () => {
   expect(stop).toHaveBeenCalledWith("bg");
 });
 
-test("the Chats row reads Monitoring with a teal dot and a short detail, under Working too", async () => {
+test("the Chats row reads Monitoring with a teal dot and a short detail, under Active too", async () => {
   const user = userEvent.setup();
   await open(chatOf([shell, second]));
   const row = screen.getByRole("button", { name: /^Run the checks/ });
@@ -213,7 +213,7 @@ test("the Chats row reads Monitoring with a teal dot and a short detail, under W
   expect(
     status.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
   ).toBe("monitoring");
-  await user.click(screen.getByRole("radio", { name: /^Working/ }));
+  await user.click(screen.getByRole("radio", { name: /^Active/ }));
   expect(screen.getByRole("button", { name: /^Run the checks/ })).toBeTruthy();
 });
 

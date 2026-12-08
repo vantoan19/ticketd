@@ -435,9 +435,11 @@ function PlacesGroup({
 function LinkedRecordsGroup({
   chat,
   onFailure,
+  onNavigate,
 }: {
   chat: ChatState;
   onFailure?: ((failure: ChatFailureNotice | null) => void) | undefined;
+  onNavigate?: (() => void) | undefined;
 }) {
   const client = useChatClient();
   const links = chat.links;
@@ -468,6 +470,7 @@ function LinkedRecordsGroup({
                 record={record}
                 backLabel={`Back to ${chat.title}`}
                 chatTitle={chat.title}
+                onNavigate={onNavigate}
                 onRemove={() =>
                   settle(`remove the link to ${record.title}`, () =>
                     client.removeLink(chat.id, {
@@ -504,6 +507,7 @@ function ContextPopover({
   focusContext?: boolean;
 }) {
   const group = useRef<HTMLElement | null>(null);
+  const navigating = useRef(false);
   const guide = chat.workflow_guide;
   const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Document | null>(null);
@@ -519,7 +523,8 @@ function ContextPopover({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          if (!next) cancel();
+          if (next) navigating.current = false;
+          else cancel();
           setOpen(next);
         }}
       >
@@ -541,7 +546,8 @@ function ContextPopover({
             }
           }}
           onCloseAutoFocus={(event) => {
-            if (editor) {
+            if (editor || navigating.current) {
+              navigating.current = false;
               event.preventDefault();
             } else if (focusContext && returnTo.current?.isConnected) {
               event.preventDefault();
@@ -561,7 +567,14 @@ function ContextPopover({
               />
             )}
             {chat.retention !== "trashed" && (
-              <LinkedRecordsGroup chat={chat} onFailure={onFailure} />
+              <LinkedRecordsGroup
+                chat={chat}
+                onFailure={onFailure}
+                onNavigate={() => {
+                  navigating.current = true;
+                  setOpen(false);
+                }}
+              />
             )}
           </div>
           <PlacesGroup

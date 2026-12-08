@@ -5040,14 +5040,19 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     links.getByRole("button", { name: "Open the Project Storefront" }),
   );
   expect(openProject).toHaveBeenCalledWith("p1");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
+  fireEvent.click(button(/^Storefront/));
+  const reopened = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
-    links.getByRole("button", {
+    within(reopened).getByRole("button", {
       name: "Remove the link to the Project Storefront",
     }),
   );
   await waitFor(() =>
     expect(
-      within(popover).queryByRole("button", {
+      within(reopened).queryByRole("button", {
         name: "Remove the link to the Project Storefront",
       }),
     ).toBeNull(),

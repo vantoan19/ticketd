@@ -57,6 +57,40 @@ import {
 
 setupAppTestLifecycle();
 
+async function findChatContextTrigger(
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  return waitFor(() => {
+    const candidates = [
+      ...(scope ?? document).querySelectorAll<HTMLElement>(
+        "[data-header-context]",
+      ),
+    ];
+    const trigger = candidates.find((element) => !element.closest("[hidden]"));
+    if (!trigger) throw new Error("Missing [data-header-context] trigger");
+    return trigger;
+  });
+}
+
+async function openChatContext(scope?: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(await findChatContextTrigger(scope));
+  return screen.findByRole("dialog", { name: "Chat context" });
+}
+
+async function openLinkedTicketFromHeader(
+  reference: string,
+  title: string,
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  const trigger = await findChatContextTrigger(scope);
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: `Open ${reference} ${title}` }),
+  );
+  return trigger;
+}
+
 /** One ticket for an unfiltered read, none once a search or filter narrows it. */
 function unfilteredOnly(args: unknown) {
   const filter = (
@@ -1586,9 +1620,7 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
     screen.getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
-  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
-  chip.focus();
-  fireEvent.click(chip);
+  const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
   // The ticket opens in the detail pane; the Chat takes the list's place.
   const heading = await screen.findByRole("heading", { name: "T-KQ1" });
@@ -1596,7 +1628,6 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   const workspace = container.querySelector(".chats-workspace");
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(chats.getAttribute("aria-current")).toBe("page");
-  expect(chip.getAttribute("aria-current")).toBe("true");
   expect(
     screen.getByRole("tab", { name: "notes.txt", selected: false }),
   ).toBeTruthy();
@@ -1608,13 +1639,23 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
   expect(draft.value).toBe("Keep this draft");
+  expect(await findChatContextTrigger()).toBe(trigger);
+  const contextWhileOpen = await openChatContext();
+  expect(
+    within(contextWhileOpen)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.keyDown(contextWhileOpen, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
 
   fireEvent.keyDown(heading, { key: "Escape" });
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
   expect(workspace?.getAttribute("data-single")).toBeNull();
   expect(chats.getAttribute("aria-current")).toBe("page");
-  expect(chip.getAttribute("aria-current")).toBeNull();
-  expect(document.activeElement).toBe(chip);
+  expect(document.activeElement).toBe(trigger);
   // The same Chat pane stays mounted: its draft was never lost.
   expect(draft.isConnected).toBe(true);
   expect(draft.value).toBe("Keep this draft");
@@ -1622,6 +1663,12 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
     screen.getByRole("tab", { name: "notes.txt", selected: false }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  const contextAfterClose = await openChatContext();
+  expect(
+    within(contextAfterClose)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBeNull();
 });
 
 test("a notification for the Chat already open beside a ticket closes the ticket and shows the Chat", async () => {
@@ -1662,9 +1709,7 @@ test("a notification for the Chat already open beside a ticket closes the ticket
   fireEvent.click(
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   await screen.findByRole("heading", { name: "T-KQ1" });
 
   act(() =>

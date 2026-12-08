@@ -359,6 +359,29 @@ export function ProblemNotice({
   );
 }
 
+/** Narrow windows and high zoom fall back to the compact strip even before container measurement fires. */
+const NARROW_LINKS_MEDIA = "(max-width: 560px)";
+
+function useNarrowLinksViewport(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      if (
+        typeof window === "undefined" ||
+        typeof window.matchMedia !== "function"
+      )
+        return () => {};
+      const media = window.matchMedia(NARROW_LINKS_MEDIA);
+      media.addEventListener("change", notify);
+      return () => media.removeEventListener("change", notify);
+    },
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(NARROW_LINKS_MEDIA).matches,
+    () => false,
+  );
+}
+
 /**
  * The Chat's linked records on one line; what does not fit folds into
  * "N more", which lists them all. With no links there is no row: the Chat
@@ -1695,6 +1718,8 @@ export function ChatDetail({
   // for both its 400px conversation and the 288px rail.
   const compactChat = useNarrowPane(layout, 688);
   const compactLinks = useNarrowPane(layout, 561);
+  const narrowLinksViewport = useNarrowLinksViewport();
+  const showLinkedStrip = compactLinks || narrowLinksViewport;
   const compact = compactWorkspace || compactChat;
   const [sidebarPreference, setSidebarPreference] = useState<boolean>();
   const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
@@ -2180,7 +2205,7 @@ export function ChatDetail({
                 openPreview={openPreview}
                 searchClosedAt={searchClosedAt}
                 taskPill={!sidebarOpen || compact}
-                showLinkedStrip={compactLinks}
+                showLinkedStrip={showLinkedStrip}
               />
             )}
           </ChatFileTabs>

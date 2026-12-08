@@ -459,7 +459,7 @@ export function HarnessPicker({
                   decorative
                 />
                 <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                  <span className="chat-picker-harness-name max-w-full min-w-0 truncate">
+                  <span className="chat-picker-harness-name max-w-full shrink-0 truncate">
                     {item.name}
                   </span>
                   {!item.ready && <StatusDot tone="attention" size={6} />}
