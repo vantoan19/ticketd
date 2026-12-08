@@ -970,6 +970,56 @@ pub fn chat_open_folder(
         })
 }
 
+#[tauri::command(async)]
+pub fn chat_git_status(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+) -> Outcome<crate::chat_git::ChatGitStatus> {
+    let folder = bridge.chats.folder(&chat_id)?;
+    crate::chat_git::git_status_in_dir(&folder)
+}
+
+#[tauri::command(async)]
+pub fn chat_git_commit(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    message: String,
+) -> Outcome<crate::chat_git::ChatGitCommitResult> {
+    let folder = bridge.chats.folder(&chat_id)?;
+    crate::chat_git::git_commit_in_dir(&folder, &message)
+}
+
+#[tauri::command(async)]
+pub fn chat_git_open_pr(
+    app: AppHandle,
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    branch: Option<String>,
+) -> Outcome<String> {
+    let folder = bridge.chats.folder(&chat_id)?;
+    let url = crate::chat_git::resolve_pr_url_in_dir(&folder, branch.as_deref())?;
+    let parsed: tauri::Url = url
+        .parse()
+        .map_err(|_| crate::chat_git::git_failure("The derived pull request URL is invalid."))?;
+    if parsed.scheme() != "https"
+        || !parsed.has_host()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(crate::chat_git::git_failure(
+            "Only HTTPS pull request URLs can be opened.",
+        ));
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|error| {
+            crate::chat_git::git_failure(format!(
+                "Could not open the pull request in your browser: {error}"
+            ))
+        })?;
+    Ok(url)
+}
+
 /// "Couldn't open limiter.ts. No app on this computer opens .ts files."
 fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
     let name = path.file_name().map_or_else(

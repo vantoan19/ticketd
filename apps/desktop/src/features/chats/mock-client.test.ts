@@ -1087,3 +1087,83 @@ test("Quit counts an idle Chat that has a running background task", async () => 
   client.requestQuit();
   expect(seen).toEqual([expect.objectContaining({ chats: 1 })]);
 });
+
+test("Git telemetry defaults cleanly for non-git vs branched Chats and supports configurable overrides, commits, and PR links", async () => {
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "plain", title: "Plain folder" }) },
+      {
+        chat: chatState({
+          id: "git-chat",
+          title: "Git Chat",
+          folder: { branch: { kind: "branch", name: "chat-7277" } },
+        }),
+      },
+    ],
+    gitStatus: {
+      "git-chat": {
+        ahead: 2,
+        dirty_count: 3,
+        staged_count: 1,
+        pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+      },
+    },
+  });
+
+  await expect(client.gitStatus("plain")).resolves.toEqual({
+    is_git_repo: false,
+    branch: null,
+    detached: false,
+    ahead: 0,
+    behind: 0,
+    dirty_count: 0,
+    staged_count: 0,
+    pr_url: null,
+  });
+
+  await expect(client.gitStatus("git-chat")).resolves.toEqual({
+    is_git_repo: true,
+    branch: "chat-7277",
+    detached: false,
+    ahead: 2,
+    behind: 0,
+    dirty_count: 3,
+    staged_count: 1,
+    pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+  });
+
+  await expect(client.gitCommit("git-chat", "   ")).rejects.toThrow(
+    "Commit message cannot be empty.",
+  );
+
+  const committed = await client.gitCommit("git-chat", "feat: guard dev runs");
+  expect(committed.summary).toBe("feat: guard dev runs");
+  expect(committed.files_changed).toBe(3);
+  expect(committed.status.ahead).toBe(3);
+  expect(committed.status.dirty_count).toBe(0);
+  expect(client.gitCommits).toEqual([
+    { chatId: "git-chat", message: "feat: guard dev runs" },
+  ]);
+
+  await expect(client.gitCommit("git-chat", "feat: clean")).rejects.toThrow(
+    "There are no changes to commit.",
+  );
+
+  await expect(client.gitOpenPr("git-chat")).resolves.toBe(
+    "https://github.com/org/repo/compare/chat-7277?expand=1",
+  );
+  expect(client.openedPrUrls).toEqual([
+    "https://github.com/org/repo/compare/chat-7277?expand=1",
+  ]);
+  await expect(client.gitOpenPr("plain")).rejects.toMatchObject({
+    code: "failed",
+  });
+
+  client.setGitStatus("plain", {
+    is_git_repo: true,
+    branch: "feat/new",
+    ahead: 1,
+    dirty_count: 2,
+  });
+  expect((await client.gitStatus("plain")).branch).toBe("feat/new");
+});

@@ -1102,3 +1102,84 @@ test("diff-review CSS and surface-role CSS enforce visual-only separation, 44px 
     /@media \(pointer: coarse\)\s*\{[\s\S]*?\.diff-line-add\s*\{[^}]*opacity:\s*1;[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
   );
 });
+
+test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Commit… draft across Escape, and commits without pushing", async () => {
+  const user = userEvent.setup();
+  const baseChat = inspectorChat();
+  const { client } = setup({
+    ...baseChat,
+    chat: {
+      ...baseChat.chat,
+      folder: {
+        ...baseChat.chat.folder,
+        path: "/repo/ticketd",
+        missing: false,
+        managed: false,
+        branch: { kind: "branch", name: "chat-7277" },
+      },
+    },
+  });
+  client.setGitStatus("chat-insp", {
+    is_git_repo: true,
+    branch: "chat-7277",
+    detached: false,
+    ahead: 1,
+    behind: 0,
+    dirty_count: 2,
+    staged_count: 1,
+    pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+  });
+  const commitSpy = vi.spyOn(client, "gitCommit");
+
+  await openChat("Inspector conversation");
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  const gitBar = inspector.querySelector(".git-inspect-bar") as HTMLElement;
+  await waitFor(() => {
+    expect(within(gitBar).getByText("2 changed")).toBeTruthy();
+  });
+  expect(within(gitBar).getByText("↑1")).toBeTruthy();
+
+  await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
+  const input =
+    await within(gitBar).findByLabelText<HTMLTextAreaElement>("Commit message");
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  expect(input.disabled).toBe(false);
+  expect(input.readOnly).toBe(false);
+  await user.keyboard("fix: guard wal shutdown");
+  expect(input.value).toBe("fix: guard wal shutdown");
+
+  // Pressing Escape inside .git-commit-drawer closes ONLY the drawer and preserves the draft.
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => {
+    expect(within(gitBar).queryByLabelText("Commit message")).toBeNull();
+  });
+  expect(
+    screen.getByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
+  expect(
+    within(gitBar).getByLabelText<HTMLTextAreaElement>("Commit message").value,
+  ).toBe("fix: guard wal shutdown");
+
+  await user.click(within(gitBar).getByRole("button", { name: "Commit" }));
+  await waitFor(() => {
+    expect(commitSpy).toHaveBeenCalledWith(
+      "chat-insp",
+      "fix: guard wal shutdown",
+    );
+  });
+  await within(gitBar).findByText(/^Committed /);
+  expect(within(gitBar).getByText("↑2")).toBeTruthy();
+  expect(within(gitBar).getByText("clean")).toBeTruthy();
+});

@@ -52,6 +52,8 @@ import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import { contextLabel, folderLabel } from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { useChatGitStatus } from "@/features/chats/chat-git";
+import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
   clockTime,
@@ -86,8 +88,21 @@ function FolderLead({ chat }: { chat: ChatState }) {
 
 export function FolderGroup({ chat }: { chat: ChatState }) {
   const { copied, copy } = useCopy();
+  const { status: gitStatus } = useChatGitStatus(chat);
   const { folder } = chat;
-  const branch = folder.branch;
+  const branch =
+    folder.branch ??
+    (gitStatus?.is_git_repo && gitStatus.branch
+      ? {
+          kind: gitStatus.detached
+            ? ("detached" as const)
+            : ("branch" as const),
+          name: gitStatus.branch,
+        }
+      : undefined);
+  const showGitStats =
+    Boolean(gitStatus?.is_git_repo) &&
+    ((gitStatus?.ahead ?? 0) > 0 || (gitStatus?.dirty_count ?? 0) > 0);
   return (
     <section aria-label="Folder">
       <div className="chat-pop-title">
@@ -112,6 +127,16 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
             <span className="chat-pop-branch-name">
               <bdo dir="ltr">{branch.name}</bdo>
             </span>
+            {showGitStats && gitStatus && (
+              <span className="chat-git-branch-stats">
+                {gitStatus.ahead > 0 && (
+                  <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                )}
+                {gitStatus.dirty_count > 0 && (
+                  <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
+                )}
+              </span>
+            )}
           </p>
         ) : (
           <small>Couldn’t read the branch</small>

@@ -1,0 +1,225 @@
+import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { GitBranch } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Label } from "@/components/ui/label";
+import {
+  formatDiffStat,
+  summarizePendingDiff,
+  useChatGitCommitDraft,
+  useChatGitStatus,
+} from "@/features/chats/chat-git";
+import {
+  useChatClient,
+  type ChangedFile,
+  type ChatState,
+} from "@/features/chats/client";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import "./chat-git.css";
+
+export interface ChatGitInspectorBarProps {
+  chat: Pick<ChatState, "id" | "folder" | "activity">;
+  files: readonly ChangedFile[];
+  refreshToken?: string | number;
+}
+
+/**
+ * Persistent branch telemetry strip and inline user-confirmed commit drawer
+ * mounted at the top of the `Changes` inspector for Git repositories.
+ */
+export function ChatGitInspectorBar({
+  chat,
+  files,
+  refreshToken,
+}: ChatGitInspectorBarProps) {
+  const client = useChatClient();
+  const { status, committedSha, recordCommit } = useChatGitStatus(
+    chat,
+    refreshToken,
+  );
+  const [draft, setDraft] = useChatGitCommitDraft(chat.id);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [openingPr, setOpeningPr] = useState(false);
+  const [commitFailure, setCommitFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [prFailure, setPrFailure] = useState<FailureDescription | null>(null);
+  const drawerId = useId();
+  const inputId = useId();
+  const commitToggleRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  if (!status || !status.is_git_repo) {
+    return null;
+  }
+
+  const branchLabel = status.branch ?? (status.detached ? "Detached" : "Git");
+  const canCommit = status.dirty_count > 0;
+  const trimmedDraft = draft.trim();
+  const diffSummary = summarizePendingDiff(files, status.dirty_count);
+  const fileWord = diffSummary.fileCount === 1 ? "file" : "files";
+  const summaryText =
+    diffSummary.added !== null && diffSummary.removed !== null
+      ? `${diffSummary.fileCount} ${fileWord} · ${formatDiffStat(diffSummary.added, diffSummary.removed)}`
+      : `${diffSummary.fileCount} ${fileWord} changed`;
+
+  const toggleDrawer = () => {
+    setCommitFailure(null);
+    setDrawerOpen((open) => {
+      const next = !open;
+      if (next) {
+        requestAnimationFrame(() => inputRef.current?.focus());
+      }
+      return next;
+    });
+  };
+
+  const handleDrawerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDrawerOpen(false);
+    requestAnimationFrame(() => commitToggleRef.current?.focus());
+  };
+
+  const handleCommit = async () => {
+    if (!trimmedDraft || committing) return;
+    setCommitting(true);
+    setCommitFailure(null);
+    try {
+      const result = await client.gitCommit(chat.id, trimmedDraft);
+      recordCommit(result);
+      setDrawerOpen(false);
+    } catch (reason) {
+      setCommitFailure(
+        describeFailure(reason, "Couldn’t commit changes.", { readable: true }),
+      );
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const handleOpenPr = async () => {
+    if (openingPr) return;
+    setOpeningPr(true);
+    setPrFailure(null);
+    try {
+      await client.gitOpenPr(chat.id, status.branch ?? undefined);
+    } catch (reason) {
+      setPrFailure(
+        describeFailure(reason, "Couldn’t open pull request.", {
+          readable: true,
+        }),
+      );
+    } finally {
+      setOpeningPr(false);
+    }
+  };
+
+  return (
+    <div className="git-inspect-bar">
+      <div className="git-inspect-row">
+        <div className="git-inspect-info">
+          <GitBranch aria-hidden className="size-3.5 shrink-0" />
+          <span className="git-inspect-branch">
+            <bdo dir="ltr">{branchLabel}</bdo>
+          </span>
+          {status.ahead > 0 && (
+            <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
+          )}
+          {status.behind > 0 && (
+            <span className="git-inspect-meta">{`↓${status.behind}`}</span>
+          )}
+          <span className="git-inspect-meta">
+            {status.dirty_count > 0 ? `${status.dirty_count} changed` : "clean"}
+          </span>
+          {committedSha && (
+            <span className="git-inspect-committed">{`Committed ${committedSha}`}</span>
+          )}
+        </div>
+        <div className="git-inspect-actions">
+          {canCommit && (
+            <Button
+              ref={commitToggleRef}
+              type="button"
+              variant="outline"
+              size="compact"
+              aria-expanded={drawerOpen}
+              aria-controls={drawerId}
+              onClick={toggleDrawer}
+            >
+              Commit…
+            </Button>
+          )}
+          {status.pr_url && status.ahead > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={openingPr}
+              onClick={() => void handleOpenPr()}
+            >
+              Open PR ↗
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {prFailure && <FailureAlert size="compact" failure={prFailure} />}
+
+      {drawerOpen && canCommit && (
+        <div
+          id={drawerId}
+          className="git-commit-drawer"
+          onKeyDown={handleDrawerKeyDown}
+        >
+          <Label htmlFor={inputId} className="sr-only">
+            Commit message
+          </Label>
+          <textarea
+            id={inputId}
+            ref={inputRef}
+            className="git-commit-input"
+            value={draft}
+            placeholder="Describe these changes…"
+            disabled={committing}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (commitFailure) setCommitFailure(null);
+            }}
+          />
+          {commitFailure && (
+            <FailureAlert size="compact" failure={commitFailure} />
+          )}
+          <div className="git-commit-foot">
+            <span className="git-commit-summary">{summaryText}</span>
+            <div className="git-commit-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                disabled={committing}
+                onClick={() => setDrawerOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="compact"
+                disabled={!trimmedDraft || committing}
+                onClick={() => void handleCommit()}
+              >
+                {committing ? "Committing…" : "Commit"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
+import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
 import {
   FloatingComposerPill,
   type InspectorComposerBridgeStore,
@@ -539,14 +540,21 @@ export function ChatArtifactInspector({
           ))}
         </Tabs.List>
         {activeMode === "changes" && (
-          <InspectorSwitcher
-            label="Changed files"
-            entries={changeCandidates}
-            minItems={1}
-            showTooltips
-            isSelected={isTargetSelected}
-            onSelect={(target) => store.open(target)}
-          />
+          <>
+            <ChatGitInspectorBar
+              chat={chat}
+              files={files.map((entry) => entry.file)}
+              refreshToken={items.length}
+            />
+            <InspectorSwitcher
+              label="Changed files"
+              entries={changeCandidates}
+              minItems={1}
+              showTooltips
+              isSelected={isTargetSelected}
+              onSelect={(target) => store.open(target)}
+            />
+          </>
         )}
         {activeMode === "preview" && (
           <InspectorSwitcher
