@@ -1,13 +1,62 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
+.evidence-proof-tray {
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+
+.evidence-freshness {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+
+.evidence-refresh-spinning {
+  animation: var(--animate-spin);
+}
+
+.evidence-tray-subheading {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+
+.evidence-tray-fold {
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  text-align: start;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.evidence-tray-fold:hover {
+  background: var(--sheet);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sheet);
+}
+
 .evidence-list {
   list-style: none;
 }
 .evidence-item {
   border-radius: var(--radius);
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
 }
 .evidence-item:hover {
   background: var(--hover);
+}
+.evidence-proof-tray .evidence-item:hover {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
 }
 .evidence-item-name {
   font-size: var(--text-ui);
@@ -21,6 +70,11 @@
   font-size: var(--text-caption);
   line-height: 16px;
 }
+.evidence-item-meta {
+  color: var(--disabled-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .evidence-item-value {
   white-space: nowrap;
   font-size: var(--text-ui);
@@ -31,13 +85,98 @@
   font-size: var(--text-code);
   font-variant-ligatures: none;
 }
+.evidence-proof-tray .evidence-item-value[data-kind="code"] {
+  border-radius: var(--radius);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.evidence-proof-tray .evidence-item-value[data-kind="text"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
 .ticket-add-row .ui-button {
   color: var(--muted-foreground);
 }
 
-.pull-request-row + .pull-request-row,
-.linked-pull-requests + .evidence-list {
-  border-top: 1px solid var(--border);
+.pull-request-list {
+  list-style: none;
+}
+
+.plan-record-column .pull-request-row + .pull-request-row,
+.plan-record-column .linked-pull-requests + .evidence-list {
+  border-top: 1px solid var(--hairline);
+}
+
+.evidence-proof-tray .pull-request-row {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+
+.pull-request-kind-icon[data-pr-state="open"]:not([data-stale]) {
+  color: var(--icon-positive);
+}
+.pull-request-kind-icon[data-pr-state="merged"]:not([data-stale]) {
+  color: var(--violet);
+}
+
+.pull-request-state {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+
+.pull-request-merged-dot {
+  border-radius: var(--radius-pill);
+  background: var(--violet);
+}
+
+.pull-request-outcome-sep {
+  background: var(--hairline);
+}
+
+.pull-request-outcome [data-slot="disclosure"] > .ui-disclosure-trigger {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.pull-request-outcome [data-slot="disclosure"] > .ui-disclosure-trigger:hover,
+.pull-request-outcome
+  [data-slot="disclosure"]
+  > .ui-disclosure-trigger[aria-expanded="true"] {
+  background: var(--well-tray);
+}
+
+.pull-request-outcome[data-outcome-tone="positive"],
+.pull-request-outcome[data-outcome-tone="positive"]
+  [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  color: var(--icon-positive);
+}
+.pull-request-outcome[data-outcome-tone="attention"],
+.pull-request-outcome[data-outcome-tone="attention"]
+  [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  color: var(--icon-caution);
+}
+.pull-request-outcome[data-outcome-tone="error"],
+.pull-request-outcome[data-outcome-tone="error"]
+  [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  color: var(--destructive);
 }
 
 .pull-request-check-list {
@@ -49,10 +188,16 @@
   border-radius: var(--radius);
   background: var(--muted);
 }
+.evidence-proof-tray .pull-request-meta .ui-disclosure-body {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+}
 
 .pull-request-check-row,
 .pull-request-check-list + .pull-request-check-summary {
-  border-block-start: 1px solid var(--border);
+  border-block-start: 1px solid var(--hairline);
 }
 
 .pull-request-check-icon {
@@ -60,8 +205,9 @@
 }
 
 .pull-request-check-failure:not([data-stale]),
-.pull-request-check-icon[data-check-group="failure"]:not([data-stale]) {
-  color: var(--error-foreground);
+.pull-request-check-icon[data-check-group="failure"]:not([data-stale]),
+.pull-request-check-status[data-check-group="failure"]:not([data-stale]) {
+  color: var(--destructive);
 }
 
 .pull-request-check-icon[data-check-group="running"]:not([data-stale]) {

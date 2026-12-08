@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -427,4 +428,42 @@ test("a Document's card shows its first page as paper, read once it is near", as
     paper.textContent?.match(/Refund rules for partial captures/g),
   ).toHaveLength(1);
   expect(paper.textContent).toContain("Never refund an authorisation");
+});
+
+test("clicking a Document opens a concentric Lightbox preview when DocumentNavigation is absent and Esc closes it", async () => {
+  vi.mocked(invoke).mockImplementation((command) =>
+    Promise.resolve(
+      command === "document_context_links"
+        ? [[link("d1", "Architecture notes", true)], []]
+        : command === "show_document"
+          ? {
+              id: "d1",
+              title: null,
+              body: "# Architecture notes\n\nConcentric 14/10 Lightbox content.",
+              created_at: "2026-11-25T00:00:00Z",
+              updated_at: "2026-11-25T00:00:00Z",
+              trashed: false,
+            }
+          : command === "ticket_attachments"
+            ? []
+            : null,
+    ),
+  );
+  render(files());
+  const card = await screen.findByRole("button", {
+    name: "Architecture notes",
+  });
+  card.focus();
+  fireEvent.click(card);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Architecture notes",
+  });
+  expect(dialog.querySelector(".ticket-file-lightbox-tray")).not.toBeNull();
+  expect(dialog.querySelector(".ticket-file-lightbox-sheet")).not.toBeNull();
+  expect(
+    await within(dialog).findByText("Concentric 14/10 Lightbox content."),
+  ).toBeTruthy();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(card);
 });

@@ -68,3 +68,83 @@ export function isGithubLink(value: string) {
     return false;
   }
 }
+
+export const ARTIFACT_PREVIEW_CAP = 4;
+export const PR_FAILING_CHECK_CAP = 3;
+
+export function pullRequestWatchKey(key: {
+  repository: string;
+  number: number;
+}) {
+  return `${key.repository}#${key.number}`;
+}
+
+export interface PullRequestPartition<
+  T extends { key: { repository: string; number: number } },
+> {
+  primary: T[];
+  folded: T[];
+  foldLabel: string;
+  hideLabel: string;
+  allClosed: boolean;
+}
+
+/**
+ * Keeps open/draft/unobserved PRs primary inside the 4C tray and folds multiple
+ * older merged/closed PRs behind a single tray disclosure. When there are no
+ * open PRs, the newest terminal PR stays primary so the tray never starts empty.
+ */
+export function partitionPullRequests<
+  T extends { key: { repository: string; number: number } },
+>(
+  links: readonly T[],
+  watches: ReadonlyMap<
+    string,
+    { observation?: { state: "open" | "draft" | "merged" | "closed" } | null }
+  >,
+): PullRequestPartition<T> {
+  const isTerminal = (link: T) => {
+    const state = watches.get(pullRequestWatchKey(link.key))?.observation
+      ?.state;
+    return state === "merged" || state === "closed";
+  };
+  const active: T[] = [];
+  const terminal: T[] = [];
+  for (const link of links) {
+    if (isTerminal(link)) terminal.push(link);
+    else active.push(link);
+  }
+  const primary = active.length > 0 ? active : terminal.slice(0, 1);
+  const candidateFold = active.length > 0 ? terminal : terminal.slice(1);
+  if (candidateFold.length <= 1) {
+    return {
+      primary: [...active, ...terminal],
+      folded: [],
+      foldLabel: "",
+      hideLabel: "",
+      allClosed: false,
+    };
+  }
+  const refs = candidateFold.map((link) => `#${link.key.number}`).join(", ");
+  const mergedCount = candidateFold.filter(
+    (link) =>
+      watches.get(pullRequestWatchKey(link.key))?.observation?.state ===
+      "merged",
+  ).length;
+  const allClosed = mergedCount === 0;
+  const noun = allClosed ? "closed" : "merged";
+  return {
+    primary,
+    folded: candidateFold,
+    foldLabel: `+${candidateFold.length} ${noun} PRs (${refs})`,
+    hideLabel: allClosed ? "Hide closed PRs" : "Hide merged PRs",
+    allClosed,
+  };
+}
+
+export function artifactFoldLabel(hiddenCount: number, expanded: boolean) {
+  if (expanded) return "Show fewer artifacts";
+  return hiddenCount === 1
+    ? "Show 1 more artifact"
+    : `Show ${hiddenCount} more artifacts`;
+}

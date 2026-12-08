@@ -1,4 +1,10 @@
-import { useCallback, useRef, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   ArrowUpRight,
   CircleDashed,
@@ -7,13 +13,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
-import { StatusLabel } from "@/components/ui/status-label";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
 import type {
   GithubPullRequestChecks,
   GithubPullRequestReview,
 } from "@/lib/api/github-pull-requests";
+import { PR_FAILING_CHECK_CAP } from "./evidence-model";
 
 const reviewLabels = {
   approved: { label: "Approved", tone: "positive" },
@@ -21,13 +28,14 @@ const reviewLabels = {
   required: { label: "Review required", tone: null },
 } as const;
 
+type OutcomeTone = "positive" | "attention" | "error" | "neutral";
+
+function OutcomeSeparator() {
+  return <span className="pull-request-outcome-sep" aria-hidden="true" />;
+}
+
 function OutcomeLabel({ children }: { children: ReactNode }) {
-  return (
-    <span className="pull-request-outcome-label">
-      <span aria-hidden="true">·</span>
-      {children}
-    </span>
-  );
+  return <span className="pull-request-outcome-label">{children}</span>;
 }
 
 function useOutcomeFocusFallback(
@@ -69,47 +77,66 @@ export function PullRequestReview({
   const fallback = useOutcomeFocusFallback();
   const trigger = useRef<HTMLButtonElement>(null);
   const focusTrigger = useOutcomeFocusFallback(trigger);
-  if (!review) return <OutcomeLabel>No review decision</OutcomeLabel>;
+  if (!review) {
+    return (
+      <>
+        <OutcomeSeparator />
+        <OutcomeLabel>No review decision</OutcomeLabel>
+      </>
+    );
+  }
   const { label, tone } = reviewLabels[review.decision];
-  const status = tone ? (
-    <StatusLabel size="caption" tone={stale ? "neutral" : tone}>
-      {label}
-    </StatusLabel>
-  ) : (
-    label
+  const outcomeTone: OutcomeTone = stale || !tone ? "neutral" : tone;
+  const content = (
+    <>
+      {tone && <StatusDot tone={stale ? "neutral" : tone} size={6} />}
+      <span>{label}</span>
+    </>
   );
   if (!review.reviewer && !review.submitted_at && !review.url) {
-    return <OutcomeLabel>{status}</OutcomeLabel>;
+    return (
+      <>
+        <OutcomeSeparator />
+        <span className="pull-request-outcome" data-outcome-tone={outcomeTone}>
+          <OutcomeLabel>{content}</OutcomeLabel>
+        </span>
+      </>
+    );
   }
   const url = review.url;
   return (
-    <Disclosure
-      ref={fallback}
-      triggerRef={trigger}
-      label={<OutcomeLabel>{status}</OutcomeLabel>}
-      variant="caption"
-      closeOnEscape
-    >
-      <div className="pull-request-outcome-details">
-        {review.reviewer && <span>{review.reviewer}</span>}
-        {review.submitted_at && (
-          <span ref={focusTrigger}>
-            <Time value={review.submitted_at} />
-          </span>
-        )}
-        {url && (
-          <Button
-            ref={focusTrigger}
-            type="button"
-            variant="link"
-            size="inline"
-            onClick={() => openLink(url)}
-          >
-            Open review on GitHub <ArrowUpRight data-icon="inline-end" />
-          </Button>
-        )}
-      </div>
-    </Disclosure>
+    <>
+      <OutcomeSeparator />
+      <span className="pull-request-outcome" data-outcome-tone={outcomeTone}>
+        <Disclosure
+          ref={fallback}
+          triggerRef={trigger}
+          label={<OutcomeLabel>{content}</OutcomeLabel>}
+          variant="caption"
+          closeOnEscape
+        >
+          <div className="pull-request-outcome-details">
+            {review.reviewer && <span>{review.reviewer}</span>}
+            {review.submitted_at && (
+              <span ref={focusTrigger}>
+                <Time value={review.submitted_at} />
+              </span>
+            )}
+            {url && (
+              <Button
+                ref={focusTrigger}
+                type="button"
+                variant="link"
+                size="inline"
+                onClick={() => openLink(url)}
+              >
+                Open review on GitHub <ArrowUpRight data-icon="inline-end" />
+              </Button>
+            )}
+          </div>
+        </Disclosure>
+      </span>
+    </>
   );
 }
 
@@ -178,11 +205,21 @@ export function PullRequestChecks({
   const restoreFocus = useCallback(() => {
     trigger.current?.focus({ preventScroll: true });
   }, []);
+  const [showAllFailures, setShowAllFailures] = useState(false);
+
   const items = checks?.items ?? [];
   const byGroup = (group: (typeof checkStates)[Check["state"]]["group"]) =>
     items.filter((item) => checkStates[item.state].group === group);
   const failures = byGroup("failure");
-  const active = [...failures, ...byGroup("running"), ...byGroup("pending")];
+  const running = byGroup("running");
+  const pending = byGroup("pending");
+  const visibleFailures =
+    showAllFailures || failures.length <= PR_FAILING_CHECK_CAP
+      ? failures
+      : failures.slice(0, PR_FAILING_CHECK_CAP);
+  const hiddenFailures = failures.length - visibleFailures.length;
+  const active = [...visibleFailures, ...running, ...pending];
+  const allActiveCount = failures.length + running.length + pending.length;
   const other = ["passed", "neutral", "skipped", "unknown"]
     .map((state) => ({
       state,
@@ -195,8 +232,8 @@ export function PullRequestChecks({
   if (checkStatus === "failed" && failures.length) {
     label = `${failures.length} ${failures.length === 1 ? "check" : "checks"} failed`;
   }
-  if (checkStatus === "running" && active.length < items.length) {
-    label = `${label} · ${items.length - active.length}/${items.length}`;
+  if (checkStatus === "running" && allActiveCount < items.length) {
+    label = `${label} · ${items.length - allActiveCount}/${items.length}`;
   }
   if (
     checkStatus === "passed" &&
@@ -206,13 +243,21 @@ export function PullRequestChecks({
   ) {
     label = `${items.length} checks passed`;
   }
+  const outcomeTone: OutcomeTone = stale
+    ? "neutral"
+    : checkStatus === "failed"
+      ? "error"
+      : checkStatus === "passed"
+        ? "positive"
+        : "neutral";
   const status =
     checkStatus === "failed" ? (
       <ChecksFailed label={label} stale={stale} />
     ) : checkStatus === "passed" ? (
-      <StatusLabel size="caption" tone={stale ? "neutral" : "positive"}>
-        {label}
-      </StatusLabel>
+      <>
+        <StatusDot tone={stale ? "neutral" : "positive"} size={6} />
+        <span>{label}</span>
+      </>
     ) : checkStatus === "pending" || checkStatus === "running" ? (
       <span className="pull-request-check-active">
         {checkStatus === "pending" ? (
@@ -226,61 +271,89 @@ export function PullRequestChecks({
       label
     );
   const revision = checks?.revision;
+  const hasFailureFold = failures.length > PR_FAILING_CHECK_CAP;
   return (
-    <Disclosure
-      ref={fallback}
-      label={<OutcomeLabel>{status}</OutcomeLabel>}
-      variant="caption"
-      closeOnEscape
-      triggerRef={trigger}
-    >
-      <div className="pull-request-outcome-details pull-request-check-header">
-        {revision && (
-          <span ref={focusTrigger} className="pull-request-check-revision">
-            <span>
-              {stale ? "Last known · " : ""}
-              {revision.source === "test_merge"
-                ? "Test merge commit"
-                : "PR head"}
-            </span>
-            <Tooltip content={revision.sha}>
-              <code tabIndex={0}>{revision.sha.slice(0, 7)}</code>
-            </Tooltip>
-          </span>
-        )}
-        <Button
-          type="button"
-          variant="link"
-          size="inline"
-          onClick={() => openLink(githubUrl)}
+    <>
+      <OutcomeSeparator />
+      <span className="pull-request-outcome" data-outcome-tone={outcomeTone}>
+        <Disclosure
+          ref={fallback}
+          label={<OutcomeLabel>{status}</OutcomeLabel>}
+          variant="caption"
+          closeOnEscape
+          triggerRef={trigger}
         >
-          View checks on GitHub <ArrowUpRight data-icon="inline-end" />
-        </Button>
-      </div>
-      {active.length > 0 && (
-        <ul className="pull-request-check-list" aria-label="Reported checks">
-          {active.map((check) => (
-            <CheckRow
-              key={check.id}
-              check={check}
-              stale={stale}
-              url={check.url ?? githubUrl}
-              openLink={openLink}
-              restoreFocus={restoreFocus}
-            />
-          ))}
-        </ul>
-      )}
-      {other.length > 0 && (
-        <div className="pull-request-outcome-details pull-request-check-summary">
-          {other.map(({ state, count }) => (
-            <span key={state}>
-              {count} {state}
-            </span>
-          ))}
-        </div>
-      )}
-    </Disclosure>
+          <div className="pull-request-outcome-details pull-request-check-header">
+            {revision && (
+              <span ref={focusTrigger} className="pull-request-check-revision">
+                <span>
+                  {stale ? "Last known · " : ""}
+                  {revision.source === "test_merge"
+                    ? "Test merge commit"
+                    : "PR head"}
+                </span>
+                <Tooltip content={revision.sha}>
+                  <code tabIndex={0}>{revision.sha.slice(0, 7)}</code>
+                </Tooltip>
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={() => openLink(githubUrl)}
+            >
+              View checks on GitHub <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </div>
+          {active.length > 0 && (
+            <ul
+              className="pull-request-check-list"
+              aria-label="Reported checks"
+            >
+              {active.map((check) => (
+                <CheckRow
+                  key={check.id}
+                  check={check}
+                  stale={stale}
+                  url={check.url ?? githubUrl}
+                  openLink={openLink}
+                  restoreFocus={restoreFocus}
+                />
+              ))}
+            </ul>
+          )}
+          {(other.length > 0 || hasFailureFold) && (
+            <div className="pull-request-outcome-details pull-request-check-summary">
+              {other.length > 0 && (
+                <span className="pull-request-check-other">
+                  {other.map(({ state, count }) => (
+                    <span key={state}>
+                      {count} {state}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {hasFailureFold && (
+                <span className="pull-request-check-fold">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    aria-expanded={showAllFailures}
+                    onClick={() => setShowAllFailures((open) => !open)}
+                  >
+                    {showAllFailures
+                      ? "Show fewer"
+                      : `+${hiddenFailures} more failed`}
+                  </Button>
+                </span>
+              )}
+            </div>
+          )}
+        </Disclosure>
+      </span>
+    </>
   );
 }
 
@@ -331,7 +404,13 @@ function CheckRow({
         <span className="truncate">{check.name}</span>
         <ArrowUpRight data-icon="inline-end" />
       </Button>
-      <span>{label}</span>
+      <span
+        className="pull-request-check-status"
+        data-check-group={group}
+        data-stale={stale ? "" : undefined}
+      >
+        {label}
+      </span>
     </li>
   );
 }

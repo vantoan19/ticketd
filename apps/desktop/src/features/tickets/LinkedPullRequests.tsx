@@ -1,28 +1,30 @@
-import { useContext, useId, type ReactNode } from "react";
+import { useContext, useId, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
-  RefreshCw,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { SectionHeader } from "@/components/ui/section-header";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkedPullRequest } from "@/lib/api/client";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { formatDateTime } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { partitionPullRequests } from "./evidence-model";
 import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
 import { RecordOriginLine } from "./RecordOriginLine";
 import { evidenceOriginParts } from "./record-origin";
 import {
   pullRequestId,
-  useLinkedPullRequests,
+  type useLinkedPullRequests,
 } from "./use-linked-pull-requests";
 
 const githubHost = "github.com";
@@ -35,52 +37,155 @@ const states = {
 } as const;
 
 export function LinkedPullRequests({
-  reference,
   projectId,
   links,
+  state: { watches, now, checking, failed },
   openLink,
   actions,
 }: {
-  reference: string;
   projectId: string | null;
   links: readonly LinkedPullRequest[];
+  state: ReturnType<typeof useLinkedPullRequests>;
   openLink: (url: string) => void;
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
 }) {
-  const heading = useId();
-  const { watches, now, checking, failed, refresh } = useLinkedPullRequests(
-    reference,
-    projectId,
-    links,
-  );
+  const listId = useId();
+  const [showFolded, setShowFolded] = useState(false);
   const navigateSettings = useContext(SettingsNavigation);
   if (links.length === 0) return null;
-  function isTerminal(link: LinkedPullRequest) {
-    const state = watches.get(pullRequestId(link.key))?.observation?.state;
-    return state === "merged" || state === "closed";
+
+  const { primary, folded, foldLabel, hideLabel, allClosed } =
+    partitionPullRequests(links, watches);
+  const shown = showFolded ? [...primary, ...folded] : primary;
+
+  function renderPullRequestRow(link: LinkedPullRequest) {
+    const rowId = pullRequestId(link.key);
+    const item = link.evidence[0];
+    if (!item) return null;
+    const linkedUrl = new URL(item.value);
+    linkedUrl.protocol = "https:";
+    const identity = `${link.key.repository} #${link.key.number}`;
+    const watch = watches.get(rowId);
+    const observation = watch?.observation;
+    const title = observation?.title || item.name;
+    const prState = observation ? states[observation.state] : null;
+    const Icon = prState?.icon ?? GitPullRequest;
+    const problem = watch?.problem;
+    const deadline = watch?.fresh_until;
+    const stale = Boolean(
+      observation && (problem || (deadline && Date.parse(deadline) <= now)),
+    );
+    const loading = checking && !observation && !problem;
+    const open =
+      observation?.state === "open" || observation?.state === "draft";
+    const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
+    const stateKey = observation?.state ?? "unknown";
+    return (
+      <li key={rowId} className="pull-request-row" aria-busy={loading}>
+        {problem && (
+          <PullRequestNotice
+            problem={problem}
+            login={watch.login}
+            hasObservation={Boolean(observation)}
+            onOpenGithub={() => openLink(linkedUrl.href)}
+            onOpenSettings={
+              navigateSettings
+                ? (changeLogin) => {
+                    navigateSettings("source-control", {
+                      githubHost,
+                      ...(changeLogin && projectId && { projectId }),
+                    });
+                  }
+                : null
+            }
+          />
+        )}
+        <div className="pull-request-heading">
+          <span
+            className="evidence-kind-icon pull-request-kind-icon"
+            data-pr-state={stateKey}
+            data-stale={stale ? "" : undefined}
+          >
+            <Icon aria-hidden="true" />
+          </span>
+          <Tooltip content={title} overflowOnly>
+            <Button
+              data-pull-request-title
+              type="button"
+              variant="ghost-foreground"
+              size="inline"
+              className="min-h-7 w-fit min-w-0 max-w-full justify-start"
+              aria-label={`Open ${title} on GitHub`}
+              onClick={() => openLink(linkedUrl.href)}
+            >
+              <span className="truncate">{title}</span>
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={identity} overflowOnly>
+            <span className="pull-request-identity font-mono text-xs text-muted-foreground evidence-hide-on-hover">
+              {identity}
+            </span>
+          </Tooltip>
+          <span className="pull-request-actions evidence-reveal">
+            {actions(link, identity)}
+          </span>
+        </div>
+        <div className="pull-request-meta text-xs text-muted-foreground">
+          {loading ? (
+            <>
+              <span role="status">Checking GitHub…</span>
+              <Skeleton className="h-3 w-16" aria-hidden="true" />
+            </>
+          ) : observation && prState ? (
+            <>
+              <span className="pull-request-state" data-pr-state={stateKey}>
+                {observation.state === "merged" ? (
+                  <span
+                    className="pull-request-merged-dot"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <StatusDot
+                    tone={observation.state === "open" ? "positive" : "neutral"}
+                    size={6}
+                  />
+                )}
+                <span>{prState.label}</span>
+                {observation.ended_at && <Time value={observation.ended_at} />}
+              </span>
+              {open && (
+                <>
+                  <PullRequestReview
+                    review={observation.review ?? null}
+                    stale={stale}
+                    openLink={openLink}
+                  />
+                  <PullRequestChecks
+                    checks={observation.checks ?? null}
+                    stale={stale}
+                    githubUrl={`${githubUrl}/checks`}
+                    openLink={openLink}
+                  />
+                </>
+              )}
+              {stale && <span>Stale</span>}
+              <span className="pull-request-time">
+                {stale ? "Last checked" : "Checked"}{" "}
+                <Time value={observation.last_checked_at} />
+              </span>
+            </>
+          ) : (
+            <span>Status unavailable</span>
+          )}
+          <RecordOriginLine parts={evidenceOriginParts(item)} />
+        </div>
+      </li>
+    );
   }
 
   return (
-    <section className="linked-pull-requests" aria-labelledby={heading}>
-      <SectionHeader
-        title="Pull requests"
-        titleId={heading}
-        count={links.length}
-        actions={
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            className="min-w-27"
-            aria-label="Refresh pull requests"
-            busy={checking}
-            onClick={refresh}
-          >
-            <RefreshCw data-icon="inline-start" />{" "}
-            {checking ? "Checking…" : "Refresh"}
-          </Button>
-        }
-      />
+    <div className="linked-pull-requests">
       {failed && (
         <Alert tone="neutral" size="compact" role="status">
           <AlertDescription>
@@ -88,123 +193,33 @@ export function LinkedPullRequests({
           </AlertDescription>
         </Alert>
       )}
-      <ul className="pull-request-list">
-        {[...links]
-          .sort((a, b) => Number(isTerminal(a)) - Number(isTerminal(b)))
-          .map((link) => {
-            const rowId = pullRequestId(link.key);
-            const item = link.evidence[0];
-            if (!item) return null;
-            const linkedUrl = new URL(item.value);
-            linkedUrl.protocol = "https:";
-            const identity = `${link.key.repository} #${link.key.number}`;
-            const watch = watches.get(rowId);
-            const observation = watch?.observation;
-            const title = observation?.title || item.name;
-            const state = observation ? states[observation.state] : null;
-            const Icon = state?.icon ?? GitPullRequest;
-            const problem = watch?.problem;
-            const deadline = watch?.fresh_until;
-            const stale = Boolean(
-              observation &&
-              (problem || (deadline && Date.parse(deadline) <= now)),
-            );
-            const loading = checking && !observation && !problem;
-            const open =
-              observation?.state === "open" || observation?.state === "draft";
-            const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
-            return (
-              <li key={rowId} className="pull-request-row" aria-busy={loading}>
-                {problem && (
-                  <PullRequestNotice
-                    problem={problem}
-                    login={watch.login}
-                    hasObservation={Boolean(observation)}
-                    onOpenGithub={() => openLink(linkedUrl.href)}
-                    onOpenSettings={
-                      navigateSettings
-                        ? (changeLogin) => {
-                            navigateSettings("source-control", {
-                              githubHost,
-                              ...(changeLogin && projectId && { projectId }),
-                            });
-                          }
-                        : null
-                    }
-                  />
-                )}
-                <div className="pull-request-heading">
-                  <span className="evidence-kind-icon text-muted-foreground">
-                    <Icon aria-hidden="true" />
-                  </span>
-                  <Tooltip content={title} overflowOnly>
-                    <Button
-                      data-pull-request-title
-                      type="button"
-                      variant="ghost-foreground"
-                      size="inline"
-                      className="min-h-7 w-fit min-w-0 max-w-full justify-start"
-                      aria-label={`Open ${title} on GitHub`}
-                      onClick={() => openLink(linkedUrl.href)}
-                    >
-                      <span className="truncate">{title}</span>
-                      <ArrowUpRight data-icon="inline-end" />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip content={identity} overflowOnly>
-                    <span className="pull-request-identity font-mono text-xs text-muted-foreground">
-                      {identity}
-                    </span>
-                  </Tooltip>
-                  <span className="pull-request-actions evidence-reveal">
-                    {actions(link, identity)}
-                  </span>
-                </div>
-                <div className="pull-request-meta text-xs text-muted-foreground">
-                  {loading ? (
-                    <>
-                      <span role="status">Checking GitHub…</span>
-                      <Skeleton className="h-3 w-16" aria-hidden="true" />
-                    </>
-                  ) : observation && state ? (
-                    <>
-                      <span className="pull-request-state">
-                        {state.label}
-                        {observation.ended_at && (
-                          <Time value={observation.ended_at} />
-                        )}
-                      </span>
-                      {open && (
-                        <>
-                          <PullRequestReview
-                            review={observation.review ?? null}
-                            stale={stale}
-                            openLink={openLink}
-                          />
-                          <PullRequestChecks
-                            checks={observation.checks ?? null}
-                            stale={stale}
-                            githubUrl={`${githubUrl}/checks`}
-                            openLink={openLink}
-                          />
-                        </>
-                      )}
-                      {stale && <span>Stale</span>}
-                      <span className="pull-request-time">
-                        {stale ? "Last checked" : "Checked"}{" "}
-                        <Time value={observation.last_checked_at} />
-                      </span>
-                    </>
-                  ) : (
-                    <span>Status unavailable</span>
-                  )}
-                  <RecordOriginLine parts={evidenceOriginParts(item)} />
-                </div>
-              </li>
-            );
-          })}
+      <ul id={listId} className="pull-request-list" aria-label="Pull requests">
+        {shown.map(renderPullRequestRow)}
       </ul>
-    </section>
+      {folded.length > 1 && (
+        <button
+          type="button"
+          className="evidence-tray-fold"
+          aria-expanded={showFolded}
+          aria-controls={listId}
+          onClick={() => setShowFolded((open) => !open)}
+        >
+          <span className="evidence-tray-fold-label">
+            {showFolded ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            <span>{showFolded ? hideLabel : foldLabel}</span>
+          </span>
+          {allClosed ? (
+            <StatusDot tone="neutral" size={6} />
+          ) : (
+            <span className="pull-request-merged-dot" aria-hidden="true" />
+          )}
+        </button>
+      )}
+    </div>
   );
 }
 

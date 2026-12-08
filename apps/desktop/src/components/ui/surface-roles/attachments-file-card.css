@@ -1,0 +1,86 @@
+/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
+
+.file-card {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  transition: box-shadow var(--dur-2) var(--ease-out);
+}
+.file-card:hover {
+  box-shadow: var(--shadow-sheet-hover);
+}
+
+.file-card-open {
+  border-radius: var(--radius-sheet);
+  color: var(--foreground);
+  text-align: start;
+}
+.file-card-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.file-card-frame {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+
+.file-card-tile {
+  color: var(--muted-foreground);
+}
+.file-card-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  color: var(--foreground);
+}
+
+.file-card-still {
+  animation: file-card-fade var(--dur-enter) var(--ease-out) both;
+}
+
+img.file-card-still[data-paper] {
+  background: white;
+  box-shadow: var(--shadow-medium);
+}
+
+.file-card-page {
+  background: white;
+  box-shadow: var(--shadow-medium);
+  color: black;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  animation: file-card-fade var(--dur-enter) var(--ease-out) both;
+}
+.file-card-page > strong {
+  font-size: var(--text-reading-heading);
+  font-weight: 600;
+  line-height: var(--text-reading-heading-line);
+}
+
+@keyframes file-card-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.file-card-name {
+  color: var(--foreground);
+  font-size: var(--text-preview);
+  font-weight: 500;
+  line-height: var(--text-preview-line);
+}
+
+.file-card-caption {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.file-card-meta {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
