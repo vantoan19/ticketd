@@ -2527,18 +2527,6 @@ export function Transcript({
                           >
                             <Item
                               item={part.item}
-                      ) : (
-                        <Fragment key={part.item.id}>
-                          {marker}
-                          <div
-                            className="chat-part"
-                            data-kind={part.item.kind}
-                            data-anchor={part.item.id}
-                            data-chat-jump={part.item.id}
-                            data-seen={part.item.id}
-                          >
-                            <Item
-                              item={part.item}
                               harness={harness}
                               readOnly={readOnly}
                               actions={actions}
