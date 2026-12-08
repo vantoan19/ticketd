@@ -258,9 +258,12 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   fireEvent.keyDown(blockers, { key: "Escape" });
 
   const linked = within(rail.getByRole("region", { name: "Linked" }));
+  expect(
+    linked.getByRole("button", { name: /^Blocks/, expanded: true }),
+  ).toBeTruthy();
+  expect(linked.getByText("Dependent ticket")).toBeTruthy();
   for (const [name, text] of [
     [/^Parent/, "Parent ticket"],
-    [/^Blocks/, "Dependent ticket"],
     [/^Related/, "Related ticket"],
     [/^1 ticket$/, "Mentioning ticket"],
   ] as const) {
@@ -571,40 +574,51 @@ test("showing another ticket starts its rail and document at the top", async () 
     onAdjacent: vi.fn(),
   };
   // jsdom never scrolls: store the offset so a reset is observable.
-  const offsets = new WeakMap<Element, number>();
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (
-    this: Element,
-  ) {
-    return offsets.get(this) ?? 0;
-  });
-  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (
-    this: Element,
-    value: number,
-  ) {
-    offsets.set(this, value);
-  });
-  const details = (selected: string) => (
-    <TestReads primed={{ ticket: [ticket, other] }}>
-      <TicketDetails
-        {...props}
-        opened={["T-KQ1", "T-KQ2"]}
-        selected={selected}
-      />
-    </TestReads>
+  const scrollTopDescriptor = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollTop",
   );
-  const view = render(details("T-KQ2"));
-  await screen.findAllByRole("group", { hidden: true });
-  const scrollers = () => {
-    const [shown] = document.querySelectorAll<HTMLElement>(".detail-content");
-    return [
-      document.querySelector<HTMLElement>(".detail-scroll")!,
-      shown!.querySelector<HTMLElement>(".detail-document")!,
-    ];
-  };
-  for (const node of scrollers()) node.scrollTop = 120;
-  view.rerender(details("T-KQ1"));
-  for (const node of scrollers()) expect(node.scrollTop).toBe(0);
-  vi.restoreAllMocks();
+  const offsets = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get() {
+      return offsets.get(this as Element) ?? 0;
+    },
+    set(value: number) {
+      offsets.set(this as Element, value);
+    },
+  });
+  try {
+    const details = (selected: string) => (
+      <TestReads primed={{ ticket: [ticket, other] }}>
+        <TicketDetails
+          {...props}
+          opened={["T-KQ1", "T-KQ2"]}
+          selected={selected}
+        />
+      </TestReads>
+    );
+    const view = render(details("T-KQ2"));
+    await screen.findAllByRole("group", { hidden: true });
+    const scrollers = () => {
+      const [shown] = document.querySelectorAll<HTMLElement>(".detail-content");
+      return [
+        document.querySelector<HTMLElement>(".detail-scroll")!,
+        shown!.querySelector<HTMLElement>(".detail-document")!,
+      ];
+    };
+    for (const node of scrollers()) node.scrollTop = 120;
+    view.rerender(details("T-KQ1"));
+    for (const node of scrollers()) expect(node.scrollTop).toBe(0);
+  } finally {
+    if (scrollTopDescriptor) {
+      Object.defineProperty(
+        Element.prototype,
+        "scrollTop",
+        scrollTopDescriptor,
+      );
+    }
+  }
 });
 
 test("the context line reads Status, Project / Plan, blockers, subtickets, tags, reminder, then add", async () => {
@@ -646,13 +660,26 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     "Blocked by T-KQ4 +1",
     "1 of 2 subtickets",
     "Tags: release, frontend, urgent, review",
+    "+1",
     expect.stringMatching(/^Manage reminder, scheduled/),
     "Add ticket property",
   ]);
   expect(within(bar).getByText("release")).toBeTruthy();
   expect(within(bar).getByText("frontend")).toBeTruthy();
+  expect(within(bar).getByText("urgent")).toBeTruthy();
+  expect(within(bar).queryByText("review")).toBeNull();
+  const plusOne = within(bar).getByRole("button", { name: "+1" });
+  fireEvent.click(plusOne);
+  const tagPopover = await screen.findByRole("dialog", { name: "All tags" });
+  expect(tagPopover.getAttribute("data-tag-columns")).toBe("2");
+  expect(within(tagPopover).getByText("review")).toBeTruthy();
+  fireEvent.keyDown(tagPopover, { key: "Escape" });
+
+  resizePane(480);
+  expect(within(bar).getByText("release")).toBeTruthy();
+  expect(within(bar).getByText("frontend")).toBeTruthy();
   expect(within(bar).queryByText("urgent")).toBeNull();
-  expect(within(bar).getByText("+2")).toBeTruthy();
+  expect(within(bar).getByRole("button", { name: "+2" })).toBeTruthy();
   const parentLink = screen.getByRole("link", { name: "T-KQ2 Parent outcome" });
   const title = screen.getByRole("heading", { level: 1, name: ticket.title });
   expect(
@@ -903,4 +930,68 @@ test("Files previews three beside the list and four in the expanded ticket, with
     "results.txt",
     "patch.txt",
   ]);
+});
+
+test("tall expanded rail updates smart-sticky top bi-directionally as the single scroller moves", async () => {
+  current = {
+    id: "sticky-rail",
+    reference: "T-110",
+    title: "Tall rail smart sticky",
+    status: "Todo",
+    trashed: false,
+    body: "## Overview\n\nLong enough ticket",
+    project_id: null,
+    plan_id: null,
+    availability: null,
+    tags: [],
+    parent: null,
+    children: [],
+    prerequisites: [],
+  };
+  render(
+    <TestReads primed={{ ticket: current }}>
+      <TicketDetails
+        selected="T-110"
+        mention={null}
+        expanded
+        onExpand={vi.fn()}
+        onReturn={vi.fn()}
+        setSelected={vi.fn()}
+        opened={["T-110"]}
+        onMentionReady={vi.fn()}
+        onClearMention={vi.fn()}
+        projects={[]}
+        plans={[]}
+      />
+    </TestReads>,
+  );
+  resizePane(1200);
+  const scroller = document.querySelector<HTMLElement>(".detail-scroll")!;
+  const rail = await waitFor(() =>
+    document.querySelector<HTMLElement>(".ticket-detail-rail")!,
+  );
+  Object.defineProperty(scroller, "clientHeight", {
+    configurable: true,
+    value: 500,
+  });
+  Object.defineProperty(rail, "offsetHeight", {
+    configurable: true,
+    value: 900,
+  });
+
+  // Trigger initial ResizeObserver measurement for smart-sticky
+  resizePane(1200);
+  expect(rail.style.top).toBe("20px");
+
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-180px");
+
+  scroller.scrollTop = 600;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-420px");
+
+  scroller.scrollTop = 500;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-320px");
 });

@@ -65,28 +65,32 @@
   padding-inline-end: 8px;
 }
 
-/* Rail density: two lines. Icon, reference, caption and action, then the
-   title under them, clamped to two lines. */
+/* Rail density: compact single-line truncated row (icon, reference, title, hover action). */
 .reference-row[data-density="rail"] {
-  grid-template-columns: 16px auto minmax(0, 1fr) 24px;
-  row-gap: 2px;
-  margin-inline: -12px;
-  padding: 6px 4px 6px 12px;
+  grid-template-columns: 14px auto minmax(0, 1fr) 24px;
+  column-gap: 6px;
+  min-height: 28px;
+  margin-inline: -8px;
+  padding: 2px 4px 2px 8px;
+}
+.reference-row[data-density="rail"]:not([data-action]) {
+  grid-template-columns: 14px auto minmax(0, 1fr);
+  padding-inline-end: 8px;
+}
+.reference-row[data-density="rail"] .reference-row-icon svg {
+  width: 14px;
+  height: 14px;
 }
 .reference-row[data-density="rail"] .reference-row-title {
-  grid-column: 2 / -1;
-  grid-row: 2;
-  display: -webkit-box;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.reference-row[data-density="rail"] .reference-row-caption {
+  display: none;
 }
 .reference-row[data-density="rail"] .reference-row-action {
   grid-column: 4;
-  grid-row: 1;
   justify-self: end;
-  margin-block: -6px;
 }
 
 /* Duplicate relationship labels and Linked disclosure rows. */
@@ -185,5 +189,33 @@
   > .ui-expand
   > .ui-expand-body
   > .ui-disclosure-body {
-  padding-inline-start: 20px;
+  padding-inline-start: 16px;
+}
+
+.linked-work-subtickets-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.linked-work-subtickets-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.linked-work-subtickets-progress [data-slot="progress"] {
+  width: 64px;
+  height: 4px;
+}
+.linked-work-subtickets-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+}
+.linked-work-subtickets-filter > button {
+  height: 22px;
+  padding: 0 7px;
 }

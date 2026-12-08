@@ -2213,8 +2213,22 @@
   height: auto;
 }
 .chat-beside-ticket {
+  position: relative;
+  z-index: 2;
   overflow: hidden;
-  border-inline-start: 1px solid var(--border);
+}
+.chat-beside-ticket-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+}
+.chat-beside-ticket-toggle > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
 }
 .chat-beside[data-beside="stacked"] .chat-beside-chat {
   position: absolute;
@@ -2222,7 +2236,7 @@
   visibility: hidden;
 }
 .chat-beside[data-beside="stacked"] .chat-beside-ticket {
-  border-inline-start: 0;
+  z-index: auto;
 }
 /* The ticket took the Chat's place: its header names the Chat it goes back to. */
 .chat-beside[data-beside="stacked"] .return-to-list {

@@ -572,3 +572,33 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
   );
   expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
 });
+
+test("docked header beside Chat omits the redundant return-to-list breadcrumb while keeping Expand and Close", () => {
+  const onExpand = vi.fn();
+  const onClose = vi.fn();
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          docked
+          returnLabel="Chats"
+          backTo="Discuss lease guard"
+          onExpand={onExpand}
+          onReturn={vi.fn()}
+          onClose={onClose}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  expect(document.querySelector(".return-to-list")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Back to Discuss lease guard/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  expect(onExpand).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

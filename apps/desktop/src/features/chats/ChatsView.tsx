@@ -3,18 +3,22 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   Fragment,
+  useCallback,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
   Activity,
   Archive,
   ArrowLeft,
+  ArrowRight,
   BellOff,
   ChevronDown,
   MessagesSquare,
@@ -25,6 +29,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
 import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
@@ -393,6 +398,10 @@ export function ChatsView({
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
   const [ownBeside, setOwnBeside] = useState<string | null>(null);
+  const [lastBesideByChat, setLastBesideByChat] = useState<{
+    chatId: string;
+    reference: string;
+  } | null>(null);
   const beside = onBeside
     ? besideRecord && (!besideChat || openChatId === besideChat)
       ? besideRecord
@@ -401,10 +410,16 @@ export function ChatsView({
   const setBeside = (
     reference: string | null,
     how: "open" | "close" = "open",
-  ) =>
-    onBeside
-      ? onBeside(reference, how, how === "open" ? openChatId : null)
-      : setOwnBeside(reference);
+  ) => {
+    if (reference && openChatId) {
+      setLastBesideByChat({ chatId: openChatId, reference });
+    }
+    if (onBeside) {
+      onBeside(reference, how, how === "open" ? openChatId : null);
+    } else {
+      setOwnBeside(reference);
+    }
+  };
   const opener = useRef<HTMLElement | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
@@ -533,9 +548,58 @@ export function ChatsView({
       onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
+  const openChatSummary =
+    open?.kind === "chat"
+      ? list?.chats.find((item) => item.id === open.id)
+      : undefined;
+  const toggleReference =
+    open?.kind === "chat"
+      ? (beside ??
+        (lastBesideByChat?.chatId === open.id
+          ? lastBesideByChat.reference
+          : undefined) ??
+        openChatSummary?.tickets[0]?.reference)
+      : undefined;
+  const [ticketToggleHost, setTicketToggleHost] = useState<HTMLElement | null>(
+    null,
+  );
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
+  const updateToggleHost = useCallback(() => {
+    const next =
+      chatContainerRef.current?.querySelector<HTMLElement>(
+        ".detail-header .detail-title-group",
+      ) ?? null;
+    setTicketToggleHost((prev) => (prev === next ? prev : next));
+  }, []);
+  const setChatContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      chatContainerRef.current = node;
+      updateToggleHost();
+    },
+    [updateToggleHost],
+  );
+  useEffect(() => {
+    const node = chatContainerRef.current;
+    if (!node || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(updateToggleHost);
+    observer.observe(node, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [updateToggleHost]);
+  useEffect(() => {
+    if (!active) return;
+    const chatScroller = workspaceRef.current?.querySelector<HTMLElement>(
+      ".chat-beside-chat .chat-scroll",
+    );
+    if (!chatScroller) return;
+    chatScroller.classList.add("q-scroll");
+    return attachQuietScroll(chatScroller);
+  }, [active, openKey, beside]);
   const openBeside = (reference: string) => {
     if (!beside && document.activeElement instanceof HTMLElement)
       opener.current = document.activeElement;
+    if (openChatId) {
+      setLastBesideByChat({ chatId: openChatId, reference });
+    }
     setBeside(reference);
   };
   // Opening takes focus to the ticket; closing gives it back to the chip.
@@ -918,7 +982,36 @@ export function ChatsView({
                     beside ? (stacked ? "stacked" : "split") : undefined
                   }
                 >
-                  <div className="chat-beside-chat">{detailPane}</div>
+                  <div ref={setChatContainer} className="chat-beside-chat">
+                    {detailPane}
+                  </div>
+                  {active &&
+                    open?.kind === "chat" &&
+                    ticketToggleHost &&
+                    toggleReference &&
+                    createPortal(
+                      <button
+                        type="button"
+                        className="chat-beside-ticket-toggle"
+                        data-chat-ticket-toggle=""
+                        data-beside-open={beside ? "" : undefined}
+                        aria-pressed={Boolean(beside)}
+                        onClick={() => {
+                          if (beside) {
+                            closingBeside.current = true;
+                            setBeside(null, "close");
+                          } else {
+                            openBeside(toggleReference);
+                          }
+                        }}
+                      >
+                        <span>
+                          {beside ? toggleReference : `Open ${toggleReference}`}
+                        </span>
+                        {!beside && <ArrowRight aria-hidden="true" />}
+                      </button>,
+                      ticketToggleHost,
+                    )}
                   {beside && active && (
                     <ChatTicketPane
                       reference={beside}
@@ -926,6 +1019,7 @@ export function ChatsView({
                         list?.chats.find((row) => row.id === openKey)?.title ??
                         "Chat"
                       }
+                      docked={!stacked}
                       projects={projects ?? []}
                       plans={plans}
                       onSelect={(reference) => setBeside(reference)}

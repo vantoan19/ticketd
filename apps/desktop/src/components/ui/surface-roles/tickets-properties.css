@@ -33,7 +33,8 @@
 .rail-row[data-state="open"],
 .rail-status > [data-slot="select-trigger"]:hover,
 .rail-status > [data-slot="select-trigger"][data-state="open"] {
-  background: var(--accent);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
   color: var(--foreground);
 }
 .rail-row:focus-visible {

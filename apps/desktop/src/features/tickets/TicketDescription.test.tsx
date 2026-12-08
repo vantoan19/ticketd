@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   cleanup,
   fireEvent,
@@ -318,4 +320,110 @@ test("the review card's acceptance count returns from Edit to the visible checkl
   });
   expect(document.activeElement).toBe(checklist);
   expect(screen.queryByRole("heading", { name: "User Stories" })).toBeNull();
+});
+
+test("wraps GFM tables and code blocks in horizontal-only doc-table-wrap and doc-code-pre with token scroll shadows", () => {
+  const source = [
+    "## Schema",
+    "",
+    "| Trigger | Region | State | Action | Outcome |",
+    "| --- | --- | --- | --- | --- |",
+    "| Timeout | us-east-1 | Active | Join | 200 OK |",
+    "",
+    "```sql",
+    "CREATE UNIQUE INDEX CONCURRENTLY idx_capture_lease_token ON payment_captures (checkout_token, region);",
+    "```",
+  ].join("\n");
+
+  const { container } = render(
+    <TicketDescription ticketId="tables" source={source} />,
+  );
+
+  const tableWrap = container.querySelector(".doc-table-wrap");
+  expect(tableWrap).not.toBeNull();
+  expect(tableWrap?.classList.contains("markdown-table-scroll")).toBe(true);
+  expect(tableWrap?.classList.contains("q-scroll")).toBe(true);
+
+  const codePre = container.querySelector(".doc-code-pre");
+  expect(codePre).not.toBeNull();
+  expect(codePre?.tagName).toBe("PRE");
+  expect(codePre?.classList.contains("q-scroll")).toBe(true);
+
+  const css = readFileSync(
+    join(__dirname, "ticket-description.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(css).toContain(".doc-table-wrap");
+  expect(css).toContain(".doc-code-pre");
+  expect(css).toContain("overflow-x: auto");
+  expect(css).toContain("overflow-y: hidden");
+  expect(css).toContain("background-attachment: local, local, scroll, scroll");
+  expect(css).toContain("data-theme");
+});
+
+test("folds completed acceptance criteria when more than 6 criteria exist and keeps <= 6 criteria expanded", () => {
+  const sevenCriteria = [
+    "## Acceptance criteria",
+    "- [x] First completed criterion",
+    "- [x] Second completed criterion",
+    "- [x] Third completed criterion",
+    "- [x] Fourth completed criterion",
+    "- [ ] Fifth pending criterion",
+    "- [ ] Sixth pending criterion",
+    "- [ ] Seventh pending criterion",
+  ].join("\n");
+
+  const view = render(
+    <TicketDescription ticketId="criteria-7" source={sevenCriteria} />,
+  );
+
+  // Completed items are folded initially; pending items remain visible.
+  expect(isInaccessible(screen.getByText("First completed criterion"))).toBe(
+    true,
+  );
+  expect(isInaccessible(screen.getByText("Fourth completed criterion"))).toBe(
+    true,
+  );
+  expect(isInaccessible(screen.getByText("Fifth pending criterion"))).toBe(
+    false,
+  );
+  expect(isInaccessible(screen.getByText("Seventh pending criterion"))).toBe(
+    false,
+  );
+
+  const toggle = screen.getByRole("button", {
+    name: "Show 4 completed criteria",
+  });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(toggle);
+  expect(
+    screen
+      .getByRole("button", { name: "Hide 4 completed criteria" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(isInaccessible(screen.getByText("First completed criterion"))).toBe(
+    false,
+  );
+  expect(isInaccessible(screen.getByText("Fourth completed criterion"))).toBe(
+    false,
+  );
+
+  // Exactly 6 criteria does not fold completed items.
+  const sixCriteria = [
+    "## Acceptance criteria",
+    "- [x] Done one",
+    "- [x] Done two",
+    "- [ ] Open three",
+    "- [ ] Open four",
+    "- [ ] Open five",
+    "- [ ] Open six",
+  ].join("\n");
+  view.rerender(
+    <TicketDescription ticketId="criteria-6" source={sixCriteria} />,
+  );
+  expect(isInaccessible(screen.getByText("Done one"))).toBe(false);
+  expect(
+    screen.queryByRole("button", { name: /completed criteria/i }),
+  ).toBeNull();
 });

@@ -154,20 +154,30 @@ function bridge(
     return bridgeDefault(command, args as { reference?: string });
   });
 }
-function Sections() {
+function Sections({ rail = false }: { rail?: boolean }) {
   const work = useLinkedWork();
   return (
     <>
       <TicketContextLine
+        rail={rail}
         projects={[]}
         plans={[]}
         work={work}
         select={vi.fn()}
         onOpenSubtickets={vi.fn()}
       />
-      <RailPlacement value="column">
-        <LinkedWork work={work} select={vi.fn()} onMention={vi.fn()} />
-      </RailPlacement>
+      {rail ? (
+        <LinkedWork
+          work={work}
+          select={vi.fn()}
+          onMention={vi.fn()}
+          railLead={() => null}
+        />
+      ) : (
+        <RailPlacement value="column">
+          <LinkedWork work={work} select={vi.fn()} onMention={vi.fn()} />
+        </RailPlacement>
+      )}
       <LinkedWorkDialogs work={work} />
     </>
   );
@@ -175,14 +185,16 @@ function Sections() {
 function Section({
   ticket,
   signal,
+  rail = false,
 }: {
   ticket: Ticket;
   signal?: ChangeSignal;
+  rail?: boolean;
 }) {
   return (
     <TestOpenTicket ticket={ticket} {...(signal && { signal })}>
       <StatusLineRegion>
-        <Sections />
+        <Sections rail={rail} />
       </StatusLineRegion>
     </TestOpenTicket>
   );
@@ -468,6 +480,17 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
     "Todo task 5",
   ]);
   fireEvent.click(linked.getByRole("button", { name: "1 more open: T-T6" }));
+  expect(linked.queryByRole("button", { name: /3 done:/ })).toBeNull();
+  const filterGroup = linked.getByRole("group", { name: "Filter subtickets" });
+  expect(
+    within(filterGroup)
+      .getByRole("button", { name: "Open 8" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    linked.getByRole("progressbar", { name: "Subticket completion" }),
+  ).toBeTruthy();
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "All 11" }));
   fireEvent.click(
     linked.getByRole("button", { name: "3 done: T-D1, T-D2 +1" }),
   );
@@ -904,4 +927,39 @@ test("a source-closed duplicate shows its external, resolved or unknown target w
     await screen.findByText("The source did not name an accessible original."),
   ).toBeTruthy();
   expect(screen.getByText("Unknown")).toBeTruthy();
+});
+
+test("rail linked defaults Blocks open, keeps Related and Duplicates of this ticket collapsed on standard Disclosure chrome, and renders single-line rows", async () => {
+  bridge({
+    blocking: [{ reference: "T-B1", title: "Active blocker", status: "Todo" }],
+    related: [{ reference: "T-R1", title: "Related note", status: "Todo" }],
+    duplicates: [
+      { reference: "T-D1", title: "Dup one", status: "Done" },
+      { reference: "T-D2", title: "Dup two", status: "Done" },
+    ],
+  });
+  render(<Section key="rail-linked" ticket={base} rail />);
+
+  const linked = within(await screen.findByRole("region", { name: "Linked" }));
+  expect(
+    linked.getByRole("button", { name: /^Blocks/, expanded: true }),
+  ).toBeTruthy();
+  expect(linked.getByRole("button", { name: "Active blocker" })).toBeTruthy();
+
+  const relatedBtn = linked.getByRole("button", {
+    name: /^Related/,
+    expanded: false,
+  });
+  expect(relatedBtn.getAttribute("class")).toContain("ui-disclosure-trigger");
+
+  const dupBtn = linked.getByRole("button", {
+    name: /^Duplicates of this ticket/,
+    expanded: false,
+  });
+  expect(dupBtn.getAttribute("class")).toContain("ui-disclosure-trigger");
+  expect(dupBtn.querySelector('[data-slot="count"]')?.textContent).toBe("2");
+
+  fireEvent.click(dupBtn);
+  expect(dupBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(linked.getByRole("button", { name: "Dup one" })).toBeTruthy();
 });

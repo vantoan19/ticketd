@@ -254,12 +254,22 @@ export function LinkedWork({
   const [blockingOpen, setBlockingOpen] = useLinkedGroup(
     ticket.id,
     "blocks",
-    !rail && blocking.some(isOpen),
+    blocking.some(isOpen),
   );
   const [relatedOpen, setRelatedOpen] = useLinkedGroup(
     ticket.id,
     "related",
     !rail && related.some(isOpen),
+  );
+  const [duplicateOfOpen, setDuplicateOfOpen] = useLinkedGroup(
+    ticket.id,
+    "duplicate_of",
+    true,
+  );
+  const [duplicatesOpen, setDuplicatesOpen] = useLinkedGroup(
+    ticket.id,
+    "duplicates",
+    false,
   );
   const disclosures = [
     [blockersOpen, setBlockersOpen],
@@ -397,10 +407,32 @@ export function LinkedWork({
       <RelationshipGroup
         {...groups[1]}
         triggerLabel={
-          <>
+          <span className="ticket-rail-subtickets-trigger">
+            <svg
+              className="ticket-subtickets-ring"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            >
+              <circle
+                cx="8"
+                cy="8"
+                r="6"
+                stroke="currentColor"
+                strokeOpacity="0.2"
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r="6"
+                stroke="currentColor"
+                pathLength="1"
+                strokeDasharray={`${total > 0 ? done / total : 0} 1`}
+                transform="rotate(-90 8 8)"
+              />
+            </svg>
             <span className="sr-only">Subtickets {ofTotal(done, total)}</span>
             <span aria-hidden="true">{ofTotal(done, total)}</span>
-          </>
+          </span>
         }
         open={subticketsOpen}
         onOpenChange={setSubticketsOpen}
@@ -502,14 +534,27 @@ export function LinkedWork({
       {(["duplicate_of", "duplicates"] as const).map((kind) => {
         const rows = duplicates.filter((row) => row.kind === kind);
         if (rows.length === 0) return null;
+        const isDuplicateOf = kind === "duplicate_of";
         return (
-          <section aria-label={linkLabel(kind)} key={kind}>
-            <div className="linked-work-group">{linkLabel(kind)}</div>
-            <ul className="reference-rows">
-              <Presence initial={false} mode="popLayout">
-                {rows.map(renderRow)}
-              </Presence>
-            </ul>
+          <section
+            aria-label={linkLabel(kind)}
+            className="linked-work-disclosure"
+            key={kind}
+          >
+            <Disclosure
+              label={linkLabel(kind)}
+              count={rows.length}
+              open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
+              onOpenChange={
+                isDuplicateOf ? setDuplicateOfOpen : setDuplicatesOpen
+              }
+            >
+              <ul className="reference-rows">
+                <Presence initial={false} mode="popLayout">
+                  {rows.map(renderRow)}
+                </Presence>
+              </ul>
+            </Disclosure>
           </section>
         );
       })}
@@ -619,6 +664,16 @@ function RelationshipGroup({
   }
   const unknownTotal = partial && kind !== "subticket" && kind !== "blocked_by";
   if (unknownTotal && !openCount) summary = "loading links";
+  const [subticketFilter, setSubticketFilter] = useState<"open" | "all">(
+    "open",
+  );
+  const showSubticketControls = kind === "subticket" && total > 5;
+  const hasSubticketFilter = showSubticketControls && openRows.length > 0;
+  const effectiveFilter = hasSubticketFilter ? subticketFilter : "all";
+  const openFilterCount =
+    kind === "subticket"
+      ? Math.max(openRows.length, total - doneCount)
+      : openCount;
   return (
     <div className="linked-work-disclosure">
       <Disclosure
@@ -634,6 +689,42 @@ function RelationshipGroup({
         onOpenChange={onOpenChange}
       >
         {note && <p className="linked-work-note">{note}</p>}
+        {showSubticketControls && (
+          <div className="linked-work-subtickets-controls">
+            <div className="linked-work-subtickets-progress">
+              <Progress
+                aria-label="Subticket completion"
+                value={doneCount}
+                max={total}
+              />
+              <span className="linked-work-note">
+                {doneCount} / {total}
+              </span>
+            </div>
+            {hasSubticketFilter && (
+              <div
+                className="linked-work-subtickets-filter"
+                role="group"
+                aria-label="Filter subtickets"
+              >
+                <button
+                  type="button"
+                  aria-pressed={subticketFilter === "open"}
+                  onClick={() => setSubticketFilter("open")}
+                >
+                  Open {openFilterCount}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={subticketFilter === "all"}
+                  onClick={() => setSubticketFilter("all")}
+                >
+                  All {total}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <ul className="reference-rows">
           <Presence initial={false} mode="popLayout">
             {openRows.slice(0, openLimit).map(renderRow)}
@@ -646,20 +737,24 @@ function RelationshipGroup({
           renderRow={renderRow}
           focusRestore={focusRestore}
         />
-        <RelationshipFold
-          label="done"
-          count={doneCount}
-          rows={doneRows}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
-        <RelationshipFold
-          label="finished"
-          count={otherFinished.length}
-          rows={otherFinished}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
+        {effectiveFilter === "all" && (
+          <>
+            <RelationshipFold
+              label="done"
+              count={doneCount}
+              rows={doneRows}
+              renderRow={renderRow}
+              focusRestore={focusRestore}
+            />
+            <RelationshipFold
+              label="finished"
+              count={otherFinished.length}
+              rows={otherFinished}
+              renderRow={renderRow}
+              focusRestore={focusRestore}
+            />
+          </>
+        )}
       </Disclosure>
     </div>
   );

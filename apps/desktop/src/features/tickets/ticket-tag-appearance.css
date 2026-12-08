@@ -115,9 +115,6 @@ button.ticket-tag-icon-only:focus-visible {
   line-height: var(--text-caption-line);
   box-shadow: inset 0 0 0 1px var(--input);
 }
-.ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
-  padding: 3px 8px;
-}
 .ui-badge-ticket-tag.ui-badge[data-tag-size="navigator"] {
   padding: 0 8px;
 }
@@ -137,6 +134,21 @@ button.ticket-tag-icon-only:focus-visible {
 }
 .ui-badge-ticket-tag[data-tag-look="solid"] .ticket-tag-marker {
   color: inherit;
+}
+.ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  min-height: 22px;
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--foreground);
+  font-weight: 500;
+  box-shadow: var(--shadow-sheet);
+}
+.ui-badge-ticket-tag[data-tag-size="property"]
+  .ticket-tag-marker[data-tag-color="neutral"]
+  .ticket-tag-dot {
+  background: var(--disabled-foreground);
+  border: 0;
 }
 .ui-badge-ticket-tag:focus-visible {
   outline: 2px solid var(--ring);
@@ -246,6 +258,77 @@ button.ticket-more-tags:focus-visible {
   overflow-wrap: anywhere;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.ticket-tags-overflow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 22px;
+  min-width: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-caption-line);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.ticket-tags-overflow-btn:is(:hover, [data-state="open"]) {
+  background: var(--sheet);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sheet);
+}
+.ticket-tags-overflow-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ticket-context-line .ticket-tags-overflow-btn {
+  height: 26px;
+  padding: 0 8px;
+}
+.ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] {
+  width: 320px;
+  max-width: min(320px, var(--radix-popover-content-available-width));
+  max-height: none;
+  overflow: visible;
+  padding: 6px;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-menu);
+}
+.ticket-tag-overflow-header {
+  padding: 4px 8px 6px;
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--text-caption-line);
+}
+.ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] li {
+  padding: 5px 7px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] li:hover {
+  background: var(--hover);
 }
 
 .ticket-tag-measure > .ui-badge-ticket-tag {

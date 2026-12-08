@@ -51,9 +51,101 @@
   white-space: nowrap;
 }
 .ticket-rail-label {
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ticket-rail-properties {
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+.ticket-rail-property .rail-row,
+.ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger,
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.ticket-rail-property .rail-row:hover,
+.ticket-rail-property .rail-row[data-state="open"],
+.ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger:hover,
+.ticket-rail-property
+  > .linked-work-disclosure
+  .ui-disclosure-trigger[aria-expanded="true"],
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]:hover,
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.ticket-rail-property
+  > .linked-work-disclosure
+  .ui-disclosure-trigger
+  > svg:first-child,
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  opacity: 0.45;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.ticket-rail-property
+  > .linked-work-disclosure
+  .ui-disclosure-trigger:hover
+  > svg:first-child,
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]:hover
+  > svg:last-child {
+  opacity: 0.85;
+}
+.ticket-rail-add {
+  border-top: 1px solid var(--hairline);
+}
+.ticket-rail-add > button {
+  border-radius: var(--radius);
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+}
+.ticket-rail-add > button:hover {
+  background: var(--sheet);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sheet);
+}
+.ticket-context-line .rail-row,
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.ticket-context-line .rail-row:hover,
+.ticket-context-line .rail-row[data-state="open"],
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]:hover,
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
 }
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
@@ -62,21 +154,48 @@
   line-height: var(--text-caption-line);
   font-weight: 500;
 }
+.ticket-outline-count {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
 .ticket-outline ul {
-  border-inline-start: 2px solid var(--group-hairline);
+  border-inline-start: 1px solid var(--spine);
 }
 .ticket-outline .ui-button {
   color: var(--muted-foreground);
   font-size: var(--text-preview);
   line-height: var(--text-preview-line);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
+}
+.ticket-outline li[data-subsection] .ui-button {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 /* The square list row keeps the marker straight beside the rounded button. */
-.ticket-outline li:has(> .ui-button[aria-current]) {
-  box-shadow: -2px 0 0 var(--foreground);
+.ticket-outline li:has(> .ui-button[aria-current])::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.5px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--foreground);
 }
 .ticket-outline .ui-button[aria-current] {
   color: var(--foreground);
   font-weight: 500;
+}
+.ticket-outline > .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 .list-position-text {
   text-align: end;

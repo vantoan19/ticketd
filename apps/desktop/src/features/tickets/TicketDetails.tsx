@@ -2,11 +2,19 @@ import { useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { memo, useCallback, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
-import { useContext, useEffect } from "react";
+import { useContext } from "react";
+import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { ReadingPlaceContext } from "./reading-place";
 import { type Project, type Ticket } from "@/lib/api/client";
@@ -47,6 +55,7 @@ export function TicketDetails({
   mention,
   inboxTarget,
   expanded,
+  docked = false,
   onExpand,
   onReturn,
   setSelected,
@@ -84,6 +93,7 @@ export function TicketDetails({
   mention: FollowedMention | null;
   inboxTarget?: { reference: string; id: string; key: number } | null;
   expanded: boolean;
+  docked?: boolean;
   onExpand: () => void;
   onReturn: () => void;
   setSelected: (value: string | null, mention?: MentionTarget) => void;
@@ -122,9 +132,29 @@ export function TicketDetails({
   }, []);
   const narrowHeader = useNarrowPane(pane, 560);
   const compactCopy = useNarrowPane(pane, 480);
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const [scrollerNode, setScrollerNode] = useState<HTMLDivElement | null>(null);
+  const setScroller = useCallback((node: HTMLDivElement | null) => {
+    scroller.current = node;
+    setScrollerNode(node);
+  }, []);
+  const smartStickyRef = useRef<{ sync: () => void } | null>(null);
+  useEffect(() => {
+    if (!scrollerNode) return;
+    const stopQuiet = attachQuietScroll(scrollerNode);
+    const sticky = attachSmartStickyRail(scrollerNode);
+    smartStickyRef.current = sticky;
+    return () => {
+      smartStickyRef.current = null;
+      stopQuiet();
+      sticky.destroy();
+    };
+  }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
+  useLayoutEffect(() => {
+    smartStickyRef.current?.sync();
+  }, [selected, expanded, narrow, hidden]);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
   );
@@ -195,6 +225,7 @@ export function TicketDetails({
                 narrow={narrowHeader}
                 compactCopy={compactCopy}
                 expanded={expanded}
+                docked={docked}
                 onExpand={onExpand}
                 onReturn={onReturn}
                 onClose={() => open(null)}
@@ -207,8 +238,8 @@ export function TicketDetails({
                 {...(onAdjacent && { onAdjacent })}
               />
               <div
-                ref={scroller}
-                className="detail-scroll"
+                ref={setScroller}
+                className="detail-scroll q-scroll"
                 onScroll={(event) => {
                   const scroller = event.currentTarget;
                   const title = scroller.querySelector<HTMLElement>(

@@ -5,6 +5,7 @@ import {
   render as renderUI,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useState, type ReactElement } from "react";
@@ -580,4 +581,43 @@ test("focus returns to the Status trigger while a closing option still holds foc
   await waitFor(() => expect(savedFrom).not.toBeNull());
   expect((savedFrom as HTMLElement | null)?.closest("aside")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("rail properties cap .rail-tags at 4 and open a portal 2-column popover on +N", async () => {
+  const tags = ["one", "two", "three", "four", "five", "six"];
+  const { container } = render(
+    <TicketProperties
+      ticket={{
+        id: "t-cap",
+        reference: "T-KQ9",
+        title: "Tag cap",
+        body: "",
+        status: "Todo",
+        tags,
+        project_id: null,
+        plan_id: null,
+        trashed: false,
+        availability: null,
+        parent: null,
+        children: [],
+        prerequisites: [],
+      }}
+      projects={[]}
+      plans={[]}
+      onSaved={() => {}}
+      refresh={async () => {}}
+    />,
+  );
+
+  expect(container.querySelectorAll(".rail-tags > *")).toHaveLength(4);
+  expect(screen.queryByText("five")).toBeNull();
+  const more = screen.getByRole("button", { name: "+2" });
+  expect(more.closest(".rail-tags")).toBeNull();
+
+  fireEvent.click(more);
+  const popover = await screen.findByRole("dialog", { name: "All tags" });
+  expect(popover.getAttribute("data-tag-columns")).toBe("2");
+  for (const tag of tags) {
+    expect(within(popover).getByText(tag)).toBeTruthy();
+  }
 });

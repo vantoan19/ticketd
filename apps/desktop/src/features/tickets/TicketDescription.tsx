@@ -19,8 +19,9 @@ import {
   TICKET_DESCRIPTION_REVEAL,
   type TicketDescriptionReveal,
 } from "./description-navigation";
-import { revealInDetail } from "./detail-scroll";
+import { revealInDetail, scrollDetailToElement } from "./detail-scroll";
 import "./description.css";
+import "./ticket-description.css";
 
 type MarkdownProps = ComponentProps<typeof MarkdownDocument>;
 type Props = Pick<
@@ -143,6 +144,24 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
   );
   const [openedForJump, setOpenedForJump] = useState<string>();
   const [collapsedMentionKey, setCollapsedMentionKey] = useState<number>();
+  const [showCompletedCriteria, setShowCompletedCriteria] = useState(false);
+  const foldCompletedAcceptance =
+    acceptance !== null && acceptance.total > 6 && acceptance.done > 0;
+  const acceptanceRange = useMemo(
+    () =>
+      foldCompletedAcceptance &&
+      acceptance &&
+      !folds.some(
+        (fold) => fold.start <= acceptance.start && acceptance.start < fold.end,
+      )
+        ? { start: acceptance.start, end: acceptance.end }
+        : null,
+    [acceptance, foldCompletedAcceptance, folds],
+  );
+  const ranges = useMemo(
+    () => (acceptanceRange ? [...folds, acceptanceRange] : folds),
+    [folds, acceptanceRange],
+  );
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -215,7 +234,12 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
     if (heading) {
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
-      revealInDetail(heading, undefined, jump.atTop ? 24 : undefined);
+      const scroller = heading.closest<HTMLElement>(".detail-scroll");
+      if (jump.atTop && scroller) {
+        scrollDetailToElement(scroller, heading, 24);
+      } else {
+        revealInDetail(heading, undefined, jump.atTop ? 24 : undefined);
+      }
     }
   }, [jump]);
 
@@ -251,6 +275,35 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
       if (highlight.size === 0) highlights.delete(name);
     };
   }, [currentMatch]);
+
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!node) return;
+    for (const wrap of node.querySelectorAll<HTMLElement>(
+      ".markdown-table-scroll",
+    )) {
+      wrap.classList.add("doc-table-wrap", "q-scroll");
+    }
+    for (const pre of node.querySelectorAll<HTMLElement>(
+      ".markdown-code-block pre",
+    )) {
+      pre.classList.add("doc-code-pre", "q-scroll");
+    }
+    const section = node.querySelector<HTMLElement>(
+      ".ticket-acceptance-section",
+    );
+    if (!section) return;
+    const hideCompleted =
+      foldCompletedAcceptance && !showCompletedCriteria && search === null;
+    for (const item of section.querySelectorAll<HTMLElement>(
+      "li.task-list-item",
+    )) {
+      const checked = Boolean(
+        item.querySelector(".markdown-check[data-checked]"),
+      );
+      item.hidden = hideCompleted && checked;
+    }
+  }, [source, foldCompletedAcceptance, showCompletedCriteria, search]);
 
   function find(query: string, direction = 0) {
     if (!root.current) return;
@@ -365,8 +418,38 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
       )}
       <MarkdownDocument
         {...markdown}
-        ranges={folds}
+        ranges={ranges}
         renderRange={(start, children) => {
+          if (acceptanceRange && start === acceptanceRange.start) {
+            const doneCount = acceptance?.done ?? 0;
+            return (
+              <div
+                className="ticket-acceptance-section"
+                data-hide-done-criteria={!showCompletedCriteria || undefined}
+              >
+                {children}
+                <div className="ticket-acceptance-toggle">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact-wrap"
+                    aria-expanded={showCompletedCriteria}
+                    onClick={() => setShowCompletedCriteria((open) => !open)}
+                  >
+                    {showCompletedCriteria ? (
+                      <ChevronUp aria-hidden="true" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" />
+                    )}
+                    <span>
+                      {showCompletedCriteria ? "Hide" : "Show"} {doneCount}{" "}
+                      completed {doneCount === 1 ? "criterion" : "criteria"}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+            );
+          }
           const fold = folds.find((fold) => fold.start === start);
           if (!fold) return children;
           const mentionKey =

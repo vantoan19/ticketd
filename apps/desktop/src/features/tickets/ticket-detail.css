@@ -31,9 +31,9 @@
   padding-top: 28px;
 }
 .detail-content[data-rail] {
-  grid-template-columns: minmax(0, 640px) 248px;
+  grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
   justify-content: center;
-  gap: 64px;
+  gap: clamp(24px, 4vw, 56px);
   padding-inline: 32px;
 }
 .detail-content[data-rail] .detail-document {
@@ -42,42 +42,128 @@
 }
 .ticket-detail-rail {
   position: sticky;
-  top: 48px;
+  top: 20px;
   align-self: start;
   display: grid;
-  gap: 28px;
+  gap: 24px;
   min-width: 0;
-  max-height: calc(100dvh - 128px);
   margin-top: 48px;
   padding: 2px;
-  overflow: auto;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 .ticket-rail-properties {
   display: grid;
+  gap: 1px;
+  padding: 8px 8px 6px;
 }
 .ticket-rail-property {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-columns: 74px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
+  padding-inline: 2px;
 }
 .ticket-rail-label {
   display: flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 28px;
 }
 .ticket-rail-property .rail-row {
-  min-height: 32px;
+  min-height: 28px;
   width: 100%;
   margin: 0;
-  padding-inline: 8px;
+  padding-inline: 7px;
+  gap: 6px;
   text-align: start;
   white-space: nowrap;
 }
+.ticket-rail-property .rail-row svg,
+.ticket-rail-property .rail-row .ticket-rail-icon-slot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+}
+.ticket-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ticket-rail-property .ticket-tags-row {
+  width: 100%;
+}
+.ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+}
+.ticket-rail-property .rail-row:has(.ticket-context-tags) {
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+}
+.ticket-rail-chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+.ticket-context-line .ticket-rail-chat-row {
+  width: auto;
+}
+.ticket-rail-chat-icon {
+  position: absolute;
+  inset-inline-start: 7px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 28px;
+  gap: 6px;
+  padding-inline: 27px 7px;
+}
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  margin-inline-start: auto;
+  width: 14px;
+  height: 14px;
+}
+.ticket-context-line .ticket-rail-chat-icon {
+  inset-inline-start: 8px;
+}
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  height: 28px;
+  min-height: 28px;
+  gap: 6px;
+  padding-inline: 28px 8px;
+}
 .ticket-rail-add {
   display: flex;
-  margin-inline-start: 80px;
+  margin-top: 6px;
+  padding-top: 5px;
+  margin-inline-start: 0;
+}
+.ticket-rail-add > button {
+  width: 100%;
+  justify-content: start;
+  height: 26px;
+  padding-inline: 7px;
+  gap: 5px;
 }
 .ticket-rail-property:has(> .linked-work-disclosure) > * {
   grid-row: 1;
@@ -89,12 +175,35 @@
   grid-column: 1 / -1;
 }
 .ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger {
-  width: calc(100% - 80px);
-  margin-inline-start: 80px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 74px);
+  min-height: 28px;
+  margin-inline-start: 74px;
+  padding: 0 7px;
+}
+.ticket-rail-property
+  > .linked-work-disclosure
+  .ui-disclosure-trigger
+  > svg:first-child {
+  order: 99;
+  margin-inline-start: auto;
+  width: 14px;
+  height: 14px;
+}
+.ticket-rail-subtickets-trigger {
+  display: contents;
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;
   padding-inline-start: 0;
+}
+.ticket-outline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .ticket-outline ul {
   display: grid;
@@ -102,19 +211,30 @@
   padding-inline-start: 0;
   list-style-type: none;
 }
+.ticket-outline li {
+  position: relative;
+}
 .ticket-outline li[data-subsection] .ui-button {
-  padding-inline-start: 24px;
+  padding-inline-start: 20px;
 }
 .ticket-outline .ui-button {
-  display: flex;
+  display: block;
   width: 100%;
-  justify-content: start;
   height: auto;
-  min-height: 28px;
-  padding: 5px 12px;
+  min-height: 24px;
+  padding: 3px 8px 3px 11px;
   text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-outline > .ui-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  margin-top: 4px;
+  padding: 3px 6px;
 }
 .ticket-blocker-row {
   display: flex;
@@ -179,8 +299,17 @@
   gap: 6px;
   white-space: nowrap;
 }
+.ticket-context-line .rail-row svg,
+.ticket-context-line .rail-row .ticket-rail-icon-slot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+}
 .ticket-context-tags {
   display: inline-flex;
+  flex-wrap: wrap;
   max-width: 100%;
   align-items: center;
   gap: 4px;
@@ -190,6 +319,9 @@
   flex-shrink: 1;
 }
 .ticket-subtickets-ring {
+  width: 14px;
+  height: 14px;
+  flex: none;
   fill: none;
   stroke-width: 2;
 }
