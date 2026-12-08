@@ -643,9 +643,11 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
         branch: "chat-7277",
         detached: false,
         ahead: 2,
-        behind: 0,
+        behind: 1,
         dirty_count: 3,
         staged_count: 1,
+        dirty_added: 0,
+        dirty_removed: 0,
         pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
       },
     },
@@ -686,9 +688,13 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
   await waitFor(
     () => {
       expect(within(contextSection).getByText("↑2")).toBeTruthy();
+      expect(within(contextSection).getByText("↓1")).toBeTruthy();
+      expect(within(contextSection).getByText("3 changed")).toBeTruthy();
     },
     { timeout: 1500 },
   );
+  const statsContainer = contextSection.querySelector(".chat-git-branch-stats");
+  expect(statsContainer).not.toBeNull();
 
   fireEvent.click(
     pane.querySelector("[data-header-context]") as HTMLButtonElement,

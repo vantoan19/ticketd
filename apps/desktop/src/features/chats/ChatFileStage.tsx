@@ -32,6 +32,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { BackgroundTaskStage } from "./BackgroundTaskStage";
+import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
 import type { ChatFileTab } from "./chat-file-tabs";
@@ -388,10 +389,11 @@ function DiffStage({
   canReview: boolean;
 }) {
   const client = useChatClient();
-  const read = useCallback(
-    () => client.fileDiff(chatId, tab.path, tab.toolId),
-    [client, chatId, tab.path, tab.toolId],
-  );
+  const commitVersion = useChatGitCommitVersion(chatId);
+  const read = useCallback(() => {
+    void commitVersion;
+    return client.fileDiff(chatId, tab.path, tab.toolId);
+  }, [client, chatId, tab.path, tab.toolId, commitVersion]);
   const { result, retry } = useStageRead(read, "show the diff");
   return (
     <InsetStage

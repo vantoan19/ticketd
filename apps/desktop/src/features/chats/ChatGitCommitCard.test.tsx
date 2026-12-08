@@ -64,6 +64,8 @@ describe("ChatGitCommitCard", () => {
             behind: 0,
             dirty_count: 0,
             staged_count: 0,
+            dirty_added: 0,
+            dirty_removed: 0,
             pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
           }}
           onOpenDiff={openDiff}
@@ -125,6 +127,8 @@ describe("ChatGitCommitCard", () => {
             behind: 0,
             dirty_count: 0,
             staged_count: 0,
+            dirty_added: 0,
+            dirty_removed: 0,
             pr_url: null,
           }}
         />
@@ -133,7 +137,8 @@ describe("ChatGitCommitCard", () => {
 
     await user.click(screen.getByRole("button", { name: "Open PR ↗" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Couldn’t open pull request.");
+    expect(alert.textContent).toContain("Couldn't open the pull request");
+    expect(alert.textContent).not.toContain("Couldn't Couldn");
   });
 
   test("ChatGitCommitCards skips non-commit turns and uses turn first changed file fallback for View diff", async () => {

@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerControls } from "@/features/chats/ComposerControls";
+import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { liveTasks } from "@/features/chats/background-tasks";
 import {
   useChatClient,
@@ -27,6 +29,12 @@ import {
   stopWords,
   turnRuns,
 } from "@/features/chats/model";
+import {
+  clearQuotes,
+  quoteLinks,
+  quotedMessage,
+  useQuotes,
+} from "@/features/chats/quotes";
 import { lastAsk } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
@@ -85,6 +93,12 @@ export function FloatingComposerPill({
   );
 
   const draft = draftOf(client, chat.id);
+  const { quotes, remove: removeQuote } = useQuotes(chat.id);
+  const quoteCount = useRef(quotes.length);
+  useEffect(() => {
+    if (quotes.length > quoteCount.current) inputRef.current?.focus();
+    quoteCount.current = quotes.length;
+  }, [quotes.length]);
   const { items: draftFiles } = useSyncExternalStore(
     draft.subscribe,
     draft.snapshot,
@@ -155,14 +169,22 @@ export function FloatingComposerPill({
       linksToSend: LinkRef[],
       attachmentsToSend?: ChatAttachmentInput[],
     ): Promise<SaveResult> => {
+      const outgoingText = quotedMessage(quotes, text);
+      const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
       if (attachmentsToSend) {
-        await client[action](chat.id, text, linksToSend, attachmentsToSend);
+        await client[action](
+          chat.id,
+          outgoingText,
+          outgoingLinks,
+          attachmentsToSend,
+        );
       } else {
-        await client[action](chat.id, text, linksToSend);
+        await client[action](chat.id, outgoingText, outgoingLinks);
       }
+      clearQuotes(chat.id, quotes);
       return undefined;
     },
-    [chat.id, client],
+    [chat.id, client, quotes],
   );
 
   const answering = bridge?.answering ?? false;
@@ -217,6 +239,9 @@ export function FloatingComposerPill({
         inputRef={inputRef}
         placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
         draft={draft}
+        {...(quotes.length > 0 && {
+          above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
+        })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
         mentions={fallbackMentions}
         controls={(text, currentAttachments) => {

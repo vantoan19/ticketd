@@ -604,6 +604,8 @@ describe("the desktop Chat client", () => {
       behind: 0,
       dirty_count: 3,
       staged_count: 1,
+      dirty_added: 12,
+      dirty_removed: 4,
       pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
     };
     const commitResult = {
@@ -618,6 +620,8 @@ describe("the desktop Chat client", () => {
         ahead: 3,
         dirty_count: 0,
         staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
       },
     };
     const stub = stubBridge({

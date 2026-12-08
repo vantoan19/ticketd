@@ -84,7 +84,7 @@ export function ChatGitCommitCard({
       );
     } catch (reason) {
       setPrFailure(
-        describeFailure(reason, "Couldn’t open pull request.", {
+        describeFailure(reason, "open the pull request", {
           readable: true,
         }),
       );

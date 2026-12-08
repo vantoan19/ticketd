@@ -3,6 +3,7 @@ import {
   extractTurnGitCommits,
   formatDiffStat,
   formatGitInspectMeta,
+  summarizePendingDiff,
 } from "@/features/chats/chat-git";
 import type { Turn } from "@/features/chats/model";
 
@@ -233,6 +234,8 @@ test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta form
         behind: 0,
         dirty_count: 3,
         staged_count: 1,
+        dirty_added: 0,
+        dirty_removed: 0,
         pr_url: null,
       },
       null,
@@ -249,6 +252,8 @@ test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta form
         behind: 1,
         dirty_count: 1,
         staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
         pr_url: null,
       },
       null,
@@ -265,6 +270,8 @@ test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta form
         behind: 0,
         dirty_count: 0,
         staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
         pr_url: null,
       },
       "a4f2c91",
@@ -281,9 +288,43 @@ test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta form
         behind: 0,
         dirty_count: 0,
         staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
         pr_url: null,
       },
       null,
     ),
   ).toBe("clean");
+});
+
+test("summarizePendingDiff uses live tracked dirty_added/dirty_removed when present and null otherwise", () => {
+  expect(
+    summarizePendingDiff({
+      is_git_repo: true,
+      branch: "chat-7277",
+      detached: false,
+      ahead: 1,
+      behind: 0,
+      dirty_count: 3,
+      staged_count: 1,
+      dirty_added: 14,
+      dirty_removed: 3,
+      pr_url: null,
+    }),
+  ).toEqual({ fileCount: 3, added: 14, removed: 3 });
+
+  expect(
+    summarizePendingDiff({
+      is_git_repo: true,
+      branch: "chat-7277",
+      detached: false,
+      ahead: 0,
+      behind: 0,
+      dirty_count: 2,
+      staged_count: 0,
+      dirty_added: 0,
+      dirty_removed: 0,
+      pr_url: null,
+    }),
+  ).toEqual({ fileCount: 2, added: null, removed: null });
 });

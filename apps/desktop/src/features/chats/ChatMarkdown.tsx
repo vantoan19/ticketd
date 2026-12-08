@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -309,36 +310,70 @@ function ChatMarkdownProofGroup({
   const [resolved, setResolved] = useState<Record<string, Attachment | null>>(
     {},
   );
+  const fetchedUrisRef = useRef(new Set<string>());
+  const uriKey = [
+    ...new Set(
+      proofs.flatMap((item) => {
+        if (item.kind === "attachment") return [item.uri];
+        if (
+          item.kind === "image" &&
+          item.src.startsWith("ticketd://attachment/")
+        ) {
+          return [item.src];
+        }
+        return [];
+      }),
+    ),
+  ].join("\0");
 
   useEffect(() => {
-    const uris = proofs
-      .filter((item) => item.kind === "attachment")
-      .map((item) => item.uri);
+    if (!uriKey) return;
+    const uris = uriKey
+      .split("\0")
+      .filter((uri) => !fetchedUrisRef.current.has(uri));
     if (!uris.length) return;
     let active = true;
     for (const uri of uris) {
       void attachments.resolve(uri).then(
         (file) => {
-          if (active) setResolved((prev) => ({ ...prev, [uri]: file }));
+          if (!active) return;
+          fetchedUrisRef.current.add(uri);
+          setResolved((prev) => ({ ...prev, [uri]: file }));
         },
         () => {
-          if (active) setResolved((prev) => ({ ...prev, [uri]: null }));
+          if (!active) return;
+          fetchedUrisRef.current.add(uri);
+          setResolved((prev) => ({ ...prev, [uri]: null }));
         },
       );
     }
     return () => {
       active = false;
     };
-  }, [proofs]);
+  }, [uriKey]);
 
-  const mediaCount = proofs.filter((item) => {
-    if (item.kind === "image" || item.kind === "pdf") return true;
+  const mediaProofs: MarkdownProofItem[] = [];
+  const nonMediaAttachments: Extract<
+    MarkdownProofItem,
+    { kind: "attachment" }
+  >[] = [];
+  for (const item of proofs) {
+    if (item.kind === "image" || item.kind === "pdf") {
+      mediaProofs.push(item);
+      continue;
+    }
     const found = resolved[item.uri];
-    if (found) return isMediaOrPdfAttachment(found);
-    return isHintedMediaLabel(item.label, item.uri);
-  }).length;
+    const isMedia = found
+      ? isMediaOrPdfAttachment(found)
+      : isHintedMediaLabel(item.label, item.uri);
+    if (isMedia) {
+      mediaProofs.push(item);
+    } else {
+      nonMediaAttachments.push(item);
+    }
+  }
 
-  if (mediaCount < 2) {
+  if (mediaProofs.length < 2) {
     return (
       <>
         {proofs.map((item, index) => {
@@ -369,9 +404,24 @@ function ChatMarkdownProofGroup({
               </div>
             );
           }
+          const cleanPath = item.href.split(/[?#]/)[0] ?? item.href;
+          const path = localChatImagePath(cleanPath) ?? cleanPath;
+          const label = item.label || item.href;
           return (
             <p key={`${item.href}-${index}`}>
-              <span>{item.label || item.href}</span>
+              {onOpenWorkspaceFile ? (
+                <button
+                  type="button"
+                  className="file-line-chip"
+                  onClick={() => {
+                    void onOpenWorkspaceFile(path)?.catch(() => {});
+                  }}
+                >
+                  {label}
+                </button>
+              ) : (
+                <span>{label}</span>
+              )}
             </p>
           );
         })}
@@ -380,149 +430,158 @@ function ChatMarkdownProofGroup({
   }
 
   return (
-    <div className="rich-media-group">
-      <ul className="rich-media-grid">
-        {proofs.map((item, index) => {
-          if (item.kind === "image") {
-            if (item.src.startsWith("ticketd://attachment/")) {
-              const title = item.alt || "Attachment image";
+    <>
+      <div className="rich-media-group">
+        <ul className="rich-media-grid">
+          {mediaProofs.map((item, index) => {
+            if (item.kind === "image") {
+              if (item.src.startsWith("ticketd://attachment/")) {
+                const found = resolved[item.src];
+                if (found) {
+                  return (
+                    <AttachedProofCard
+                      key={`${item.src}-${index}`}
+                      uri={item.src}
+                      attachment={found}
+                      label={item.alt || undefined}
+                      onOpen={onOpen}
+                    />
+                  );
+                }
+                const title = item.alt || "Attachment image";
+                return (
+                  <li key={`${item.src}-${index}`}>
+                    <button
+                      type="button"
+                      className="rich-media-card"
+                      aria-label={`Open ${title}`}
+                      onClick={(event) =>
+                        onOpen(
+                          {
+                            kind: "attachment",
+                            title,
+                            target: { uri: item.src },
+                          },
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      <div className="media-thumb-stage rich-media-tile">
+                        <FileIcon family="image" />
+                        <span className="rich-media-fallback">{title}</span>
+                      </div>
+                      <div className="rich-media-meta">
+                        <div className="rich-media-meta-row">
+                          <span className="rich-media-title">{title}</span>
+                          <span className="rich-media-badge">IMG</span>
+                        </div>
+                      </div>
+                    </button>
+                  </li>
+                );
+              }
               return (
-                <li key={`${item.src}-${index}`}>
+                <LocalProofCard
+                  key={`${item.src}-${index}`}
+                  chatId={chatId}
+                  folder={folder}
+                  source={item.src}
+                  alt={item.alt}
+                  onOpen={onOpen}
+                />
+              );
+            }
+
+            if (item.kind === "pdf") {
+              const cleanPath = item.href.split(/[?#]/)[0] ?? item.href;
+              const path = localChatImagePath(cleanPath) ?? cleanPath;
+              const fileName = path.split(/[/\\]/).at(-1) || path;
+              const title = item.label || fileName;
+              return (
+                <li key={`${item.href}-${index}`}>
                   <button
                     type="button"
                     className="rich-media-card"
                     aria-label={`Open ${title}`}
-                    onClick={(event) =>
-                      onOpen(
-                        {
-                          kind: "attachment",
-                          title,
-                          target: { uri: item.src },
-                        },
-                        event.currentTarget,
-                      )
-                    }
+                    onClick={() => {
+                      void onOpenWorkspaceFile?.(path)?.catch(() => {});
+                    }}
                   >
-                    <div className="media-thumb-stage">
-                      <InlineAttachmentImage uri={item.src} alt={item.alt} />
+                    <div className="media-thumb-stage rich-media-tile">
+                      <FileIcon family="pdf" />
+                      <span className="rich-media-fallback">PDF document</span>
                     </div>
                     <div className="rich-media-meta">
                       <div className="rich-media-meta-row">
                         <span className="rich-media-title">{title}</span>
-                        <span className="rich-media-badge">IMG</span>
+                        <span className="rich-media-badge">PDF</span>
                       </div>
+                      {item.label && item.label !== fileName && (
+                        <span className="rich-media-caption">{fileName}</span>
+                      )}
                     </div>
                   </button>
                 </li>
               );
             }
-            return (
-              <LocalProofCard
-                key={`${item.src}-${index}`}
-                chatId={chatId}
-                folder={folder}
-                source={item.src}
-                alt={item.alt}
-                onOpen={onOpen}
-              />
-            );
-          }
 
-          if (item.kind === "pdf") {
-            const cleanPath = item.href.split(/[?#]/)[0] ?? item.href;
-            const path = localChatImagePath(cleanPath) ?? cleanPath;
-            const fileName = path.split(/[/\\]/).at(-1) || path;
-            const title = item.label || fileName;
+            const found = resolved[item.uri];
+            if (found) {
+              return (
+                <AttachedProofCard
+                  key={`${item.uri}-${index}`}
+                  uri={item.uri}
+                  attachment={found}
+                  label={item.label}
+                  onOpen={onOpen}
+                />
+              );
+            }
+
+            const fallbackName = item.label ?? "Attachment";
+            const fallbackBadge =
+              fileType(fallbackName).family === "pdf" ? "PDF" : "IMG";
             return (
-              <li key={`${item.href}-${index}`}>
+              <li key={`${item.uri}-${index}`}>
                 <button
                   type="button"
                   className="rich-media-card"
-                  aria-label={`Open ${title}`}
-                  onClick={(event) => {
-                    if (onOpenWorkspaceFile) {
-                      void onOpenWorkspaceFile(path);
-                    } else {
-                      onOpen(
-                        {
-                          kind: "attachment",
-                          title,
-                          target: { uri: item.href },
-                        },
-                        event.currentTarget,
-                      );
-                    }
-                  }}
+                  aria-label={`Open ${fallbackName}`}
+                  onClick={(event) =>
+                    onOpen(
+                      {
+                        kind: "attachment",
+                        title: fallbackName,
+                        target: { uri: item.uri },
+                      },
+                      event.currentTarget,
+                    )
+                  }
                 >
                   <div className="media-thumb-stage rich-media-tile">
-                    <FileIcon family="pdf" />
-                    <span className="rich-media-fallback">PDF document</span>
+                    <FileIcon
+                      family={fallbackBadge === "PDF" ? "pdf" : "image"}
+                    />
+                    <span className="rich-media-fallback">{fallbackName}</span>
                   </div>
                   <div className="rich-media-meta">
                     <div className="rich-media-meta-row">
-                      <span className="rich-media-title">{title}</span>
-                      <span className="rich-media-badge">PDF</span>
+                      <span className="rich-media-title">{fallbackName}</span>
+                      <span className="rich-media-badge">{fallbackBadge}</span>
                     </div>
-                    {item.label && item.label !== fileName && (
-                      <span className="rich-media-caption">{fileName}</span>
-                    )}
                   </div>
                 </button>
               </li>
             );
-          }
-
-          const found = resolved[item.uri];
-          if (found) {
-            return (
-              <AttachedProofCard
-                key={`${item.uri}-${index}`}
-                uri={item.uri}
-                attachment={found}
-                label={item.label}
-                onOpen={onOpen}
-              />
-            );
-          }
-
-          const fallbackName = item.label ?? "Attachment";
-          const fallbackBadge =
-            fileType(fallbackName).family === "pdf" ? "PDF" : "IMG";
-          return (
-            <li key={`${item.uri}-${index}`}>
-              <button
-                type="button"
-                className="rich-media-card"
-                aria-label={`Open ${fallbackName}`}
-                onClick={(event) =>
-                  onOpen(
-                    {
-                      kind: "attachment",
-                      title: fallbackName,
-                      target: { uri: item.uri },
-                    },
-                    event.currentTarget,
-                  )
-                }
-              >
-                <div className="media-thumb-stage rich-media-tile">
-                  <FileIcon
-                    family={fallbackBadge === "PDF" ? "pdf" : "image"}
-                  />
-                  <span className="rich-media-fallback">{fallbackName}</span>
-                </div>
-                <div className="rich-media-meta">
-                  <div className="rich-media-meta-row">
-                    <span className="rich-media-title">{fallbackName}</span>
-                    <span className="rich-media-badge">{fallbackBadge}</span>
-                  </div>
-                </div>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+          })}
+        </ul>
+      </div>
+      {nonMediaAttachments.map((item, index) => (
+        <div key={`${item.uri}-${index}`} data-cards="">
+          <AttachmentCardLink uri={item.uri} label={item.label} />
+        </div>
+      ))}
+    </>
   );
 }
 

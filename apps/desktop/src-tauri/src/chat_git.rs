@@ -47,6 +47,8 @@ pub struct ChatGitStatus {
     pub behind: u32,
     pub dirty_count: u32,
     pub staged_count: u32,
+    pub dirty_added: u32,
+    pub dirty_removed: u32,
     pub pr_url: Option<String>,
 }
 
@@ -60,6 +62,8 @@ impl ChatGitStatus {
             behind: 0,
             dirty_count: 0,
             staged_count: 0,
+            dirty_added: 0,
+            dirty_removed: 0,
             pr_url: None,
         }
     }
@@ -342,6 +346,17 @@ pub fn git_status_in_dir(folder: &Path) -> Result<ChatGitStatus, ChatFailure> {
         )));
     }
     let (dirty_count, staged_count) = parse_porcelain_z(&status_out.stdout);
+    let (dirty_added, dirty_removed) = if dirty_count == 0 {
+        (0, 0)
+    } else {
+        match run_git(folder, &["diff", "--numstat", "HEAD"]) {
+            Ok(diff_out) if diff_out.status.success() => {
+                let (_files, added, removed) = parse_numstat(&diff_out.stdout);
+                (added, removed)
+            }
+            _ => (0, 0),
+        }
+    };
 
     let pr_url = if detached {
         None
@@ -363,6 +378,8 @@ pub fn git_status_in_dir(folder: &Path) -> Result<ChatGitStatus, ChatFailure> {
         behind,
         dirty_count,
         staged_count,
+        dirty_added,
+        dirty_removed,
         pr_url,
     })
 }
@@ -421,7 +438,17 @@ pub fn git_commit_in_dir(folder: &Path, message: &str) -> Result<ChatGitCommitRe
     }
     let summary = String::from_utf8_lossy(&log_out.stdout).trim().to_owned();
 
-    let numstat_out = run_git(folder, &["show", "--numstat", "--format=", "HEAD"])?;
+    let numstat_out = run_git(
+        folder,
+        &[
+            "show",
+            "-m",
+            "--first-parent",
+            "--numstat",
+            "--format=",
+            "HEAD",
+        ],
+    )?;
     if !numstat_out.status.success() {
         return Err(git_failure(command_error(
             "Could not read commit diffstat",
@@ -568,8 +595,59 @@ mod tests {
         assert_eq!(status.behind, 1);
         assert_eq!(status.dirty_count, 2);
         assert_eq!(status.staged_count, 1);
+        assert_eq!(status.dirty_added, 1);
+        assert_eq!(status.dirty_removed, 0);
         // Local path bare remote has no HTTPS PR URL.
         assert_eq!(status.pr_url, None);
+    }
+
+    #[test]
+    fn status_computes_live_tracked_diffstat_and_falls_back_on_unborn_head() {
+        let unborn = tempfile::tempdir().unwrap();
+        git(unborn.path(), &["init", "-b", "main"]);
+        std::fs::write(unborn.path().join("init.txt"), "hello\n").unwrap();
+        let unborn_status = git_status_in_dir(unborn.path()).unwrap();
+        assert!(unborn_status.is_git_repo);
+        assert_eq!(unborn_status.dirty_count, 1);
+        assert_eq!(unborn_status.dirty_added, 0);
+        assert_eq!(unborn_status.dirty_removed, 0);
+
+        let repo = tempfile::tempdir().unwrap();
+        init_repo_with_commit(repo.path());
+        std::fs::write(
+            repo.path().join("README.md"),
+            "# Demo\nchanged line\nadded line\n",
+        )
+        .unwrap();
+        std::fs::write(repo.path().join("untracked.txt"), "one\ntwo\n").unwrap();
+
+        let dirty = git_status_in_dir(repo.path()).unwrap();
+        assert_eq!(dirty.dirty_count, 2);
+        assert_eq!(dirty.dirty_added, 2);
+        assert_eq!(dirty.dirty_removed, 1);
+
+        let committed = git_commit_in_dir(repo.path(), "feat: update readme").unwrap();
+        assert_eq!(committed.status.dirty_count, 0);
+        assert_eq!(committed.status.dirty_added, 0);
+        assert_eq!(committed.status.dirty_removed, 0);
+    }
+
+    #[test]
+    fn commit_reads_diffstat_for_merge_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo_with_commit(dir.path());
+        git(dir.path(), &["checkout", "-b", "feature"]);
+        std::fs::write(dir.path().join("feature.rs"), "a\nb\nc\n").unwrap();
+        git(dir.path(), &["add", "feature.rs"]);
+        git(dir.path(), &["commit", "-m", "feat: add feature"]);
+
+        git(dir.path(), &["checkout", "main"]);
+        git(dir.path(), &["merge", "--no-commit", "--no-ff", "feature"]);
+
+        let merged = git_commit_in_dir(dir.path(), "Merge branch 'feature'").unwrap();
+        assert_eq!(merged.files_changed, 1);
+        assert_eq!(merged.added, 3);
+        assert_eq!(merged.removed, 0);
     }
 
     #[test]

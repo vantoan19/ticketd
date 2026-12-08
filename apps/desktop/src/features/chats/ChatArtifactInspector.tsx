@@ -141,6 +141,7 @@ export function ChatArtifactInspector({
   compact,
   maximized,
   allowFloatingComposer,
+  canReview: canReviewProp,
   composerBridge,
   selectedMode: controlledMode,
   onSelectMode,
@@ -157,6 +158,7 @@ export function ChatArtifactInspector({
   compact: boolean;
   maximized: boolean;
   allowFloatingComposer?: boolean | undefined;
+  canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
   selectedMode?: InspectMode | null | undefined;
   onSelectMode?: ((mode: InspectMode | null) => void) | undefined;
@@ -168,7 +170,8 @@ export function ChatArtifactInspector({
 }) {
   const client = useChatClient();
   const { chat, items } = snapshot;
-  const canReview = chat.has_composer && chat.retention !== "trashed";
+  const canReview =
+    canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
   const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
   const {
     open: openTabs,
@@ -183,6 +186,18 @@ export function ChatArtifactInspector({
   const { files, attachments, images, links } = useMemo(
     () => conversationFiles(items),
     [items],
+  );
+  const gitRefreshToken = useMemo(
+    () =>
+      [
+        items.length,
+        chat.activity,
+        ...files.map(
+          ({ reportId, file }) =>
+            `${reportId}:${file.open_path}:${file.added_lines ?? ""}:${file.removed_lines ?? ""}`,
+        ),
+      ].join("|"),
+    [chat.activity, files, items.length],
   );
   const linkedFiles = useMemo(
     () => filterLinkedFiles(links, images, workspace),
@@ -544,7 +559,7 @@ export function ChatArtifactInspector({
             <ChatGitInspectorBar
               chat={chat}
               files={files.map((entry) => entry.file)}
-              refreshToken={items.length}
+              refreshToken={gitRefreshToken}
             />
             <InspectorSwitcher
               label="Changed files"

@@ -196,6 +196,7 @@ export function RightChatSidebar({
   tabStore,
   besideTicket,
   allowFloatingComposer,
+  canReview,
   composerBridge,
   onPreview,
   onTicketFromDetails,
@@ -221,6 +222,7 @@ export function RightChatSidebar({
   tabStore: ChatFileTabStore;
   besideTicket?: BesideTicketProps | undefined;
   allowFloatingComposer?: boolean | undefined;
+  canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
   onPreview: OpenChatFile;
   onTicketFromDetails?: (() => void) | undefined;
@@ -703,11 +705,24 @@ export function RightChatSidebar({
                       (!chat.folder.branch && gitStatus?.detached)) && (
                       <span className="rail-row-meta">Detached</span>
                     )}
-                    {gitStatus?.is_git_repo && gitStatus.ahead > 0 && (
-                      <span className="rail-row-meta chat-git-ahead">
-                        {`↑${gitStatus.ahead}`}
-                      </span>
-                    )}
+                    {gitStatus?.is_git_repo &&
+                      (gitStatus.ahead > 0 ||
+                        gitStatus.behind > 0 ||
+                        gitStatus.dirty_count > 0) && (
+                        <span className="rail-row-meta chat-git-branch-stats">
+                          {gitStatus.ahead > 0 && (
+                            <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                          )}
+                          {gitStatus.behind > 0 && (
+                            <span className="git-inspect-meta">{`↓${gitStatus.behind}`}</span>
+                          )}
+                          {gitStatus.dirty_count > 0 && (
+                            <span className="chat-git-dirty">
+                              {`${gitStatus.dirty_count} changed`}
+                            </span>
+                          )}
+                        </span>
+                      )}
                   </div>
                 )}
                 {!!chat.links.length && (
@@ -792,6 +807,7 @@ export function RightChatSidebar({
             compact={compact}
             maximized={maximized}
             allowFloatingComposer={allowFloatingComposer}
+            {...(canReview !== undefined && { canReview })}
             composerBridge={composerBridge}
             selectedMode={selectedMode}
             onSelectMode={setSelectedMode}
@@ -831,12 +847,27 @@ export function RightChatSidebar({
               !target.closest(".floating-composer-pill") &&
               Boolean(
                 target.closest(
-                  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-view-field], [data-find-input], .git-commit-drawer',
+                  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-view-field], [data-find-input], .git-commit-drawer, .diff-comment-draft',
                 ),
               ))
           ) {
             event.preventDefault();
             return;
+          }
+          if (inspecting) {
+            const inspectorRoot =
+              sheetContentRef.current?.querySelector<HTMLElement>(
+                ".chat-inspector",
+              );
+            if (inspectorRoot) {
+              const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
+                cancelable: true,
+              });
+              if (!inspectorRoot.dispatchEvent(escapeEvent)) {
+                event.preventDefault();
+                return;
+              }
+            }
           }
           if (inspecting && openedFromDetails) {
             event.preventDefault();

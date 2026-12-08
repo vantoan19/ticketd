@@ -612,9 +612,18 @@ function isInspectorEditableTarget(target: EventTarget | null) {
   if (target.closest(".floating-composer-pill")) return false;
   return Boolean(
     target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .git-commit-drawer, .diff-comment-draft',
     ),
   );
+}
+
+function dispatchInspectorEscape(root: ParentNode | null) {
+  const inspectorRoot = root?.querySelector<HTMLElement>(".chat-inspector");
+  if (!inspectorRoot) return false;
+  const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
+    cancelable: true,
+  });
+  return !inspectorRoot.dispatchEvent(escapeEvent);
 }
 
 function Conversation({
@@ -755,9 +764,11 @@ function Conversation({
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
-    if (quotes.length > quoteCount.current) messageBox.current?.focus();
+    if (!inspectorMaximized && quotes.length > quoteCount.current) {
+      messageBox.current?.focus();
+    }
     quoteCount.current = quotes.length;
-  }, [quotes.length]);
+  }, [inspectorMaximized, quotes.length]);
   const folder = chat.folder;
   const codex = chat.harness.id === "codex";
   const permission = chat.settings?.permission;
@@ -2527,6 +2538,11 @@ export function ChatDetail({
             Boolean(chat?.has_composer) &&
             chat?.retention !== "trashed"
           }
+          canReview={
+            !view &&
+            Boolean(chat?.has_composer) &&
+            chat?.retention !== "trashed"
+          }
           composerBridge={composerBridge.store}
           drawerHost={compact ? drawerHost : null}
           returnFocus={sidebarToggle}
@@ -2566,12 +2582,21 @@ export function ChatDetail({
                 ) {
                   event.preventDefault();
                   event.stopPropagation();
+                  if (dispatchInspectorEscape(layout.current)) {
+                    return;
+                  }
                   setInspectorMaximized(false);
                 }
                 return;
               }
               if (inspecting) {
                 backKey(event, () => {
+                  if (
+                    event.key === "Escape" &&
+                    dispatchInspectorEscape(layout.current)
+                  ) {
+                    return;
+                  }
                   if (event.key !== "Escape" && view) {
                     goToAncestor(parent);
                   } else if (openedFromDetails) {

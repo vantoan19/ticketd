@@ -276,7 +276,7 @@
 
 .rich-card-footer {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -309,7 +309,9 @@
 @media (pointer: coarse) {
   .rich-media-card,
   .rich-card-view-btn,
-  .rich-entity-open > button {
+  .rich-entity-open > button,
+  .rich-card-footer-actions button,
+  .rich-card .markdown-code-block button {
     min-width: 44px;
     min-height: 44px;
   }

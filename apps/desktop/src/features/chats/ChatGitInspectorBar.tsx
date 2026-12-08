@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { GitBranch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -22,7 +22,7 @@ import "./chat-git.css";
 
 export interface ChatGitInspectorBarProps {
   chat: Pick<ChatState, "id" | "folder" | "activity">;
-  files: readonly ChangedFile[];
+  files?: readonly ChangedFile[];
   refreshToken?: string | number;
 }
 
@@ -32,7 +32,6 @@ export interface ChatGitInspectorBarProps {
  */
 export function ChatGitInspectorBar({
   chat,
-  files,
   refreshToken,
 }: ChatGitInspectorBarProps) {
   const client = useChatClient();
@@ -50,17 +49,42 @@ export function ChatGitInspectorBar({
   const [prFailure, setPrFailure] = useState<FailureDescription | null>(null);
   const drawerId = useId();
   const inputId = useId();
+  const barRef = useRef<HTMLDivElement | null>(null);
   const commitToggleRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const canCommit = Boolean(status?.is_git_repo && status.dirty_count > 0);
+
+  useEffect(() => {
+    if (!drawerOpen || !canCommit) return;
+    const inspectorRoot = barRef.current?.closest(".chat-inspector");
+    if (!inspectorRoot) return;
+    const onInspectorEscape = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const activeDraft = inspectorRoot.querySelector(".diff-comment-draft");
+      if (activeDraft && !activeDraft.closest("[hidden], [inert]")) return;
+      event.preventDefault();
+      setDrawerOpen(false);
+      commitToggleRef.current?.focus({ preventScroll: true });
+    };
+    inspectorRoot.addEventListener(
+      "ticketd:inspector-escape",
+      onInspectorEscape,
+    );
+    return () => {
+      inspectorRoot.removeEventListener(
+        "ticketd:inspector-escape",
+        onInspectorEscape,
+      );
+    };
+  }, [canCommit, drawerOpen]);
 
   if (!status || !status.is_git_repo) {
     return null;
   }
 
   const branchLabel = status.branch ?? (status.detached ? "Detached" : "Git");
-  const canCommit = status.dirty_count > 0;
   const trimmedDraft = draft.trim();
-  const diffSummary = summarizePendingDiff(files, status.dirty_count);
+  const diffSummary = summarizePendingDiff(status);
   const fileWord = diffSummary.fileCount === 1 ? "file" : "files";
   const summaryText =
     diffSummary.added !== null && diffSummary.removed !== null
@@ -82,8 +106,9 @@ export function ChatGitInspectorBar({
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
+    event.nativeEvent.stopPropagation();
     setDrawerOpen(false);
-    requestAnimationFrame(() => commitToggleRef.current?.focus());
+    commitToggleRef.current?.focus({ preventScroll: true });
   };
 
   const handleCommit = async () => {
@@ -96,7 +121,7 @@ export function ChatGitInspectorBar({
       setDrawerOpen(false);
     } catch (reason) {
       setCommitFailure(
-        describeFailure(reason, "Couldn’t commit changes.", { readable: true }),
+        describeFailure(reason, "commit changes", { readable: true }),
       );
     } finally {
       setCommitting(false);
@@ -111,7 +136,7 @@ export function ChatGitInspectorBar({
       await client.gitOpenPr(chat.id, status.branch ?? undefined);
     } catch (reason) {
       setPrFailure(
-        describeFailure(reason, "Couldn’t open pull request.", {
+        describeFailure(reason, "open the pull request", {
           readable: true,
         }),
       );
@@ -121,7 +146,7 @@ export function ChatGitInspectorBar({
   };
 
   return (
-    <div className="git-inspect-bar">
+    <div ref={barRef} className="git-inspect-bar">
       <div className="git-inspect-row">
         <div className="git-inspect-info">
           <GitBranch aria-hidden className="size-3.5 shrink-0" />
@@ -203,7 +228,10 @@ export function ChatGitInspectorBar({
                 variant="ghost"
                 size="compact"
                 disabled={committing}
-                onClick={() => setDrawerOpen(false)}
+                onClick={() => {
+                  setDrawerOpen(false);
+                  commitToggleRef.current?.focus({ preventScroll: true });
+                }}
               >
                 Cancel
               </Button>

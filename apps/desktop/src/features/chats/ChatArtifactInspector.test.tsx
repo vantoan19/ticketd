@@ -16,7 +16,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  type TranscriptItem,
+} from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
@@ -1182,4 +1185,341 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
   await within(gitBar).findByText(/^Committed /);
   expect(within(gitBar).getByText("↑2")).toBeTruthy();
   expect(within(gitBar).getByText("clean")).toBeTruthy();
+});
+
+test("maximized FloatingComposerPill renders quotes, focuses floating input instead of inert main composer, and removes or sends quotes", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  const sendSpy = vi.spyOn(client, "send");
+  await openChat("Inspector conversation");
+
+  const mainPane = document.querySelector(
+    ".ticket-detail.chat-pane",
+  ) as HTMLElement;
+  const mainBox = within(mainPane).getByRole("textbox") as HTMLTextAreaElement;
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  expect(mainPane.hasAttribute("inert")).toBe(true);
+
+  const gutter2 = await within(inspector).findByRole("button", {
+    name: "Add review comment on line 2",
+  });
+  await user.click(gutter2);
+  await user.click(
+    within(inspector).getByRole("button", { name: "Quote in composer" }),
+  );
+
+  const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
+  const pill = dock.querySelector(".floating-composer-pill") as HTMLElement;
+  const quotesList = within(pill).getByRole("list", { name: "Quotes" });
+  expect(within(quotesList).getByText("src/storage.rs:2")).toBeTruthy();
+
+  const pillBox = within(pill).getByRole("textbox") as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(pillBox);
+  expect(document.activeElement).not.toBe(mainBox);
+
+  await user.click(
+    within(quotesList).getByRole("button", { name: "Remove quote" }),
+  );
+  expect(within(pill).queryByRole("list", { name: "Quotes" })).toBeNull();
+
+  await user.click(gutter2);
+  await user.click(
+    within(inspector).getByRole("button", { name: "Quote in composer" }),
+  );
+  expect(document.activeElement).toBe(pillBox);
+  await user.keyboard("Look at line 2");
+  await user.click(within(pill).getByRole("button", { name: "Send" }));
+
+  await waitFor(() => {
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+  });
+  expect(sendSpy.mock.calls[0]?.[1]).toContain("src/storage.rs:2");
+  expect(sendSpy.mock.calls[0]?.[1]).toContain("Look at line 2");
+});
+
+test("Escape anywhere inside inspector dismisses diff draft first, then commit drawer, before restore/close, and sub-agent view disables diff review", async () => {
+  const user = userEvent.setup();
+  const baseChat = inspectorChat();
+  const { client } = setup({
+    ...baseChat,
+    chat: {
+      ...baseChat.chat,
+      folder: {
+        ...baseChat.chat.folder,
+        path: "/repo/ticketd",
+        missing: false,
+        managed: false,
+        branch: { kind: "branch", name: "chat-7277" },
+      },
+    },
+  });
+  client.setGitStatus("chat-insp", {
+    is_git_repo: true,
+    branch: "chat-7277",
+    detached: false,
+    ahead: 1,
+    behind: 0,
+    dirty_count: 2,
+    staged_count: 1,
+    pr_url: null,
+  });
+
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  // Maximized mode: open commit drawer first, type draft, then open diff draft, then press Escape on FloatingComposerPill.
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const commitToggle = await within(inspector).findByRole("button", {
+    name: "Commit…",
+  });
+  await user.click(commitToggle);
+  const commitInput =
+    await within(inspector).findByLabelText<HTMLTextAreaElement>(
+      "Commit message",
+    );
+  commitInput.focus();
+  await user.keyboard("wip: preserve commit text");
+  expect(commitInput.value).toBe("wip: preserve commit text");
+
+  const gutter1 = await within(inspector).findByRole("button", {
+    name: "Add review comment on line 1",
+  });
+  await user.click(gutter1);
+  expect(inspector.querySelector(".diff-comment-draft")).toBeTruthy();
+
+  const pillBox = within(
+    inspector.querySelector(".floating-composer-pill") as HTMLElement,
+  ).getByRole("textbox");
+  pillBox.focus();
+
+  // 1st Escape dismisses ONLY .diff-comment-draft and focuses gutter +.
+  fireEvent.keyDown(pillBox, { key: "Escape" });
+  expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(gutter1);
+  expect(inspector.querySelector(".git-commit-drawer")).toBeTruthy();
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(true);
+
+  // 2nd Escape closes ONLY .git-commit-drawer, preserving draft, and focuses Commit….
+  fireEvent.keyDown(gutter1, { key: "Escape" });
+  expect(inspector.querySelector(".git-commit-drawer")).toBeNull();
+  expect(document.activeElement).toBe(commitToggle);
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(true);
+
+  // 3rd Escape restores maximize.
+  fireEvent.keyDown(commitToggle, { key: "Escape" });
+  expect(
+    document
+      .querySelector(".chat-layout")
+      ?.hasAttribute("data-inspector-maximized"),
+  ).toBe(false);
+
+  // Reopen commit drawer & verify text survived across restore, then test compact Sheet drawer Escape layering.
+  await user.click(commitToggle);
+  expect(
+    within(inspector).getByLabelText<HTMLTextAreaElement>("Commit message")
+      .value,
+  ).toBe("wip: preserve commit text");
+
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  const drawerCommitToggle = await within(drawer).findByRole("button", {
+    name: "Commit…",
+  });
+  await user.click(drawerCommitToggle);
+  expect(
+    within(drawer).getByLabelText<HTMLTextAreaElement>("Commit message").value,
+  ).toBe("wip: preserve commit text");
+  const drawerGutter1 = await within(drawer).findByRole("button", {
+    name: "Add review comment on line 1",
+  });
+  await user.click(drawerGutter1);
+  expect(drawer.querySelector(".diff-comment-draft")).toBeTruthy();
+  expect(drawer.querySelector(".git-commit-drawer")).toBeTruthy();
+
+  const closeDrawerBtn = within(drawer).getByRole("button", {
+    name: "Close Artifact inspector",
+  });
+  closeDrawerBtn.focus();
+
+  // 1st Escape from header button in Sheet dismisses diff draft first and restores focus to gutter +.
+  fireEvent.keyDown(closeDrawerBtn, { key: "Escape" });
+  expect(drawer.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(drawerGutter1);
+  expect(drawer.querySelector(".git-commit-drawer")).toBeTruthy();
+  expect(
+    screen.getByRole("dialog", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // 2nd Escape from header button in Sheet closes commit drawer next and restores focus to Commit….
+  closeDrawerBtn.focus();
+  fireEvent.keyDown(closeDrawerBtn, { key: "Escape" });
+  expect(drawer.querySelector(".git-commit-drawer")).toBeNull();
+  expect(document.activeElement).toBe(drawerCommitToggle);
+  expect(
+    screen.getByRole("dialog", { name: "Artifact inspector" }),
+  ).toBeTruthy();
+
+  // Restore desktop width, back to details, open sub-agent view, and verify diff review is disabled (!view).
+  resize(workspace, 1200);
+  if (layout) resize(layout, 940);
+  const desktopInspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(desktopInspector).getByRole("button", {
+      name: "Back to Chat details",
+    }),
+  );
+  const detailsRail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(detailsRail).getByRole("button", {
+      name: /^Check limiter test coverage/i,
+    }),
+  );
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+  const subRail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(subRail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const subInspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await within(subInspector).findByRole("region", {
+    name: "Unified diff for src/storage.rs",
+  });
+  expect(
+    within(subInspector).queryByRole("button", { name: /Add review comment/i }),
+  ).toBeNull();
+});
+
+test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line fingerprint updates git status without item count change", async () => {
+  const user = userEvent.setup();
+  const baseChat = inspectorChat();
+  const { client } = setup({
+    ...baseChat,
+    chat: {
+      ...baseChat.chat,
+      folder: {
+        ...baseChat.chat.folder,
+        path: "/repo/ticketd",
+        missing: false,
+        managed: false,
+        branch: { kind: "branch", name: "chat-7277" },
+      },
+    },
+  });
+  client.setGitStatus("chat-insp", {
+    is_git_repo: true,
+    branch: "chat-7277",
+    detached: false,
+    ahead: 1,
+    behind: 0,
+    dirty_count: 2,
+    staged_count: 1,
+    dirty_added: 12,
+    dirty_removed: 4,
+    pr_url: null,
+  });
+  const gitStatusSpy = vi.spyOn(client, "gitStatus");
+  const fileDiffSpy = vi.spyOn(client, "fileDiff");
+
+  await openChat("Inspector conversation");
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+
+  await within(inspector).findByRole("region", {
+    name: "Unified diff for src/storage.rs",
+  });
+  const initialDiffCalls = fileDiffSpy.mock.calls.length;
+  const initialGitCalls = gitStatusSpy.mock.calls.length;
+  expect(initialGitCalls).toBeGreaterThanOrEqual(1);
+
+  // Committing via the bar immediately triggers a fresh fileDiff read in DiffStage.
+  const gitBar = inspector.querySelector(".git-inspect-bar") as HTMLElement;
+  await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
+  const input =
+    await within(gitBar).findByLabelText<HTMLTextAreaElement>("Commit message");
+  input.focus();
+  await user.keyboard("feat: refresh diff on commit");
+  await user.click(within(gitBar).getByRole("button", { name: "Commit" }));
+
+  await waitFor(() => {
+    expect(fileDiffSpy.mock.calls.length).toBeGreaterThan(initialDiffCalls);
+  });
+
+  // Updating files stats (without changing items.length) triggers ChatGitInspectorBar refresh.
+  const callsAfterCommit = gitStatusSpy.mock.calls.length;
+  client.setGitStatus("chat-insp", {
+    is_git_repo: true,
+    branch: "chat-7277",
+    detached: false,
+    ahead: 2,
+    behind: 0,
+    dirty_count: 1,
+    staged_count: 0,
+    dirty_added: 3,
+    dirty_removed: 1,
+    pr_url: null,
+  });
+  const updatedFilesItem = (baseChat.items ?? []).find(
+    (item): item is Extract<TranscriptItem, { kind: "files" }> =>
+      item.kind === "files",
+  )!;
+  await act(async () => {
+    client.push("chat-insp", {
+      ...updatedFilesItem,
+      files: updatedFilesItem.files.map((file, idx) =>
+        idx === 0 ? { ...file, added_lines: 99 } : file,
+      ),
+    });
+  });
+
+  await waitFor(() => {
+    expect(gitStatusSpy.mock.calls.length).toBeGreaterThan(callsAfterCommit);
+  });
 });

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   useChatClient,
-  type ChangedFile,
   type ChatClient,
   type ChatGitCommitResult,
   type ChatGitStatus,
@@ -40,6 +39,7 @@ type GitChatRecord = {
   draft: string;
   inflight?: Promise<void> | undefined;
   generation: number;
+  commitVersion: number;
   listeners: Set<() => void>;
 };
 
@@ -68,6 +68,7 @@ function getRecord(client: ChatClient, chatId: string): GitChatRecord {
       snapshot: EMPTY_GIT_SNAPSHOT,
       draft: "",
       generation: 0,
+      commitVersion: 0,
       listeners: new Set(),
     };
     map.set(chatId, record);
@@ -126,6 +127,7 @@ export function recordChatGitCommit(
 ) {
   const record = getRecord(client, chatId);
   record.generation += 1;
+  record.commitVersion += 1;
   record.inflight = undefined;
   record.draft = "";
   record.snapshot = {
@@ -134,6 +136,26 @@ export function recordChatGitCommit(
     committedSha: result.short_sha,
   };
   notifyRecord(record);
+}
+
+export function useChatGitCommitVersion(chatId: string): number {
+  const client = useChatClient();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!chatId) return () => {};
+      const record = getRecord(client, chatId);
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    },
+    [client, chatId],
+  );
+  const getSnapshot = useCallback(
+    () => (chatId ? getRecord(client, chatId).commitVersion : 0),
+    [client, chatId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 export function useChatGitCommitDraft(chatId: string) {
@@ -247,26 +269,16 @@ export function formatGitInspectMeta(
   return parts.join(" · ");
 }
 
-export function summarizePendingDiff(
-  files: readonly ChangedFile[],
-  dirtyCount: number,
-): { fileCount: number; added: number | null; removed: number | null } {
-  const confirmed = files.filter((file) => file.confirmed);
-  const counted = confirmed.filter(
-    (file) => file.added_lines != null && file.removed_lines != null,
-  );
-  const added =
-    counted.length > 0
-      ? counted.reduce((sum, file) => sum + (file.added_lines ?? 0), 0)
-      : null;
-  const removed =
-    counted.length > 0
-      ? counted.reduce((sum, file) => sum + (file.removed_lines ?? 0), 0)
-      : null;
+export function summarizePendingDiff(status: ChatGitStatus): {
+  fileCount: number;
+  added: number | null;
+  removed: number | null;
+} {
+  const hasCounts = status.dirty_added > 0 || status.dirty_removed > 0;
   return {
-    fileCount: dirtyCount > 0 ? dirtyCount : files.length,
-    added,
-    removed,
+    fileCount: status.dirty_count,
+    added: hasCounts ? status.dirty_added : null,
+    removed: hasCounts ? status.dirty_removed : null,
   };
 }
 

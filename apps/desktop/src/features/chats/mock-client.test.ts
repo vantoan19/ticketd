@@ -1118,6 +1118,8 @@ test("Git telemetry defaults cleanly for non-git vs branched Chats and supports 
     behind: 0,
     dirty_count: 0,
     staged_count: 0,
+    dirty_added: 0,
+    dirty_removed: 0,
     pr_url: null,
   });
 
@@ -1129,6 +1131,8 @@ test("Git telemetry defaults cleanly for non-git vs branched Chats and supports 
     behind: 0,
     dirty_count: 3,
     staged_count: 1,
+    dirty_added: 0,
+    dirty_removed: 0,
     pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
   });
 

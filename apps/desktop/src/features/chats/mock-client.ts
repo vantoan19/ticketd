@@ -2137,6 +2137,8 @@ export function createMockChatClient(
               behind: 0,
               dirty_count: 0,
               staged_count: 0,
+              dirty_added: 0,
+              dirty_removed: 0,
               pr_url: null,
             }
           : {
@@ -2147,6 +2149,8 @@ export function createMockChatClient(
               behind: 0,
               dirty_count: 0,
               staged_count: 0,
+              dirty_added: 0,
+              dirty_removed: 0,
               pr_url:
                 branch.name && branch.kind !== "detached"
                   ? `https://github.com/example/repo/compare/${encodeURIComponent(branch.name)}?expand=1`
@@ -2158,7 +2162,10 @@ export function createMockChatClient(
         override.is_git_repo === undefined &&
         (override.branch !== undefined ||
           override.ahead !== undefined ||
+          override.behind !== undefined ||
           override.dirty_count !== undefined ||
+          override.dirty_added !== undefined ||
+          override.dirty_removed !== undefined ||
           override.pr_url !== undefined);
       return chatGitStatusSchema.parse({
         ...base,
@@ -2203,6 +2210,8 @@ export function createMockChatClient(
         ahead: status.ahead + 1,
         dirty_count: 0,
         staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
       };
       gitOverrides.set(id, nextStatus);
       client.gitCommits.push({ chatId: id, message: trimmed });

@@ -80,6 +80,8 @@ describe("ChatGitInspectorBar", () => {
           behind: 0,
           dirty_count: 2,
           staged_count: 1,
+          dirty_added: 21,
+          dirty_removed: 4,
           pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
         },
       },
@@ -104,24 +106,33 @@ describe("ChatGitInspectorBar", () => {
 
     await user.click(screen.getByRole("button", { name: "Commit…" }));
     const input = await screen.findByLabelText("Commit message");
-    expect(screen.getByText("2 files · +18 \u22125")).toBeTruthy();
+    expect(screen.getByText("2 files · +21 \u22124")).toBeTruthy();
 
     await user.type(input, "feat: add git bar");
+    const docEscape = vi.fn();
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") docEscape();
+    };
+    document.addEventListener("keydown", onDocKeyDown);
     fireEvent.keyDown(input, { key: "Escape" });
+    document.removeEventListener("keydown", onDocKeyDown);
 
     expect(onParentEscape).not.toHaveBeenCalled();
+    expect(docEscape).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.queryByLabelText("Commit message")).toBeNull();
     });
 
-    await user.click(screen.getByRole("button", { name: "Commit…" }));
+    const commitToggle = screen.getByRole("button", { name: "Commit…" });
+    await user.click(commitToggle);
     expect(
       (await screen.findByLabelText<HTMLTextAreaElement>("Commit message"))
         .value,
     ).toBe("feat: add git bar");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Commit…" }));
+    expect(document.activeElement).toBe(commitToggle);
+    await user.click(commitToggle);
     expect(
       (await screen.findByLabelText<HTMLTextAreaElement>("Commit message"))
         .value,
@@ -210,7 +221,8 @@ describe("ChatGitInspectorBar", () => {
     await user.click(screen.getByRole("button", { name: "Commit" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Couldn’t commit changes.");
+    expect(alert.textContent).toContain("Couldn't commit changes");
+    expect(alert.textContent).not.toContain("Couldn't Couldn");
     expect(
       screen.getByLabelText<HTMLTextAreaElement>("Commit message").value,
     ).toBe("wip: failing hook");
@@ -252,6 +264,39 @@ describe("ChatGitInspectorBar", () => {
     openPrSpy.mockRejectedValueOnce(new Error("No origin remote"));
     await user.click(prBtn);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Couldn’t open pull request.");
+    expect(alert.textContent).toContain("Couldn't open the pull request");
+    expect(alert.textContent).not.toContain("Couldn't Couldn");
+  });
+
+  test("falls back to changed file count without summing stale turns when dirty_added and dirty_removed are 0", async () => {
+    const user = userEvent.setup();
+    const chat = gitChat();
+    const client = createMockChatClient({
+      chats: [{ chat }],
+      gitStatus: {
+        "c-git": {
+          is_git_repo: true,
+          branch: "chat-7277",
+          detached: false,
+          ahead: 0,
+          behind: 0,
+          dirty_count: 2,
+          staged_count: 0,
+          dirty_added: 0,
+          dirty_removed: 0,
+          pr_url: null,
+        },
+      },
+    });
+
+    render(
+      <ChatClientContext.Provider value={client}>
+        <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+      </ChatClientContext.Provider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Commit…" }));
+    expect(screen.getByText("2 files changed")).toBeTruthy();
+    expect(screen.queryByText(/\+18/)).toBeNull();
   });
 });

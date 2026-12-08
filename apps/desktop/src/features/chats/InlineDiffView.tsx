@@ -315,6 +315,31 @@ export function InlineDiffView({
     draftInputRef.current?.focus({ preventScroll: true });
   }, [openDraftKey]);
 
+  useEffect(() => {
+    if (!draft) return;
+    const inspectorRoot = containerRef.current?.closest(".chat-inspector");
+    if (!inspectorRoot) return;
+    const onInspectorEscape = (event: Event) => {
+      if (event.defaultPrevented) return;
+      if (containerRef.current?.closest("[hidden], [inert]")) return;
+      event.preventDefault();
+      const key = `${draft.hunkIndex}:${draft.lineIndex}`;
+      setDraft(null);
+      setDraftBody("");
+      gutterRefs.current.get(key)?.focus({ preventScroll: true });
+    };
+    inspectorRoot.addEventListener(
+      "ticketd:inspector-escape",
+      onInspectorEscape,
+    );
+    return () => {
+      inspectorRoot.removeEventListener(
+        "ticketd:inspector-escape",
+        onInspectorEscape,
+      );
+    };
+  }, [draft]);
+
   const dismissDraft = (restoreFocus: boolean) => {
     const key = draft ? `${draft.hunkIndex}:${draft.lineIndex}` : null;
     setDraft(null);

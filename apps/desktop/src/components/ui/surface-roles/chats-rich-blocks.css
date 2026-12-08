@@ -30,6 +30,10 @@
   box-shadow: var(--shadow-card);
 }
 
+.rich-media-pdf-still[data-paper] {
+  background: white;
+}
+
 .rich-media-title {
   color: var(--foreground);
   font-size: var(--text-meta);
@@ -230,6 +234,10 @@
 
 .rich-visual-frame {
   background: var(--well);
+}
+
+.rich-visual-frame iframe {
+  background: white;
 }
 
 .rich-visual-unusable {

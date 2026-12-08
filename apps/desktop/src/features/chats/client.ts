@@ -675,6 +675,8 @@ export const chatGitStatusSchema = z.object({
   behind: z.number().int().nonnegative(),
   dirty_count: z.number().int().nonnegative(),
   staged_count: z.number().int().nonnegative(),
+  dirty_added: z.number().int().nonnegative().default(0),
+  dirty_removed: z.number().int().nonnegative().default(0),
   pr_url: z.string().nullable(),
 });
 export type ChatGitStatus = z.infer<typeof chatGitStatusSchema>;

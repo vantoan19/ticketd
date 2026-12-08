@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
+import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
 import { ChatClientContext, type ChatClient } from "./client";
@@ -446,4 +448,76 @@ test("InlineDiffView supports one-click Quote in composer without typing a comme
     text: "  return initSqlite();",
     record: null,
   });
+});
+
+test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", async () => {
+  const fileDiff = vi
+    .fn<ChatClient["fileDiff"]>()
+    .mockResolvedValueOnce({
+      path: "src/app.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 2,
+          lines: [
+            { kind: "context", text: "export const a = 1;" },
+            { kind: "add", text: "export const b = 2;" },
+          ],
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      path: "src/app.ts",
+      binary: false,
+      hunks: [],
+    });
+  const client = { ...createMockChatClient(), fileDiff };
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "diff-app",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -1,1 +1,2 @@");
+  expect(fileDiff).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    recordChatGitCommit(client, "current-chat", {
+      sha: "a4f0001000000000000000000000000000000000",
+      short_sha: "a4f0001",
+      summary: "feat: commit app.ts",
+      files_changed: 1,
+      added: 1,
+      removed: 0,
+      status: {
+        is_git_repo: true,
+        branch: "main",
+        detached: false,
+        ahead: 1,
+        behind: 0,
+        dirty_count: 0,
+        staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
+        pr_url: null,
+      },
+    });
+  });
+
+  await waitFor(() => {
+    expect(fileDiff).toHaveBeenCalledTimes(2);
+  });
+  await screen.findByText("No textual changes to show.");
 });
