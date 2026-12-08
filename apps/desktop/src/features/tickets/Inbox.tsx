@@ -146,12 +146,12 @@ function SnoozeButton({
       shortcut={shortcutLabel("inbox-remind")}
     >
       <Button
-        variant="outline"
+        variant="ghost"
         size="compact"
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
-        <Clock className="text-icon-caution" aria-hidden="true" />
+        <Clock aria-hidden="true" />
         {label}
         <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>

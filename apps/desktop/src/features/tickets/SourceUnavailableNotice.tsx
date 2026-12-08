@@ -21,7 +21,6 @@ import { externalSource, unavailableNotice } from "./ticket-source";
 export function SourceUnavailableNotice({
   ticket,
   refresh,
-  primary = true,
   hidden = false,
 }: {
   ticket: Ticket;
@@ -82,7 +81,7 @@ export function SourceUnavailableNotice({
             {notice.canRetry !== false && (
               <Button
                 size="compact"
-                variant={primary ? "default" : "outline"}
+                variant="outline"
                 disabled={retrying}
                 onClick={() => void retry(true)}
               >

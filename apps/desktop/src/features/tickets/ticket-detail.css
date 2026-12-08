@@ -98,11 +98,14 @@
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
   max-width: 100%;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
 }
 .ticket-rail-property .rail-row:has(.ticket-context-tags) {
+  width: auto;
+  max-width: 100%;
   height: auto;
-  padding-block: 4px;
+  padding-block: 3px;
+  padding-inline: 2px;
   white-space: normal;
 }
 .ticket-rail-chat-row {
@@ -147,10 +150,16 @@
 .ticket-context-line
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"] {
-  height: 28px;
-  min-height: 28px;
-  gap: 6px;
-  padding-inline: 28px 8px;
+  height: 26px;
+  min-height: 26px;
+  gap: 5px;
+  padding-inline: 26px 8px;
+}
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  display: none;
 }
 .ticket-rail-add {
   display: flex;
@@ -200,6 +209,17 @@
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;
   padding-inline-start: 0;
+}
+.ticket-detail-rail .linked-work .linked-work-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .ticket-outline-header {
   display: flex;
@@ -266,13 +286,13 @@
   text-align: start;
 }
 .ticket-context-line {
-  --context-gap: 2px;
+  --context-gap: 6px;
   --context-add-width: calc(var(--spacing) * 7);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--context-gap);
-  margin: 12px 0 0 -8px;
+  margin: 10px 0 0;
 }
 .ticket-context-property {
   display: inline-flex;
@@ -294,12 +314,26 @@
 .ticket-context-line .rail-row {
   width: auto;
   max-width: 100%;
-  height: 28px;
-  min-height: 28px;
+  height: 26px;
+  min-height: 26px;
   margin: 0;
   padding-inline: 8px;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
+}
+.ticket-context-line .rail-row:has(.ticket-context-tags) {
+  padding: 0;
+}
+.ticket-context-line .ticket-subtickets-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .ticket-context-line .rail-row svg,
 .ticket-context-line .rail-row .ticket-rail-icon-slot {
@@ -314,7 +348,7 @@
   flex-wrap: wrap;
   max-width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .ticket-context-tags > [data-slot="badge"] {
   min-width: 0;
@@ -362,7 +396,13 @@
 .list-position {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+}
+.list-position > .ui-button {
+  width: 22px;
+  height: 22px;
 }
 .list-position-text {
   min-width: 3ch;
@@ -452,6 +492,8 @@
 
 .ticket-header-title {
   min-width: 0;
+  margin-inline-start: 4px;
+  padding-inline-start: 10px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

@@ -135,7 +135,7 @@ test("a ticket's attached files say whether they are downloaded", async () => {
     <TestOpenTicket
       ticket={{ id: "t", reference: "T-KQ12", trashed: false } as Ticket}
     >
-      <TicketFiles />
+      <TicketFiles expanded />
     </TestOpenTicket>,
   );
   expect(await screen.findByText("Not downloaded · 193 B")).toBeTruthy();

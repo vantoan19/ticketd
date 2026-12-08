@@ -83,6 +83,7 @@ export function SegmentedControl<T extends string>({
   onValueChange,
   options,
   className,
+  iconOnly = false,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
 }: {
@@ -92,6 +93,7 @@ export function SegmentedControl<T extends string>({
   "aria-label"?: string;
   "aria-labelledby"?: string;
   className?: string;
+  iconOnly?: boolean;
   /** Kept for callers; every segmented control uses the shared 28px density. */
   compact?: boolean;
 }) {
@@ -111,12 +113,14 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           disabled={option.disabled ?? false}
-          title={option.title}
-          className={segment}
+          title={option.title ?? (iconOnly ? option.label : undefined)}
+          className={cn(segment, iconOnly && "px-1.5 gap-0")}
         >
           {option.value === value && <Glide id={highlight} />}
           {option.icon}
-          <span className="truncate">{option.label}</span>{" "}
+          <span className={iconOnly ? "sr-only" : "truncate"}>
+            {option.label}
+          </span>{" "}
           {option.count !== undefined && <Count>{option.count}</Count>}
           {option.unread && (
             <>

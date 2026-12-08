@@ -170,7 +170,10 @@ export function LinkedPullRequests({
                 </>
               )}
               {stale && <span>Stale</span>}
-              <span className="pull-request-time">
+              <span
+                className="pull-request-time"
+                data-stale={stale ? "" : undefined}
+              >
                 {stale ? "Last checked" : "Checked"}{" "}
                 <Time value={observation.last_checked_at} />
               </span>

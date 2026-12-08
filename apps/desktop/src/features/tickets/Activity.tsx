@@ -1119,8 +1119,6 @@ function RecoveredActivity({
                   credit={item.note.credited_to}
                   reference={reference}
                 />
-                <span aria-hidden="true">·</span>
-                <Time value={item.note.reported_at} />
                 {isNewUpdate(item.note, seenTime) && <NewUpdateDot />}
                 {editedLabel && (
                   <>
@@ -1158,6 +1156,7 @@ function RecoveredActivity({
                 </Presence>
               </span>
             }
+            time={<Time value={item.note.reported_at} />}
             actions={
               !trashed &&
               edit?.id !== item.note.id && (

@@ -77,6 +77,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.evidence-proof-tray .evidence-item-name > :not(strong),
+.evidence-proof-tray .pull-request-meta > .pull-request-time:not([data-stale]),
+.evidence-proof-tray .pull-request-meta > div {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .evidence-item-value {
   grid-column: 3;
   grid-row: 1;

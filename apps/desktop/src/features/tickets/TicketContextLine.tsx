@@ -491,7 +491,8 @@ export function TicketContextLine({
           </svg>
         }
       >
-        {ofTotal(progress.done, progress.total)} subtickets
+        {ofTotal(progress.done, progress.total)}{" "}
+        <span className="ticket-subtickets-word">subtickets</span>
       </RailRow>,
     );
   }

@@ -49,9 +49,8 @@
   box-shadow: var(--shadow-sheet-hover);
 }
 .activity-composer[data-open]:focus-within {
-  box-shadow: var(--shadow-sheet);
-  outline: 1px solid var(--input-focus);
-  outline-offset: 0;
+  box-shadow: var(--shadow-sheet-hover);
+  outline: none;
 }
 .activity-composer:has(> .activity-composer-idle:focus-visible) {
   outline: 2px solid var(--ring);
@@ -86,8 +85,8 @@
   box-shadow: var(--shadow-sheet);
 }
 .activity-reply-sheet:focus-within {
-  outline: 1px solid var(--input-focus);
-  outline-offset: 0;
+  box-shadow: var(--shadow-sheet-hover);
+  outline: none;
 }
 .activity-reply-sheet [data-slot="textarea"] {
   border-radius: 0;
@@ -118,8 +117,8 @@
 }
 .ticket-detail[data-expanded] .activity-note,
 .ticket-detail[data-expanded] .activity-note :is(p, li) {
-  font-size: var(--text-reading);
-  line-height: 24px;
+  font-size: var(--text-ui);
+  line-height: 22px;
 }
 .activity-note .ui-clamp-body[data-overflows] {
   mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
@@ -146,6 +145,22 @@
 .activity-row-actions:has([data-state="open"]),
 .activity-row-actions[data-retained] {
   opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .activity .ui-comment-row-time {
+    transition: opacity var(--dur-2) var(--ease-out);
+  }
+  .activity .ui-comment-row:hover .ui-comment-row-time,
+  .activity .ui-comment-row:focus-within .ui-comment-row-time,
+  .activity .ui-comment-row[data-open] .ui-comment-row-time,
+  .activity
+    .ui-comment-row:has(
+      .activity-row-actions :is([data-state="open"]),
+      .activity-row-actions[data-retained]
+    )
+    .ui-comment-row-time {
+    opacity: 0;
+  }
 }
 @media (hover: none) {
   .activity-row-actions {

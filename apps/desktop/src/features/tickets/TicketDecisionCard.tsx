@@ -43,6 +43,7 @@ import {
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
 import { SourceLink } from "./SourceLink";
+import { StatusIcon } from "./StatusIcon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -729,7 +730,7 @@ export function DecisionPanel({
   );
 }
 
-const reportMaxHeight = 120;
+const reportMaxHeight = 118;
 
 function ReportClamp({
   reportKey,
@@ -868,7 +869,11 @@ function TicketReport({
               : "ticket-report-state ms-auto"
           }
         >
-          {reviewWithoutReport && <StatusDot tone="attention" />}
+          {reviewWithoutReport ? (
+            <StatusDot tone="attention" />
+          ) : (
+            review && <StatusIcon status="In review" decorative />
+          )}
           {state}
         </h3>
         {reviewWithoutReport && !failure && (

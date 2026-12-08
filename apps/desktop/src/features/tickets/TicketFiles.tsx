@@ -73,7 +73,7 @@ export function TicketFiles({
     !docs.error &&
     !files.error &&
     (readOnly || hideEmpty);
-  const limit = view === "list" ? listPreviewLimit : expanded ? 4 : 3;
+  const limit = view === "list" ? listPreviewLimit : expanded ? 3 : 2;
   const openAttachment = (file: Attachment) => {
     files.setError(null);
     setSelected(file);
@@ -123,6 +123,7 @@ export function TicketFiles({
                   <SegmentedControl<FilesView>
                     value={view}
                     onValueChange={setView}
+                    iconOnly
                     aria-label="Files view"
                     options={[
                       {

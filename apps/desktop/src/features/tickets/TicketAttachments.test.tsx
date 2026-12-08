@@ -35,7 +35,13 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 Element.prototype.scrollIntoView ??= () => {};
-function TicketAttachments({ hideEmpty = false }: { hideEmpty?: boolean }) {
+function TicketAttachments({
+  hideEmpty = false,
+  expanded = false,
+}: {
+  hideEmpty?: boolean;
+  expanded?: boolean;
+}) {
   const [request, setRequest] = useState<FileAddRequest | null>(null);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   return (
@@ -50,6 +56,7 @@ function TicketAttachments({ hideEmpty = false }: { hideEmpty?: boolean }) {
       <TicketFiles
         addRequest={request}
         addTrigger={trigger}
+        expanded={expanded}
         hideEmpty={hideEmpty}
       />
     </>
@@ -123,7 +130,7 @@ test("the direct attachment rail distinguishes uploaded copies", async () => {
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   await screen.findByRole("button", { name: "Trace" });
@@ -170,7 +177,7 @@ test("a direct preview replaces only its selected ticket association through the
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
@@ -213,7 +220,7 @@ test("the rail uploads through the native picker, then associates the stored sna
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   await attachFile();
@@ -256,7 +263,7 @@ test("a failed association retains the completed upload and retry links the same
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   await attachFile();
@@ -285,7 +292,7 @@ test("metadata offers explicit native open, byte export and reference-only detac
   );
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
@@ -321,7 +328,7 @@ test("closing the viewer returns focus to the file that opened it", async () => 
   );
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const row = await screen.findByRole("button", { name: "Trace" });
@@ -352,7 +359,7 @@ test("detaching the open file lands focus on the Files heading", async () => {
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const row = await screen.findByRole("button", { name: "Trace" });
@@ -429,7 +436,7 @@ test("detaching the open file lands focus on the Files heading even when the fil
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const row = await screen.findByRole("button", { name: "Trace" });
@@ -491,7 +498,7 @@ test("Files shows cards for a mixed set, with a tile for the file that has no st
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const cards = await screen.findAllByRole("button", { name: /\.|Trace/ });
@@ -532,7 +539,7 @@ test("eight files open in place from the Files heading", async () => {
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const more = await screen.findByRole("button", { name: "Show all 8" });
@@ -563,7 +570,7 @@ test("opening the middle file steps both ways, and Esc returns to the card that 
   });
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketAttachments />
+      <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   const card = await screen.findByRole("button", { name: "beta.log" });

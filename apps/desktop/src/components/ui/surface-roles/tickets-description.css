@@ -90,6 +90,17 @@
   border-radius: var(--radius-sheet);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.source-description .source-readonly-bar .source-card-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.source-description .source-readonly-bar .source-card-actions .ui-button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 .source-readonly-note {
   color: var(--muted-foreground);

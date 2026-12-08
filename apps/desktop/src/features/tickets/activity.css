@@ -162,8 +162,8 @@
 }
 /* Expanded, an update reads at the document's reading size (frame B). */
 .ticket-detail[data-expanded] .activity {
-  --text-editor: var(--text-reading);
-  --text-editor-line: 24px;
+  --text-editor: var(--text-ui);
+  --text-editor-line: 22px;
 }
 .activity-details-chip {
   display: inline-flex;
@@ -192,6 +192,14 @@
 .activity-row-actions:has([data-state="open"]),
 .activity-row-actions[data-retained] {
   pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .activity .ui-comment-row-header > .ui-comment-row-actions {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 @media (hover: none) {
   .activity-row-actions {
@@ -305,6 +313,13 @@
   min-height: 24px;
   margin-inline-start: -6px;
   padding: 0 6px;
+  overflow: hidden;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-header {
   min-height: 24px;

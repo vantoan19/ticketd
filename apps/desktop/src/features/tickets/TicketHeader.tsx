@@ -311,10 +311,7 @@ export function TicketHeader({
             )}
             {scrolled && ticket && (
               <Tooltip content={ticket.title} overflowOnly>
-                <span className="ticket-header-title">
-                  <span aria-hidden="true">· </span>
-                  {ticket.title}
-                </span>
+                <span className="ticket-header-title">{ticket.title}</span>
               </Tooltip>
             )}
             {selected && <TicketAgentHeader reference={selected} />}

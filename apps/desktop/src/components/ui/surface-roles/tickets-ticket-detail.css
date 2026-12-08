@@ -67,7 +67,7 @@
   > [data-slot="dropdown-menu-trigger"] {
   border-radius: var(--radius);
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-meta);
   font-weight: 500;
   transition:
     background-color var(--dur-1) var(--ease-out),
@@ -87,6 +87,12 @@
   > [data-slot="dropdown-menu-trigger"][data-state="open"] {
   background: var(--sheet);
   box-shadow: var(--shadow-sheet);
+}
+.ticket-rail-property .rail-row:has(.ticket-context-tags),
+.ticket-rail-property
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
 }
 .ticket-rail-property
   > .linked-work-disclosure
@@ -122,7 +128,7 @@
   color: var(--foreground);
   box-shadow: var(--shadow-sheet);
 }
-.ticket-context-line .rail-row,
+.ticket-context-line .rail-row:not(:has(.ticket-context-tags)),
 .ticket-context-line
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"] {
@@ -136,8 +142,15 @@
     background-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
 }
-.ticket-context-line .rail-row:hover,
-.ticket-context-line .rail-row[data-state="open"],
+.ticket-context-line .rail-row:has(.ticket-context-tags),
+.ticket-context-line
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
+}
+.ticket-context-line .rail-row:not(:has(.ticket-context-tags)):hover,
+.ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags))[data-state="open"],
 .ticket-context-line
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"]:hover,
@@ -201,11 +214,24 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+.list-position {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
 .list-position-text {
+  color: var(--muted-foreground);
   text-align: end;
   font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
   line-height: 16px;
   white-space: nowrap;
+}
+.ticket-header-title {
+  border-inline-start: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  font-weight: 500;
 }
 .header-source-link {
   white-space: nowrap;

@@ -66,18 +66,26 @@ export function FileCard({
         <span className="file-card-frame">
           <span className="file-card-tile" aria-hidden="true">
             {glyph}
-            <span className="file-card-label">{label}</span>
+            <span className="file-card-label sr-only">{label}</span>
           </span>
           {still}
+          <span className="file-card-badge" aria-hidden="true">
+            {label}
+          </span>
         </span>
         <span className="file-card-band">
           <Tooltip content={tooltipContent} overflowOnly={!tooltip}>
             {nameLine}
           </Tooltip>
           <small id={captionId} className="file-card-caption">
-            {caption}
+            <span>{caption}</span>
+            {meta && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span>{meta}</span>
+              </>
+            )}
           </small>
-          {meta && <small className="file-card-meta">{meta}</small>}
         </span>
       </button>
       {action && <span className="file-card-action">{action}</span>}

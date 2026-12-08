@@ -7,11 +7,13 @@ import { useOpenTicket } from "./open-ticket";
 
 export function TicketPeek({
   children,
+  properties,
   onOpen,
   select,
   revision,
 }: {
   children: ReactNode;
+  properties?: ReactNode;
   onOpen: () => void;
   select: (reference: string) => void;
   revision: number;
@@ -20,6 +22,7 @@ export function TicketPeek({
   return (
     <div className="detail-document">
       <h1 className="detail-title">{ticket.title}</h1>
+      {properties}
       {children}
       <div className="editor-body" role="group" aria-label="Description">
         <div className="markdown-preview description-document">

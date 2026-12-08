@@ -241,14 +241,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: 6px;
   margin-top: 10px;
   overflow: hidden;
 }
 .inbox-triage-evidence-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
 }

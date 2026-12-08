@@ -101,7 +101,7 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
 
   const gridList = screen.getByRole("list", { name: "Files" });
   expect(gridList.getAttribute("data-view")).toBe("grid");
-  expect(within(gridList).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(gridList).getAllByRole("listitem")).toHaveLength(3);
 
   fireEvent.click(listRadio);
   expect(listRadio.getAttribute("aria-checked")).toBe("true");

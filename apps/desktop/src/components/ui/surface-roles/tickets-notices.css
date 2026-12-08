@@ -31,6 +31,10 @@
 .ticket-notices .ui-button-outline:hover {
   background: var(--hover);
 }
+.ticket-notices .ui-footer-trailing .ui-button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
 
 .ticket-notices-fold {
   border: 0;

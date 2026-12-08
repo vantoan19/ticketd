@@ -273,9 +273,9 @@ export function TicketPage({
   const blockerCount = orderBlockers(work).filter(
     (row) => row.unresolved,
   ).length;
-  const properties = (subtickets?: ReactNode) => (
+  const properties = (subtickets?: ReactNode, forceInline?: boolean) => (
     <TicketContextLine
-      rail={rail}
+      rail={forceInline ? false : rail}
       subtickets={subtickets}
       projects={projects}
       plans={plans}
@@ -358,7 +358,10 @@ export function TicketPage({
             trigger={
               <Button variant="attention" size="compact">
                 <StatusDot tone="attention" size={6} />
-                {plural(blockerCount, "blocker")} still open
+                <span className="ticket-blocker-text">
+                  {plural(blockerCount, "blocker")}{" "}
+                  <span className="ticket-blocker-suffix">still open</span>
+                </span>
               </Button>
             }
           />
@@ -398,7 +401,12 @@ export function TicketPage({
         data-leaving={leaving || undefined}
       >
         {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
-        <TicketPeek select={select} revision={revision} onOpen={openFromPeek}>
+        <TicketPeek
+          select={select}
+          revision={revision}
+          onOpen={openFromPeek}
+          properties={properties(undefined, true)}
+        >
           {decisionCard}
         </TicketPeek>
       </div>

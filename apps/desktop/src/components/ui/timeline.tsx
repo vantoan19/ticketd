@@ -151,6 +151,7 @@ function CommentRow({
   icon: Icon,
   mark,
   header,
+  time,
   actions,
   label,
   arriving = false,
@@ -161,6 +162,7 @@ function CommentRow({
   icon: LucideIcon;
   mark?: React.ReactNode;
   header: React.ReactNode;
+  time?: React.ReactNode;
   actions?: React.ReactNode;
   label: string;
   arriving?: boolean;
@@ -182,6 +184,7 @@ function CommentRow({
       <article aria-label={label} className="ui-comment-row-main">
         <div className="ui-comment-row-header">
           <span className="ui-comment-row-meta">{header}</span>
+          {time && <span className="ui-comment-row-time">{time}</span>}
           {actions && <span className="ui-comment-row-actions">{actions}</span>}
         </div>
         {children}

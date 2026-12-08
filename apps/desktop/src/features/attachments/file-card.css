@@ -36,6 +36,17 @@
   aspect-ratio: 16 / 10;
   overflow: hidden;
 }
+.file-card-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  pointer-events: none;
+}
 .file-card-tile {
   position: absolute;
   inset: 0;

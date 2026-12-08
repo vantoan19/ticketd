@@ -845,7 +845,7 @@ test.each([false, true])(
   },
 );
 
-test("Files previews three beside the list and four in the expanded ticket, with a header disclosure", async () => {
+test("Files previews two beside the list and three in the expanded ticket, with a header disclosure", async () => {
   const files = ["report", "logs", "results", "patch", "runbook"].map(
     (name) => ({
       id: name,
@@ -899,14 +899,9 @@ test("Files previews three beside the list and four in the expanded ticket, with
       .getAllByRole("button", { name: /\.txt$/ })
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
-  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
-  expect(names()).toEqual([
-    "report.txt",
-    "logs.txt",
-    "results.txt",
-    "patch.txt",
-  ]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   const section = within(screen.getByRole("region", { name: "Files 5" }));
   const more = section.getByRole("button", { name: "Show all 5" });
   expect(
@@ -924,12 +919,7 @@ test("Files previews three beside the list and four in the expanded ticket, with
     "runbook.txt",
   ]);
   fireEvent.click(section.getByRole("button", { name: "Show less" }));
-  expect(names()).toEqual([
-    "report.txt",
-    "logs.txt",
-    "results.txt",
-    "patch.txt",
-  ]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
 });
 
 test("tall expanded rail updates smart-sticky top bi-directionally as the single scroller moves", async () => {

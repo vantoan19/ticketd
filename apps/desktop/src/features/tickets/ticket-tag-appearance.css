@@ -291,6 +291,10 @@ button.ticket-more-tags:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
+.ticket-context-line .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  min-height: 26px;
+  padding: 3px 8px;
+}
 .ticket-context-line .ticket-tags-overflow-btn {
   height: 26px;
   padding: 0 8px;
