@@ -156,7 +156,9 @@
 .inbox-triage-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
   margin-inline-start: auto;
   flex-shrink: 0;
 }
@@ -256,6 +258,21 @@
   gap: 5px;
   min-width: 0;
   max-width: 100%;
+}
+.inbox-triage-evidence[data-review] {
+  gap: 4px;
+  min-width: 0;
+  margin-top: 0;
+  overflow: visible;
+}
+.inbox-triage-evidence[data-review] .inbox-triage-evidence-item {
+  max-width: 116px;
+}
+.inbox-triage-evidence[data-review] .ui-button-link {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .inbox-loading {
   pointer-events: none;

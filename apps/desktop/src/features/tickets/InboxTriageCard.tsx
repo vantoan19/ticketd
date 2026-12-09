@@ -17,7 +17,7 @@ import {
 } from "react";
 import {
   Check,
-  CheckCircle2,
+  ListChecks,
   Circle,
   GitPullRequest,
   MessageSquare,
@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
-import { ofTotal } from "@/lib/format";
+import { ofTotal, plural } from "@/lib/format";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
@@ -344,6 +344,74 @@ export function InboxTriageCard() {
   const hasEvidence =
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
+  const proofInHeader = isReview && hasEvidence && !evidenceState.error;
+  const evidencePreview = hasEvidence && (
+    <div
+      className="inbox-triage-evidence"
+      data-slot="triage-evidence"
+      data-review={proofInHeader || undefined}
+      role={proofInHeader ? "group" : undefined}
+      aria-label={proofInHeader ? "Review evidence" : undefined}
+    >
+      {evidenceState.error ? (
+        <>
+          <span>{evidenceState.error.title}</span>
+          <Button
+            variant="link"
+            size="inline"
+            onClick={() => setEvidenceAttempt((n) => n + 1)}
+          >
+            Retry
+          </Button>
+        </>
+      ) : (
+        evidenceState.items.map((item) => (
+          <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
+            <span className="inbox-triage-evidence-item">
+              {item.kind === "pull_request" ? (
+                <>
+                  <GitPullRequest
+                    className="size-3.5 shrink-0 text-icon-positive"
+                    aria-hidden="true"
+                  />
+                  <Button
+                    variant="link"
+                    size="inline"
+                    className="min-w-0 shrink whitespace-normal wrap-anywhere"
+                    onClick={() =>
+                      void workspaceClient
+                        .openLink(item.value)
+                        .catch((reason: unknown) =>
+                          setEvidenceState({
+                            reference: evidenceState.reference,
+                            items: evidenceState.items,
+                            error: describeFailure(reason, "open the evidence"),
+                          }),
+                        )
+                    }
+                  >
+                    {item.name || item.value}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {item.kind === "verification" && (
+                    <ListChecks
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">
+                    {`${item.name}: ${item.value}`}
+                  </span>
+                </>
+              )}
+            </span>
+          </Tooltip>
+        ))
+      )}
+    </div>
+  );
   const primaryShortcut = "inbox-primary" as const;
   const PrimaryIcon = Check;
   return (
@@ -355,22 +423,30 @@ export function InboxTriageCard() {
               {harness && (
                 <HarnessMark harness={harness} name={agent ?? ""} decorative />
               )}
-              <span>{agent ?? "Your reminder"}</span>
+              <span className="font-medium">
+                {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
+              </span>
+              {activeReview && <span aria-hidden="true">·</span>}
               <span>
-                {isReview
-                  ? "moved this to In review"
-                  : "brought this Ticket to your attention"}
+                {activeReview
+                  ? "In review"
+                  : isReview
+                    ? "moved this to In review"
+                    : "brought this Ticket to your attention"}
               </span>
               <span>·</span>
               <Time value={entry?.timestamp ?? ""} />
             </div>
-            {activeReview && openBlockerCount > 0 && (
+            {((activeReview && openBlockerCount > 0) || proofInHeader) && (
               <div className="inbox-triage-meta">
-                <InboxBlockersPopover
-                  blockers={orderedBlockers}
-                  openCount={openBlockerCount}
-                  onOpenTicket={openTicket}
-                />
+                {activeReview && openBlockerCount > 0 && (
+                  <InboxBlockersPopover
+                    blockers={orderedBlockers}
+                    openCount={openBlockerCount}
+                    onOpenTicket={openTicket}
+                  />
+                )}
+                {proofInHeader && evidencePreview}
               </div>
             )}
           </div>
@@ -392,73 +468,7 @@ export function InboxTriageCard() {
           ) : (
             <Skeleton className="mt-2 h-12 w-full" />
           )}
-          {hasEvidence && (
-            <div className="inbox-triage-evidence" data-slot="triage-evidence">
-              {evidenceState.error ? (
-                <>
-                  <span>{evidenceState.error.title}</span>
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={() => setEvidenceAttempt((n) => n + 1)}
-                  >
-                    Retry
-                  </Button>
-                </>
-              ) : (
-                evidenceState.items.map((item) => (
-                  <Tooltip
-                    key={item.id}
-                    content={`${item.name}: ${item.value}`}
-                  >
-                    <span className="inbox-triage-evidence-item">
-                      {item.kind === "pull_request" ? (
-                        <>
-                          <GitPullRequest
-                            className="size-3.5 shrink-0 text-icon-positive"
-                            aria-hidden="true"
-                          />
-                          <Button
-                            variant="link"
-                            size="inline"
-                            className="min-w-0 shrink whitespace-normal wrap-anywhere"
-                            onClick={() =>
-                              void workspaceClient
-                                .openLink(item.value)
-                                .catch((reason: unknown) =>
-                                  setEvidenceState({
-                                    reference: evidenceState.reference,
-                                    items: evidenceState.items,
-                                    error: describeFailure(
-                                      reason,
-                                      "open the evidence",
-                                    ),
-                                  }),
-                                )
-                            }
-                          >
-                            {item.name || item.value}
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          {item.kind === "verification" && (
-                            <CheckCircle2
-                              className="size-3.5 shrink-0 text-icon-positive"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span className="truncate">
-                            {`${item.name}: ${item.value}`}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  </Tooltip>
-                ))
-              )}
-            </div>
-          )}
+          {!proofInHeader && evidencePreview}
           {ticketReason && (
             <p className="inbox-triage-reason" data-slot="triage-reason">
               {ticketReason}
@@ -577,9 +587,14 @@ function InboxBlockersPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="attention" size="compact">
+        <Button
+          type="button"
+          variant="attention"
+          size="compact"
+          aria-label={openBlockersLabel(openCount)}
+        >
           <StatusDot tone="attention" size={6} />
-          {openBlockersLabel(openCount)}
+          {plural(openCount, "blocker")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" aria-label="Blockers" variant="form-footer">

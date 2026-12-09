@@ -202,7 +202,13 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     const prButton = await within(region).findByRole("button", {
       name: "PR #42",
     });
-    expect(within(region).getByText("Vitest: 42 passed")).toBeTruthy();
+    const proof = within(region).getByRole("group", {
+      name: "Review evidence",
+    });
+    expect(within(proof).getByRole("button", { name: "PR #42" })).toBe(
+      prButton,
+    );
+    expect(within(proof).getByText("Vitest: 42 passed")).toBeTruthy();
     fireEvent.click(prButton);
     await vi.waitFor(() =>
       expect(opener.openUrl).toHaveBeenCalledWith(
