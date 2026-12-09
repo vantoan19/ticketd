@@ -40,7 +40,7 @@ Use `Button variant="paper"` for a secondary action on a recessed tray or in a q
 
 All popovers, dialogs, sheets, floating prompts, and actionable/summary cards share one placement grammar:
 
-- **Paper & Dot:** Neutral surfaces (`default`, `outline`, `ghost`, `destructive`) with semantic meaning carried solely by `StatusDot` and `14px` colored icons (`--icon-positive`, `--icon-caution`, `--destructive`, `--link-foreground`). Pure dismissals (`Cancel`, `Close`, `Not now`, `Later`) are text-only.
+- **Paper & Dot:** Neutral surfaces (`default`, `outline`, `paper`, `ghost`, `destructive`) with semantic meaning carried solely by `StatusDot` and `14px` colored icons (`--icon-positive`, `--icon-caution`, `--destructive`, `--link-foreground`). Pure dismissals (`Cancel`, `Close`, `Not now`, `Later`) are text-only.
 - **Edge-to-Edge Hairline footer (F2):** Full-bleed `inset 0 1px 0 var(--group-hairline)` over a transparent footer strip (`CardFooter`, `PopoverFooter`, `DialogShell`, floating prompts, editor sheets): `10px 16px` padding on compact surfaces, `11px 20px` on wide cards/dialogs/sheets. (`--footer-band` remains only for purpose-built Board cards.)
 - **Universal Bottom-Right Primary placement matrix:** Quiet utilities, escapes, links, switches, status notes, and isolated destructive escapes anchor **bottom-left (`leading`)**; secondary and single primary commit actions anchor **bottom-right (`trailing`)**:
 

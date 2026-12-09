@@ -74,9 +74,9 @@ export function SegmentedTab({
 
 /**
  * An exclusive choice among a few options. Never empty; arrow keys move the
- * selection. Segments are an equal-width grid that never wraps: a long
- * label truncates inside its segment instead of pushing the row. An
- * unavailable option stays, disabled.
+ * selection. The default grid uses equal-width segments. The section variant
+ * fits short labels beside a heading. Long labels truncate and disabled
+ * options remain visible.
  */
 export function SegmentedControl<T extends string>({
   value,
@@ -97,7 +97,7 @@ export function SegmentedControl<T extends string>({
   iconOnly?: boolean;
   /** Short, content-sized options beside a section heading. */
   variant?: "section";
-  /** Kept for callers; every segmented control uses the shared 28px density. */
+  /** Kept for callers of the default 28px treatment. */
   compact?: boolean;
 }) {
   const highlight = useId();

@@ -264,6 +264,10 @@ test("Linked prioritizes open groups and keeps finished work folded", async () =
     within(linked).getByRole("button", { name: "Open blocker" }),
   ).toBeTruthy();
   expect(
+    within(linked).getByRole("button", { name: "Remove T-KQ4 from Blocks" })
+      .dataset.size,
+  ).toBe("icon-xs");
+  expect(
     within(linked).queryByRole("button", { name: "Completed child" }),
   ).toBeNull();
   expect(within(linked).queryByRole("button", { name: /Add / })).toBeNull();
@@ -951,6 +955,10 @@ test("rail linked defaults Blocks open, keeps Related and Duplicates of this tic
     linked.getByRole("button", { name: "Active blocker" }).closest("li")
       ?.dataset.density,
   ).toBe("rail");
+  expect(
+    linked.getByRole("button", { name: "Remove T-B1 from Blocks" }).dataset
+      .size,
+  ).toBe("icon-row-action");
 
   const relatedBtn = linked.getByRole("button", {
     name: /^Related/,
@@ -968,4 +976,9 @@ test("rail linked defaults Blocks open, keeps Related and Duplicates of this tic
   fireEvent.click(dupBtn);
   expect(dupBtn.getAttribute("aria-expanded")).toBe("true");
   expect(linked.getByRole("button", { name: "Dup one" })).toBeTruthy();
+  expect(
+    linked.getByRole("button", {
+      name: "Remove T-D1 from Duplicates of this ticket",
+    }).dataset.size,
+  ).toBe("icon-row-action");
 });

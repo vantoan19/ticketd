@@ -358,6 +358,7 @@ export function LinkedWork({
     const caption = blocker
       ? `${statusText(row)} · blocks this`
       : statusText(row);
+    const actionSize = rowDensity === "rail" ? "icon-row-action" : "icon-xs";
     return (
       <ReferenceRow
         key={`${row.kind}-${row.reference}`}
@@ -377,6 +378,7 @@ export function LinkedWork({
               <RemoveDuplicate
                 row={row}
                 ticket={reference}
+                size={actionSize}
                 disabled={pending}
                 onRemove={() => work.remove(row)}
               />
@@ -391,7 +393,7 @@ export function LinkedWork({
           ) : (
             <IconButton
               label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
-              size="icon-xs"
+              size={actionSize}
               tooltipSide="top"
               disabled={pending}
               onClick={() => void work.remove(row)}
@@ -911,11 +913,13 @@ function ExternalTarget({
 function RemoveDuplicate({
   row,
   ticket,
+  size,
   disabled,
   onRemove,
 }: {
   row: LinkRow;
   ticket: string;
+  size: "icon-row-action" | "icon-xs";
   disabled: boolean;
   onRemove: () => Promise<FailureDescription | null | undefined>;
 }) {
@@ -933,7 +937,7 @@ function RemoveDuplicate({
       trigger={
         <IconButton
           label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
-          size="icon-xs"
+          size={size}
           tooltipSide="top"
           disabled={disabled}
         >
