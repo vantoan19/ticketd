@@ -7,5 +7,8 @@
 mod antigravity;
 mod context;
 mod fake_adapter;
+mod live_steer;
 mod supervisor;
+#[path = "../support/mod.rs"]
+mod support;
 mod usage;

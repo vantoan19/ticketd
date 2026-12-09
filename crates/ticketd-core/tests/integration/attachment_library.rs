@@ -284,7 +284,7 @@ fn flat_search_reads_open_times_for_quarantined_files() {
         .unwrap();
     workspace.quarantine_attachment(&quarantined.id).unwrap();
 
-    let find_quarantined = || {
+    let find_quarantined = |workspace: &Workspace| {
         workspace
             .search_attachments(&AttachmentQuery {
                 search: "report.log".into(),
@@ -293,7 +293,7 @@ fn flat_search_reads_open_times_for_quarantined_files() {
             })
             .unwrap()
     };
-    let rows = find_quarantined();
+    let rows = find_quarantined(&workspace);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].attachment.id, quarantined.id);
     assert_eq!(rows[0].last_opened_at, None);
@@ -303,7 +303,7 @@ fn flat_search_reads_open_times_for_quarantined_files() {
         .record_attachment_open(&workspace_id, &quarantined.id)
         .unwrap();
     assert_eq!(
-        find_quarantined()[0].last_opened_at.as_deref(),
+        find_quarantined(&workspace)[0].last_opened_at.as_deref(),
         Some(opened_at.as_str())
     );
     let by_id = workspace

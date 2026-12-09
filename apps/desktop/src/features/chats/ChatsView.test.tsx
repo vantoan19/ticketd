@@ -20,6 +20,7 @@ import {
   type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
+  type LinkRef,
   type Step,
   type TranscriptItem,
   type WorktreeFolder,
@@ -171,6 +172,15 @@ const conversation = () =>
   within(document.querySelector<HTMLElement>(".chat-scroll")!);
 /** The working line's words. */
 const working = () => document.querySelector(".chat-working")?.textContent;
+/** Cmd+Enter in the message box: steer the running turn. */
+const steerNow = () =>
+  fireEvent.keyDown(
+    document.querySelector("textarea.chat-input, .chat-composer textarea")!,
+    {
+      key: "Enter",
+      metaKey: true,
+    },
+  );
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
 
@@ -407,15 +417,15 @@ test("an idle Chat sends what was typed and shows the turn as working, not done"
     "Working",
   );
   await waitFor(() =>
-    expect(composer("Steer Codex")).toHaveProperty("value", ""),
+    expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
   // A turn runs: Stop sits beside the button, which now reads Steer.
   expect(button("Stop").getAttribute("aria-keyshortcuts")).toBe("Escape");
-  expect(button("Steer")).toHaveProperty("disabled", true);
+  expect(button("Queue")).toHaveProperty("disabled", true);
   noButton("Send");
 });
 
-test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds both", async () => {
+test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds both", async () => {
   await open(
     one({
       id: "c1",
@@ -427,20 +437,23 @@ test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds bot
       },
     }),
   );
-  type("also cover the admin login", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Enter", metaKey: true });
+  type("also cover the admin login", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("also cover the admin login")).toBeTruthy();
   expect(queueHead("Queued 1 · After this turn")).toBeTruthy();
 
-  type("use Redis", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Enter" });
+  type("use Redis", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
   expect(await screen.findByText("use Redis")).toBeTruthy();
   expect(within(queue).queryByText("use Redis")).toBeNull();
 
   // With nothing typed there is nothing to send another way.
   expect(button("More ways to send")).toHaveProperty("disabled", true);
-  type("and the reset link", "Steer Codex");
+  type("and the reset link", "Queue for Codex");
   openMenu("More ways to send");
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText("Steer now")).toBeTruthy();
@@ -457,6 +470,34 @@ test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds bot
   await waitFor(() =>
     expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull(),
   );
+});
+
+test("Cmd+Enter in an empty box steers the top queued message", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      queue: [
+        { id: "q1", text: "first queued", editing: false },
+        { id: "q2", text: "second queued", editing: false },
+      ],
+      steering: {
+        available: true,
+        effect: "Joins after the current tool finishes",
+      },
+    }),
+  );
+  const queue = await screen.findByRole("list", { name: "Queued messages" });
+  expect(within(queue).getByText("first queued")).toBeTruthy();
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
+  await waitFor(() =>
+    expect(within(queue).queryByText("first queued")).toBeNull(),
+  );
+  expect(within(queue).getByText("second queued")).toBeTruthy();
 });
 
 test("a harness that cannot be steered reads Queue, with no caret", async () => {
@@ -479,8 +520,14 @@ test("a harness that cannot be steered reads Queue, with no caret", async () => 
   fireEvent.click(button("Queue"));
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("then update the docs")).toBeTruthy();
-  // Send now cannot reach a turn that cannot be steered.
+  // Steering cannot reach a turn that cannot be steered, by button or chord.
   noButton("Send now");
+  noButton("Steer");
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
+  expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
 });
 
 test("a queue failure leaves the pending Chat history status visible", async () => {
@@ -507,7 +554,9 @@ test("a queue failure leaves the pending Chat history status visible", async () 
   fireEvent.click(button("Queue"));
 
   expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
-  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+  expect(
+    await screen.findByText("Saving history", {}, { timeout: 3_000 }),
+  ).toBeTruthy();
 });
 
 test("a storage failure and the uncertain delivery decision are both visible", async () => {
@@ -560,11 +609,11 @@ test("Esc stops the turn from an empty box and pauses the queue, which waits for
     }),
   );
   // With a draft in the box, Esc is not a stop.
-  type("a draft", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Escape" });
+  type("a draft", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Escape" });
   expect((await client.openChat("c1")).chat.activity).toBe("working");
-  type("", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Escape" });
+  type("", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Escape" });
   expect(
     await screen.findByText(
       "You stopped this turn. Edits already made are kept.",
@@ -696,19 +745,19 @@ test("editing a queued message appends its text and saved files to the current d
     dataUrl: "data:text/plain;base64,c2F2ZWQ=",
   };
   const draft = new File(["draft"], "draft.txt", { type: "text/plain" });
-  const box = () => composer("Steer Codex");
+  const box = () => composer("Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [file] },
   });
-  type("Queued text", "Steer Codex");
+  type("Queued text", "Queue for Codex");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Queued text · notes.txt")).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
-  type("Existing draft", "Steer Codex");
+  type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [draft] },
   });
@@ -719,7 +768,7 @@ test("editing a queued message appends its text and saved files to the current d
   expect(box()).toHaveProperty("value", "Existing draft\n\nQueued text");
   const send = vi.spyOn(client, "send");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
   const edited = box();
   expect(document.activeElement).toBe(edited);
@@ -731,7 +780,7 @@ test("editing a queued message appends its text and saved files to the current d
     "selectionEnd",
     "Existing draft\n\nQueued text".length,
   );
-  fireEvent.click(button("Steer"));
+  steerNow();
   expect(send).toHaveBeenCalledWith(
     "c1",
     "Existing draft\n\nQueued text",
@@ -868,7 +917,7 @@ test("a queued edit is recovered after navigation and a lost acknowledgement", a
   const check = vi.spyOn(client, "checkQueueEdits");
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() =>
-    expect(composer("Steer Codex")).toHaveProperty("value", ""),
+    expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
   expect(check).toHaveBeenCalledWith(
     "c1",
@@ -910,18 +959,18 @@ test.each([false, true])(
     fireEvent.click(button(/^Limiter/));
     await screen.findByRole("heading", { name: "Limiter" });
 
-    type("New wording", "Steer Codex");
+    type("New wording", "Queue for Codex");
     if (lateReceipt) {
       vi.spyOn(client, "checkQueueEdits").mockResolvedValueOnce({
         saved: [],
         removed: [],
       });
-      fireEvent.click(button("Steer"));
+      steerNow();
       const retry = await screen.findByRole("button", { name: "Retry" });
       expect(send).toHaveBeenCalledTimes(2);
       fireEvent.click(retry);
     } else {
-      fireEvent.click(button("Steer"));
+      steerNow();
     }
     expect(
       await screen.findByText(
@@ -930,12 +979,12 @@ test.each([false, true])(
     ).toBeTruthy();
     const sentAttempts = lateReceipt ? 2 : 1;
     expect(send).toHaveBeenCalledTimes(sentAttempts);
-    const box = composer("Steer Codex");
+    const box = composer("Queue for Codex");
     expect(box).toHaveProperty("value", "New wording");
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Steer"));
+    steerNow();
     expect(send.mock.calls[sentAttempts]).toEqual(["c1", "New wording", []]);
   },
 );
@@ -975,7 +1024,7 @@ test.each([false, true])(
       });
     fireEvent.click(button("Send"));
     await screen.findByRole("button", { name: "Retry" });
-    if (edited) type("Revised caption", "Steer Codex");
+    if (edited) type("Revised caption", "Queue for Codex");
 
     const check = client.checkQueueEdits;
     const checkReceipts = vi.spyOn(client, "checkQueueEdits");
@@ -987,7 +1036,10 @@ test.each([false, true])(
           "Send the previous edit before editing another queued message.",
         ),
       ).toBeTruthy();
-      expect(composer("Steer Codex")).toHaveProperty("value", "First caption");
+      expect(composer("Queue for Codex")).toHaveProperty(
+        "value",
+        "First caption",
+      );
     }
     let finish!: () => void;
     const checking = new Promise<void>((resolve) => {
@@ -1011,7 +1063,7 @@ test.each([false, true])(
           "The earlier message was already saved. Your edited draft is ready to send.",
         ),
       ).toBeTruthy();
-      expect(composer("Steer Codex")).toHaveProperty(
+      expect(composer("Queue for Codex")).toHaveProperty(
         "value",
         "Revised caption",
       );
@@ -1024,13 +1076,13 @@ test.each([false, true])(
       ? "Revised caption\n\nNext caption"
       : "Next caption";
     await waitFor(() =>
-      expect(composer("Steer Codex")).toHaveProperty("value", nextText),
+      expect(composer("Queue for Codex")).toHaveProperty("value", nextText),
     );
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
     expect(button("Remove from queue")).toHaveProperty("disabled", false);
-    fireEvent.click(button("Steer"));
+    steerNow();
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe(nextText);
     expect(send.mock.calls[1]?.[3]).toEqual([nextFile]);
@@ -1107,7 +1159,7 @@ test("a pending queue edit does not duplicate a queued message sent before confi
   fireEvent.click(button("Send now"));
   await screen.findByText("Queued caption", { selector: ".chat-you *" });
   await act(async () => finishConfirming());
-  expect(composer("Steer Codex")).toHaveProperty("value", "Draft caption");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "Draft caption");
   noButton("Remove notes.txt");
   expect(
     (await client.openChat("c1")).items.filter((item) => item.kind === "user"),
@@ -1126,17 +1178,17 @@ test.each(["send", "queue"] as const)(
       finishSaving = resolve;
     });
     const save = vi.spyOn(client, submit).mockReturnValue(saving);
-    const box = () => composer("Steer Codex");
-    type("Original caption", "Steer Codex");
+    const box = () => composer("Queue for Codex");
+    type("Original caption", "Queue for Codex");
     fireEvent.change(screen.getByLabelText("Choose files to attach"), {
       target: {
         files: [new File(["one"], "original.txt", { type: "text/plain" })],
       },
     });
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
-    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "queue" });
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "send" });
     expect(save).toHaveBeenCalledTimes(1);
 
     fireEvent.click(button(/^Other/));
@@ -1145,13 +1197,13 @@ test.each(["send", "queue"] as const)(
     await screen.findByRole("heading", { name: "Limiter" });
     expect(box()).toHaveProperty("readOnly", true);
     expect(box()).toHaveProperty("value", "Original caption");
-    type("Late edit", "Steer Codex");
+    type("Late edit", "Queue for Codex");
     fireEvent.paste(box(), {
       clipboardData: {
         files: [new File(["two"], "late.txt", { type: "text/plain" })],
       },
     });
-    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "queue" });
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "send" });
     expect(save).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("late.txt")).toBeNull();
     expect(box()).toHaveProperty("value", "Original caption");
@@ -1683,7 +1735,7 @@ test("post-Deny guidance gives way to Queue for an image that cannot steer", asy
   const guidance = "Tell Codex what to do instead";
   const box = await screen.findByLabelText(guidance);
   fireEvent.change(box, { target: { value: "Use what you have" } });
-  expect(button("Steer")).toHaveProperty("disabled", false);
+  expect(button("Queue")).toHaveProperty("disabled", false);
 
   const file = new File([screenshotBytes], "Screen.png", { type: "image/png" });
   fireEvent.paste(box, { clipboardData: { files: [file] } });
@@ -1693,7 +1745,7 @@ test("post-Deny guidance gives way to Queue for an image that cannot steer", asy
 
   fireEvent.click(button("Remove Screen.png"));
   expect(await screen.findByLabelText(guidance)).toBe(box);
-  expect(button("Steer")).toHaveProperty("disabled", false);
+  expect(button("Queue")).toHaveProperty("disabled", false);
 });
 
 test("an image that the running turn cannot take can be queued for the next turn", async () => {
@@ -1706,7 +1758,7 @@ test("an image that the running turn cannot take can be queued for the next turn
     }),
   );
   const file = new File([screenshotBytes], "Screen.png", { type: "image/png" });
-  fireEvent.paste(composer("Steer Codex"), {
+  fireEvent.paste(composer("Queue for Codex"), {
     clipboardData: { files: [file] },
   });
   await waitFor(() =>
@@ -1764,8 +1816,8 @@ test("a pending approval shows its command below the reason in the dock", async 
   const conversation = document.querySelector(".chat-scroll");
   expect(conversation?.textContent).not.toContain("npm install");
   // Typed text never answers an approval: the button keeps the turn's word.
-  type("and pin the version", "Steer Codex");
-  expect(button("Steer")).toBeTruthy();
+  type("and pin the version", "Queue for Codex");
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("an approval is answered from the dock and leaves no receipt row of its own", async () => {
@@ -1779,7 +1831,7 @@ test("an approval is answered from the dock and leaves no receipt row of its own
   );
   expect(screen.queryByText(/Allowed ·/)).toBeNull();
   // Answering returns focus to the message box.
-  expect(document.activeElement).toBe(composer("Steer Codex"));
+  expect(document.activeElement).toBe(composer("Queue for Codex"));
 });
 
 test("an approval names an unsaved sub-agent without linking to its missing view", async () => {
@@ -1915,7 +1967,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
 
   // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
   // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
-  const box = composer("Steer Codex");
+  const box = composer("Queue for Codex");
   box.focus();
   fireEvent.keyDown(box, { key: "ArrowUp" });
   expect(document.activeElement).toBe(once);
@@ -2119,9 +2171,9 @@ test.each([false, true])(
     await screen.findByRole("heading", { name: "Limiter" });
 
     if (beforeQuestion) {
-      expect(composer("Steer Codex")).toHaveProperty("value", text);
+      expect(composer("Queue for Codex")).toHaveProperty("value", text);
       expect(screen.getByRole("textbox", { name: "Answer" })).toBeTruthy();
-      fireEvent.click(button("Steer"));
+      steerNow();
       expect(send).toHaveBeenCalledWith("c1", text, []);
       expect(answer).not.toHaveBeenCalled();
     } else {
@@ -2215,7 +2267,7 @@ test.each(["before", "after"])(
       target: { files: [file] },
     });
     if (when === "before") ask();
-    type("Keep this caption", "Steer Codex");
+    type("Keep this caption", "Queue for Codex");
     const request = await screen.findByRole("group", {
       name: /Redis is unreachable/,
     });
@@ -2228,7 +2280,7 @@ test.each(["before", "after"])(
     expect(
       await screen.findByText("Answered · Fail open for five minutes"),
     ).toBeTruthy();
-    expect(composer("Steer Codex")).toHaveProperty(
+    expect(composer("Queue for Codex")).toHaveProperty(
       "value",
       "Keep this caption",
     );
@@ -2258,13 +2310,16 @@ test("a quote stays on the message route while the dock holds the unsent answer"
         record,
       }),
     );
-    expect(composer("Steer Codex")).toHaveProperty("value", "");
+    expect(composer("Queue for Codex")).toHaveProperty("value", "");
     expect(screen.getByRole("textbox", { name: "Answer" })).toHaveProperty(
       "value",
       "Use the fallback",
     );
-    type("Send this context", "Steer Codex");
-    fireEvent.keyDown(composer("Steer Codex"), { key: "Enter" });
+    type("Send this context", "Queue for Codex");
+    fireEvent.keyDown(composer("Queue for Codex"), {
+      key: "Enter",
+      metaKey: true,
+    });
     expect(send).toHaveBeenCalledWith(
       id,
       "> From T-14 · Description:\n> Record both outcomes.\n\nSend this context",
@@ -2318,12 +2373,12 @@ test("adding a file moves an unsent answer to its question and sends only the fi
     "value",
     "Ask the operator",
   );
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  fireEvent.keyDown(message, { key: "Enter" });
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith(
     "c1",
     "",
@@ -2356,14 +2411,14 @@ test("an ended question does not turn its unsent answer into a message", async (
     client.push("c1", { ...question, state: "expired" });
     client.patch("c1", { activity: "working" });
   });
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "");
   expect(document.activeElement).toBe(message);
   fireEvent.keyDown(message, { key: "Enter" });
   expect(send).not.toHaveBeenCalled();
   expect(reply).not.toHaveBeenCalled();
-  type("A separate message", "Steer Codex");
-  fireEvent.keyDown(message, { key: "Enter" });
+  type("A separate message", "Queue for Codex");
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith("c1", "A separate message", []);
 });
 
@@ -2385,16 +2440,16 @@ test("queue Edit keeps an unsent answer separate from the adopted message", asyn
   type("Earlier answer", "Answer, or pick above");
   fireEvent.click(button("Edit in the message box"));
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "Queued wording");
   expect(screen.getByRole("textbox", { name: "Answer" })).toHaveProperty(
     "value",
     "Earlier answer",
   );
   expect(document.activeElement).toBe(message);
-  fireEvent.keyDown(message, { key: "Enter" });
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith("c1", "Queued wording", [], undefined, {
     messageIds: ["q1"],
     commandId: expect.any(String),
@@ -2425,9 +2480,9 @@ test("an independent answer survives removing the last file and navigating durin
     target: { value: "Fail open for five minutes" },
   });
   fireEvent.click(button("Remove notes.txt"));
-  expect(composer("Steer Codex")).toHaveProperty("value", "");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "");
   expect(answer()).toHaveProperty("value", "Fail open for five minutes");
-  type("Independent message", "Steer Codex");
+  type("Independent message", "Queue for Codex");
   await navigateAwayAndBack();
   expect(answer()).toHaveProperty("value", "Fail open for five minutes");
 
@@ -2457,7 +2512,7 @@ test("an independent answer survives removing the last file and navigating durin
   await waitFor(() =>
     expect(screen.queryByRole("textbox", { name: "Answer" })).toBeNull(),
   );
-  expect(composer("Steer Codex")).toHaveProperty(
+  expect(composer("Queue for Codex")).toHaveProperty(
     "value",
     "Independent message",
   );
@@ -2476,7 +2531,7 @@ test("an expired independent question keeps the message draft and forgets the ol
     },
   });
   fireEvent.change(answer(), { target: { value: "Old answer" } });
-  type("Keep this message", "Steer Codex");
+  type("Keep this message", "Queue for Codex");
   fireEvent.click(button("Remove notes.txt"));
   let fail!: (reason: Error) => void;
   vi.spyOn(client, "answer").mockReturnValueOnce(
@@ -2495,26 +2550,29 @@ test("an expired independent question keeps the message draft and forgets the ol
     "value",
     "",
   );
-  expect(composer("Steer Codex")).toHaveProperty("value", "Keep this message");
+  expect(composer("Queue for Codex")).toHaveProperty(
+    "value",
+    "Keep this message",
+  );
 });
 
 test("a request arriving mid-draft takes no focus, and the draft keeps its meaning", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "working" }),
   );
-  composer("Steer Codex").focus();
-  type("use Redis", "Steer Codex");
+  composer("Queue for Codex").focus();
+  type("use Redis", "Queue for Codex");
   act(() => {
     client.push("c1", question);
     client.patch("c1", { activity: "waiting" });
   });
   await screen.findByRole("group", { name: /Redis is unreachable/ });
-  expect(composer("Steer Codex")).toHaveProperty("value", "use Redis");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "use Redis");
   // A request never takes focus from the message box.
-  expect(document.activeElement).toBe(composer("Steer Codex"));
-  expect(button("Steer")).toBeTruthy();
+  expect(document.activeElement).toBe(composer("Queue for Codex"));
+  expect(button("Queue")).toBeTruthy();
   // Emptied, the box answers the question.
-  type("", "Steer Codex");
+  type("", "Queue for Codex");
   expect(composer("Answer, or pick above")).toBeTruthy();
 });
 
@@ -2535,16 +2593,16 @@ test.each(["before", "after"])(
       target: { files: [file] },
     });
     if (when === "before") ask();
-    expect(composer("Steer Codex")).toHaveProperty("value", "");
+    expect(composer("Queue for Codex")).toHaveProperty("value", "");
     expect(
       screen.getByRole("group", { name: /Redis is unreachable/ }),
     ).toBeTruthy();
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
     const send = vi.spyOn(client, "send");
     const answer = vi.spyOn(client, "answer");
-    fireEvent.click(button("Steer"));
+    steerNow();
     expect(send).toHaveBeenCalledWith(
       "c1",
       "",
@@ -4541,7 +4599,18 @@ test.each([
   {
     case: "no guide",
     guide: null,
+    source: undefined,
     text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "a Project No guide override",
+    guide: null,
+    source: {
+      kind: "project_none" as const,
+      project_id: "p1",
+      project_name: "Billing",
+    },
+    text: "No workflow guide was sent (turned off for Billing).",
   },
   {
     case: "an unavailable guide",
@@ -4551,12 +4620,20 @@ test.each([
       changed: false,
       available: false,
     },
+    source: undefined,
     text: "Everyday workflow",
   },
 ])(
   "the Chat context reports $case without an Open guide action",
-  async ({ guide, text }) => {
-    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+  async ({ guide, source, text }) => {
+    await open(
+      one({
+        id: "c1",
+        title: "Limiter",
+        workflow_guide: guide,
+        ...(source && { workflow_guide_source: source }),
+      }),
+    );
     fireEvent.click(button(/^Folder web-app/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
@@ -4569,6 +4646,37 @@ test.each([
     expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
   },
 );
+
+test("the Chat context labels a frozen Project workflow guide with its Project", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-2",
+        title: "Billing workflow",
+        changed: false,
+        available: true,
+        project_id: "p1",
+        project_name: "Billing",
+      },
+      workflow_guide_source: {
+        kind: "project",
+        project_id: "p1",
+        project_name: "Billing",
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = within(panel.getByRole("region", { name: "Workflow guide" }));
+  expect(guide.getByText("Billing workflow")).toBeTruthy();
+  expect(
+    guide.getByText("Workflow guide for Billing, sent with the first message."),
+  ).toBeTruthy();
+});
 
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
@@ -5245,7 +5353,7 @@ test("a sent message starts its turn at once: one Starting line, and the compose
   // Before the host reports the turn, the view already shows it starting.
   expect(working()).toBe("Starting Codex…");
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(button("Steer")).toBeTruthy();
+  expect(button("Queue")).toBeTruthy();
   // Stop waits until the host knows of the turn.
   expect(button("Stop")).toHaveProperty("disabled", true);
 });
@@ -5868,7 +5976,7 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
       },
     }),
   );
-  expect(button("Steer")).toHaveProperty("disabled", true);
+  expect(button("Queue")).toHaveProperty("disabled", true);
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
@@ -5894,7 +6002,7 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   expect(
     await screen.findByRole("button", { name: "Permissions: Full access" }),
   ).toBeTruthy();
-  expect(button("Steer")).toBeTruthy();
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("a refused change names its choice after the options go, and Stop clears it (#387 M16)", async () => {
@@ -6120,6 +6228,17 @@ function mockWorkflowGuide(
 ) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
+      case "preview_chat_workflow_guide": {
+        const guide = [workflowGuide, anotherWorkflowGuide].find(
+          ({ id }) => id === active(),
+        );
+        return {
+          guide: guide ? { id: guide.id, title: guide.title } : null,
+          source: { kind: "workspace" },
+          project: null,
+          workspace_guide_title: guide?.title ?? null,
+        };
+      }
       case "workspace_instructions":
         return {
           active_guide_id: active(),
@@ -6602,6 +6721,66 @@ test("between steps, while words stream, the one live line says Writing", async 
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+});
+
+test("New Chat resolves the first-message guide again as Project links change", async () => {
+  const openSettings = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "preview_chat_workflow_guide") {
+      const linked =
+        args &&
+        "links" in args &&
+        Array.isArray(args.links) &&
+        args.links.some(
+          (link: LinkRef) => link.kind === "project" && link.id === "p1",
+        );
+      return linked
+        ? {
+            guide: null,
+            source: {
+              kind: "project_none",
+              project_id: "p1",
+              project_name: "Storefront",
+            },
+            project: {
+              id: "p1",
+              name: "Storefront",
+              matched_by: "linked_project",
+            },
+            workspace_guide_title: workflowGuide.title,
+          }
+        : {
+            guide: { id: workflowGuide.id, title: workflowGuide.title },
+            source: { kind: "workspace" },
+            project: null,
+            workspace_guide_title: workflowGuide.title,
+          };
+    }
+    return [];
+  });
+  await open([], undefined, { openSettings });
+  const user = userEvent.setup();
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
+  await user.click(screen.getByRole("button", { name: "Link a record" }));
+  await user.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Guide: None · Storefront" }),
+  );
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(
+    within(popover).getByText("Set for Storefront (from linked Project)"),
+  ).toBeTruthy();
+  expect(
+    within(popover).queryByRole("button", { name: "Open guide" }),
+  ).toBeNull();
+  await user.click(
+    within(popover).getByRole("button", { name: "Project instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions", {
+    projectId: "p1",
+  });
+  await user.click(screen.getByRole("button", { name: /Remove.*Storefront/ }));
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
 });
 
 test("searches linked ticket references and projects and filters visible Chats", async () => {

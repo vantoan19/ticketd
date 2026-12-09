@@ -1288,16 +1288,16 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   fireEvent.click(
     await screen.findByRole("button", { name: /Working recovery,/ }),
   );
-  const input = await screen.findByRole("textbox", { name: "Steer Codex" });
+  const input = await screen.findByRole("textbox", { name: "Queue for Codex" });
   fireEvent.change(input, { target: { value: "Keep the steer" } });
-  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
   await vi.waitFor(() => expect(input).toHaveProperty("value", ""));
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: "Retry as Queue" } });
-  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(2));
   expect(queue.mock.calls[1]).toEqual(queue.mock.calls[0]);
@@ -1321,7 +1321,7 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   ]);
   send.mockRejectedValueOnce(new Error("Synthetic uncertain submission"));
   fireEvent.change(input, { target: { value: "Keep the uncertain draft" } });
-  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
   await screen.findByRole("button", { name: "Retry" });
   act(() =>
     client.patch("working-retry", {

@@ -3,13 +3,15 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderWithDom,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -17,6 +19,29 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { Projects } from "./Projects";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
+  LazyMarkdownEditor: ({
+    value,
+    onChange,
+    readOnly,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    readOnly?: boolean;
+  }) => (
+    <textarea
+      aria-label="Your thought"
+      value={value}
+      readOnly={readOnly}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 Element.prototype.scrollIntoView = () => {};
 
 afterEach(() => {
@@ -24,6 +49,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(invoke).mockReset();
 });
+
+const render = (children: ReactNode) =>
+  renderWithDom(children, { wrapper: TestReads });
 
 const project = {
   id: "p1",
@@ -707,4 +735,140 @@ test("arranges its own entrance: the header, then each project, a stagger step a
     expect.stringContaining("Original"),
     expect.stringContaining("Second"),
   ]);
+});
+
+test("archived Project instructions remain inspectable in the expanded row", async () => {
+  const openDocument = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "project_instructions")
+      return {
+        project_id: project.id,
+        project_name: project.name,
+        archived: true,
+        guide_mode: "none",
+        guide_id: null,
+        trashed_guide: null,
+        effective_guide: null,
+        topics: [
+          {
+            topic: "files",
+            document: {
+              id: "project-files",
+              heading: "Instructions for files",
+            },
+            instruction_mode: "append",
+            trashed: true,
+            first_line: "Keep originals",
+            workspace_has_instructions: false,
+          },
+          {
+            topic: "tickets",
+            document: {
+              id: "project-tickets",
+              heading: "Instructions for tickets",
+            },
+            instruction_mode: "replace",
+            trashed: false,
+            first_line: "Show the migration checklist",
+            workspace_has_instructions: true,
+          },
+        ],
+      };
+    return [];
+  });
+  render(
+    <DocumentNavigation value={openDocument}>
+      <Projects
+        {...props}
+        projects={[{ ...project, archived: true }]}
+        archived
+      />
+    </DocumentNavigation>,
+  );
+  expand();
+  await screen.findByText("Show the migration checklist");
+  expect(screen.getByText("Replaces Workspace")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Change Workflow guide" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Reactivate Original" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open instructions for tickets" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith("project-tickets");
+  expect(screen.getByText("In Trash")).toBeTruthy();
+  expect(screen.getByText("Adds to Workspace when restored")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open instructions for files" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith("project-files");
+});
+
+test("a Project topic draft stays open when its row leaves the Active list", async () => {
+  const document = {
+    id: "project-tickets",
+    title: "Instructions for tickets",
+    heading: "Instructions for tickets",
+    project_id: project.id,
+    role: { kind: "instructions", topic: "tickets" },
+    instruction_mode: "append",
+    body: "Original text",
+    created_at: "2020-01-02T15:00:00Z",
+    updated_at: "2020-01-02T15:00:00Z",
+    trashed: false,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "show_document") return document;
+    if (command === "workspace_instructions")
+      return {
+        guides: [],
+        active_guide_id: null,
+        trashed_guide: null,
+        topics: [],
+      };
+    if (command === "project_instructions")
+      return {
+        project_id: project.id,
+        project_name: project.name,
+        archived: false,
+        guide_mode: "inherit",
+        guide_id: null,
+        trashed_guide: null,
+        effective_guide: null,
+        topics: [
+          {
+            topic: "tickets",
+            document,
+            instruction_mode: "append",
+            trashed: false,
+            first_line: document.body,
+            workspace_has_instructions: false,
+          },
+        ],
+      };
+    return [];
+  });
+  const { rerender } = render(<Projects {...props} />);
+  expand();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Edit instructions for tickets",
+    }),
+  );
+  const editor = await screen.findByRole("textbox", { name: "Your thought" });
+  fireEvent.change(editor, { target: { value: "Keep my unsaved draft" } });
+  const archivedProject = { ...project, archived: true };
+  rerender(<Projects {...props} projects={[archivedProject]} />);
+  await screen.findByText(
+    "Original is archived. Reactivate this Project to edit its instructions.",
+  );
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
+  expect(editor).toHaveProperty("value", "Keep my unsaved draft");
+  expect(editor).toHaveProperty("readOnly", true);
+
+  rerender(<Projects {...props} projects={[archivedProject]} archived />);
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
+  expect(editor).toHaveProperty("value", "Keep my unsaved draft");
 });

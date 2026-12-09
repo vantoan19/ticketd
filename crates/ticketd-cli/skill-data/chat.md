@@ -69,14 +69,15 @@ ticketd chat links
   that record until it is explicitly linked again. `ticketd chat links` prints
   the caller's active links as JSON.
 
-## Follow the Workspace's reporting instructions
+## Follow the Chat's reporting instructions
 
-Use the workflow guide sent with the Chat's first message. `ticketd instructions`
-shows the Workspace's current guide for new Chats and lists the saved topics.
-Before working on a topic, run `ticketd instructions <topic>` for the latest
-directions. Use `updates` for work reports and other Activities, `evidence` for
-proof, and `tickets` for status. Topic instructions take precedence for their
-work, and the person's request comes first.
+Use the workflow guide sent with the Chat's first message. Before working on a
+topic, run `ticketd instructions <topic>` for the latest directions. When the
+Chat context names a Project for instructions, use
+`ticketd instructions <topic> --project PROJECT_ID` with that ID for every topic
+read. Use `updates` for Activities, `evidence` for proof, and `tickets` for
+status. Follow the person's request first, then the Project topic instructions,
+then the Workspace topic instructions, then the workflow guide.
 
 ## Track work when requested
 

@@ -354,3 +354,56 @@ fn documents_in_an_older_workspace_file_have_no_summary_and_can_take_one() {
         Some("Read before the column existed.")
     );
 }
+
+#[test]
+fn migrating_from_format_122_initializes_project_instructions_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v122.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 122).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO projects (id, name, path) VALUES ('proj-1', 'Alpha', '/alpha');
+             INSERT INTO project_checkouts (project_id, path) VALUES ('proj-1', '/alpha');
+             INSERT INTO entities (id, kind) VALUES ('guide-1', 'document'), ('topic-1', 'document');
+             INSERT INTO documents (id, title, body, role)
+                VALUES ('guide-1', 'Workspace guide', 'Guide body', 'workflow_guide'),
+                       ('topic-1', 'Instructions for tickets', 'Topic body', 'tickets');
+             UPDATE workspace_instructions SET active_guide_id = 'guide-1';",
+        )
+        .unwrap();
+    drop(connection);
+
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(FORMAT_VERSION, 130);
+    let instructions = workspace.instructions().unwrap();
+    assert_eq!(instructions.active_guide_id.as_deref(), Some("guide-1"));
+    assert_eq!(instructions.topics.len(), 1);
+    assert_eq!(instructions.topics[0].document.id, "topic-1");
+
+    let topic = workspace.show_document("topic-1").unwrap();
+    assert_eq!(topic.project_id, None);
+    assert_eq!(topic.instruction_mode, None);
+
+    let exported = workspace.export().unwrap();
+    assert_eq!(
+        exported["projects"][0]["workflow_guide_mode"],
+        serde_json::json!("inherit")
+    );
+    assert_eq!(
+        exported["projects"][0]["workflow_guide_id"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        exported["projects"][0]["trashed_workflow_guide_id"],
+        serde_json::Value::Null
+    );
+    let exported_topic = exported["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|doc| doc["id"] == "topic-1")
+        .unwrap();
+    assert_eq!(exported_topic["project_id"], serde_json::Value::Null);
+    assert_eq!(exported_topic["instruction_mode"], serde_json::Value::Null);
+}

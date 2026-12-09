@@ -31,6 +31,161 @@ fn shared_files(workspace: &Workspace) -> usize {
 }
 
 #[test]
+fn backup_restore_points_and_json_export_keep_project_instructions_and_the_frozen_chat_guide() {
+    use ticketd_core::{
+        ChatSubmissionIntent, DocumentPatch, InstructionMode, InstructionTopic, NewChat,
+        ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode, WriteRequest, WriteResult,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let checkout = dir.path().join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    let project = workspace
+        .create_project("Website", checkout.to_str().unwrap())
+        .unwrap();
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a workflow guide returns its Document")
+    };
+    let guide = workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some("Website workflow".into())),
+                body: Some("Run the browser smoke test.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .choose_project_workflow_guide(
+            &project.id,
+            &ProjectWorkflowGuideChoice::Guide(guide.id.clone()),
+        )
+        .unwrap();
+    let topic = InstructionTopic::Files;
+    let document = workspace
+        .create_project_topic_instructions(
+            &project.id,
+            topic,
+            "Review captures.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: checkout.to_str().unwrap().into(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap();
+    let input = workspace
+        .save_chat_input(None, &chat.id, "Check the site.")
+        .unwrap();
+    workspace
+        .record_chat_submission(
+            &chat.id,
+            &input.id,
+            "attempt",
+            ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    let frozen = workspace.chat_workflow_guide(&chat.id).unwrap().unwrap();
+    assert_eq!(frozen.project_id.as_deref(), Some(project.id.as_str()));
+    assert_eq!(frozen.markdown, "Run the browser smoke test.");
+
+    let backup = dir.path().join("complete.ticketd");
+    workspace.backup(&backup).unwrap();
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                body: Some("Check the upload.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace.set_document_trashed(&guide.id, true).unwrap();
+    workspace.set_document_trashed(&document.id, true).unwrap();
+    let point = workspace.save_manual_restore_point().unwrap();
+    assert_eq!(point.problem, None);
+
+    let exported_path = dir.path().join("portable.json");
+    workspace.export_file(&exported_path).unwrap();
+    let exported: serde_json::Value =
+        serde_json::from_slice(&fs::read(exported_path).unwrap()).unwrap();
+    let project_row = &exported["projects"][0];
+    assert_eq!(project_row["id"], project.id);
+    assert_eq!(project_row["workflow_guide_mode"], "none");
+    assert_eq!(project_row["workflow_guide_id"], serde_json::Value::Null);
+    assert_eq!(project_row["trashed_workflow_guide_id"], guide.id);
+    let document_row = exported["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == document.id)
+        .unwrap();
+    assert_eq!(document_row["project_id"], project.id);
+    assert_eq!(document_row["instruction_mode"], "replace");
+    assert_eq!(document_row["trashed"], 1);
+    let chat_row = &exported["chats"][0];
+    assert_eq!(chat_row["id"], chat.id);
+    let exported_guide: serde_json::Value =
+        serde_json::from_str(chat_row["workflow_guide"].as_str().unwrap()).unwrap();
+    assert_eq!(exported_guide["document_id"], guide.id);
+    assert_eq!(exported_guide["project_id"], project.id);
+    assert_eq!(exported_guide["project_name"], "Website");
+    assert_eq!(exported_guide["markdown"], "Run the browser smoke test.");
+
+    workspace.set_document_trashed(&guide.id, false).unwrap();
+    workspace.set_document_trashed(&document.id, false).unwrap();
+    drop(workspace);
+    Workspace::restore(&path, &point.path).unwrap();
+    let local = Workspace::open(&path).unwrap();
+    let local_choice = local.project_instructions(&project.id).unwrap();
+    assert_eq!(local_choice.guide_mode, ProjectWorkflowGuideMode::None);
+    assert_eq!(local_choice.trashed_guide.unwrap().id, guide.id);
+    let local_topic = local.show_document(&document.id).unwrap();
+    assert!(local_topic.trashed);
+    assert_eq!(local_topic.project_id.as_deref(), Some(project.id.as_str()));
+    assert_eq!(local_topic.instruction_mode, Some(InstructionMode::Replace));
+    assert_eq!(
+        local.chat_workflow_guide(&chat.id).unwrap(),
+        Some(frozen.clone())
+    );
+
+    let other_path = dir.path().join("other-workspace.sqlite3");
+    Workspace::restore(&other_path, &backup).unwrap();
+    let portable = Workspace::open(&other_path).unwrap();
+    let portable_choice = portable.project_instructions(&project.id).unwrap();
+    assert_eq!(portable_choice.guide_mode, ProjectWorkflowGuideMode::Guide);
+    assert_eq!(portable_choice.guide_id.as_deref(), Some(guide.id.as_str()));
+    let portable_topic = portable
+        .project_topic_instructions(&project.id, topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(portable_topic.id, document.id);
+    assert_eq!(portable_topic.body, "Review captures.");
+    assert_eq!(
+        portable_topic.instruction_mode,
+        Some(InstructionMode::Replace)
+    );
+    assert_eq!(
+        portable.chat_workflow_guide(&chat.id).unwrap(),
+        Some(frozen)
+    );
+}
+
+#[test]
 fn the_first_open_of_each_day_saves_one_point_and_the_rest_of_that_day_saves_none() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = open(dir.path());
