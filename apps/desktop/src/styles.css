@@ -114,6 +114,8 @@
   --text-ticket-title: 26px;
   --text-ticket-title-line: 34px;
   --text-ticket-title-tracking: -0.6px;
+  --text-ticket-title-compact: 21px;
+  --text-ticket-title-compact-line: 28px;
   --text-doc-title: 28px;
   --text-doc-title-line: 36px;
   --text-doc-title-tracking: -0.84px;
@@ -2969,7 +2971,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .editor-title textarea {
   display: block;
   width: 100%;
-  min-height: 32px;
+  min-height: var(--text-ticket-title-line);
   resize: none;
   overflow: hidden;
   padding: 0;
@@ -3569,6 +3571,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   }
 }
 :where(.ticket-detail[data-width~="max-480"]) .detail-document {
+  --text-ticket-title: var(--text-ticket-title-compact);
+  --text-ticket-title-line: var(--text-ticket-title-compact-line);
+  padding-top: 18px;
   padding-inline: 16px;
 }
 @media (max-width: 440px) {

@@ -8,6 +8,14 @@
   min-width: 0;
   height: 48px;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  :is(
+    .ui-return-crumb-origin,
+    .ui-return-crumb > [aria-hidden="true"],
+    .ticket-header-title
+  ) {
+  display: none;
+}
 .ticket-detail .detail-reference {
   flex: none;
   white-space: nowrap;
@@ -293,6 +301,9 @@
   align-items: center;
   gap: var(--context-gap);
   margin: 10px 0 0;
+}
+:where(.ticket-detail[data-width~="max-480"]) .ticket-context-line {
+  margin-top: 14px;
 }
 .ticket-context-property {
   display: inline-flex;

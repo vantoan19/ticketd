@@ -65,6 +65,8 @@ describe("type scale", () => {
       "--text-reading-line: 26px",
       "--text-doc: 15px",
       "--text-doc-line: 24px",
+      "--text-ticket-title-compact: 21px",
+      "--text-ticket-title-compact-line: 28px",
       "--text-doc-title: 28px",
       "--text-doc-title-line: 36px",
       "--text-section-line: 40px",

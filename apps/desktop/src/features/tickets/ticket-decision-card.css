@@ -6,6 +6,9 @@
   margin-top: 24px;
   padding: 4px;
 }
+:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-card {
+  margin-top: 20px;
+}
 
 .ticket-decision-sheet {
   display: grid;
