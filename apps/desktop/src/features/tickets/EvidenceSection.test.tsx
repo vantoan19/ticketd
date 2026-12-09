@@ -106,6 +106,47 @@ test("the populated Evidence section opens the existing editor from its header",
   await waitFor(() => expect(document.activeElement).toBe(add));
 });
 
+test("shows the full pull request title on keyboard focus when the text is clipped", async () => {
+  const title = "A long pull request title for a narrow ticket pane";
+  const time = "2026-11-29T10:00:00Z";
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command !== "ticket_evidence_page") return [];
+    return {
+      items: [],
+      total: 1,
+      ordinary_total: 0,
+      pull_requests: [
+        {
+          key: { repository: "upstream/repo", number: 5 },
+          evidence: [
+            {
+              id: "a",
+              kind: "pull_request",
+              name: title,
+              value: "https://github.com/upstream/repo/pull/5",
+              editing_agent: null,
+              created_at: time,
+              updated_at: time,
+            },
+          ],
+        },
+      ],
+    };
+  });
+  render(<OpenEvidence reference="T-KQ8" />);
+  const button = await screen.findByRole("button", {
+    name: `Open ${title} on GitHub`,
+  });
+  const text = within(button).getByText(title);
+  Object.defineProperties(text, {
+    clientWidth: { value: 80 },
+    scrollWidth: { value: 240 },
+  });
+  fireEvent.keyDown(document, { key: "Tab" });
+  act(() => button.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe(title);
+});
+
 test("keeps authored PR evidence usable when access is lost during a refresh", async () => {
   const time = "2026-11-29T10:00:00Z";
   const primary = {

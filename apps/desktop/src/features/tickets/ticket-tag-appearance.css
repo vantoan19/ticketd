@@ -293,7 +293,8 @@ button.ticket-more-tags:focus-visible {
 }
 .ticket-context-line .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
   min-height: 26px;
-  padding: 3px 8px;
+  padding: 0 8px;
+  gap: 5px;
 }
 .ticket-context-line .ticket-tags-overflow-btn {
   height: 26px;

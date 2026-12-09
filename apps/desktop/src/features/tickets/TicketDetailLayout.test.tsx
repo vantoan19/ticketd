@@ -707,6 +707,9 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     expect.stringMatching(/^Manage reminder, scheduled/),
     "Add ticket property",
   ]);
+  expect(
+    within(bar).getByRole("button", { name: "1 of 2 subtickets" }).textContent,
+  ).toBe("1/2");
   expect(within(bar).getByText("release")).toBeTruthy();
   expect(within(bar).getByText("frontend")).toBeTruthy();
   expect(within(bar).getByText("urgent")).toBeTruthy();

@@ -20,6 +20,19 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
 }
+.detail-scroll > .detail-content:not([data-rail]) > .detail-document {
+  --ticket-document-padding: max(
+    0px,
+    calc(
+      var(--ticket-document-gutter, 32px) - var(--ticket-scrollbar-gutter, 0px)
+    )
+  );
+  padding-inline: var(--ticket-document-padding);
+  max-width: calc(640px + 2 * var(--ticket-document-padding));
+}
+:where(.ticket-detail[data-width~="max-480"]) .detail-scroll {
+  --ticket-document-gutter: 16px;
+}
 .detail-content[data-rail] {
   --ticket-rail-inset: 32px;
   --ticket-rail-bottom: 96px;
@@ -268,20 +281,34 @@
 }
 .ticket-context-line {
   --context-gap: 6px;
-  --context-add-width: calc(var(--spacing) * 7);
+  --context-add-width: 27px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--context-gap);
-  margin: 10px 0 0;
+  margin: 14px 0 0;
 }
-:where(.ticket-detail[data-width~="max-480"]) .ticket-context-line {
-  margin-top: 14px;
+@media (pointer: coarse) {
+  .ticket-context-line {
+    /* Match the shared touch target when budgeting room on the last chip. */
+    --context-add-width: 44px;
+  }
 }
 .ticket-context-property {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
+}
+/* Leave room for status and blockers when the assignment name runs long. */
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-context-line:has([data-linked-work-blockers])
+  .ticket-context-property:has(.ticket-context-assignment) {
+  max-width: 40%;
+}
+.ticket-context-property
+  .ticket-command-anchor
+  > span:has(.ticket-context-assignment) {
+  min-width: 0;
 }
 /* Count Add's width on the preceding chip so both wrap together. */
 .ticket-context-property:has(+ .ticket-context-add) {
@@ -295,6 +322,16 @@
     -1 * (var(--context-add-width) + var(--context-gap))
   );
 }
+.ticket-context-add [data-slot="dropdown-menu-trigger"] {
+  height: 26px;
+  width: var(--context-add-width);
+  padding-inline: 7px;
+  gap: 5px;
+}
+.ticket-context-add [data-slot="dropdown-menu-trigger"] > svg {
+  width: 13px;
+  height: 13px;
+}
 .ticket-context-line .rail-row {
   width: auto;
   max-width: 100%;
@@ -306,18 +343,12 @@
   white-space: nowrap;
 }
 .ticket-context-line .rail-row:has(.ticket-context-tags) {
+  height: auto;
   padding: 0;
 }
-.ticket-context-line .ticket-subtickets-word {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
+.ticket-context-line .rail-row-value:has(.ticket-context-tags) {
+  display: flex;
+  overflow: visible;
 }
 .ticket-context-line .rail-row svg,
 .ticket-context-line .rail-row .ticket-rail-icon-slot {
@@ -333,6 +364,9 @@
   max-width: 100%;
   align-items: center;
   gap: 6px;
+}
+.ticket-context-line .ticket-tags-row {
+  gap: var(--context-gap);
 }
 .ticket-context-tags > [data-slot="badge"] {
   min-width: 0;

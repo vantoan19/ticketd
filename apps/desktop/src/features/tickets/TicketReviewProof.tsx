@@ -13,7 +13,7 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronUp,
-  Files,
+  File,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
@@ -186,7 +186,7 @@ function ReviewEvidence({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="compact" className="ms-auto">
-          <Files aria-hidden="true" data-icon="inline-start" />
+          <File aria-hidden="true" data-icon="inline-start" />
           Evidence {evidence.total}
           <ChevronDown aria-hidden="true" data-icon="inline-end" />
         </Button>

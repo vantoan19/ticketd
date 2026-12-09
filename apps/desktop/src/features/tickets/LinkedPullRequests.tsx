@@ -29,6 +29,10 @@ import {
 
 const githubHost = "github.com";
 
+function pullRequestTitleButton(anchor: HTMLElement) {
+  return anchor.closest("button");
+}
+
 const states = {
   open: { label: "Open", icon: GitPullRequest },
   draft: { label: "Draft", icon: GitPullRequestDraft },
@@ -108,20 +112,24 @@ export function LinkedPullRequests({
           >
             <Icon aria-hidden="true" />
           </span>
-          <Tooltip content={title} overflowOnly>
-            <Button
-              data-pull-request-title
-              type="button"
-              variant="ghost-foreground"
-              size="inline"
-              className="min-h-7 w-fit min-w-0 max-w-full justify-start"
-              aria-label={`Open ${title} on GitHub`}
-              onClick={() => openLink(linkedUrl.href)}
+          <Button
+            data-pull-request-title
+            type="button"
+            variant="ghost-foreground"
+            size="inline"
+            className="w-fit min-w-0 max-w-full justify-start"
+            aria-label={`Open ${title} on GitHub`}
+            onClick={() => openLink(linkedUrl.href)}
+          >
+            <Tooltip
+              content={title}
+              overflowOnly
+              focusTarget={pullRequestTitleButton}
             >
               <span className="truncate">{title}</span>
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </Tooltip>
+            </Tooltip>
+            <ArrowUpRight data-icon="inline-end" />
+          </Button>
           <Tooltip content={identity} overflowOnly>
             <span className="pull-request-identity font-mono text-xs text-muted-foreground evidence-hide-on-hover">
               {identity}

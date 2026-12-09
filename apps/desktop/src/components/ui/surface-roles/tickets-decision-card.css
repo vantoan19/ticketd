@@ -89,10 +89,16 @@
 .ticket-report-proof[data-review] {
   border-top: 1px solid var(--hairline);
 }
+.ticket-report-proof[data-review] > .ui-button,
+.ticket-report-proof .ticket-open-checks-toggle .ui-button {
+  font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
+  font-weight: 500;
+}
 .ticket-open-checks {
   color: var(--muted-foreground);
   font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  line-height: var(--text-preview-line);
 }
 
 .ticket-review-ribbon {

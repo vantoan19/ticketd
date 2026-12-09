@@ -445,7 +445,9 @@ test("a trashed ticket offers Restore without graph or duplicate actions", async
 test("shows the position in the list and moves to the neighboring ticket", () => {
   const onAdjacent = vi.fn();
   header({ position: { index: 1, total: 11 }, onAdjacent });
-  expect(screen.getByText("1 of 11 todo")).toBeTruthy();
+  const position = screen.getByRole("group", { name: "Position in the list" });
+  expect(within(position).getByText("1 / 11")).toBeTruthy();
+  expect(within(position).getByText("1 of 11 todo")).toBeTruthy();
   // The first ticket has nothing before it.
   expect(
     (
@@ -528,8 +530,9 @@ test("History… in the ticket actions opens the ticket's History", async () => 
   });
 });
 
-test("a compact stacked header keeps a named Back arrow and moves Copy reference into the menu", () => {
+test("a compact stacked header keeps Back, reference copy, and the list position", async () => {
   const onReturn = vi.fn();
+  const onAdjacent = vi.fn();
   const view = render(
     <TestReads>
       <StatusLineRegion>
@@ -540,6 +543,8 @@ test("a compact stacked header keeps a named Back arrow and moves Copy reference
           narrow
           compact={false}
           returnLabel="web-app"
+          position={{ index: 3, total: 14 }}
+          onAdjacent={onAdjacent}
           onExpand={vi.fn()}
           onReturn={onReturn}
           onClose={vi.fn()}
@@ -564,6 +569,8 @@ test("a compact stacked header keeps a named Back arrow and moves Copy reference
           narrow
           compact
           returnLabel="web-app"
+          position={{ index: 3, total: 14 }}
+          onAdjacent={onAdjacent}
           onExpand={vi.fn()}
           onReturn={onReturn}
           onClose={vi.fn()}
@@ -571,7 +578,15 @@ test("a compact stacked header keeps a named Back arrow and moves Copy reference
       </StatusLineRegion>
     </TestReads>,
   );
-  expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Copy reference" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("T-KQ1"));
+  const position = screen.getByRole("group", { name: "Position in the list" });
+  expect(within(position).getByText("3 / 14")).toBeTruthy();
+  expect(within(position).getByText("3 of 14 todo")).toBeTruthy();
+  fireEvent.click(
+    within(position).getByRole("button", { name: "Previous ticket" }),
+  );
+  expect(onAdjacent).toHaveBeenCalledWith(-1);
   const back = screen.getByRole("button", { name: "Back to web-app" });
   expect(crumb?.textContent).toBe("");
   fireEvent.click(back);

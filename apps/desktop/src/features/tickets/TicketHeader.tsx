@@ -74,6 +74,7 @@ import type { TicketListPosition } from "./useTicketWorkspace";
 import { useTicketTrash } from "./use-ticket-trash";
 import { useTicketChanged } from "./open-ticket";
 import "./ticket-detail.css";
+import "./ticket-header.css";
 
 /** The shell command an agent runs to read this ticket's context. */
 function contextCommand(reference: string): string {
@@ -115,7 +116,7 @@ export function TicketHeader({
   backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
-  /** At 480px or narrower, prefer the Back arrow and tuck extra detail into the menu. */
+  /** At 480px or narrower, use the Back arrow and omit the scrolling title. */
   compact?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
   projects?: Project[];
@@ -282,6 +283,7 @@ export function TicketHeader({
         title={selected ?? "Ticket details"}
         hideTitle
         variant="ticket"
+        className="ticket-header"
         leading={
           <div className="detail-title-group">
             {selected && <ShellLeading navOnly />}
@@ -319,8 +321,9 @@ export function TicketHeader({
             >
               {selected ?? "Ticket details"}
             </h2>
-            {selected && (!narrow || (!onAdjacent && !compact)) && (
+            {selected && (
               <CopyButton
+                className="ticket-header-copy"
                 label="Copy reference"
                 text={selected}
                 shortcutId="ticket-copy-reference"
@@ -370,17 +373,27 @@ export function TicketHeader({
                     role="group"
                     aria-label="Position in the list"
                   >
-                    {!narrow && (
-                      <Tooltip content={positionReason}>
-                        <span
-                          className="list-position-text"
-                          tabIndex={positionReason ? 0 : undefined}
-                          aria-label={positionReason}
-                        >
-                          {positionText}
-                        </span>
-                      </Tooltip>
-                    )}
+                    <Tooltip content={positionReason ?? positionText}>
+                      <span
+                        className="list-position-text"
+                        tabIndex={positionReason ? 0 : undefined}
+                        aria-label={positionReason}
+                      >
+                        {group ? (
+                          <>
+                            <span
+                              className="ticket-position-count"
+                              aria-hidden="true"
+                            >
+                              {group.index} / {group.total}
+                            </span>
+                            <span className="sr-only">{positionText}</span>
+                          </>
+                        ) : (
+                          "–"
+                        )}
+                      </span>
+                    </Tooltip>
                     <IconButton
                       label={previousLabel}
                       shortcut="K"
@@ -412,6 +425,9 @@ export function TicketHeader({
                       <ChevronDown />
                     </IconButton>
                   </div>
+                )}
+                {onAdjacent && !compact && (
+                  <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -630,6 +646,9 @@ export function TicketHeader({
             )}
             {selected && (
               <div className="detail-actions">
+                {ticket && !compact && (
+                  <span className="ticket-header-divider" aria-hidden="true" />
+                )}
                 {expanded ? (
                   <IconButton label="Show beside the list" onClick={onReturn}>
                     <Minimize2 />

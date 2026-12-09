@@ -48,7 +48,7 @@
   content: "· ";
 }
 
-/* One 44px frame at rest; opened, it holds the editor, inline feedback,
+/* One frame at rest; opened, it holds the editor, inline feedback,
    and a recessed bottom action tray. */
 .activity-composer,
 .activity-edit {
@@ -71,6 +71,14 @@
   height: 44px;
   justify-content: space-between;
   padding: 0 14px;
+}
+@media (pointer: fine) {
+  .activity-composer:has(> .ticket-activity-composer-idle) {
+    min-height: 42px;
+  }
+  .ticket-activity-composer-idle {
+    height: 42px;
+  }
 }
 .activity-composer-prompt {
   display: inline-flex;
@@ -255,6 +263,13 @@
   margin: -2px;
   padding: 2px;
 }
+.ticket-update-clamp-toggle .ui-button {
+  gap: 4px;
+}
+.ticket-update-clamp-toggle .ui-button svg {
+  width: 12px;
+  height: 12px;
+}
 
 /* 5D 1px Spine-Aligned Timeline layout. */
 .ui-timeline[data-variant="spine"] {
@@ -324,19 +339,17 @@
 :where(.ticket-detail[data-width~="max-480"])
   .ui-timeline[data-variant="spine"]
   .ui-spine-row[data-update-id] {
-  &:has(.ui-spine-row-trailing) {
-    display: grid;
-    grid-template-columns: 24px minmax(0, 1fr) auto;
-    row-gap: 4px;
-
-    .ui-spine-row-body {
-      grid-column: 2 / -1;
-    }
-    .ui-spine-row-trailing {
-      grid-column: 2;
-      flex-wrap: wrap;
-      min-width: 0;
-    }
+  .ui-spine-row-trailing {
+    max-width: 40%;
+  }
+  .activity-details-chip {
+    min-width: 0;
+  }
+  .activity-details-chip > button {
+    min-width: 0;
+  }
+  .activity-row-actions {
+    flex: none;
   }
   .ui-spine-action > span {
     white-space: normal;

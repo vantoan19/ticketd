@@ -129,6 +129,7 @@
   box-shadow: var(--shadow-sheet);
 }
 .ticket-context-line .rail-row:not(:has(.ticket-context-tags)),
+.ticket-context-add [data-slot="dropdown-menu-trigger"],
 .ticket-context-line
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"] {
@@ -137,10 +138,19 @@
   box-shadow: inset 0 0 0 1px var(--well-ring);
   color: var(--foreground);
   font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
   font-weight: 500;
   transition:
     background-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
+}
+.ticket-context-line .rail-row[data-muted],
+.ticket-context-add [data-slot="dropdown-menu-trigger"],
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 .ticket-context-line .rail-row:has(.ticket-context-tags),
 .ticket-context-line
@@ -148,17 +158,14 @@
   background: transparent;
   box-shadow: none;
 }
-.ticket-context-line .rail-row:not(:has(.ticket-context-tags)):hover,
 .ticket-context-line
-  .rail-row:not(:has(.ticket-context-tags))[data-state="open"],
-.ticket-context-line
-  .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]:hover,
+  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
+.ticket-context-add
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]),
 .ticket-context-line
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
+  > [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: var(--hover);
 }
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
@@ -226,6 +233,27 @@
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   white-space: nowrap;
+}
+@media (pointer: fine) {
+  .ticket-header.detail-header.ui-pane-header {
+    border-block-end: 1px solid var(--hairline);
+    box-shadow: none;
+  }
+}
+.ticket-header .detail-title-group > .detail-reference {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ticket-header .list-position {
+  border-radius: var(--radius-card);
+}
+.ticket-header .list-position-text {
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  line-height: 18px;
+}
+.ticket-header-divider {
+  background: var(--hairline);
 }
 .ticket-header-title {
   border-inline-start: 1px solid var(--hairline);

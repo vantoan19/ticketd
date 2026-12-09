@@ -170,7 +170,9 @@
     max-block-size: none;
   }
   .evidence-proof-tray .pull-request-heading {
-    grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content) auto;
+    grid-template-columns:
+      var(--pull-request-icon-size) minmax(0, 1fr) minmax(0, max-content)
+      auto;
   }
   .evidence-proof-tray .evidence-hide-on-hover {
     opacity: 1;
@@ -272,8 +274,12 @@
 }
 
 .pull-request-row {
+  --pull-request-icon-size: 16px;
   min-width: 0;
   padding: 11px 14px 10px;
+}
+.evidence-proof-tray .pull-request-row {
+  --pull-request-icon-size: 14px;
 }
 .plan-record-column .pull-request-row {
   padding-inline: 0;
@@ -283,12 +289,26 @@
 .pull-request-heading {
   position: relative;
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: var(--pull-request-icon-size) minmax(0, 1fr) minmax(
+      0,
+      max-content
+    );
   align-items: center;
   gap: 2px 8px;
 }
 .plan-record-column .pull-request-heading {
   grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content) auto;
+}
+.evidence-proof-tray .pull-request-kind-icon > svg {
+  width: var(--pull-request-icon-size);
+  height: var(--pull-request-icon-size);
+}
+.evidence-proof-tray [data-pull-request-title] {
+  gap: 4px;
+}
+.evidence-proof-tray [data-pull-request-title] > svg {
+  width: 12px;
+  height: 12px;
 }
 
 .pull-request-identity {
@@ -323,7 +343,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 6px;
-  margin-inline-start: 24px;
+  margin-inline-start: calc(var(--pull-request-icon-size) + 8px);
   margin-top: 6px;
   min-height: 22px;
 }
@@ -360,11 +380,15 @@
 }
 
 .evidence-proof-tray
-  .pull-request-outcome
-  > [data-slot="disclosure"]
-  > .ui-disclosure-trigger,
-.evidence-proof-tray .pull-request-outcome > .pull-request-outcome-label {
-  min-height: 22px;
+  :is(
+    .pull-request-meta > .pull-request-outcome-label,
+    .pull-request-outcome > .pull-request-outcome-label,
+    .pull-request-outcome > [data-slot="disclosure"] > .ui-disclosure-trigger
+  ) {
+  position: relative;
+  /* Keep the separator attached to its outcome when the row wraps. */
+  margin-inline-start: 7px;
+  min-height: 23px;
   padding: 0 7px;
   gap: 5px;
 }
@@ -463,7 +487,7 @@
 
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .pull-request-heading {
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-columns: var(--pull-request-icon-size) minmax(0, 1fr) auto;
 }
 
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])

@@ -450,9 +450,16 @@ test("an update that occupies five lines clamps at four lines and offers Show fu
     expect(
       screen.getAllByRole("button", { name: "Show full update" }),
     ).toHaveLength(1);
-    fireEvent.click(more);
     expect(
-      screen.getByRole("button", { name: "Show less", expanded: true }),
+      more.querySelector('.lucide-chevron-down[aria-hidden="true"]'),
+    ).toBeTruthy();
+    fireEvent.click(more);
+    const less = screen.getByRole("button", {
+      name: "Show less",
+      expanded: true,
+    });
+    expect(
+      less.querySelector('.lucide-chevron-up[aria-hidden="true"]'),
     ).toBeTruthy();
   } finally {
     height.mockRestore();

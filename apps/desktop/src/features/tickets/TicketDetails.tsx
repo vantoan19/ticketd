@@ -138,6 +138,23 @@ export function TicketDetails({
     scroller.current = node;
     setScrollerNode(node);
   }, []);
+  useLayoutEffect(() => {
+    if (!scrollerNode) return;
+    const measureGutter = () => {
+      // This borderless scroller reserves the same gutter on both sides.
+      const gutter = `${(scrollerNode.offsetWidth - scrollerNode.clientWidth) / 2}px`;
+      if (
+        scrollerNode.style.getPropertyValue("--ticket-scrollbar-gutter") !==
+        gutter
+      )
+        scrollerNode.style.setProperty("--ticket-scrollbar-gutter", gutter);
+    };
+    measureGutter();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureGutter);
+    observer.observe(scrollerNode);
+    return () => observer.disconnect();
+  }, [scrollerNode]);
   const smartStickyRef = useRef<{ sync: () => void } | null>(null);
   useEffect(() => {
     if (!scrollerNode) return;

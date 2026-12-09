@@ -71,6 +71,12 @@
   cursor: text;
   transition: color var(--dur-2) var(--ease-out);
 }
+@media (pointer: fine) {
+  .activity-composer-idle.ticket-activity-composer-idle {
+    font-size: var(--text-meta);
+    line-height: var(--text-meta-line);
+  }
+}
 .activity-composer-idle:hover {
   color: var(--muted-foreground);
 }

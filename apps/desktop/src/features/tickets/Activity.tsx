@@ -59,6 +59,7 @@ import {
 import {
   Bot,
   ChevronDown,
+  ChevronUp,
   FileText,
   History,
   Link2,
@@ -1479,7 +1480,7 @@ function RecoveredActivity({
             ) : (
               <button
                 type="button"
-                className="activity-composer-idle"
+                className="activity-composer-idle ticket-activity-composer-idle"
                 aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
                 onClick={() => {
                   setComposing(true);
@@ -1588,7 +1589,7 @@ function UpdateClamp({
         {children}
       </div>
       {(overflows || expanded) && (
-        <div className="ui-clamp-toggle">
+        <div className="ui-clamp-toggle ticket-update-clamp-toggle">
           <Button
             variant="link"
             size="inline"
@@ -1596,6 +1597,11 @@ function UpdateClamp({
             aria-controls={id}
             onClick={() => setExpanded(!expanded)}
           >
+            {expanded ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
             {expanded ? "Show less" : "Show full update"}
           </Button>
         </div>

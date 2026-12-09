@@ -1,0 +1,60 @@
+.ticket-header .detail-title-group {
+  height: 100%;
+}
+@media (pointer: fine) {
+  .ticket-header.detail-header.ui-pane-header {
+    height: 46px;
+    gap: 10px;
+    padding-inline: 20px 12px;
+  }
+  :where(.ticket-detail[data-width~="max-480"])
+    .ticket-header.detail-header.ui-pane-header {
+    gap: 6px;
+    padding-inline: 12px 8px;
+  }
+  .ticket-header.detail-header.ui-pane-header:has(.shell-nav) {
+    padding-inline-start: 8px;
+  }
+}
+.ticket-header .ticket-header-copy svg {
+  width: var(--text-code);
+  height: var(--text-code);
+}
+.ticket-header .list-position {
+  height: 28px;
+  padding-inline: 9px 3px;
+  gap: 1px;
+}
+.ticket-header .list-position > .ui-button[data-size] {
+  width: 22px;
+  height: 22px;
+}
+.ticket-header-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 2px;
+  flex: none;
+}
+
+:where(.ticket-detail[data-width~="max-400"]) .ticket-header .list-position {
+  padding-inline-start: 3px;
+}
+:where(.ticket-detail[data-width~="max-400"])
+  .ticket-header
+  .list-position-text {
+  min-width: 0;
+  padding: 0;
+}
+:where(.ticket-detail[data-width~="max-400"]) .ticket-position-count {
+  display: none;
+}
+@media (pointer: coarse) {
+  .ticket-header .list-position {
+    height: 44px;
+  }
+  :where(.ticket-detail[data-width~="max-400"])
+    .ticket-header
+    .ticket-header-copy {
+    display: none;
+  }
+}

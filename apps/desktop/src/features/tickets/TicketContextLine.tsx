@@ -345,6 +345,8 @@ export function TicketContextLine({
     const scope = projectName ? "Project" : "Plan";
     const trigger = (
       <RailRow
+        className="ticket-context-assignment"
+        muted
         icon={
           projectName ? (
             <Folder aria-hidden="true" />
@@ -362,6 +364,7 @@ export function TicketContextLine({
         }
         disabled={readOnly}
         readOnly={readOnly}
+        title={assignmentName}
       >
         <CrossfadeText>{assignmentName}</CrossfadeText>
       </RailRow>
@@ -394,8 +397,8 @@ export function TicketContextLine({
     );
   }
   const chatCountValue = linkedChats.list?.chats.length ?? 0;
-  if (chatCountValue > 0 || linkedChats.list?.error) {
-    const chatsNode = (
+  const chatsNode =
+    chatCountValue > 0 || linkedChats.list?.error ? (
       <LinkedChats
         ticket={{
           id: ticket.id,
@@ -409,19 +412,17 @@ export function TicketContextLine({
         hideEmpty
         linked={linkedChats}
       />
+    ) : null;
+  const chatsRow =
+    chatCountValue > 0 ? (
+      <span className="ticket-rail-chat-row">
+        <MessageSquare aria-hidden="true" className="ticket-rail-chat-icon" />
+        {chatsNode}
+      </span>
+    ) : (
+      chatsNode
     );
-    addRow(
-      "Chats",
-      chatCountValue > 0 ? (
-        <span className="ticket-rail-chat-row">
-          <MessageSquare aria-hidden="true" className="ticket-rail-chat-icon" />
-          {chatsNode}
-        </span>
-      ) : (
-        chatsNode
-      ),
-    );
-  }
+  if (rail && chatsRow) addRow("Chats", chatsRow);
   if (firstBlocker) {
     const more = (rail ? blockers.length : unresolved.length) - 1;
     const blockerIcon =
@@ -465,6 +466,8 @@ export function TicketContextLine({
     addRow(
       "Subtickets",
       <RailRow
+        muted
+        aria-label={`${ofTotal(progress.done, progress.total)} subtickets`}
         onClick={onOpenSubtickets}
         icon={
           <svg
@@ -491,11 +494,11 @@ export function TicketContextLine({
           </svg>
         }
       >
-        {ofTotal(progress.done, progress.total)}{" "}
-        <span className="ticket-subtickets-word">subtickets</span>
+        {progress.done}/{progress.total}
       </RailRow>,
     );
   }
+  if (!rail && chatsRow) addRow("Chats", chatsRow);
   if (ticket.tags.length > 0) {
     const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
     addRow(
