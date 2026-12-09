@@ -381,23 +381,21 @@ test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px
   expect(pane.querySelector(".chat-linked")).toBeNull();
 
   resize(layout, 480);
-  const strip = pane.querySelector(".chat-linked") as HTMLElement;
-  expect(strip).not.toBeNull();
+  const strip = within(pane).getByRole("group", { name: "Linked records" });
   expect(
-    within(strip).getByRole("group", { name: "Linked records" }),
+    within(strip).getByRole("button", { name: /Open T-UB692/ }),
   ).toBeTruthy();
-
-  const narrowTrigger = pane.querySelector(
-    "[data-header-context]",
-  ) as HTMLElement;
-  expect(narrowTrigger.textContent).not.toContain("T-UB692");
-  expect(narrowTrigger.textContent).toContain("web-app");
-  fireEvent.click(narrowTrigger);
+  expect(pane.querySelector("[data-header-context]")).toBeNull();
+  fireEvent.click(
+    within(strip).getByRole("button", { name: "1 more linked record" }),
+  );
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   expect(
-    within(popover).getByRole("button", {
-      name: /Open T-UB692/,
-    }),
+    within(popover).getByRole("region", { name: "Folder" }).textContent,
+  ).toContain("web-app");
+  const linked = within(popover).getByRole("group", { name: "Linked records" });
+  expect(
+    within(linked).getByRole("button", { name: /Open T-UB697/ }),
   ).toBeTruthy();
   fireEvent.keyDown(popover, { key: "Escape" });
 
