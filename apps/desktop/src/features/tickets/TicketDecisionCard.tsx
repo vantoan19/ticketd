@@ -158,9 +158,7 @@ export function TicketDecisionCard({
         </Button>
       )}
       {acceptance && acceptance.total > 0 && blockers && (
-        <span className="ticket-meta-sep" aria-hidden="true">
-          ·
-        </span>
+        <span className="ticket-meta-sep" aria-hidden="true" />
       )}
       {blockers}
     </div>
@@ -730,7 +728,7 @@ export function DecisionPanel({
   );
 }
 
-const reportMaxHeight = 118;
+const reportMaxHeight = 120;
 
 function ReportClamp({
   reportKey,
@@ -769,6 +767,9 @@ function ReportClamp({
         className="ticket-decision-prose"
         data-clamped={overflows && !expanded ? "" : undefined}
         data-overflows={overflows ? "" : undefined}
+        style={
+          overflows && !expanded ? { maxHeight: reportMaxHeight } : undefined
+        }
       >
         {children}
       </div>
@@ -856,7 +857,7 @@ function TicketReport({
               name={name}
               decorative
             />
-            <span className="text-foreground">{name}</span>
+            <span className="font-medium text-foreground">{name}</span>
             <span aria-hidden="true">·</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}

@@ -121,6 +121,25 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
   expect(document.activeElement).toBe(row);
 });
 
+test("the populated Files header opens the attachment picker", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "ticket_attachments") return [makeAttachment(1)];
+    if (command === "document_context_links") return [[], []];
+    if (command === "attachment_availability") return [];
+    return null;
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <TicketFiles />
+    </TestOpenTicket>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add files" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Attach to T-KQ1" }),
+  ).toBeTruthy();
+});
+
 test("mat-framed FileCard and ticket-files-grid CSS preserve 10/4/6 concentric geometry and 3px unclipped focus margin", () => {
   const fileCardCss = readFileSync(
     join(__dirname, "..", "attachments", "file-card.css"),

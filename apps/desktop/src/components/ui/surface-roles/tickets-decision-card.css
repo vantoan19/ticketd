@@ -45,14 +45,16 @@
 }
 
 .ticket-report-byline {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  color: var(--disabled-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 
 .ticket-report-state {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 500;
@@ -82,7 +84,15 @@
 }
 
 .ticket-meta-sep {
+  background: var(--hairline);
+}
+.ticket-report-proof[data-review] {
+  border-top: 1px solid var(--hairline);
+}
+.ticket-open-checks {
   color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 
 .ticket-review-ribbon {
@@ -105,8 +115,16 @@
 }
 
 .ticket-decision-prose[data-clamped] {
-  mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
+  --ticket-report-fade-start: 66%;
+  mask-image: linear-gradient(
+    to bottom,
+    black var(--ticket-report-fade-start),
+    transparent 100%
+  );
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-decision-prose[data-clamped] {
+  --ticket-report-fade-start: 72%;
 }
 
 .ticket-report-toggle .ui-button,
@@ -115,8 +133,9 @@
 }
 
 .ticket-decision-report .markdown-document {
-  font-size: var(--text-ui);
-  line-height: 23px;
+  font-size: var(--text-ticket-report);
+  line-height: var(--text-ticket-report-line);
+  letter-spacing: -0.008em;
 }
 
 .ticket-decision-card

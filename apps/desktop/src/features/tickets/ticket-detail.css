@@ -20,24 +20,25 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
 }
-:where(
-    .ticket-workspace:not([data-narrow], [data-peek])
-      .ticket-detail:not([data-width~="max-480"])
-  )
-  .detail-document {
-  padding-inline: 40px;
-}
-.ticket-workspace[data-peek] .detail-document {
-  padding-top: 28px;
-}
 .detail-content[data-rail] {
+  --ticket-rail-inset: 32px;
+  --ticket-rail-bottom: 96px;
   grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
   justify-content: center;
-  gap: clamp(24px, 3vw, 56px);
-  padding-inline: clamp(20px, 2.5vw, 32px);
+  gap: clamp(24px, 4vw, 56px);
+  padding-inline: clamp(20px, 3vw, 32px);
+}
+@media (max-width: 1180px) {
+  .detail-content[data-rail] {
+    --ticket-rail-inset: 28px;
+    --ticket-rail-bottom: 84px;
+    grid-template-columns: minmax(0, 640px) 232px;
+    gap: 28px;
+    padding-inline: 24px;
+  }
 }
 .detail-content[data-rail] .detail-document {
-  padding-top: 40px;
+  padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
   padding-inline: 0;
 }
 .ticket-detail-rail {
@@ -45,10 +46,10 @@
   top: 20px;
   align-self: start;
   display: grid;
-  gap: 24px;
+  gap: 16px;
   min-width: 0;
-  margin-top: 48px;
-  padding: 2px;
+  margin-top: var(--ticket-rail-inset);
+  padding: 0 2px 2px;
   overflow: visible;
 }
 .ticket-rail-properties {

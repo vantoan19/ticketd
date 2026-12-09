@@ -220,6 +220,15 @@
   grid-row: 1;
   justify-self: end;
 }
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
+  .evidence-proof-tray
+  .evidence-item-actions {
+  position: static;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  transform: none;
+}
 @media (hover: none) {
   :where(
       .ticket-detail[data-width~="max-480"],

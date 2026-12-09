@@ -111,11 +111,13 @@
   );
   --text-doc: 15px;
   --text-doc-line: 24px;
-  --text-ticket-title: 26px;
-  --text-ticket-title-line: 34px;
-  --text-ticket-title-tracking: -0.6px;
+  --text-ticket-title: 25px;
+  --text-ticket-title-line: 32px;
+  --text-ticket-title-tracking: -0.024em;
   --text-ticket-title-compact: 21px;
   --text-ticket-title-compact-line: 28px;
+  --text-ticket-report: 14.5px;
+  --text-ticket-report-line: 23px;
   --text-doc-title: 28px;
   --text-doc-title-line: 36px;
   --text-doc-title-tracking: -0.84px;
@@ -2952,9 +2954,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .detail-document {
   min-width: 0;
-  padding: 32px 32px 96px;
+  padding: 26px 32px 84px;
   width: 100%;
-  max-width: 680px;
+  max-width: 704px;
   margin-inline: auto;
 }
 
@@ -2984,7 +2986,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-weight: 600;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 .editor-title textarea:focus-visible {
   outline: 2px solid var(--ring);
@@ -3007,7 +3009,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-weight: 600;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 .split-handle {
   cursor: col-resize;
@@ -3573,7 +3575,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :where(.ticket-detail[data-width~="max-480"]) .detail-document {
   --text-ticket-title: var(--text-ticket-title-compact);
   --text-ticket-title-line: var(--text-ticket-title-compact-line);
-  padding-top: 18px;
+  padding-block: 18px 76px;
   padding-inline: 16px;
 }
 @media (max-width: 440px) {

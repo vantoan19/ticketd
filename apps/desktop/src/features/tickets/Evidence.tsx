@@ -30,6 +30,7 @@ import {
   Link2,
   MoreHorizontal,
   Pencil,
+  Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -273,8 +274,8 @@ export function Evidence({
       current.value !== editing.value ||
       current.name !== editing.name ||
       current.kind !== editing.kind);
-  function startAdding() {
-    returnFocus.current = addTrigger ?? null;
+  function startAdding(trigger = addTrigger) {
+    returnFocus.current = trigger ?? null;
     setDialogError(null);
     if (editing) {
       suggestForValue.current = null;
@@ -516,35 +517,51 @@ export function Evidence({
         count={total || undefined}
         focusTarget
         actions={
-          pullRequests.length > 0 ? (
+          pullRequests.length > 0 || (!trashed && total > 0) ? (
             <>
-              {(pullRequestState.checking || latestCheckedAt) && (
-                <span className="evidence-freshness">
-                  {pullRequestState.checking ? (
-                    "Checking…"
-                  ) : (
-                    <>
-                      Checked <Time value={latestCheckedAt!} />
-                    </>
+              {pullRequests.length > 0 && (
+                <>
+                  {(pullRequestState.checking || latestCheckedAt) && (
+                    <span className="evidence-freshness">
+                      {pullRequestState.checking ? (
+                        "Checking…"
+                      ) : (
+                        <>
+                          Checked <Time value={latestCheckedAt!} />
+                        </>
+                      )}
+                    </span>
                   )}
-                </span>
+                  <IconButton
+                    label="Refresh pull requests"
+                    size="icon-compact"
+                    busy={pullRequestState.checking}
+                    onClick={pullRequestState.refresh}
+                    tooltipSide="top"
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={
+                        pullRequestState.checking
+                          ? "evidence-refresh-spinning"
+                          : undefined
+                      }
+                    />
+                  </IconButton>
+                </>
               )}
-              <IconButton
-                label="Refresh pull requests"
-                size="icon-compact"
-                busy={pullRequestState.checking}
-                onClick={pullRequestState.refresh}
-                tooltipSide="top"
-              >
-                <RefreshCw
-                  aria-hidden="true"
-                  className={
-                    pullRequestState.checking
-                      ? "evidence-refresh-spinning"
-                      : undefined
-                  }
-                />
-              </IconButton>
+              {!trashed && total > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  aria-label="Add evidence"
+                  onClick={(event) => startAdding(event.currentTarget)}
+                >
+                  <Plus aria-hidden="true" data-icon="inline-start" />
+                  Add
+                </Button>
+              )}
             </>
           ) : undefined
         }

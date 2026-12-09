@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Separator } from "@/components/ui/separator";
-import { StatusLabel } from "@/components/ui/status-label";
+import { StatusDot } from "@/components/ui/status-dot";
 import {
   Popover,
   PopoverContent,
@@ -60,23 +60,18 @@ export function TicketReviewProof({
     const evidence = value?.total ? value : null;
     if (!evidence && !uniqueOpenChecks.length) return null;
     return (
-      <div className="ticket-decision-row ticket-report-proof">
+      <div className="ticket-decision-row ticket-report-proof" data-review="">
         {uniqueOpenChecks.length > 0 && (
-          <div className="ticket-open-checks grid min-w-0 flex-1 gap-1.5">
+          <div className="ticket-open-checks grid gap-1.5">
             <ul
               id={openCheckListId}
-              className="grid min-w-0 gap-1"
+              className="grid min-w-0 gap-1.5"
               aria-label="Open checks"
             >
               {shownChecks.map((check) => (
                 <li key={check}>
-                  <StatusLabel
-                    tone="attention"
-                    size="caption"
-                    className="whitespace-normal wrap-anywhere"
-                  >
-                    {check}
-                  </StatusLabel>
+                  <StatusDot tone="attention" size={6} />
+                  <span>{check}</span>
                 </li>
               ))}
             </ul>

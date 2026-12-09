@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type CSSProperties } from "react";
-import { LayoutGrid, List } from "lucide-react";
+import { LayoutGrid, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { SectionHeader } from "@/components/ui/section-header";
@@ -147,6 +147,18 @@ export function TicketFiles({
                       onClick={() => setAll(!showAll)}
                     >
                       {showAll ? "Show less" : `Show all ${total}`}
+                    </Button>
+                  )}
+                  {!readOnly && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      aria-label="Add files"
+                      onClick={() => setPicker(true)}
+                    >
+                      <Plus aria-hidden="true" data-icon="inline-start" />
+                      Add
                     </Button>
                   )}
                 </>

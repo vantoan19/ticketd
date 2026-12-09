@@ -3,19 +3,23 @@
 .ticket-decision-card {
   display: grid;
   gap: 0;
-  margin-top: 24px;
-  padding: 4px;
-}
-:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-card {
   margin-top: 20px;
+  padding: 4px;
 }
 
 .ticket-decision-sheet {
+  --ticket-sheet-top: 15px;
+  --ticket-sheet-inline: 17px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 8px;
-  padding: 14px 16px;
+  padding: var(--ticket-sheet-top) var(--ticket-sheet-inline) 14px;
+}
+:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-sheet {
+  --ticket-sheet-top: 13px;
+  --ticket-sheet-inline: 14px;
+  padding-bottom: 12px;
 }
 
 .ticket-decision-lip {
@@ -45,7 +49,7 @@
 
 .ticket-report-byline {
   min-height: 24px;
-  gap: 4px;
+  gap: 6px;
 }
 
 .ticket-report-review-heading {
@@ -85,7 +89,7 @@
     .chat-beside-ticket,
     .inbox-detail[data-beside]
   )
-  :is(.ticket-acceptance-long, .ticket-blocker-suffix),
+  .ticket-acceptance-long,
 .ticket-review-form .ticket-acceptance-long {
   display: none;
 }
@@ -113,11 +117,37 @@
   margin-top: 4px;
   gap: 6px;
 }
+.ticket-report-proof[data-review] {
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 10px;
+}
+.ticket-open-checks {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.ticket-open-checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.ticket-open-checks li > [data-slot="status-dot"] {
+  margin-top: 6px;
+}
+.ticket-meta-sep {
+  width: 1px;
+  height: 12px;
+  flex: none;
+  margin-inline: 3px;
+}
 
 .ticket-decision-sheet > .ticket-review-ribbon {
   /* Let the live ribbon reach the sheet edges across the top inset. */
-  margin: -14px -16px 4px;
-  padding: 8px 16px;
+  margin-block: calc(-1 * var(--ticket-sheet-top)) 4px;
+  margin-inline: calc(-1 * var(--ticket-sheet-inline));
+  padding: 8px var(--ticket-sheet-inline);
   min-height: 40px;
   display: grid;
   align-items: center;
@@ -189,7 +219,10 @@
 }
 
 .ticket-decision-report .markdown-document > * + * {
-  margin-top: 8px;
+  margin-top: 6px;
+}
+.ticket-report-byline + .ticket-decision-report {
+  margin-top: 2px;
 }
 
 .ticket-report-clamp {
@@ -199,7 +232,6 @@
 }
 
 .ticket-decision-prose[data-clamped] {
-  max-height: 118px;
   overflow: hidden;
 }
 

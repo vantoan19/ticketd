@@ -80,6 +80,32 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
+test("the populated Evidence section opens the existing editor from its header", async () => {
+  bridge.invoke.mockResolvedValue({
+    total: 1,
+    items: [
+      {
+        id: "verification",
+        kind: "verification",
+        name: "Layout comparison",
+        value: "Passed",
+        editing_agent: null,
+        created_at: "2026-10-31T10:00:00Z",
+        updated_at: "2026-10-31T10:00:00Z",
+      },
+    ],
+  });
+  render(<OpenEvidence reference="T-KQ6" folded />);
+  await screen.findByText("Layout comparison");
+
+  const evidence = screen.getByRole("region", { name: "Evidence" });
+  const add = within(evidence).getByRole("button", { name: "Add evidence" });
+  await userEvent.click(add);
+  await screen.findByRole("dialog", { name: "Add evidence" });
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(add));
+});
+
 test("keeps authored PR evidence usable when access is lost during a refresh", async () => {
   const time = "2026-11-29T10:00:00Z";
   const primary = {

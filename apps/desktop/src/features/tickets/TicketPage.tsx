@@ -354,11 +354,14 @@ export function TicketPage({
             work={work}
             select={select}
             trigger={
-              <Button variant="attention" size="compact">
+              <Button
+                variant="attention"
+                size="compact"
+                aria-label={`${plural(blockerCount, "blocker")} still open`}
+              >
                 <StatusDot tone="attention" size={6} />
                 <span className="ticket-blocker-text">
-                  {plural(blockerCount, "blocker")}{" "}
-                  <span className="ticket-blocker-suffix">still open</span>
+                  {plural(blockerCount, "blocker")}
                 </span>
               </Button>
             }
@@ -529,7 +532,7 @@ export function TicketPage({
             <>
               {linkedColumn}
               {evidence}
-              {files}
+              <div className="detail-connected">{files}</div>
             </>
           }
         >

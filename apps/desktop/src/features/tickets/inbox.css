@@ -130,11 +130,14 @@
 }
 
 .inbox-triage-document {
-  max-width: 680px;
+  max-width: 704px;
   width: 100%;
   margin-inline: auto;
   align-self: center;
-  padding: 20px 40px 0;
+  padding: 26px 32px 0;
+}
+:where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
+  padding: 18px 16px 0;
 }
 .inbox-triage-document .ui-card-triage {
   padding: 4px;
