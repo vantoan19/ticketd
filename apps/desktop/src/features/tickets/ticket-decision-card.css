@@ -103,7 +103,7 @@
   display: inline;
 }
 
-:where(.ticket-detail[data-width~="max-480"])
+:where(.ticket-detail[data-width~="max-600"])
   .ticket-decision-lip
   .ui-button-key-hint {
   display: none;

@@ -8,14 +8,6 @@
   min-width: 0;
   height: 48px;
 }
-:where(.ticket-detail[data-width~="max-480"])
-  :is(
-    .ui-return-crumb-origin,
-    .ui-return-crumb > [aria-hidden="true"],
-    .ticket-header-title
-  ) {
-  display: none;
-}
 .ticket-detail .detail-reference {
   flex: none;
   white-space: nowrap;

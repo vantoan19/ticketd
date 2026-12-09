@@ -321,6 +321,29 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  .ui-timeline[data-variant="spine"]
+  .ui-spine-row[data-update-id] {
+  &:has(.ui-spine-row-trailing) {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    row-gap: 4px;
+
+    .ui-spine-row-body {
+      grid-column: 2 / -1;
+    }
+    .ui-spine-row-trailing {
+      grid-column: 2;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+  }
+  .ui-spine-action > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+}
 .ui-timeline[data-variant="spine"] .ui-event-group-header {
   min-height: 24px;
 }

@@ -528,7 +528,8 @@ test("History… in the ticket actions opens the ticket's History", async () => 
   });
 });
 
-test("stacked return crumb shows the path slash and Copy reference stays visible beside Chat/Flow until compactCopy", () => {
+test("a compact stacked header keeps a named Back arrow and moves Copy reference into the menu", () => {
+  const onReturn = vi.fn();
   const view = render(
     <TestReads>
       <StatusLineRegion>
@@ -537,10 +538,10 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
           ticket={ticket}
           expanded={false}
           narrow
-          compactCopy={false}
+          compact={false}
           returnLabel="web-app"
           onExpand={vi.fn()}
-          onReturn={vi.fn()}
+          onReturn={onReturn}
           onClose={vi.fn()}
         />
       </StatusLineRegion>
@@ -561,16 +562,20 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
           ticket={ticket}
           expanded={false}
           narrow
-          compactCopy
+          compact
           returnLabel="web-app"
           onExpand={vi.fn()}
-          onReturn={vi.fn()}
+          onReturn={onReturn}
           onClose={vi.fn()}
         />
       </StatusLineRegion>
     </TestReads>,
   );
   expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
+  const back = screen.getByRole("button", { name: "Back to web-app" });
+  expect(crumb?.textContent).toBe("");
+  fireEvent.click(back);
+  expect(onReturn).toHaveBeenCalledOnce();
 });
 
 test("docked header beside Chat omits the redundant return-to-list breadcrumb while keeping Expand and Close", () => {

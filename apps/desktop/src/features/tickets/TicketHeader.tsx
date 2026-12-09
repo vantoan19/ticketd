@@ -104,7 +104,7 @@ export function TicketHeader({
   backTo = returnLabel,
   scrolled = false,
   narrow = false,
-  compactCopy = narrow,
+  compact = narrow,
 }: {
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
@@ -115,8 +115,8 @@ export function TicketHeader({
   backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
-  /** Hides the header Copy button below 480px even when no list position is shown. */
-  compactCopy?: boolean;
+  /** At 480px or narrower, prefer the Back arrow and tuck extra detail into the menu. */
+  compact?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
   projects?: Project[];
   /** The selected ticket's place in the visible list, across pages. */
@@ -287,17 +287,29 @@ export function TicketHeader({
             {selected && <ShellLeading navOnly />}
 
             {selected && peek && (
-              <ReturnCrumb origin="Board" onReturn={onClose} />
+              <ReturnCrumb
+                origin="Board"
+                onReturn={onClose}
+                iconOnly={compact}
+              />
             )}
             {selected && expanded && !peek && (
               // The place it came from, by name (P14), not a hard-coded "All tickets".
-              <ReturnCrumb origin={backTo} onReturn={onReturn} />
+              <ReturnCrumb
+                origin={backTo}
+                onReturn={onReturn}
+                iconOnly={compact}
+              />
             )}
             {selected && !expanded && !docked && !peek && (
               // Shown only where the ticket replaced a pane (styles.css): names
               // the list or origin the ticket belongs to ("← web-app / T-BI1").
               <span className="return-to-list">
-                <ReturnCrumb origin={backTo} onReturn={onReturn} />
+                <ReturnCrumb
+                  origin={backTo}
+                  onReturn={onReturn}
+                  iconOnly={compact}
+                />
               </span>
             )}
             <h2
@@ -307,14 +319,14 @@ export function TicketHeader({
             >
               {selected ?? "Ticket details"}
             </h2>
-            {selected && (!narrow || (!onAdjacent && !compactCopy)) && (
+            {selected && (!narrow || (!onAdjacent && !compact)) && (
               <CopyButton
                 label="Copy reference"
                 text={selected}
                 shortcutId="ticket-copy-reference"
               />
             )}
-            {scrolled && ticket && (
+            {scrolled && ticket && !compact && (
               <Tooltip content={ticket.title} overflowOnly>
                 <span className="ticket-header-title">{ticket.title}</span>
               </Tooltip>
