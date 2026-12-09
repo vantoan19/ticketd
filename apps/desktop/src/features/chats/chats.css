@@ -1180,8 +1180,8 @@ button.web-source-pill {
   padding-inline: 4px;
 }
 /* Keep the model list stable while probing. Sign-in notices use their content height. */
-.chat-harness-picker {
-  width: min(356px, var(--radix-popover-content-available-width));
+[data-chat-harness-picker] {
+  max-width: var(--radix-popover-content-available-width);
 }
 .chat-picker-body {
   display: flex;
@@ -1643,6 +1643,23 @@ button.web-source-pill {
 }
 .chat-new > div + div {
   padding-top: 20px;
+}
+@media (max-width: 400px) {
+  .chat-new {
+    padding-inline: 16px;
+  }
+  .chat-new .chat-composer-row,
+  .chat-new .chat-composer-end {
+    flex-wrap: wrap;
+  }
+  .chat-new .chat-composer-row {
+    padding-block: 8px;
+  }
+  .chat-new .chat-composer-end {
+    flex: 0 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
 }
 /* Folder choices show the name, its path and a check on the current choice. */
 .chat-folder-option {

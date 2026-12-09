@@ -1635,7 +1635,7 @@ button.chat-steps:hover .chat-step-command {
   opacity: 1;
 }
 
-.chat-harness-picker [data-slot="alert-description"] {
+[data-chat-harness-picker] [data-slot="alert-description"] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }

@@ -399,12 +399,34 @@ function DiffStage({
     return client.fileDiff(chatId, tab.path, tab.toolId);
   }, [client, chatId, tab.path, tab.toolId, commitVersion]);
   const { result, retry } = useStageRead(read, "show the diff");
+  const diff = result && "value" in result ? result.value : null;
+  let added = 0;
+  let removed = 0;
+  for (const hunk of diff?.hunks ?? []) {
+    for (const line of hunk.lines) {
+      if (line.kind === "add") added += 1;
+      if (line.kind === "remove") removed += 1;
+    }
+  }
   return (
     <InsetStage
       onSurface
       action={
-        <div className="flex w-full min-w-0 items-center justify-between gap-2">
-          <PathText path={tab.path} layout="inline" />
+        <div className="diff-stage-header">
+          <PathText path={tab.path} layout="inline" focusable />
+          {(added > 0 || removed > 0) && (
+            <span className="diff-stage-stats">
+              <span aria-hidden className="text-icon-positive">
+                +{added}
+              </span>
+              <span aria-hidden className="text-(--error-foreground)">
+                −{removed}
+              </span>
+              <span className="sr-only">
+                Added lines {added}, removed lines {removed}
+              </span>
+            </span>
+          )}
           <FileAction
             actionKey={`diff:${chatId}:${tab.key}`}
             label="Open externally"

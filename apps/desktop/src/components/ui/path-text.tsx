@@ -31,9 +31,11 @@ function MiddleTruncated({ path }: { path: string }) {
 export function PathText({
   path,
   layout = "stacked",
+  focusable = false,
 }: {
   path: string;
   layout?: "stacked" | "inline" | "folder";
+  focusable?: boolean;
 }) {
   const shown = homeRelative(path);
   const full = withoutVerbatim(path);
@@ -49,6 +51,7 @@ export function PathText({
         data-slot="path-text"
         data-layout="stacked"
         className="ui-path-text"
+        tabIndex={focusable ? 0 : undefined}
       >
         <span className="ui-path-name">{name}</span>
         {folder && (
@@ -60,7 +63,12 @@ export function PathText({
     );
   } else {
     content = (
-      <span data-slot="path-text" data-layout={layout} className="ui-path-text">
+      <span
+        data-slot="path-text"
+        data-layout={layout}
+        className="ui-path-text"
+        tabIndex={focusable ? 0 : undefined}
+      >
         <MiddleTruncated path={shown} />
       </span>
     );

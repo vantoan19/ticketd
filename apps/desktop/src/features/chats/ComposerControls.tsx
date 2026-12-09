@@ -255,7 +255,8 @@ export function HarnessPicker({
   note?: string | null | undefined;
   /** What to do about a harness that is not ready, shown when it is chosen. */
   notice?:
-    ((id: string, useHarness: (id: string) => void) => ReactNode) | undefined;
+    | ((id: string, selectHarness: (id: string) => void) => ReactNode)
+    | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   openFromComposer?: PickerOpeners["model"] | undefined;
   /** Where focus returns after the popover closes: the message box. */
@@ -437,7 +438,8 @@ export function HarnessPicker({
         side={locked ? "top" : "bottom"}
         sideOffset={locked ? 8 : 12}
         variant="form-footer"
-        className={locked ? "w-80" : "chat-harness-picker"}
+        className={locked ? "w-80" : "w-89"}
+        data-chat-harness-picker={locked ? undefined : ""}
         aria-label="Harness and model"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -486,7 +488,7 @@ export function HarnessPicker({
             {tab && !tab.ready && notice ? (
               notice(tab.id, (id) => {
                 choose(id);
-                changeOpen(false);
+                setOpen(false);
               })
             ) : (
               <>
@@ -923,7 +925,7 @@ export function NewChatControls({
   options: HarnessOptions | undefined;
   pick: Pick;
   onPick: (pick: Pick) => void;
-  notice: (id: string, useHarness: (id: string) => void) => ReactNode;
+  notice: (id: string, selectHarness: (id: string) => void) => ReactNode;
   onOpenChange?: (open: boolean) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;

@@ -97,6 +97,7 @@ test("a changed file displays an in-app unified diff with external open secondar
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
+  expect(screen.getByText("Added lines 1, removed lines 1")).toBeTruthy();
   expect(diff.textContent).not.toContain("--- a/src/app.ts");
   expect(diff.textContent).toContain("+const updated = 2;");
   await waitFor(() => {

@@ -5,6 +5,13 @@
   box-shadow: var(--shadow-border-base);
 }
 
+.diff-stage-stats {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
 .chat-file-stage[data-surface] .diff-hunk-header {
   background: var(--surface);
   color: var(--muted-foreground);

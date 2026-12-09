@@ -677,7 +677,7 @@ export function NewChat({
                     options={offered}
                     pick={pick}
                     onPick={choosePick}
-                    notice={(id, useHarness) => {
+                    notice={(id, selectHarness) => {
                       const other = found.find((item) => item.id === id);
                       const fallback = found.find((item) => item.usable);
                       return (
@@ -692,7 +692,7 @@ export function NewChat({
                                   type="button"
                                   variant="ghost"
                                   size="compact"
-                                  onClick={() => useHarness(fallback.id)}
+                                  onClick={() => selectHarness(fallback.id)}
                                 >
                                   Use {fallback.name}
                                 </Button>

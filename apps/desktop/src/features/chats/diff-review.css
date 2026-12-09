@@ -37,6 +37,25 @@
   overflow: hidden;
 }
 
+.diff-stage-header {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.diff-stage-header [data-slot="path-text"] {
+  flex: 1 1 12ch;
+}
+
+.diff-stage-stats {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
 .chat-file-stage[data-surface] .diff-review-body-wrap {
   padding-inline: 0;
   padding-top: 0;
