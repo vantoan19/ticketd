@@ -131,6 +131,11 @@
   max-inline-size: 100%;
   margin-inline-start: auto;
 }
+:where(.ticket-detail[data-width~="max-400"])
+  .activity-composer-actions
+  .ui-button-key-hint {
+  display: none;
+}
 .activity-caption {
   flex: 1 1 auto;
   min-width: 0;
