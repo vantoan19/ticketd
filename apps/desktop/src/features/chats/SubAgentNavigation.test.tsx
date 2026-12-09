@@ -484,7 +484,16 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
   expect(screen.queryByRole("menu")).toBeNull();
   expect(heading.isConnected).toBe(true);
 
-  fireEvent.keyDown(overflow, { key: "Enter" });
+  resize(breadcrumbs, 112);
+  expect(crumbs.getAllByRole("button")).toHaveLength(1);
+  fireEvent.keyDown(crumbs.getByRole("button", { name: "Show 4 ancestors" }), {
+    key: "Enter",
+  });
+  expect(
+    within(await screen.findByRole("menu")).getByRole("menuitem", {
+      name: "Main Chat",
+    }),
+  ).toBeTruthy();
   fireEvent.click(
     await within(await screen.findByRole("menu")).findByRole("menuitem", {
       name: "Verify Retry-After headers",

@@ -3,7 +3,7 @@
 .chat-outline-rail {
   position: absolute;
   top: 16px;
-  right: 16px;
+  inset-inline-end: 4px;
   z-index: 6;
 }
 

@@ -69,11 +69,6 @@ import {
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { ofTotal } from "@/lib/format";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { useCopy } from "@/components/ui/use-copy";
 import { workspaceClient } from "@/lib/api/workspace";
 import { PathText } from "@/components/ui/path-text";
@@ -252,6 +247,7 @@ export function ProblemNotice({
   folderPicker,
   alternativeAction,
   flat = false,
+  inPicker = false,
 }: {
   problem: Problem;
   harness: string;
@@ -259,6 +255,7 @@ export function ProblemNotice({
   folderPicker?: ReactNode;
   alternativeAction?: ReactNode;
   flat?: boolean;
+  inPicker?: boolean;
 }) {
   const notice = problemNotice(
     problem.path
@@ -268,6 +265,8 @@ export function ProblemNotice({
   );
   const { copied, error, copy } = useCopy();
   const hasCommandBox = flat && Boolean(problem.command);
+  const actionSize = inPicker ? "compact" : "sm";
+  const copyLabel = inPicker ? "Copy" : ACTION_LABEL["copy-command"];
   const leadingActions = notice.actions.filter(
     (action): action is "help" | "copy-command" | "discard" =>
       (action === "copy-command" && !hasCommandBox) ||
@@ -301,11 +300,14 @@ export function ProblemNotice({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size={inPicker ? "compact-caption" : "compact"}
+            aria-label={
+              inPicker && !copied ? ACTION_LABEL["copy-command"] : undefined
+            }
             onClick={() => void copy("Command", problem.command ?? "")}
           >
             {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-            <span>{copied ? "Copied" : ACTION_LABEL["copy-command"]}</span>
+            <span>{copied ? "Copied" : copyLabel}</span>
           </Button>
         </div>
       )}
@@ -320,7 +322,7 @@ export function ProblemNotice({
                     <Button
                       key={action}
                       variant="ghost"
-                      size="sm"
+                      size={actionSize}
                       onClick={() =>
                         void workspaceClient
                           .openLink(problem.help_url ?? "")
@@ -333,7 +335,7 @@ export function ProblemNotice({
                     <Button
                       key={action}
                       variant="ghost"
-                      size="sm"
+                      size={actionSize}
                       onClick={() =>
                         void copy("Command", problem.command ?? "")
                       }
@@ -344,7 +346,7 @@ export function ProblemNotice({
                     <Button
                       key={action}
                       variant="ghost"
-                      size="sm"
+                      size={actionSize}
                       onClick={() => onAction(action)}
                     >
                       {ACTION_LABEL[action]}
@@ -369,7 +371,7 @@ export function ProblemNotice({
                           ? "default"
                           : "outline"
                       }
-                      size="sm"
+                      size={actionSize}
                       onClick={() => onAction(action)}
                     >
                       {ACTION_LABEL[action]}
@@ -415,17 +417,18 @@ function useNarrowLinksViewport(): boolean {
  */
 function LinkedRecords({
   chat,
+  asOf,
   scrolled,
   onFailure,
 }: {
   chat: ChatState;
+  asOf?: string | undefined;
   /** The transcript is scrolled under the strip: its boundary shows. */
   scrolled: boolean;
   onFailure: (failure: ChatFailureNotice | null) => void;
 }) {
   const client = useChatClient();
   const [firstLink] = chat.links;
-  const additionalCount = chat.links.length - 1;
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure(null),
@@ -450,36 +453,13 @@ function LinkedRecords({
           chatTitle={chat.title}
           onRemove={() => remove(firstLink)}
         />
-        {additionalCount > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label={`${additionalCount} more linked ${additionalCount === 1 ? "record" : "records"}`}
-                variant="ghost"
-                size="compact-caption"
-              >
-                +{additionalCount}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" aria-label="Linked records">
-              <div className="chat-linked-all">
-                <h3>Linked records</h3>
-                <ul>
-                  {chat.links.map((record) => (
-                    <li key={`${record.kind}:${record.id}`}>
-                      <RecordChip
-                        record={record}
-                        backLabel={`Back to ${chat.title}`}
-                        chatTitle={chat.title}
-                        onRemove={() => remove(record)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
+        <ChatContext
+          chat={chat}
+          asOf={asOf}
+          compact
+          inStrip
+          onFailure={onFailure}
+        />
         <span className="chat-linked-separator" aria-hidden>
           ·
         </span>
@@ -1313,6 +1293,7 @@ function Conversation({
         {showLinkedStrip && !trashed && !picked && (
           <LinkedRecords
             chat={chat}
+            asOf={turnStartedAt}
             scrolled={scrolled}
             onFailure={setFailure}
           />
@@ -2038,8 +2019,15 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
-  const compactHeader = showLinkedStrip && !view;
-  const findInActions = compactHeader && chat && chat.retention !== "trashed";
+  const compactHeader = showLinkedStrip;
+  const findInActions =
+    compactHeader && !view && chat && chat.retention !== "trashed";
+  const contextInStrip =
+    compactHeader &&
+    !view &&
+    chat &&
+    chat.retention !== "trashed" &&
+    chat.links.length > 0;
   const searchButton = useRef<HTMLButtonElement>(null);
   const main = useMemo(() => {
     if (!chat || !items) return undefined;
@@ -2303,7 +2291,7 @@ export function ChatDetail({
               }
             />
           )}
-          {!view && chat && (
+          {!view && chat && !contextInStrip && (
             <ChatContext
               chat={chat}
               asOf={lastAsk(snapshot?.items ?? [])}

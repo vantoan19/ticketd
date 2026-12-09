@@ -684,6 +684,7 @@ export function NewChat({
                         other?.problem && (
                           <ProblemNotice
                             flat
+                            inPicker
                             problem={other.problem}
                             harness={other.name}
                             alternativeAction={

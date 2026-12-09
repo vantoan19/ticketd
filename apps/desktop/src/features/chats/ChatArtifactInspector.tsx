@@ -8,12 +8,23 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowLeft, Maximize2, Minimize2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  FileDiff,
+  Image,
+  Maximize2,
+  Minimize2,
+  Terminal,
+  Ticket,
+  X,
+} from "lucide-react";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { isPersistent } from "@/features/chats/background-task-words";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
 import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
@@ -49,6 +60,13 @@ export type BesideTicketProps = {
   onExpand: () => void;
   onClose: (reason?: "back" | "dismiss") => void;
 };
+
+const inspectorModeIcons = {
+  changes: FileDiff,
+  preview: Image,
+  ticket: Ticket,
+  tasklog: Terminal,
+} satisfies Record<InspectMode, typeof FileDiff>;
 
 function basename(path: string) {
   return path.split(/[/\\]/).at(-1) || path;
@@ -559,11 +577,28 @@ export function ChatArtifactInspector({
         onValueChange={(next) => switchMode(next as InspectMode)}
       >
         <Tabs.List aria-label="Artifact inspector" className="inspect-tabs">
-          {availableModes.map((mode) => (
-            <Tabs.Trigger key={mode.id} value={mode.id} className="inspect-tab">
-              {mode.label}
-            </Tabs.Trigger>
-          ))}
+          {availableModes.map((mode) => {
+            const Icon = inspectorModeIcons[mode.id];
+            const monitoring =
+              mode.id === "tasklog" &&
+              chat.background_tasks.some(
+                (task) => task.state === "running" && isPersistent(task),
+              );
+            return (
+              <Tabs.Trigger
+                key={mode.id}
+                value={mode.id}
+                className="inspect-tab"
+              >
+                {monitoring ? (
+                  <StatusDot tone="monitoring" size={6} />
+                ) : (
+                  <Icon aria-hidden />
+                )}
+                {mode.label}
+              </Tabs.Trigger>
+            );
+          })}
         </Tabs.List>
         {activeMode === "changes" && (
           <ChatGitInspectorBar

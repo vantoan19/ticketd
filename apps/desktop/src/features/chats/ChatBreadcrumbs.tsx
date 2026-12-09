@@ -74,14 +74,22 @@ export function ChatBreadcrumbs({
     ancestors.length > 0 &&
     width > 0 &&
     available < 180 + ancestors.length * 86;
+  const collapseMain = overflow && available < 224;
   return (
-    <nav ref={nav} className="chat-crumb-path" aria-label="Conversation path">
+    <nav
+      ref={nav}
+      className="chat-crumb-path"
+      data-compact-path={collapseMain ? "" : undefined}
+      aria-label="Conversation path"
+    >
       {crumb}
-      <ReturnCrumb
-        origin="Main Chat"
-        arrow={!crumb}
-        onReturn={() => onSelect(null)}
-      />
+      {!collapseMain && (
+        <ReturnCrumb
+          origin="Main Chat"
+          arrow={!crumb}
+          onReturn={() => onSelect(null)}
+        />
+      )}
       {overflow ? (
         <>
           <DropdownMenu>
@@ -89,10 +97,11 @@ export function ChatBreadcrumbs({
               <Button
                 variant="ghost"
                 size="compact"
+                data-crumb-overflow=""
                 aria-label={`Show ${ancestors.length} ${ancestors.length === 1 ? "ancestor" : "ancestors"}`}
               >
-                <span>… ({ancestors.length})</span>
-                <ChevronDown aria-hidden />
+                <span>…{!collapseMain && ` (${ancestors.length})`}</span>
+                {!collapseMain && <ChevronDown aria-hidden />}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
