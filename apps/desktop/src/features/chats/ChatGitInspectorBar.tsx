@@ -83,7 +83,13 @@ export function ChatGitInspectorBar({
   }, [canCommit, drawerOpen]);
 
   if (!status || !status.is_git_repo) {
-    return <>{fileSwitcher}</>;
+    return (
+      <>
+        {/* Reserve the telemetry slot so the file switcher keeps its focus. */}
+        {null}
+        {fileSwitcher}
+      </>
+    );
   }
 
   const branchLabel = status.branch ?? (status.detached ? "Detached" : "Git");

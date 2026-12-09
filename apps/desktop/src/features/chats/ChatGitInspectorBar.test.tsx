@@ -47,6 +47,39 @@ describe("ChatGitInspectorBar", () => {
     });
   });
 
+  test("keeps file switcher focus when Git status finishes loading", async () => {
+    const user = userEvent.setup();
+    const chat = gitChat();
+    const client = createMockChatClient({ chats: [{ chat }] });
+    const readStatus = client.gitStatus;
+    let finishLoading!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finishLoading = resolve;
+    });
+    vi.spyOn(client, "gitStatus").mockImplementationOnce(async (id) => {
+      await loading;
+      return readStatus(id);
+    });
+
+    render(
+      <ChatClientContext.Provider value={client}>
+        <ChatGitInspectorBar
+          chat={chat}
+          fileSwitcher={<button type="button">storage.rs</button>}
+        />
+      </ChatClientContext.Provider>,
+    );
+
+    const file = screen.getByRole("button", { name: "storage.rs" });
+    await user.tab();
+    expect(document.activeElement).toBe(file);
+
+    finishLoading();
+    await screen.findByText("chat-7277");
+    expect(screen.getByRole("button", { name: "storage.rs" })).toBe(file);
+    expect(document.activeElement).toBe(file);
+  });
+
   test("shows branch telemetry and opens commit drawer with typographic minus summary", async () => {
     const user = userEvent.setup();
     const chat = gitChat();
