@@ -1276,49 +1276,66 @@ async function planOverviewTicket(page, capture) {
   );
 }
 
-// A ticket opened from a Chat's linked record sits beside the Chat: the two
-// headers share one line and one divider runs the full height.
+// Linked tickets open in the Artifact inspector: a rail beside the Chat at
+// desktop width and a drawer at compact width.
 async function chatWithTicket(page, capture) {
   await openNavigation(page);
   await page.getByText("Chats", { exact: true }).click();
   if (narrow) await button(page, "New Chat").waitFor();
   await page.getByRole("button", { name: /^Discuss the first ticket/ }).click();
-  await button(page, "Open T-HL1 First").click();
-  await heading(page, "T-HL1").waitFor();
+  if (narrow) {
+    const links = named(page, "group", "Linked records");
+    await button(links, "Open T-HL1 First").click();
+  } else {
+    await page.getByRole("button", { name: /^T-HL1 First,/ }).click();
+    const context = named(page, "dialog", "Chat context");
+    await button(context, "Open T-HL1 First").click();
+  }
+  const inspector = named(
+    page,
+    narrow ? "dialog" : "complementary",
+    "Artifact inspector",
+  );
+  const ticket = inspector.locator(".chat-beside-ticket");
+  await inspector.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
+  await heading(ticket, "T-HL1").waitFor();
+  await button(ticket, "Ticket actions").waitFor();
   await capture("H-Chat-ticket");
   if (narrow) {
     assert.equal(
-      await button(page, "Expand ticket")
-        .isVisible()
-        .catch(() => false),
+      await button(inspector, "Maximize inspector").isVisible(),
       false,
-      "Stacked ticket beside Chat hides Expand button",
+      "Compact ticket drawer hides Maximize inspector",
     );
-    return;
+  } else {
+    const chat = page.locator(".chat-layout > .chat-pane");
+    await sameLine(
+      chat.locator(".detail-header"),
+      inspector.locator(".inspect-header"),
+      "Chat and inspector headers",
+    );
+    await sameLine(chat, inspector, "Chat and inspector panes");
+    assert.equal(
+      await inspector.evaluate(
+        (node) => getComputedStyle(node).borderLeftWidth,
+      ),
+      "1px",
+      "Inspector divider",
+    );
+    assert.equal(
+      await ticket.evaluate((node) => getComputedStyle(node).borderLeftWidth),
+      "0px",
+      "Embedded ticket draws no second divider",
+    );
+    assert.equal(
+      await chat.evaluate((node) => getComputedStyle(node).borderRightWidth),
+      "0px",
+      "Chat pane draws no second divider",
+    );
   }
-  const chat = page.locator(".chat-beside-chat");
-  const ticket = page.locator(".chat-beside-ticket");
-  await button(ticket, "Copy reference").waitFor();
-  await sameLine(
-    chat.locator(".detail-header"),
-    ticket.locator(".detail-header"),
-    "Chat and ticket headers",
-  );
-  await sameLine(chat, ticket, "Chat and ticket panes");
-  // One divider, drawn by the ticket pane over the full height.
-  assert.equal(
-    await ticket.evaluate((node) => getComputedStyle(node).borderLeftWidth),
-    "1px",
-    "Divider",
-  );
-  assert.equal(
-    await chat.evaluate((node) => getComputedStyle(node).borderRightWidth),
-    "0px",
-    "Chat pane draws no second divider",
-  );
-  // Escape returns to the Chat.
   await page.keyboard.press("Escape");
-  await ticket.waitFor({ state: "detached" });
+  await inspector.waitFor({ state: "hidden" });
+  await heading(page, "Discuss the first ticket").waitFor();
 }
 
 await mkdir(target, { recursive: true });
