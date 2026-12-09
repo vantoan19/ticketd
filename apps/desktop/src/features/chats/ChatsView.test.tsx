@@ -7447,7 +7447,8 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
   expect(
     document.querySelector(".chats-workspace")?.getAttribute("data-single"),
   ).toBe("list");
-  fireEvent.click(await screen.findByRole("button", { name: /^Narrow Chat/ }));
+  const narrowRow = await screen.findByRole("button", { name: /^Narrow Chat/ });
+  fireEvent.click(narrowRow);
   await screen.findByRole("heading", { name: "Narrow Chat" });
   expect(
     document.querySelector(".chats-workspace")?.getAttribute("data-single"),
@@ -7458,6 +7459,7 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
   expect(
     document.querySelector(".chats-workspace")?.getAttribute("data-single"),
   ).toBe("list");
+  expect(document.activeElement).toBe(narrowRow);
   unmount();
   narrowWidth.mockRestore();
 

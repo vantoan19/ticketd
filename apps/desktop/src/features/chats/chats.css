@@ -225,7 +225,7 @@
 }
 /* The context item gives way first in a narrow window. */
 @media (max-width: 459px) {
-  .chat-row-context {
+  .chat-row-sub > .chat-row-context {
     display: none;
   }
 }
@@ -299,6 +299,38 @@
   }
 }
 @media (max-width: 280px) {
+  .chat-pane > .detail-header > .detail-title-group > .chat-head-title {
+    flex: 1 1 0;
+    margin-left: 0;
+  }
+
+  .chat-pane > .detail-header [data-header-context][data-context] {
+    flex: none;
+    width: 28px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
+  .chat-pane
+    > .detail-header
+    [data-header-context][data-context]
+    > :not(:first-child) {
+    display: none;
+  }
+
+  .chat-pane > .detail-header > .detail-title-group > .chat-head-mark,
+  .ticket-list.chat-pane
+    > .ui-pane-header
+    .ui-pane-header-title
+    > [data-slot="count"] {
+    /* Give the titles room while preserving the harness name and count for readers. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
   .chat-pane
     > .detail-header:has([data-slot="return-crumb"])
     [data-chat-close] {
