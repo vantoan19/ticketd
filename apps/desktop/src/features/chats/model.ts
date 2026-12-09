@@ -1471,12 +1471,22 @@ export function requestLabel(
   asker?: string,
 ) {
   if (request.request === "question") return request.subject || request.title;
-  const by = asker ? `${cutTitle(asker)} ` : "";
+  const heading = approvalTitleParts(request.title, asker)
+    .filter(Boolean)
+    .join(" ");
   if (request.ticketd?.length)
-    return `${by}${request.title} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
-  return request.subject
-    ? `${by}${request.title} ${request.subject}`
-    : `${by}${request.title}`;
+    return `${heading} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
+  return request.subject ? `${heading} ${request.subject}` : heading;
+}
+
+/** Keep the agent name and request separate so the name can remain a link. */
+export function approvalTitleParts(
+  title: string,
+  asker?: string,
+): [asker: string | undefined, title: string | undefined] {
+  if (!asker) return [undefined, title];
+  if (title.trim() === asker.trim()) return [title.trim(), undefined];
+  return [cutTitle(asker), title];
 }
 
 /** A sub-agent's title as a request names it: cut at about 40 characters. */

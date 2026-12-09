@@ -50,9 +50,9 @@ import type {
 } from "@/features/chats/question-drafts";
 import { requestChoices as choices } from "@/features/chats/dock-focus";
 import {
+  approvalTitleParts,
   askerOf,
   canSteer,
-  cutTitle,
   isDenyOption,
   recordNamer,
   requestAskerTitle,
@@ -85,8 +85,8 @@ export type RequestAsker = {
   open?: (agent: SubAgent, opener: string) => void;
 };
 
-/** The sub-agent's name where an approval's title would name the harness. */
-function AskerName({
+/** The sub-agent can open its view directly from an approval heading. */
+function ApprovalTitle({
   request,
   asker,
 }: {
@@ -94,22 +94,26 @@ function AskerName({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
-  const title = requestAskerTitle(request, asker?.agents ?? []);
-  if (!title) return null;
-  const name = cutTitle(title);
+  const [name, title] = approvalTitleParts(
+    request.title,
+    requestAskerTitle(request, asker?.agents ?? []),
+  );
   return (
     <>
-      {agent && asker?.open ? (
-        <RecordLink
-          data-sub-agent={`request:${request.id}`}
-          title={name === agent.title ? undefined : agent.title}
-          onClick={() => asker.open?.(agent, `request:${request.id}`)}
-        >
-          {name}
-        </RecordLink>
-      ) : (
-        <span>{name}</span>
-      )}{" "}
+      {name &&
+        (agent && asker?.open ? (
+          <RecordLink
+            data-sub-agent={`request:${request.id}`}
+            title={name === agent.title ? undefined : agent.title}
+            onClick={() => asker.open?.(agent, `request:${request.id}`)}
+          >
+            {name}
+          </RecordLink>
+        ) : (
+          <span>{name}</span>
+        ))}
+      {name && title && " "}
+      {title}
     </>
   );
 }
@@ -376,25 +380,24 @@ function Request({
   );
   const titleContent = question ? (
     requestLabel(request)
-  ) : request.ticketd?.length ? (
-    <>
-      <AskerName request={request} asker={asker} />
-      {request.title}{" "}
-      {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
-        <Fragment key={index}>
-          {index > 0 && part.text !== "," && " "}
-          {part.code ? (
-            <code className="chat-mono">{part.text}</code>
-          ) : (
-            part.text
-          )}
-        </Fragment>
-      ))}
-    </>
   ) : (
     <>
-      <AskerName request={request} asker={asker} />
-      {request.title}
+      <ApprovalTitle request={request} asker={asker} />
+      {request.ticketd?.length ? (
+        <>
+          {" "}
+          {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
+            <Fragment key={index}>
+              {index > 0 && part.text !== "," && " "}
+              {part.code ? (
+                <code className="chat-mono">{part.text}</code>
+              ) : (
+                part.text
+              )}
+            </Fragment>
+          ))}
+        </>
+      ) : null}
     </>
   );
   const header = (
