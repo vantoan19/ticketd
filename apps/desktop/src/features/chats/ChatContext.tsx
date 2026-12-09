@@ -105,9 +105,14 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
     ((gitStatus?.ahead ?? 0) > 0 || (gitStatus?.dirty_count ?? 0) > 0);
   return (
     <section aria-label="Folder">
+      <span className="chat-pop-section-title">Folder &amp; Git</span>
       <div className="chat-pop-title">
-        <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+        <span className="chat-pop-line">
+          <FolderLead chat={chat} />
+          <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+        </span>
         <IconButton
+          size="icon-compact"
           label={copied ? "Copied" : "Copy path"}
           onClick={() => void copy("Path", folder.path)}
         >
@@ -477,7 +482,9 @@ function LinkedRecordsGroup({
   return (
     <div role="group" aria-label="Linked records" className="chat-pop-linked">
       <div className="chat-pop-linked-head">
-        <span className="chat-pop-linked-title">Linked records</span>
+        <span className="chat-pop-section-title">
+          Linked records{links.length > 0 && ` (${links.length})`}
+        </span>
         <LinkPicker
           linked={links}
           onPick={(record) =>
@@ -558,7 +565,7 @@ function ContextPopover({
           align="end"
           aria-label="Chat context"
           variant="form-footer"
-          className="w-70"
+          className="w-75"
           tabIndex={-1}
           onOpenAutoFocus={(event) => {
             event.preventDefault();

@@ -55,6 +55,7 @@ export function SendButton({
   const button = (
     <Button
       type="submit"
+      data-send-mode={send}
       size="compact"
       // Steer and Queue are lighter while a turn runs (LIVE-15).
       variant={send === "steer" || send === "queue" ? "secondary" : "default"}

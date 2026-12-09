@@ -1,5 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { GitBranch } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { GitBranch, GitCommitHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Label } from "@/components/ui/label";
@@ -9,11 +16,7 @@ import {
   useChatGitCommitDraft,
   useChatGitStatus,
 } from "@/features/chats/chat-git";
-import {
-  useChatClient,
-  type ChangedFile,
-  type ChatState,
-} from "@/features/chats/client";
+import { useChatClient, type ChatState } from "@/features/chats/client";
 import {
   describeFailure,
   type FailureDescription,
@@ -22,7 +25,7 @@ import "./chat-git.css";
 
 export interface ChatGitInspectorBarProps {
   chat: Pick<ChatState, "id" | "folder" | "activity">;
-  files?: readonly ChangedFile[];
+  fileSwitcher?: ReactNode;
   refreshToken?: string | number;
 }
 
@@ -32,6 +35,7 @@ export interface ChatGitInspectorBarProps {
  */
 export function ChatGitInspectorBar({
   chat,
+  fileSwitcher,
   refreshToken,
 }: ChatGitInspectorBarProps) {
   const client = useChatClient();
@@ -79,7 +83,7 @@ export function ChatGitInspectorBar({
   }, [canCommit, drawerOpen]);
 
   if (!status || !status.is_git_repo) {
-    return null;
+    return <>{fileSwitcher}</>;
   }
 
   const branchLabel = status.branch ?? (status.detached ? "Detached" : "Git");
@@ -146,60 +150,69 @@ export function ChatGitInspectorBar({
   };
 
   return (
-    <div ref={barRef} className="git-inspect-bar">
-      <div className="git-inspect-row">
-        <div className="git-inspect-info">
-          <GitBranch aria-hidden className="size-3.5 shrink-0" />
-          <span className="git-inspect-branch">
-            <bdo dir="ltr">{branchLabel}</bdo>
-          </span>
-          {status.ahead > 0 && (
-            <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
-          )}
-          {status.behind > 0 && (
-            <span className="git-inspect-meta">{`↓${status.behind}`}</span>
-          )}
-          <span className="git-inspect-meta">
-            {status.dirty_count > 0 ? `${status.dirty_count} changed` : "clean"}
-          </span>
-          {committedSha && (
-            <span className="git-inspect-committed">{`Committed ${committedSha}`}</span>
-          )}
+    <>
+      <div ref={barRef} className="git-inspect-bar">
+        <div className="git-inspect-row">
+          <div className="git-inspect-info">
+            <GitBranch aria-hidden className="size-3.5 shrink-0" />
+            <span className="git-inspect-branch">
+              <bdo dir="ltr">{branchLabel}</bdo>
+            </span>
+            {status.ahead > 0 && (
+              <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
+            )}
+            {status.behind > 0 && (
+              <span className="git-inspect-meta">{`↓${status.behind}`}</span>
+            )}
+            <span className="git-inspect-meta">
+              {status.dirty_count > 0
+                ? `${status.dirty_count} changed`
+                : "clean"}
+            </span>
+            {committedSha && (
+              <span className="git-inspect-committed">{`Committed ${committedSha}`}</span>
+            )}
+          </div>
+          <div className="git-inspect-actions">
+            {canCommit && (
+              <Button
+                ref={commitToggleRef}
+                type="button"
+                variant={drawerOpen ? "secondary" : "outline"}
+                size="compact-caption"
+                aria-expanded={drawerOpen}
+                aria-controls={drawerOpen ? drawerId : undefined}
+                onClick={toggleDrawer}
+              >
+                <GitCommitHorizontal aria-hidden />
+                Commit…
+              </Button>
+            )}
+            {status.pr_url && status.ahead > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={openingPr}
+                onClick={() => void handleOpenPr()}
+              >
+                Open PR ↗
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="git-inspect-actions">
-          {canCommit && (
-            <Button
-              ref={commitToggleRef}
-              type="button"
-              variant="outline"
-              size="compact"
-              aria-expanded={drawerOpen}
-              aria-controls={drawerId}
-              onClick={toggleDrawer}
-            >
-              Commit…
-            </Button>
-          )}
-          {status.pr_url && status.ahead > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              disabled={openingPr}
-              onClick={() => void handleOpenPr()}
-            >
-              Open PR ↗
-            </Button>
-          )}
-        </div>
+
+        {prFailure && <FailureAlert size="compact" failure={prFailure} />}
       </div>
 
-      {prFailure && <FailureAlert size="compact" failure={prFailure} />}
+      {fileSwitcher}
 
       {drawerOpen && canCommit && (
         <div
           id={drawerId}
           className="git-commit-drawer"
+          role="region"
+          aria-label="Commit changes"
           onKeyDown={handleDrawerKeyDown}
         >
           <Label htmlFor={inputId} className="sr-only">
@@ -209,6 +222,7 @@ export function ChatGitInspectorBar({
             id={inputId}
             ref={inputRef}
             className="git-commit-input"
+            rows={3}
             value={draft}
             placeholder="Describe these changes…"
             disabled={committing}
@@ -248,6 +262,6 @@ export function ChatGitInspectorBar({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

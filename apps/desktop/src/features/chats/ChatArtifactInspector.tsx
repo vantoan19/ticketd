@@ -566,21 +566,20 @@ export function ChatArtifactInspector({
           ))}
         </Tabs.List>
         {activeMode === "changes" && (
-          <>
-            <ChatGitInspectorBar
-              chat={chat}
-              files={files.map((entry) => entry.file)}
-              refreshToken={gitRefreshToken}
-            />
-            <InspectorSwitcher
-              label="Changed files"
-              entries={changeCandidates}
-              minItems={1}
-              showTooltips
-              isSelected={isTargetSelected}
-              onSelect={(target) => store.open(target)}
-            />
-          </>
+          <ChatGitInspectorBar
+            chat={chat}
+            refreshToken={gitRefreshToken}
+            fileSwitcher={
+              <InspectorSwitcher
+                label="Changed files"
+                entries={changeCandidates}
+                minItems={1}
+                showTooltips
+                isSelected={isTargetSelected}
+                onSelect={(target) => store.open(target)}
+              />
+            }
+          />
         )}
         {activeMode === "preview" && (
           <InspectorSwitcher

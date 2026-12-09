@@ -6047,7 +6047,17 @@ test("LIVE-4: a ticketd approval says what it does, names the Project, and shows
   });
   expect(request.textContent).not.toContain("/Users/me");
   fireEvent.click(within(request).getByRole("button", { name: "Command" }));
-  expect(within(request).getByText(exact)).toBeTruthy();
+  const command = within(request).getByRole("region", { name: "Command text" });
+  expect(command.textContent).toBe(exact);
+  expect(command.tabIndex).toBe(0);
+  expect(
+    command.parentElement?.classList.contains("chat-approval-command"),
+  ).toBe(true);
+  expect(
+    within(command.parentElement!).getByRole("button", {
+      name: "Copy command",
+    }),
+  ).toBeTruthy();
 });
 
 test("MOTION-14: the list is one Tab stop; arrows move between rows and to a row's actions", async () => {
@@ -6756,6 +6766,63 @@ test("reorders queued messages from their rows without sending them", async () =
   );
 });
 
+test("keeps Find and linked records keyboard accessible in the compact header", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Searchable Chat",
+        links: [
+          {
+            kind: "ticket",
+            id: "t14",
+            reference: "T-14",
+            title: "Show the remaining wait time",
+            status: "Todo",
+          },
+          { kind: "document", id: "d1", title: "Login hardening spec" },
+        ],
+      },
+      [reply("reply", "Search for this")],
+    ),
+  );
+
+  const user = userEvent.setup();
+  const actions = button("Chat actions");
+  actions.focus();
+  await user.keyboard("{Enter}");
+  const findAction = await screen.findByRole("menuitem", {
+    name: /Find in Chat/,
+  });
+  findAction.focus();
+  await user.keyboard("{Enter}");
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  await waitFor(() => expect(document.activeElement).toBe(find));
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(actions);
+
+  const strip = screen.getByRole("group", { name: "Linked records" });
+  expect(within(strip).getByRole("button", { name: /Open T-14/ })).toBeTruthy();
+  const more = within(strip).getByRole("button", {
+    name: "1 more linked record",
+  });
+  more.focus();
+  await user.keyboard("{Enter}");
+  const records = await screen.findByRole("dialog", { name: "Linked records" });
+  expect(
+    within(records).getByRole("button", {
+      name: /Open the Document Login hardening spec/,
+    }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(more);
+});
+
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat", activity: "working" }, [
@@ -7423,7 +7490,7 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
     /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
   );
   expect(chatsLayoutCss).toMatch(
-    /\.chat-list-group\s*\{[^}]*margin:\s*0 16px;/,
+    /\.chat-list-group\s*\{[^}]*margin:\s*0 8px 0 16px;/,
   );
 
   // Narrow (< 780px) stacks to single pane with ReturnCrumb.

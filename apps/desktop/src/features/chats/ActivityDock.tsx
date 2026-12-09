@@ -114,6 +114,34 @@ function AskerName({
   );
 }
 
+function CommandWell({
+  text,
+  id,
+  copy = true,
+}: {
+  text: string;
+  id?: string;
+  copy?: boolean;
+}) {
+  return (
+    <div className="chat-approval-command">
+      <pre
+        className="chat-out"
+        role="region"
+        aria-label="Command text"
+        tabIndex={0}
+      >
+        <code id={id}>{text}</code>
+      </pre>
+      {copy && (
+        <div className="chat-approval-copy">
+          <CopyButton size="icon-compact" text={text} label="Copy command" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Request({
   request,
   position,
@@ -241,15 +269,11 @@ function Request({
     <div className="chat-request-command">
       <Disclosure
         label="Command"
+        variant="caption"
         open={showCommand}
         onOpenChange={setShowCommand}
       >
-        {showCommand && (
-          <div className="chat-request-command-box">
-            <pre className="chat-out">{exact}</pre>
-            <CopyButton text={exact} label="Copy command" />
-          </div>
-        )}
+        {showCommand && <CommandWell text={exact} />}
       </Disclosure>
     </div>
   ) : null;
@@ -549,47 +573,29 @@ function Request({
                   <CodeSpans text={subject} />
                 </p>
               )}
-              <div className="chat-approval-feedback">
-                {request.reason && (
-                  <p
-                    id={reasonId}
-                    className={cn(
-                      "chat-request-reason text-xs",
-                      error && "invisible",
-                    )}
-                    aria-hidden={error ? true : undefined}
-                  >
-                    <CodeSpans text={request.reason} />
-                  </p>
-                )}
-                <div
-                  className={cn(!error && "invisible")}
-                  aria-hidden={!error ? true : undefined}
-                >
+              {error ? (
+                <div className="chat-approval-feedback">
                   <FailureState
                     size="inline"
                     label="Answer not sent"
                     detailsVariant="popover"
-                    failure={error ?? describeFailure("", "send your answer")}
+                    failure={error}
                     actions={<span>Pick again to retry.</span>}
                   />
                 </div>
-              </div>
+              ) : (
+                request.reason && (
+                  <p id={reasonId} className="chat-request-reason text-xs">
+                    <CodeSpans text={request.reason} />
+                  </p>
+                )
+              )}
               {command && (
-                <div className="chat-approval-command">
-                  <pre className="chat-out" id={commandId}>
-                    <code>{command}</code>
-                  </pre>
-                  {request.command && (
-                    <div className="chat-approval-copy">
-                      <CopyButton
-                        size="icon-compact"
-                        text={command}
-                        label="Copy command"
-                      />
-                    </div>
-                  )}
-                </div>
+                <CommandWell
+                  id={commandId}
+                  text={command}
+                  copy={Boolean(request.command)}
+                />
               )}
               {commandDisclosure}
               {useChoiceRows && choiceRows}

@@ -48,6 +48,13 @@
 .chat-pane > .detail-header {
   flex: none;
 }
+.ticket-list.chat-pane > .ui-pane-header:not([data-leading]) {
+  padding-inline: 16px 12px;
+}
+.ticket-list.chat-pane [data-chat-list-scope] {
+  gap: 6px;
+  padding-inline: 8px;
+}
 .chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
   padding-inline-start: 8px;
 }
@@ -71,7 +78,10 @@
      `hidden` in every engine, so say so: no scrollbar shows, and the reader
      cannot reach what a row paints past its end (its visually hidden words). */
   overflow-x: hidden;
-  overflow-y: auto;
+  overflow-y: scroll;
+}
+.chat-rows::-webkit-scrollbar {
+  width: 8px;
 }
 /* The row's ⋯ sits over the time on line 1 and shows on hover or focus. */
 .chat-row-item {
@@ -84,7 +94,7 @@
      it covers the time and never line 2 or the chip. */
   position: absolute;
   top: 6px;
-  right: 16px;
+  right: 8px;
 }
 /* Keyboard focus shows it (Right Arrow reaches it); a click that leaves focus
    on the open row does not, so the open row keeps its time (CH-05). */
@@ -100,9 +110,9 @@
   grid-template-rows: 20px 16px;
   row-gap: 4px;
   align-items: center;
-  width: calc(100% - 16px);
+  width: calc(100% - 8px);
   height: 56px;
-  margin: 0 8px;
+  margin-inline-start: 8px;
   padding: 8px;
   /* The row's visually hidden words are absolutely placed; clip them to it so
      they never add to the list's scroll width. */
@@ -275,6 +285,14 @@
 /* A pane under 640px takes the column's 16px gutter, and so does the header's
    first item: the mark's edge, or a leading control's glyph inside its 28px
    (icon button) or 12px (crumb) inset. */
+[data-slot="dropdown-menu-content"][data-chat-actions-panel] {
+  width: min(236px, var(--radix-dropdown-menu-content-available-width));
+  min-width: 0;
+  max-height: var(--radix-dropdown-menu-content-available-height);
+}
+.chat-pane > [data-chat-header] {
+  padding-inline: 16px 12px;
+}
 .chat-pane[data-width~="max-640"] > .detail-header {
   padding-left: 16px;
 }
@@ -298,23 +316,33 @@
     gap: 2px;
   }
 }
+.chat-pane > [data-chat-compact] > .detail-title-group > .chat-head-title {
+  flex: 1 1 0;
+  margin-left: 0;
+}
+
+.chat-pane > [data-chat-compact] [data-header-context][data-context] {
+  flex: none;
+  width: 28px;
+  padding-inline: 0;
+  justify-content: center;
+}
+
+.chat-pane
+  > [data-chat-compact]
+  [data-header-context][data-context]
+  > :not(:first-child) {
+  display: none;
+}
+
+.chat-pane
+  > [data-chat-compact]:has([data-slot="return-crumb"])
+  [data-chat-close] {
+  display: none;
+}
+
 @media (max-width: 280px) {
-  .chat-pane > .detail-header > .detail-title-group > .chat-head-title {
-    flex: 1 1 0;
-    margin-left: 0;
-  }
-
-  .chat-pane > .detail-header [data-header-context][data-context] {
-    flex: none;
-    width: 28px;
-    padding-inline: 0;
-    justify-content: center;
-  }
-
-  .chat-pane
-    > .detail-header
-    [data-header-context][data-context]
-    > :not(:first-child) {
+  [data-chat-actions-panel] [data-slot="dropdown-menu-shortcut"] {
     display: none;
   }
 
@@ -329,12 +357,6 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-
-  .chat-pane
-    > .detail-header:has([data-slot="return-crumb"])
-    [data-chat-close] {
-    display: none;
   }
 }
 .chat-context-ref,
@@ -1258,6 +1280,52 @@ button.web-source-pill {
 [data-chat-harness-picker] {
   max-width: var(--radix-popover-content-available-width);
 }
+[data-compact-harness-picker] {
+  max-width: var(--radix-popover-content-available-width);
+}
+
+[data-compact-harness-picker],
+[data-compact-harness-picker] .chat-picker {
+  overflow: hidden;
+}
+
+[data-compact-harness-picker] .chat-picker-body {
+  overflow: hidden auto;
+}
+
+[data-compact-harness-picker] .chat-picker-models {
+  flex: none;
+  overflow-y: visible;
+}
+
+[data-compact-harness-picker]
+  .chat-picker-head
+  [role="tablist"]:not([data-variant="plain"]) {
+  grid-auto-flow: row;
+  height: auto;
+}
+
+[data-compact-harness-picker] .chat-picker-head [role="tab"] {
+  min-height: 28px;
+  height: auto;
+  justify-content: flex-start;
+}
+
+[data-compact-harness-picker] .chat-picker-harness-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-compact-harness-picker] .harness-cmd-box {
+  flex-wrap: wrap;
+}
+
+[data-compact-harness-picker] .harness-cmd-box > code {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .chat-picker-body {
   display: flex;
   flex: 0 1 auto;
@@ -1468,9 +1536,6 @@ button.web-source-pill {
 [data-compact-approval] > .chat-approval-content {
   padding-block-start: 0;
 }
-[data-compact-approval] .chat-approval-feedback > .invisible {
-  display: none;
-}
 [data-compact-approval][inert] > .chat-subagent-foot {
   display: none;
 }
@@ -1505,16 +1570,8 @@ button.web-source-pill {
   max-width: 64ch;
   margin-top: 8px;
 }
-/* The reason and recovery share one slot, sized for either at each width. */
 .chat-approval-feedback {
-  display: grid;
   margin-top: 8px;
-}
-.chat-approval-feedback > * {
-  grid-area: 1 / 1;
-}
-[data-request="approval"] .chat-approval-feedback .chat-request-reason {
-  margin-top: 0;
 }
 .chat-request-head {
   display: flex;
@@ -1627,16 +1684,8 @@ button.web-source-pill {
 .chat-request-command {
   margin-top: 8px;
 }
-.chat-request-command-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-}
-.chat-request-command-box > .chat-out {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
+.chat-request-command .ui-disclosure-body {
+  padding-inline-start: 0;
 }
 .chat-request-error {
   margin-top: 8px;
@@ -1800,8 +1849,7 @@ button.web-source-pill {
   position: relative;
   z-index: 1;
   flex: none;
-  padding: 6px calc(var(--chat-gutter) + var(--chat-track)) 6px
-    var(--chat-gutter);
+  padding-inline: 12px;
 }
 /* Once the transcript is scrolled under the strip, its edge shows (CH-10). */
 .chat-linked > div {
@@ -1812,27 +1860,13 @@ button.web-source-pill {
   max-width: var(--chat-column);
   margin: 0 auto;
 }
-/* S2 (T-UB711): One line of chips in narrow <= 560px mode; chips shrink cleanly
-   before sibling "N more" with no negative margin overlap. */
-.chat-linked-line {
-  display: flex;
+.chat-linked > div > .chat-chip {
   flex: 0 1 auto;
-  flex-wrap: wrap;
-  gap: 6px;
   min-width: 0;
-  height: 36px;
-  margin: 0;
-  padding: 4px;
-  overflow: hidden;
 }
 .chat-linked > div > button {
   flex: none;
   white-space: nowrap;
-}
-.chat-linked-line > .chat-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: min(280px, 100%);
 }
 .chat-linked-all {
   display: flex;
@@ -1931,7 +1965,7 @@ button.web-source-pill {
   flex-direction: column;
 }
 .chat-pop > * {
-  padding: 12px 16px;
+  padding: 8px 16px;
 }
 .chat-pop section {
   display: flex;
@@ -1944,14 +1978,18 @@ button.web-source-pill {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  margin: -6px -6px 0 0;
+  min-height: 30px;
+}
+.chat-pop-title > .chat-pop-line > svg {
+  width: 14px;
+  height: 14px;
 }
 .chat-pop-branch {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  margin-top: 4px;
+  min-height: 30px;
 }
 .chat-pop-branch > svg {
   flex: none;
@@ -2005,6 +2043,7 @@ button.web-source-pill {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  min-height: 30px;
 }
 /* The status word keeps its line while it checks, so nothing moves. */
 .chat-pop-status {
@@ -2224,11 +2263,11 @@ button.web-source-pill {
   align-items: center;
   gap: 0 6px;
   /* 16px inset matches row icons and 16px-inset group dividers. */
-  margin: 0 16px;
+  margin: 0 8px 0 16px;
   padding: 10px 0 6px;
 }
 .chat-list-group:not(:first-child) {
-  padding-top: 12px;
+  padding-top: 18px;
 }
 .chat-list-group:not(:first-child)::before {
   content: "";
@@ -3159,8 +3198,24 @@ button.web-source-pill {
   margin-top: 2px;
 }
 /* A single task's long title gives way before its clock. */
-.chat-task-pill .chat-plan-pill-count.chat-task-name {
+.chat-task-pill .chat-plan-pill-count.chat-task-name,
+.chat-task-pill .chat-task-summary {
   flex: 0 1 auto;
+  min-width: 0;
+}
+.chat-task-summary > [data-slot="crossfade"] {
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-task-summary > [data-slot="crossfade"] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 360px) {
+  .chat-tray-whisper:has(.chat-task-pill) > .chat-whisper-sep {
+    display: none;
+  }
 }
 
 .worktree-chip {
@@ -3223,7 +3278,6 @@ button.web-source-pill {
 .chat-pop-linked {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 .chat-pop-linked-head {
   display: flex;
@@ -3231,11 +3285,11 @@ button.web-source-pill {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  min-height: 30px;
 }
 .chat-pop-linked-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3244,9 +3298,11 @@ button.web-source-pill {
   display: flex;
   max-width: none;
   width: 100%;
+  height: 30px;
 }
 .chat-pop-linked-list .chat-chip > button:first-child {
   flex: 1 1 auto;
+  padding-inline: 0 8px;
 }
 .chat-pop-linked-list .chat-chip > button[data-chat-link-remove] {
   position: static;

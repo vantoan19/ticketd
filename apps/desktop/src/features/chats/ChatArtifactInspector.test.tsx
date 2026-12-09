@@ -1156,7 +1156,21 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
 
   await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
   const input =
-    await within(gitBar).findByLabelText<HTMLTextAreaElement>("Commit message");
+    await within(inspector).findByLabelText<HTMLTextAreaElement>(
+      "Commit message",
+    );
+  const fileSwitcher = within(inspector).getByRole("group", {
+    name: "Changed files",
+  });
+  expect(
+    fileSwitcher.compareDocumentPosition(input) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    within(fileSwitcher)
+      .getByRole("button", { name: "storage.rs" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
   input.focus();
   expect(document.activeElement).toBe(input);
   expect(input.disabled).toBe(false);
@@ -1167,7 +1181,7 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
   // Pressing Escape inside .git-commit-drawer closes ONLY the drawer and preserves the draft.
   fireEvent.keyDown(input, { key: "Escape" });
   await waitFor(() => {
-    expect(within(gitBar).queryByLabelText("Commit message")).toBeNull();
+    expect(within(inspector).queryByLabelText("Commit message")).toBeNull();
   });
   expect(
     screen.getByRole("complementary", { name: "Artifact inspector" }),
@@ -1175,10 +1189,11 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
 
   await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
   expect(
-    within(gitBar).getByLabelText<HTMLTextAreaElement>("Commit message").value,
+    within(inspector).getByLabelText<HTMLTextAreaElement>("Commit message")
+      .value,
   ).toBe("fix: guard wal shutdown");
 
-  await user.click(within(gitBar).getByRole("button", { name: "Commit" }));
+  await user.click(within(inspector).getByRole("button", { name: "Commit" }));
   await waitFor(() => {
     expect(commitSpy).toHaveBeenCalledWith(
       "chat-insp",
@@ -1486,10 +1501,12 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
   const gitBar = inspector.querySelector(".git-inspect-bar") as HTMLElement;
   await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
   const input =
-    await within(gitBar).findByLabelText<HTMLTextAreaElement>("Commit message");
+    await within(inspector).findByLabelText<HTMLTextAreaElement>(
+      "Commit message",
+    );
   input.focus();
   await user.keyboard("feat: refresh diff on commit");
-  await user.click(within(gitBar).getByRole("button", { name: "Commit" }));
+  await user.click(within(inspector).getByRole("button", { name: "Commit" }));
 
   await waitFor(() => {
     expect(fileDiffSpy.mock.calls.length).toBeGreaterThan(initialDiffCalls);

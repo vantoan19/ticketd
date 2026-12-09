@@ -58,6 +58,7 @@ import {
   type Setting,
 } from "@/features/chats/composer-settings";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import {
   effortsOf,
   modelOf,
@@ -201,6 +202,14 @@ function shortList(
  * nothing moves under the pointer. A Chat keeps its harness: only its tab
  * shows. Cmd/Ctrl+Shift+M opens it.
  */
+
+// Short windows need the space on both sides of the composer trigger.
+const compactHarnessAnchor = {
+  current: {
+    getBoundingClientRect: () => new DOMRect(window.innerWidth / 2, 0, 0, 0),
+  },
+};
+
 export function HarnessPicker({
   harnesses,
   harnessId,
@@ -264,6 +273,7 @@ export function HarnessPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
+  const compact = useCompactChatPicker();
   const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
     null,
   );
@@ -289,14 +299,14 @@ export function HarnessPicker({
   // The current model is in view when the list opens (CH-18).
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || compact) return;
     const frame = requestAnimationFrame(() =>
       body.current
         ?.querySelector<HTMLElement>('.chat-picker-model[data-state="checked"]')
         ?.scrollIntoView?.({ block: "nearest" }),
     );
     return () => cancelAnimationFrame(frame);
-  }, [open, viewed]);
+  }, [compact, open, viewed]);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
@@ -352,13 +362,12 @@ export function HarnessPicker({
     setViewed(id);
     if (!locked) onHarness?.(id);
   };
-  // Left and Right move between harnesses, and choose the one they land on.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((item) => item.id === tab?.id);
     const next =
-      event.key === "ArrowRight"
+      event.key === (compact ? "ArrowDown" : "ArrowRight")
         ? (index + 1) % tabs.length
-        : event.key === "ArrowLeft"
+        : event.key === (compact ? "ArrowUp" : "ArrowLeft")
           ? (index - 1 + tabs.length) % tabs.length
           : event.key === "Home"
             ? 0
@@ -376,8 +385,12 @@ export function HarnessPicker({
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      {open && composerForm && (
-        <PopoverAnchor virtualRef={{ current: composerForm }} />
+      {open && (compact || composerForm) && (
+        <PopoverAnchor
+          virtualRef={
+            compact ? compactHarnessAnchor : { current: composerForm }
+          }
+        />
       )}
       <Tooltip
         shortcut={shortcutLabel("chat-model")}
@@ -433,13 +446,15 @@ export function HarnessPicker({
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent
-        align="start"
-        alignOffset={locked ? 0 : 4}
-        side={locked ? "top" : "bottom"}
-        sideOffset={locked ? 8 : 12}
+        align={compact ? "center" : "start"}
+        alignOffset={compact || locked ? 0 : 4}
+        side={locked && !compact ? "top" : "bottom"}
+        sideOffset={compact || locked ? 8 : 12}
+        {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant="form-footer"
         className={locked ? "w-80" : "w-89"}
         data-chat-harness-picker={locked ? undefined : ""}
+        data-compact-harness-picker={compact ? "" : undefined}
         aria-label="Harness and model"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -453,6 +468,7 @@ export function HarnessPicker({
               plain={tabs.length === 1}
               className="w-full shrink-0"
               aria-label="Harness"
+              aria-orientation={compact ? "vertical" : undefined}
               onKeyDown={onTabKey}
             >
               {tabs.map((item) => (

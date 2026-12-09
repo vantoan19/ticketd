@@ -16,6 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import type {
   NewWorktree,
   WorktreeBranchChoices,
@@ -132,6 +133,7 @@ export function WorktreeOptions({
   onOptions: (options: NewWorktree) => void;
 }) {
   const branchName = useId();
+  const compact = useCompactChatPicker();
   const [choosingRef, setChoosingRef] = useState(false);
   const branchFrom = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
@@ -175,8 +177,10 @@ export function WorktreeOptions({
       </Tooltip>
       <PopoverContent
         align="start"
+        side={compact ? "top" : "bottom"}
+        {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant={choosingRef ? "list" : "form"}
-        className="w-72"
+        className={compact && !choosingRef ? "w-72 p-2" : "w-72"}
         aria-label={choosingRef ? "Branch from" : "Worktree options"}
         onEscapeKeyDown={(event) => {
           if (event.isComposing || event.keyCode === 229) {
@@ -209,8 +213,8 @@ export function WorktreeOptions({
             />
           </>
         ) : (
-          <FieldGroup>
-            <Field>
+          <FieldGroup className={compact ? "gap-3" : undefined}>
+            <Field className={compact ? "gap-1" : undefined}>
               <span className="text-sm font-medium">Branch from</span>
               <Button
                 ref={branchFrom}
@@ -229,7 +233,7 @@ export function WorktreeOptions({
                 <ChevronDown data-icon="inline-end" aria-hidden />
               </Button>
             </Field>
-            <Field>
+            <Field className={compact ? "gap-1" : undefined}>
               <FieldLabel htmlFor={branchName}>Branch name</FieldLabel>
               <Input
                 id={branchName}

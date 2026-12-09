@@ -409,8 +409,8 @@ function useNarrowLinksViewport(): boolean {
 }
 
 /**
- * The Chat's linked records on one line; what does not fit folds into
- * "N more", which lists them all. With no links there is no row: the Chat
+ * The first linked record and the number of additional links on one line.
+ * The count opens the full list. With no links there is no row: the Chat
  * actions menu links one.
  */
 function LinkedRecords({
@@ -424,24 +424,8 @@ function LinkedRecords({
   onFailure: (failure: ChatFailureNotice | null) => void;
 }) {
   const client = useChatClient();
-  const line = useRef<HTMLDivElement>(null);
-  const [hidden, setHidden] = useState(0);
-  const links = chat.links;
-  // Chips that wrapped below the first line are clipped; count them.
-  useLayoutEffect(() => {
-    const element = line.current;
-    if (!element) return;
-    const measure = () => {
-      const chips = [...element.children] as HTMLElement[];
-      const top = chips[0]?.offsetTop ?? 0;
-      setHidden(chips.filter((chip) => chip.offsetTop > top).length);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [links]);
+  const [firstLink] = chat.links;
+  const additionalCount = chat.links.length - 1;
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure(null),
@@ -456,33 +440,32 @@ function LinkedRecords({
     settle(`link ${record.title}`, () =>
       client.addLink(chat.id, { kind: record.kind, id: record.id }),
     );
-  if (links.length === 0) return null;
+  if (!firstLink) return null;
   return (
     <div className="chat-linked" data-scrolled={scrolled ? "" : undefined}>
       <div role="group" aria-label="Linked records">
-        <div ref={line} className="chat-linked-line">
-          {links.map((record) => (
-            <RecordChip
-              key={`${record.kind}:${record.id}`}
-              record={record}
-              backLabel={`Back to ${chat.title}`}
-              chatTitle={chat.title}
-              onRemove={() => remove(record)}
-            />
-          ))}
-        </div>
-        {hidden > 0 && (
+        <RecordChip
+          record={firstLink}
+          backLabel={`Back to ${chat.title}`}
+          chatTitle={chat.title}
+          onRemove={() => remove(firstLink)}
+        />
+        {additionalCount > 0 && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="xs">
-                {hidden} more
+              <Button
+                aria-label={`${additionalCount} more linked ${additionalCount === 1 ? "record" : "records"}`}
+                variant="ghost"
+                size="compact-caption"
+              >
+                +{additionalCount}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" aria-label="Linked records">
               <div className="chat-linked-all">
                 <h3>Linked records</h3>
                 <ul>
-                  {links.map((record) => (
+                  {chat.links.map((record) => (
                     <li key={`${record.kind}:${record.id}`}>
                       <RecordChip
                         record={record}
@@ -497,7 +480,10 @@ function LinkedRecords({
             </PopoverContent>
           </Popover>
         )}
-        <LinkPicker linked={links} onPick={add} />
+        <span className="chat-linked-separator" aria-hidden>
+          ·
+        </span>
+        <LinkPicker linked={chat.links} onPick={add} withLabel />
       </div>
     </div>
   );
@@ -2052,6 +2038,8 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
+  const compactHeader = showLinkedStrip && !view;
+  const findInActions = compactHeader && chat && chat.retention !== "trashed";
   const searchButton = useRef<HTMLButtonElement>(null);
   const main = useMemo(() => {
     if (!chat || !items) return undefined;
@@ -2071,7 +2059,13 @@ export function ChatDetail({
   const searchClosedAt = useRef(-Infinity);
   const closeFind = () => {
     searchClosedAt.current = performance.now();
-    find.close(searchButton.current);
+    find.close(
+      searchButton.current ??
+        layout.current?.querySelector<HTMLButtonElement>(
+          "[data-chat-actions]",
+        ) ??
+        null,
+    );
   };
   const drop = useChatFileDrop(
     layout,
@@ -2257,7 +2251,11 @@ export function ChatDetail({
       data-expanded={expanded ? "" : undefined}
       inert={maximized || undefined}
     >
-      <div className="detail-header">
+      <div
+        className="detail-header"
+        data-chat-header=""
+        data-chat-compact={compactHeader ? "" : undefined}
+      >
         <div className="detail-title-group">
           {view ? (
             <ChatBreadcrumbs
@@ -2313,7 +2311,7 @@ export function ChatDetail({
               compact={showLinkedStrip}
             />
           )}
-          {snapshot && (
+          {snapshot && !findInActions && (
             <IconButton
               ref={searchButton}
               label="Find in Chat"
@@ -2355,6 +2353,7 @@ export function ChatDetail({
                 label="Chat actions"
                 onResult={setFailure}
                 onLink={() => setLinking(true)}
+                {...(findInActions && canFind && { onFind: find.open })}
               />
               <LinkPicker
                 linked={chat.links}
@@ -2389,12 +2388,16 @@ export function ChatDetail({
                 ref={sidebarToggle}
                 data-details-toggle=""
                 variant={
-                  panelOpen || !(toggleSignal || agents?.length)
+                  compactHeader ||
+                  panelOpen ||
+                  !(toggleSignal || agents?.length)
                     ? "ghost"
                     : "outline"
                 }
                 size={
-                  panelOpen || !(toggleSignal || agents?.length)
+                  compactHeader ||
+                  panelOpen ||
+                  !(toggleSignal || agents?.length)
                     ? "icon-sm"
                     : "compact"
                 }
@@ -2423,27 +2426,31 @@ export function ChatDetail({
                   else setSidebarPreference(!detailsOpen);
                 }}
               >
-                {toggleSignal?.signal === "working" && !anyNeedsAttention && (
-                  <LoaderCircle className="chat-spin" aria-hidden />
-                )}
+                {toggleSignal?.signal === "working" &&
+                  !anyNeedsAttention &&
+                  !compactHeader && (
+                    <LoaderCircle className="chat-spin" aria-hidden />
+                  )}
                 {toggleSignal?.signal === "monitoring" &&
                   !anyNeedsAttention && (
                     <StatusDot tone="monitoring" size={8} />
                   )}
                 {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
                 <PanelRight aria-hidden />
-                {Boolean(toggleSignal || agents?.length) && !panelOpen && (
-                  <span
-                    data-details-count=""
-                    className={cn(
-                      "text-xs tabular-nums",
-                      toggleSignal && "font-mono",
-                    )}
-                    aria-hidden
-                  >
-                    {toggleSignal?.count ?? agents?.length}
-                  </span>
-                )}
+                {!compactHeader &&
+                  Boolean(toggleSignal || agents?.length) &&
+                  !panelOpen && (
+                    <span
+                      data-details-count=""
+                      className={cn(
+                        "text-xs tabular-nums",
+                        toggleSignal && "font-mono",
+                      )}
+                      aria-hidden
+                    >
+                      {toggleSignal?.count ?? agents?.length}
+                    </span>
+                  )}
               </Button>
             </Tooltip>
           )}

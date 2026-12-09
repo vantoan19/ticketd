@@ -19,6 +19,10 @@
   list-style: none;
 }
 
+.chat-pane .rich-media-grid {
+  gap: 12px;
+}
+
 .rich-media-grid > li {
   display: flex;
   min-width: 0;
@@ -54,6 +58,17 @@
   height: 100%;
   object-fit: cover;
   object-position: top;
+}
+
+.chat-pane .media-thumb-stage {
+  height: 120px;
+  aspect-ratio: auto;
+  padding: 8px 12px;
+}
+
+.chat-pane .rich-media-thumb {
+  object-fit: contain;
+  object-position: center;
 }
 
 .rich-media-pdf-still {

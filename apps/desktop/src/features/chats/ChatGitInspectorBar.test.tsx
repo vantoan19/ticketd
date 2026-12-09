@@ -9,27 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
-import { ChatClientContext, type ChangedFile } from "@/features/chats/client";
+import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
-
-const sampleFiles: ChangedFile[] = [
-  {
-    path: "src/chat_git.rs",
-    open_path: "/repo/ticketd/src/chat_git.rs",
-    kind: "modified",
-    confirmed: true,
-    added_lines: 14,
-    removed_lines: 3,
-  },
-  {
-    path: "src/lib.rs",
-    open_path: "/repo/ticketd/src/lib.rs",
-    kind: "modified",
-    confirmed: true,
-    added_lines: 4,
-    removed_lines: 2,
-  },
-];
 
 function gitChat(id = "c-git") {
   return chatState({
@@ -58,7 +39,7 @@ describe("ChatGitInspectorBar", () => {
     });
     const { container } = render(
       <ChatClientContext.Provider value={client}>
-        <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+        <ChatGitInspectorBar chat={chat} />
       </ChatClientContext.Provider>,
     );
     await waitFor(() => {
@@ -95,7 +76,7 @@ describe("ChatGitInspectorBar", () => {
             if (event.key === "Escape") onParentEscape();
           }}
         >
-          <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+          <ChatGitInspectorBar chat={chat} />
         </div>
       </ChatClientContext.Provider>,
     );
@@ -161,7 +142,7 @@ describe("ChatGitInspectorBar", () => {
 
     render(
       <ChatClientContext.Provider value={client}>
-        <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+        <ChatGitInspectorBar chat={chat} />
       </ChatClientContext.Provider>,
     );
 
@@ -210,7 +191,7 @@ describe("ChatGitInspectorBar", () => {
 
     render(
       <ChatClientContext.Provider value={client}>
-        <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+        <ChatGitInspectorBar chat={chat} />
       </ChatClientContext.Provider>,
     );
 
@@ -250,7 +231,7 @@ describe("ChatGitInspectorBar", () => {
 
     render(
       <ChatClientContext.Provider value={client}>
-        <ChatGitInspectorBar chat={chat} files={[]} />
+        <ChatGitInspectorBar chat={chat} />
       </ChatClientContext.Provider>,
     );
 
@@ -291,7 +272,7 @@ describe("ChatGitInspectorBar", () => {
 
     render(
       <ChatClientContext.Provider value={client}>
-        <ChatGitInspectorBar chat={chat} files={sampleFiles} />
+        <ChatGitInspectorBar chat={chat} />
       </ChatClientContext.Provider>,
     );
 

@@ -10,6 +10,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Search,
   Trash2,
 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -22,6 +23,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -29,6 +31,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { useChatClient, type Retention } from "@/features/chats/client";
 import { validateChatTitle } from "./chat-title";
 import { chatFailure, type ChatFailureNotice } from "./failure";
@@ -64,12 +67,14 @@ export function ChatActionsMenu({
   onCloseAutoFocus,
   onResult,
   onLink,
+  onFind,
   rowAction = false,
 }: {
   rowAction?: boolean;
   chat: ActionTarget;
   /** Where the menu can link a record: the Chat header, whose Chat may have no chip row. */
   onLink?: () => void;
+  onFind?: () => void;
   /** "Actions for {title}" in rows, "Chat actions" in the header. */
   label: string;
   open?: boolean;
@@ -99,6 +104,7 @@ export function ChatActionsMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   // Focus stays with the picker or dialog when it opens from this menu.
   const movingFocus = useRef(false);
+  const findAfterClose = useRef(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [saving, setSaving] = useState(false);
@@ -131,19 +137,43 @@ export function ChatActionsMenu({
         <IconButton
           ref={trigger}
           label={label}
+          data-chat-actions={!rowAction ? "" : undefined}
           size={rowAction ? "icon-row-action" : "icon-sm"}
         >
           <Ellipsis aria-hidden />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        data-chat-actions-panel={!rowAction ? "" : undefined}
         align="end"
         onCloseAutoFocus={(event) => {
-          if (movingFocus.current) event.preventDefault();
+          if (findAfterClose.current) {
+            findAfterClose.current = false;
+            event.preventDefault();
+            trigger.current?.focus({ preventScroll: true });
+            onFind?.();
+          } else if (movingFocus.current) event.preventDefault();
           else onCloseAutoFocus?.(event);
           movingFocus.current = false;
         }}
       >
+        {onFind && (
+          <>
+            <DropdownMenuItem
+              aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
+              onSelect={() => {
+                findAfterClose.current = true;
+              }}
+            >
+              <Search aria-hidden />
+              Find in Chat
+              <DropdownMenuShortcut>
+                {shortcutLabel("chat-find")}
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {!rowAction && (
           <>
             <DropdownMenuGroup>

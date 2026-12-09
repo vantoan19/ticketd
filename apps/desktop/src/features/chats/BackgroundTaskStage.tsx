@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { StatusDot } from "@/components/ui/status-dot";
 import { useCopy } from "@/components/ui/use-copy";
 import {
   describeFailure,
@@ -51,6 +52,9 @@ function Meta({ task, owner }: { task: BackgroundTask; owner: string }) {
         className="task-log-state"
         data-outcome={isOutcome(task) ? "" : undefined}
       >
+        {task.state === "running" && isPersistent(task) && (
+          <StatusDot tone="monitoring" size={6} />
+        )}
         {taskState(task)}
       </span>
       {task.exit_code != null &&
@@ -198,8 +202,8 @@ function TaskLog({
           {task.stoppable && (
             <Button
               type="button"
-              variant="outline"
-              size="compact"
+              variant="ghost-destructive"
+              size="compact-caption"
               aria-label="Stop task"
               disabled={stopping && running}
               onClick={stop}
@@ -214,21 +218,6 @@ function TaskLog({
           )}
         </div>
         <Meta task={task} owner={owner} />
-        {command && (
-          <pre className="task-log-cmd">
-            <span className="task-log-prompt" aria-hidden>
-              $
-            </span>
-            {command}
-            <IconButton
-              label="Copy command"
-              size="icon-row-action"
-              onClick={() => void copy("Command", command)}
-            >
-              <Copy aria-hidden />
-            </IconButton>
-          </pre>
-        )}
         {running && !task.stoppable && !isPersistent(task) && (
           <p className="task-log-note">
             <Info size={12} aria-hidden />
@@ -273,6 +262,7 @@ function TaskLog({
             type="button"
             variant="ghost"
             size="compact-caption"
+            aria-label="Wrap"
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
           >
@@ -283,6 +273,7 @@ function TaskLog({
             type="button"
             variant="ghost"
             size="compact-caption"
+            aria-label="Copy output"
             onClick={() => void copy("Output", text)}
           >
             {copied === "Output" ? <Check aria-hidden /> : <Copy aria-hidden />}
@@ -290,28 +281,45 @@ function TaskLog({
           </Button>
         </div>
       </div>
-      {failure ? (
-        <FailureState failure={failure} onRetry={retry} />
-      ) : (
-        <pre
-          ref={view}
-          className="task-log-out"
-          data-wrap={wrap ? "" : undefined}
-          role="region"
-          aria-label="Output"
-          tabIndex={0}
-          onScroll={onScroll}
-          onKeyDown={(event) => {
-            if (event.key === "End") setFollowing(true);
-          }}
-        >
-          {text}
-          {!text && !running && (
-            <span className="task-log-empty">No output.</span>
-          )}
-          {running && <span className="task-log-caret" aria-hidden />}
-        </pre>
-      )}
+      <div className="task-log-terminal">
+        {command && (
+          <pre className="task-log-cmd">
+            <span className="task-log-prompt" aria-hidden>
+              $
+            </span>
+            {command}
+            <IconButton
+              label="Copy command"
+              size="icon-row-action"
+              onClick={() => void copy("Command", command)}
+            >
+              <Copy aria-hidden />
+            </IconButton>
+          </pre>
+        )}
+        {failure ? (
+          <FailureState failure={failure} onRetry={retry} />
+        ) : (
+          <pre
+            ref={view}
+            className="task-log-out"
+            data-wrap={wrap ? "" : undefined}
+            role="region"
+            aria-label="Output"
+            tabIndex={0}
+            onScroll={onScroll}
+            onKeyDown={(event) => {
+              if (event.key === "End") setFollowing(true);
+            }}
+          >
+            {text}
+            {!text && !running && (
+              <span className="task-log-empty">No output.</span>
+            )}
+            {running && <span className="task-log-caret" aria-hidden />}
+          </pre>
+        )}
+      </div>
       {(source || copyError) && (
         <div className="task-log-foot">
           {source && <span>{source}</span>}

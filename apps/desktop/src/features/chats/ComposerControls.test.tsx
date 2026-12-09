@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   ComposerControls,
   HarnessPicker,
@@ -254,68 +254,90 @@ test("PermissionPicker gives every permission mode a leading icon and marks the 
   expect(onChange).toHaveBeenCalledWith("permission", "full");
 });
 
-test("T-UB713: unready harness tab shows a persistent 6px warning dot without clipped status prose", () => {
-  render(
-    <HarnessPicker
-      harnesses={[
-        { id: "claude-code", name: "Claude Code", ready: true },
-        {
-          id: "codex",
-          name: "Codex",
-          ready: false,
-          word: "Not signed in",
-        },
-        {
-          id: "opencode",
-          name: "OpenCode",
-          ready: true,
-        },
-      ]}
-      harnessId="claude-code"
-      locked={false}
-      models={[]}
-      model={null}
-      efforts={[]}
-      effort={null}
-      onModel={() => {}}
-      onEffort={() => {}}
-      onHarness={() => {}}
-      notice={(id) => <div role="status">Sign in required for {id}</div>}
-      changeable
-      inputRef={createRef<HTMLTextAreaElement>()}
-    />,
-  );
+test.each([false, true])(
+  "an unready harness shows its warning dot and can be selected at either picker size (compact=%s)",
+  (compact) => {
+    const matchMedia = window.matchMedia.bind(window);
+    const media = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) => ({
+        ...matchMedia(query),
+        matches: compact && query.includes("max-height: 500px"),
+      }));
+    onTestFinished(() => {
+      media.mockRestore();
+    });
+    render(
+      <HarnessPicker
+        harnesses={[
+          { id: "claude-code", name: "Claude Code", ready: true },
+          {
+            id: "codex",
+            name: "Codex",
+            ready: false,
+            word: "Not signed in",
+          },
+          {
+            id: "opencode",
+            name: "OpenCode",
+            ready: true,
+          },
+        ]}
+        harnessId="claude-code"
+        locked={false}
+        models={[]}
+        model={null}
+        efforts={[]}
+        effort={null}
+        onModel={() => {}}
+        onEffort={() => {}}
+        onHarness={() => {}}
+        notice={(id) => <div role="status">Sign in required for {id}</div>}
+        changeable
+        inputRef={createRef<HTMLTextAreaElement>()}
+      />,
+    );
 
-  fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
-  const tabs = screen.getByRole("tablist", { name: "Harness" });
-  const claudeTab = within(tabs).getByRole("tab", { name: "Claude Code" });
-  const codexTab = within(tabs).getByRole("tab", {
-    name: /Codex.*Not signed in/,
-  });
+    fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+    const tabs = screen.getByRole("tablist", { name: "Harness" });
+    const claudeTab = within(tabs).getByRole("tab", { name: "Claude Code" });
+    const codexTab = within(tabs).getByRole("tab", {
+      name: /Codex.*Not signed in/,
+    });
 
-  expect(codexTab.querySelector("small")).toBeNull();
-  const srText = codexTab.querySelector(".sr-only");
-  expect(srText?.textContent).toContain("Not signed in");
+    expect(codexTab.querySelector("small")).toBeNull();
+    const srText = codexTab.querySelector(".sr-only");
+    expect(srText?.textContent).toContain("Not signed in");
 
-  const dot = codexTab.querySelector(
-    '[data-slot="status-dot"][data-tone="attention"]',
-  ) as HTMLElement | null;
-  expect(dot).not.toBeNull();
-  expect(dot?.getAttribute("aria-hidden")).toBe("true");
-  expect(dot?.style.width).toBe("6px");
-  expect(dot?.style.height).toBe("6px");
+    const dot = codexTab.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ) as HTMLElement | null;
+    expect(dot).not.toBeNull();
+    expect(dot?.getAttribute("aria-hidden")).toBe("true");
+    expect(dot?.style.width).toBe("6px");
+    expect(dot?.style.height).toBe("6px");
 
-  expect(
-    claudeTab.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).toBeNull();
+    expect(
+      claudeTab.querySelector(
+        '[data-slot="status-dot"][data-tone="attention"]',
+      ),
+    ).toBeNull();
 
-  fireEvent.click(codexTab);
-  expect(screen.getByRole("tabpanel").textContent).toContain(
-    "Sign in required for codex",
-  );
-  const dialog = screen.getByRole("dialog", { name: "Harness and model" });
-  expect(dialog.getAttribute("data-variant")).toBe("form-footer");
-});
+    if (compact) {
+      expect(tabs.getAttribute("aria-orientation")).toBe("vertical");
+      claudeTab.focus();
+      fireEvent.keyDown(claudeTab, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(codexTab);
+    } else {
+      fireEvent.click(codexTab);
+    }
+    expect(screen.getByRole("tabpanel").textContent).toContain(
+      "Sign in required for codex",
+    );
+    const dialog = screen.getByRole("dialog", { name: "Harness and model" });
+    expect(dialog.getAttribute("data-variant")).toBe("form-footer");
+  },
+);
 
 test("ProblemNotice renders .harness-cmd-box when flat with a command and omits duplicate leading Copy command", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);

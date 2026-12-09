@@ -592,7 +592,7 @@ export function NewChat({
     : (pendingCreate?.failure ?? failure?.failure);
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
-      <div className="detail-header">
+      <div className="detail-header" data-chat-header="">
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>

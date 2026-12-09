@@ -674,7 +674,7 @@ export function ChatsView({
         titleControl={(title) => (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm">
+              <Button data-chat-list-scope="" variant="ghost" size="compact">
                 <span className="truncate">{title}</span>
                 <ChevronDown aria-hidden />
               </Button>

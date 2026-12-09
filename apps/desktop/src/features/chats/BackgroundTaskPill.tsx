@@ -237,7 +237,10 @@ export function BackgroundTaskPill({
             {renderMark()}
             <ChevronUp className="chat-chevron" />
           </span>
-          <span className="chat-plan-pill-count" aria-live="polite">
+          <span
+            className="chat-plan-pill-count chat-task-summary"
+            aria-live="polite"
+          >
             <CrossfadeText>{kindCounts(live)}</CrossfadeText>
           </span>
         </button>
