@@ -235,19 +235,21 @@
   white-space: nowrap;
 }
 @media (pointer: fine) {
-  .ticket-header.detail-header.ui-pane-header {
+  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
+  :where(.ticket-workspace.narrow-detail, .chat-beside[data-beside="stacked"])
+    .detail-header.ui-pane-header {
     border-block-end: 1px solid var(--hairline);
     box-shadow: none;
   }
 }
-.ticket-header .detail-title-group > .detail-reference {
+.detail-header.ui-pane-header .detail-title-group > .detail-reference {
   color: var(--foreground);
   font-weight: 500;
 }
-.ticket-header .list-position {
+.detail-header.ui-pane-header .list-position {
   border-radius: var(--radius-card);
 }
-.ticket-header .list-position-text {
+.detail-header.ui-pane-header .list-position-text {
   color: var(--disabled-foreground);
   font-family: var(--font-mono);
   line-height: 18px;

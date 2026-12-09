@@ -283,9 +283,11 @@ export function TicketHeader({
         title={selected ?? "Ticket details"}
         hideTitle
         variant="ticket"
-        className="ticket-header"
         leading={
-          <div className="detail-title-group">
+          <div
+            className="detail-title-group"
+            data-ticket-standalone={expanded || peek || undefined}
+          >
             {selected && <ShellLeading navOnly />}
 
             {selected && peek && (
@@ -322,12 +324,13 @@ export function TicketHeader({
               {selected ?? "Ticket details"}
             </h2>
             {selected && (
-              <CopyButton
-                className="ticket-header-copy"
-                label="Copy reference"
-                text={selected}
-                shortcutId="ticket-copy-reference"
-              />
+              <span data-ticket-reference-copy="">
+                <CopyButton
+                  label="Copy reference"
+                  text={selected}
+                  shortcutId="ticket-copy-reference"
+                />
+              </span>
             )}
             {scrolled && ticket && !compact && (
               <Tooltip content={ticket.title} overflowOnly>

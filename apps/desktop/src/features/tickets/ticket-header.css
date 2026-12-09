@@ -1,31 +1,41 @@
-.ticket-header .detail-title-group {
+.detail-header.ui-pane-header > .detail-title-group {
   height: 100%;
 }
 @media (pointer: fine) {
-  .ticket-header.detail-header.ui-pane-header {
-    height: 46px;
+  .detail-header.ui-pane-header[data-slot="pane-header"] {
     gap: 10px;
     padding-inline: 20px 12px;
   }
+  /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
+  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
+  :where(.ticket-workspace.narrow-detail, .chat-beside[data-beside="stacked"])
+    .detail-header.ui-pane-header {
+    height: 46px;
+  }
   :where(.ticket-detail[data-width~="max-480"])
-    .ticket-header.detail-header.ui-pane-header {
+    .detail-header.ui-pane-header[data-slot="pane-header"] {
     gap: 6px;
     padding-inline: 12px 8px;
   }
-  .ticket-header.detail-header.ui-pane-header:has(.shell-nav) {
+  .detail-header.ui-pane-header:has(.shell-nav) {
     padding-inline-start: 8px;
   }
 }
-.ticket-header .ticket-header-copy svg {
+[data-ticket-reference-copy] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.detail-header [data-ticket-reference-copy] svg {
   width: var(--text-code);
   height: var(--text-code);
 }
-.ticket-header .list-position {
+.detail-header.ui-pane-header .list-position {
   height: 28px;
   padding-inline: 9px 3px;
   gap: 1px;
 }
-.ticket-header .list-position > .ui-button[data-size] {
+.detail-header.ui-pane-header .list-position > .ui-button[data-size] {
   width: 22px;
   height: 22px;
 }
@@ -36,11 +46,13 @@
   flex: none;
 }
 
-:where(.ticket-detail[data-width~="max-400"]) .ticket-header .list-position {
+:where(.ticket-detail[data-width~="max-400"])
+  .detail-header.ui-pane-header
+  .list-position {
   padding-inline-start: 3px;
 }
 :where(.ticket-detail[data-width~="max-400"])
-  .ticket-header
+  .detail-header.ui-pane-header
   .list-position-text {
   min-width: 0;
   padding: 0;
@@ -49,12 +61,10 @@
   display: none;
 }
 @media (pointer: coarse) {
-  .ticket-header .list-position {
+  .detail-header.ui-pane-header .list-position {
     height: 44px;
   }
-  :where(.ticket-detail[data-width~="max-400"])
-    .ticket-header
-    .ticket-header-copy {
+  :where(.ticket-detail[data-width~="max-400"]) [data-ticket-reference-copy] {
     display: none;
   }
 }
