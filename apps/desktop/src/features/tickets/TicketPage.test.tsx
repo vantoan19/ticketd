@@ -370,7 +370,9 @@ test("Evidence previews the newest records inside the proof tray and expands beh
       .map((row) => within(row).getByText(/Outcome \d/).textContent);
   expect(rows()).toEqual(["Outcome 0", "Outcome 1", "Outcome 2", "Outcome 3"]);
   expect(fold.getAttribute("aria-expanded")).toBe("false");
-  expect(section.queryByRole("button", { name: "Add evidence" })).toBeNull();
+  expect(section.getAllByRole("button", { name: "Add evidence" })).toHaveLength(
+    1,
+  );
   fireEvent.click(fold);
   expect(fold.getAttribute("aria-expanded")).toBe("true");
   expect(fold.textContent).toContain("Show fewer artifacts");
