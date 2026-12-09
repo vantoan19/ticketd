@@ -493,7 +493,9 @@ test("reads and searches in a row are one 'Explored' row that opens to what they
       ),
     },
   ]);
-  const row = button("Explored 3 files · 1 search");
+  const row = await screen.findByRole("button", {
+    name: "Explored 3 files · 1 search",
+  });
   expect(row.textContent).toBe("Explored 3 files · 1 search");
   fireEvent.click(row);
   expect(button("Open src/a.ts")).toBeTruthy();
