@@ -8,7 +8,10 @@
   }
   /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
   .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
-  :where(.ticket-workspace.narrow-detail, .chat-beside[data-beside="stacked"])
+  :where(
+      .ticket-workspace[data-narrow].narrow-detail,
+      .chat-beside[data-beside="stacked"]
+    )
     .detail-header.ui-pane-header {
     height: 46px;
   }

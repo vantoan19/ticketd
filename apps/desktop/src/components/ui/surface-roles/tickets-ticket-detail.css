@@ -236,7 +236,10 @@
 }
 @media (pointer: fine) {
   .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
-  :where(.ticket-workspace.narrow-detail, .chat-beside[data-beside="stacked"])
+  :where(
+      .ticket-workspace[data-narrow].narrow-detail,
+      .chat-beside[data-beside="stacked"]
+    )
     .detail-header.ui-pane-header {
     border-block-end: 1px solid var(--hairline);
     box-shadow: none;
