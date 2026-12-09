@@ -178,13 +178,13 @@
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
 }
-.ticket-rail-subtickets-trigger {
+[data-ticket-rail-subtickets] {
   justify-content: flex-start;
   gap: 6px;
   min-width: 0;
   padding-inline: 7px;
 }
-.ticket-rail-subtickets-trigger > [data-icon="inline-end"] {
+[data-ticket-rail-subtickets] > [data-icon="inline-end"] {
   margin-inline-start: auto;
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {

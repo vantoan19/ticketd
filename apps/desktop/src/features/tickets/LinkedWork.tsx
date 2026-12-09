@@ -426,7 +426,7 @@ export function LinkedWork({
         type="button"
         variant="ghost"
         size="compact"
-        className="ticket-rail-subtickets-trigger"
+        data-ticket-rail-subtickets
         aria-label={`Subtickets ${ofTotal(done, total)}`}
         onClick={() => {
           setSubticketsOpen(true);
