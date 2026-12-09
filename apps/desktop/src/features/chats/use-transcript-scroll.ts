@@ -316,17 +316,18 @@ export function useTranscriptScroll(
     }
   };
 
-  /** Search and the Turn Outline are deliberate departures from the live edge. */
+  /** Search and the Turn Outline can move the reader away from the live edge. */
   const jump = (element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
     if (!box?.contains(element)) return;
     awaitingHistoryLayout.current = false;
-    setFollows(false);
     const target = rect?.height ? rect : element.getBoundingClientRect();
     box.scrollTop +=
       target.top - box.getBoundingClientRect().top - box.clientHeight / 4;
     lastTop.current = box.scrollTop;
-    remember(chatId, false, box);
+    const atLiveEdge = atBottom(box);
+    setFollows(atLiveEdge);
+    remember(chatId, atLiveEdge, box);
     read(box);
   };
 
