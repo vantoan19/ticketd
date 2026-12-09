@@ -26,7 +26,9 @@ import {
   composerControls,
   composerPlaceholder,
   isLive,
+  steerableQueued,
   stopWords,
+  turnRuns,
 } from "@/features/chats/model";
 import {
   clearQuotes,
@@ -275,6 +277,13 @@ export function FloatingComposerPill({
             () => retryRef.current?.(),
           )
         }
+        onSteerHead={() => {
+          const head = steerableQueued(chat);
+          if (!head || !turnRuns(chat)) return;
+          void runWithFailure("send the queued message", () =>
+            client.sendQueuedNow(chat.id, head.id),
+          ).catch(() => {});
+        }}
         {...(showStop && { onStop: handleStop })}
         stopLabel={stopWords(chat)}
         stopKey={false}

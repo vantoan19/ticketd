@@ -49,6 +49,13 @@ pub(super) enum Fault {
     Canceled,
 }
 
+/// A completed or cooperatively canceled RPC exchange on a healthy process.
+pub(super) enum Exchange {
+    Response(Result<Value, SourceError>),
+    Canceled,
+    TimedOut,
+}
+
 impl Fault {
     pub(super) fn counts_as_crash(&self) -> bool {
         matches!(self, Self::Crash | Self::Framing(_))
@@ -199,7 +206,7 @@ impl Process {
         frame: &[u8],
         limits: CallBudget,
         control: &mut CallControl<'_>,
-    ) -> Result<Result<Value, SourceError>, Fault> {
+    ) -> Result<Exchange, Fault> {
         if let Some(refresh) = control.refresh {
             refresh.begin_call();
         }
@@ -252,18 +259,22 @@ impl Process {
                             "source extension returned a credential in its result".into(),
                         ));
                     }
-                    return Ok(Ok(response.result));
+                    return Ok(Exchange::Response(Ok(response.result)));
                 }
                 Ok(Inbound::Reply(Response::Failure(response))) => {
-                    return Ok(Err(response
+                    return Ok(Exchange::Response(Err(response
                         .error
-                        .into_source_error(&self.redactions, control.source_id)));
+                        .into_source_error(&self.redactions, control.source_id))));
                 }
-                Err(reason @ (Fault::Canceled | Fault::Timeout)) => {
+                Err(fault @ (Fault::Canceled | Fault::Timeout)) => {
                     if self.cancel_request(id, limits.grace, control.refresh).await {
-                        return Ok(Err(reason.into()));
+                        return Ok(if matches!(fault, Fault::Timeout) {
+                            Exchange::TimedOut
+                        } else {
+                            Exchange::Canceled
+                        });
                     }
-                    return Err(reason);
+                    return Err(fault);
                 }
                 Err(fault) => return Err(fault),
             }

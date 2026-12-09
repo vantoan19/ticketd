@@ -1349,16 +1349,21 @@ export function asStarting(
 }
 
 /**
- * New Chat uses `start`. In an open Chat the turn sets the action: `send`
- * when idle or answering a question, `steer` when the harness can take a
- * message into the running turn, and `queue` when it cannot.
+ * New Chat uses `start`. In a conversation the turn determines the primary
+ * action: `send` when idle or answering a question, `queue` during a turn.
+ * Steering is an explicit action, available when `steers` is true.
  */
 export type ComposerControls = {
-  send: "start" | "send" | "steer" | "queue";
+  send: "start" | "send" | "queue";
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
-  /** Cmd/Ctrl+Enter queues instead. Only while a turn runs. */
+  /** The message can queue. Only while a turn runs. */
   queues?: boolean;
+  /**
+   * The harness can steer what is typed: Cmd/Ctrl+Enter and the caret's Steer
+   * now reach the running turn. Absent when the turn cannot be steered.
+   */
+  steers?: boolean;
   /** What steering does, or why the message waits: the button's tooltip. */
   effect?: string;
 };
@@ -1366,6 +1371,25 @@ export type ComposerControls = {
 export function canSteer(chat: ChatState, hasImages = false) {
   return (
     chat.steering.available && !(hasImages && chat.steering.images_refused)
+  );
+}
+
+/**
+ * The first queued message that Steer can send into the running turn. A
+ * command starts a turn of its own and the host refuses to steer it, so it is
+ * passed over rather than chosen again on every press.
+ */
+export function steerableQueued(chat: ChatState) {
+  return chat.queue.find(
+    (queued) =>
+      !queued.editing &&
+      !queued.text.trimStart().startsWith("/") &&
+      canSteer(
+        chat,
+        queued.attachments?.some((file) =>
+          file.media_type.startsWith("image/"),
+        ),
+      ),
   );
 }
 
@@ -1400,9 +1424,10 @@ export function composerControls(
             : `${chat.harness.name} can't steer, so this waits for the turn to end.`,
     };
   return {
-    send: "steer",
-    enabled: typed && !blocked,
+    send: "queue",
+    enabled: typed,
     queues: typed,
+    steers: !blocked,
     ...(chat.steering.effect && { effect: chat.steering.effect }),
   };
 }
@@ -1491,8 +1516,9 @@ export function composerPlaceholder(
   const harness = chat.harness.name;
   if (!turnRuns(chat) || chat.stopping) return `Message ${harness}`;
   if (answering) return "Answer, or pick above";
-  if (!canSteer(chat, hasImages)) return `Queue for ${harness}`;
-  return afterDeny ? `Tell ${harness} what to do instead` : `Steer ${harness}`;
+  if (afterDeny && canSteer(chat, hasImages))
+    return `Tell ${harness} what to do instead`;
+  return `Queue for ${harness}`;
 }
 
 export type NoticeAction =

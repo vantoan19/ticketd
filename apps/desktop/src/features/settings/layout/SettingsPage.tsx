@@ -28,6 +28,7 @@ export function SettingsPage({
   footer,
   hidden = false,
   focusTitle = true,
+  scrollTitleIntoView = false,
   wordmark = false,
   header = true,
   children,
@@ -63,6 +64,8 @@ export function SettingsPage({
   hidden?: boolean;
   /** Pages with a better first control, such as Search, take focus themselves. */
   focusTitle?: boolean;
+  /** Bring the title into view when a drill-in shares its parent page's scroll position. */
+  scrollTitleIntoView?: boolean;
   /** About: the title is the product wordmark (32/40) and the header has no icon tile. */
   wordmark?: boolean;
   /** Search has no page header: its labelled input opens the page. */
@@ -79,8 +82,9 @@ export function SettingsPage({
   const mobile = useIsMobile();
   // Opening a page replaces what held focus; land on its title.
   useEffect(() => {
-    if (!hidden && focusTitle) heading.current?.focus({ preventScroll: true });
-  }, [hidden, focusTitle]);
+    if (!hidden && focusTitle)
+      heading.current?.focus({ preventScroll: !scrollTitleIntoView });
+  }, [hidden, focusTitle, scrollTitleIntoView]);
   // An in-place action (Install, Continue, Allow) can remove the very control
   // that held focus, which drops it on the body: the next Tab would start at the
   // top of the window. Land on what replaced it: the page's marked step heading,

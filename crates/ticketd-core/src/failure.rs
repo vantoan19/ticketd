@@ -146,6 +146,7 @@ impl Error {
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::InstructionTargetChanged
+            | Self::TopicInstructionsAlreadyExist { .. }
             | Self::RequestConflict(_)
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
@@ -226,6 +227,7 @@ impl Error {
             | Self::FixedInstructionsTitle
             | Self::InstructionsRequireDesktop
             | Self::UnknownInstructionTopic(_)
+            | Self::InvalidInstructionMode(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
             | Self::TitleNotOneLine
@@ -248,6 +250,7 @@ impl Error {
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)
+            | Self::DevWorkspaceMigrationBlocked { .. }
             | Self::ChatJournal(_) => FailureKind::Failed,
         }
     }

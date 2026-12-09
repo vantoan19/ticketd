@@ -75,13 +75,16 @@ jq -n --arg ref "$ticket_ref" '{
 
 ## Guides, instructions, and files
 
-| Command                                       | Does                                                                                                                     |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `skills list`, `skills get`, `skills install` | Read bundled version-matched guides or install the portable discovery skill.                                             |
-| `instructions [TOPIC]`                        | Print the active workflow guide or topic instructions (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`). |
-| `instructions [TOPIC] --json`                 | Read exact Markdown, Document `id`, and opaque `revision` (`--guide DOCUMENT_ID` selects a specific guide).              |
-| `instructions edit DOCUMENT_ID`               | Replace saved Markdown with `--expected-revision` and `--body-file` (`--topic` or `--guide`).                            |
-| `attachment`                                  | `add`, `list`, `link`, `detach`, `search`, `tag`, `tags`, `drive-add`, `drive-upload`.                                   |
+| Command                                       | Does                                                                                                                                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skills list`, `skills get`, `skills install` | Read bundled version-matched guides or install the portable discovery skill.                                                                                                                                               |
+| `instructions [TOPIC]`                        | Print the effective workflow guide or topic instructions (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`). Infers the Project from the current directory; `--project ID` or `--workspace` pins the scope. |
+| `instructions [TOPIC] --json`                 | Read exact Markdown, Document `id`, and opaque `revision` (`--guide DOCUMENT_ID` selects a guide). Defaults to Workspace scope; `--project ID` reads a Project's choices or topic.                                         |
+| `instructions edit DOCUMENT_ID`               | Replace saved Markdown with `--expected-revision` and `--body-file` (`--topic` or `--guide`; `--project ID` and `--mode append\|replace` for a Project topic).                                                             |
+| `instructions create`                         | Add a Project topic with `--topic`, `--project ID`, `--body-file` and optional `--mode`.                                                                                                                                   |
+| `instructions mode`                           | Change a Project topic's `--mode` to `append` or `replace`.                                                                                                                                                                |
+| `instructions set-guide`                      | Set a Project's guide with `--project ID` and one of `--guide DOCUMENT_ID`, `--inherit` or `--no-guide`.                                                                                                                   |
+| `attachment`                                  | `add`, `list`, `link`, `detach`, `search`, `tag`, `tags`, `drive-add`, `drive-upload`.                                                                                                                                     |
 
 ## Workspace
 

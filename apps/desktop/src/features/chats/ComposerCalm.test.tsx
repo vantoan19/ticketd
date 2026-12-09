@@ -115,6 +115,20 @@ test("a steer the harness has taken says when it is read, until the agent answer
   );
 });
 
+test("a steer that interrupts tools says the harness is switching to it", async () => {
+  await open({
+    chat: chatState({
+      id: "c1",
+      title: "Demo Chat",
+      activity: "working",
+      steering: { available: true, interrupts_tools: true },
+    }),
+    items: [steer("s1", "delivered")],
+  });
+  expect(screen.getByText("Codex is switching to this")).toBeTruthy();
+  expect(screen.queryByText(/reads this after its current step/)).toBeNull();
+});
+
 test("a steer still being sent keeps its own caption, and none is said once the turn is over", () => {
   const items = [steer("s1", "sending"), steer("s2", "delivered")];
   expect([...steersAwaitingRead(items, true)]).toEqual(["s2"]);
@@ -138,8 +152,8 @@ test("after Deny the box takes focus and invites what to do instead, until the n
   const box = await screen.findByLabelText("Tell Codex what to do instead");
   expect(document.activeElement).toBe(box);
   fireEvent.change(box, { target: { value: "Use the cached copy" } });
-  fireEvent.click(screen.getByRole("button", { name: "Steer" }));
-  await screen.findByLabelText("Steer Codex");
+  fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+  await screen.findByLabelText("Queue for Codex");
 });
 
 test("allowing a request leaves the box with its usual words", async () => {
@@ -148,7 +162,7 @@ test("allowing a request leaves the box with its usual words", async () => {
     items: [approval],
   });
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-  await screen.findByLabelText("Steer Codex");
+  await screen.findByLabelText("Queue for Codex");
   expect(screen.queryByLabelText(/what to do instead/)).toBeNull();
 });
 
@@ -266,14 +280,9 @@ test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .cha
 
 test("queued items embed transparently inside form.chat-composer above the field, collapsing 1 item to a single row", async () => {
   await open(working([]));
-  const box = screen.getByLabelText("Steer Codex");
-  const isMac = /Mac/i.test(navigator.platform);
+  const box = screen.getByLabelText("Queue for Codex");
   fireEvent.change(box, { target: { value: "then run the build" } });
-  fireEvent.keyDown(box, {
-    key: "Enter",
-    ctrlKey: !isMac,
-    metaKey: isMac,
-  });
+  fireEvent.keyDown(box, { key: "Enter" });
 
   const form = document.querySelector<HTMLFormElement>(
     ".chat-tray form.chat-composer",
@@ -288,7 +297,7 @@ test("queued items embed transparently inside form.chat-composer above the field
     queueWrap.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    within(queueWrap).getByRole("button", { name: "Send now" }),
+    within(queueWrap).getByRole("button", { name: "Steer" }),
   ).toBeTruthy();
   expect(
     within(queueWrap).getByRole("button", { name: "Edit in the message box" }),
@@ -298,11 +307,7 @@ test("queued items embed transparently inside form.chat-composer above the field
   ).toBeTruthy();
 
   fireEvent.change(box, { target: { value: "and write release notes" } });
-  fireEvent.keyDown(box, {
-    key: "Enter",
-    ctrlKey: !isMac,
-    metaKey: isMac,
-  });
+  fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() =>
     expect(queueWrap.hasAttribute("data-single")).toBe(false),
   );

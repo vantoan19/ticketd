@@ -1498,3 +1498,138 @@ test("a failed preview is said in the save bar, beside its actions, with no summ
   ).toBeNull();
   expect(panelStatus()).toBe("Unsaved changes");
 });
+
+test("repeated timeouts switch the Sync button to Retry and unlatch on click", async () => {
+  vi.mocked(sourcesClient.refresh).mockResolvedValue({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [],
+    refreshed_at: new Date().toISOString(),
+  });
+  render(
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [
+          {
+            provider: "example",
+            connection_id: "example-2",
+            health: "unavailable",
+            last_attempt_at: new Date().toISOString(),
+            last_refreshed_at: null,
+            error: {
+              code: "extension_timeout_limit",
+              message:
+                "the source extension timed out three times in a row. Retry to restart it",
+            },
+            failing_since: new Date().toISOString(),
+            retry_after: null,
+            unavailable_tickets: 0,
+            partial_message: null,
+          },
+        ],
+        entries: null,
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SourceCard
+        entry={{
+          ...entry,
+          connector: {
+            ...entry.connector,
+            provider: "example",
+            name: "Example",
+          },
+          saved: {
+            id: "example-2",
+            provider: "example",
+            config: { repositories: ["o/r"] },
+            account: "octo",
+            saved_at: "2026-02-01T00:00:00Z",
+          },
+        }}
+      />
+    </SourceActivityContext.Provider>,
+  );
+  expect(
+    screen.getByText("The source extension stopped after repeated timeouts."),
+  ).toBeTruthy();
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  expect(sync.queryByRole("button", { name: "Sync now" })).toBeNull();
+  fireEvent.click(sync.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(sourcesClient.refresh).toHaveBeenCalledWith(
+      undefined,
+      "example-2",
+      true,
+      expect.any(Object),
+    ),
+  );
+});
+
+test("an immediate sync timeout-limit failure switches Sync now to Retry before health refreshes", async () => {
+  vi.mocked(sourcesClient.refresh)
+    .mockRejectedValueOnce(
+      new SourceFailure(
+        "extension_timeout_limit",
+        "the source extension timed out three times in a row. Retry to restart it",
+      ),
+    )
+    .mockResolvedValueOnce({
+      imported: [],
+      updated: [],
+      unchanged: 0,
+      failures: [],
+      refreshed_at: new Date().toISOString(),
+    });
+  render(
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [],
+        entries: null,
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SourceCard
+        entry={{
+          ...entry,
+          connector: {
+            ...entry.connector,
+            provider: "example",
+            name: "Example",
+          },
+          saved: {
+            id: "example-2",
+            provider: "example",
+            config: { repositories: ["o/r"] },
+            account: "octo",
+            saved_at: "2026-02-01T00:00:00Z",
+          },
+        }}
+      />
+    </SourceActivityContext.Provider>,
+  );
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+  const alert = await sync.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "The source extension stopped after repeated timeouts.",
+  );
+  expect(sync.queryByRole("button", { name: "Sync now" })).toBeNull();
+  fireEvent.click(sync.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(sourcesClient.refresh).toHaveBeenNthCalledWith(
+      2,
+      undefined,
+      "example-2",
+      true,
+      expect.any(Object),
+    ),
+  );
+});

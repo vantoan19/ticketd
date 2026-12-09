@@ -546,7 +546,7 @@ fn folder_argument(path: &str) -> Outcome<String> {
     Ok(path.to_owned())
 }
 
-fn managed_chat_folders(workspace: &Workspace) -> Outcome<PathBuf> {
+pub(crate) fn managed_chat_folders(workspace: &Workspace) -> Result<PathBuf, ticketd_core::Error> {
     Ok(PathBuf::from(format!(
         "{}.chats",
         workspace.workspace_info()?.path
@@ -895,7 +895,7 @@ fn surroundings(
         background_restart_notice,
         trashed_links,
         sub_agent_links,
-        workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
+        frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
         checked_turn,
         folder_missing,
         shared_with,

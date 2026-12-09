@@ -26,5 +26,7 @@ export function steersAwaitingRead(
 }
 
 /** The caption under a steer that is waiting to be read. */
-export const steerCaption = (harness: string) =>
-  `${harness} reads this after its current step`;
+export const steerCaption = (harness: string, interruptsTools = false) =>
+  interruptsTools
+    ? `${harness} is switching to this`
+    : `${harness} reads this after its current step`;

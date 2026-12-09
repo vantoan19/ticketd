@@ -17,6 +17,20 @@ describe("describeFailure", () => {
     });
   });
 
+  it("offers Retry when the source extension has timed out repeatedly", () => {
+    expect(
+      describeFailure(
+        { code: "extension_timeout_limit", message: "timeout details" },
+        "sync this connection",
+      ),
+    ).toMatchObject({
+      code: "extension_timeout_limit",
+      action: "retry",
+      sentence: "The source extension stopped after repeated timeouts.",
+      details: "timeout details",
+    });
+  });
+
   it("says what did not happen in plain words and keeps the raw text for Details", () => {
     const failure = describeFailure(
       {

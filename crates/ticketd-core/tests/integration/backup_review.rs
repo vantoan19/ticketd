@@ -273,7 +273,7 @@ fn an_empty_workspace_has_no_last_change() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let backup = dir.path().join("backup.sqlite3");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     workspace.backup(&backup).unwrap();
     let inspection = workspace.inspect_backup(&backup).unwrap();
     let expected = WorkspaceSummary {
@@ -395,7 +395,7 @@ fn safety_backups_list_restore_and_migration_copies_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let backup = dir.path().join("backup.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     assert!(workspace.safety_backups().unwrap().is_empty());
     workspace.backup(&backup).unwrap();
     drop(workspace);
@@ -431,7 +431,7 @@ fn a_truncated_backup_is_never_called_valid_or_newer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let backup = dir.path().join("backup.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     workspace.backup(&backup).unwrap();
     let bytes = std::fs::read(&backup).unwrap();
     let truncated = dir.path().join("truncated.sqlite3");
@@ -448,7 +448,7 @@ fn a_backup_whose_full_text_index_cannot_load_is_damaged() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let backup = dir.path().join("backup.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     workspace.backup(&backup).unwrap();
     // The FTS5 module refuses to load an index whose shadow config lost its version.
     Connection::open(&backup)
@@ -483,7 +483,7 @@ fn restore_accepts_what_inspection_calls_valid_and_refuses_the_rest() {
 #[test]
 fn backup_inspection_rejects_missing_context_index() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let backup = dir.path().join("backup.sqlite3");
     workspace.backup(&backup).unwrap();
     let connection = Connection::open(&backup).unwrap();
@@ -502,7 +502,7 @@ fn backup_inspection_rejects_missing_context_index() {
 fn incomplete_context_schema_cannot_replace_healthy_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     for table in [
         "document_tags",
         "document_pins",
@@ -536,7 +536,7 @@ fn a_workspace_missing_a_schema_object_can_still_be_backed_up_but_not_restored_f
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let backup = dir.path().join("backup.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     Connection::open(&path)
         .unwrap()
         .execute_batch("ALTER TABLE inbox_entries DROP COLUMN editing_agent")
@@ -556,7 +556,7 @@ fn a_workspace_missing_a_schema_object_can_still_be_backed_up_but_not_restored_f
 #[test]
 fn backup_missing_search_maintenance_trigger_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let backup = dir.path().join("backup.sqlite3");
     workspace.backup(&backup).unwrap();
     Connection::open(&backup)
@@ -574,7 +574,7 @@ fn backup_missing_search_maintenance_trigger_is_rejected() {
 fn missing_context_maintenance_triggers_cannot_replace_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     for trigger in [
         "ticket_entity_insert",
         "plan_entity_insert",
@@ -671,7 +671,7 @@ fn backups_from_before_automations_synchronize_are_valid_and_restore() {
 fn a_current_backup_missing_one_sync_capture_trigger_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = populated(&path);
+    let mut workspace = populated(&path);
     for trigger in [
         "sync_capture_tickets_update",
         "sync_capture_documents_insert",
@@ -698,7 +698,7 @@ fn a_current_backup_missing_one_sync_capture_trigger_is_refused() {
 fn a_backup_file_made_on_another_computer_is_checked_and_restored_here() {
     // "Another computer": its own folder, its own Workspace and device code.
     let there = tempfile::tempdir().unwrap();
-    let elsewhere = populated(&there.path().join("workspace.sqlite3"));
+    let mut elsewhere = populated(&there.path().join("workspace.sqlite3"));
     let made_there = there.path().join("ticketd-backup.sqlite3");
     elsewhere.backup(&made_there).unwrap();
     let code_there = elsewhere.device_code().unwrap();

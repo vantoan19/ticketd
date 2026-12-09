@@ -41,7 +41,7 @@ pub struct Binding {
 
 type Open = dyn Fn() -> Result<WorkspaceGuard, Error> + Send + Sync;
 /// `None` while the Workspace is not connected to a folder.
-type Bound = dyn Fn(&Workspace) -> Result<Option<Binding>, Error> + Send + Sync;
+type Bound = dyn Fn(&mut Workspace) -> Result<Option<Binding>, Error> + Send + Sync;
 /// What the Workspace needs now and then whether or not it syncs, such as
 /// dropping versions past their 30 days.
 type Upkeep = dyn Fn(&mut Workspace) -> Result<(), Error> + Send + Sync;
@@ -165,7 +165,7 @@ impl Scheduler {
     }
 
     pub fn binding(&self) -> Result<Option<Binding>, Error> {
-        (self.binding)(&*(self.open)()?)
+        (self.binding)(&mut *(self.open)()?)
     }
 
     /// Keeps sync away from the Workspace while the caller replaces its file:
@@ -194,7 +194,7 @@ impl Scheduler {
         };
         let mut workspace = (self.open)()?;
         self.keep_up(&mut workspace, now);
-        let Some(binding) = (self.binding)(&workspace)? else {
+        let Some(binding) = (self.binding)(&mut workspace)? else {
             // The next connection starts with a run.
             *lock(&self.watch) = Watch::default();
             return Ok(None);
@@ -283,8 +283,8 @@ impl Scheduler {
 
     fn exclusive(&self, now: Duration, run: Run) -> Result<Option<SyncStatus>, Error> {
         let _running = lock(&self.running);
-        let workspace = (self.open)()?;
-        let Some(binding) = (self.binding)(&workspace)? else {
+        let mut workspace = (self.open)()?;
+        let Some(binding) = (self.binding)(&mut workspace)? else {
             return Ok(None);
         };
         self.run(Ok(workspace), &binding, now, run).map(Some)

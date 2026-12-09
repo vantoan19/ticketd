@@ -16,20 +16,19 @@ import type { ComposerControls } from "@/features/chats/model";
 const WORD = {
   start: "Start Chat",
   send: "Send",
-  steer: "Steer",
   queue: "Queue",
 } as const;
 const ICON = {
   start: ArrowUp,
   send: ArrowUp,
-  steer: CornerUpRight,
   queue: ListPlus,
 } as const;
 
 /**
  * The composer's one send button: an icon and the word the turn sets. It submits
- * the form, so Enter and a click do the same. Beside Steer only, a caret opens
- * the pointer path to the other action: Steer now, or Queue.
+ * the form, so Enter and a click do the same. While a turn runs it says Queue;
+ * where the harness can steer, a caret opens the pointer path to Steer now (and
+ * Queue).
  */
 export function SendButton({
   controls,
@@ -42,14 +41,11 @@ export function SendButton({
   onSteer: () => void;
   onQueue: () => void;
 }) {
-  const { send, enabled, queues, effect } = controls;
-  const queueItem = useRef<HTMLDivElement>(null);
+  const { send, enabled, queues, steers, effect } = controls;
+  const steerItem = useRef<HTMLDivElement>(null);
   const Icon = ICON[send];
-  const chord = shortcutLabel("chat-queue");
-  const description = [
-    queues !== undefined && `${chord} queues it instead.`,
-    effect,
-  ]
+  const chord = shortcutLabel("chat-steer");
+  const description = [steers && `${chord} steers it instead.`, effect]
     .filter(Boolean)
     .join(" ");
   const button = (
@@ -57,8 +53,8 @@ export function SendButton({
       type="submit"
       data-send-mode={send}
       size="compact"
-      // Steer and Queue are lighter while a turn runs (LIVE-15).
-      variant={send === "steer" || send === "queue" ? "secondary" : "default"}
+      // Queue stays lighter while a turn runs (LIVE-15).
+      variant={send === "queue" ? "secondary" : "default"}
       disabled={busy || !enabled}
       aria-keyshortcuts="Enter"
       {...(description && { "aria-description": description })}
@@ -69,12 +65,12 @@ export function SendButton({
   return (
     <div className="chat-send">
       <Tooltip
-        content={effect || WORD[send]}
+        content={(!steers && effect) || WORD[send]}
         shortcut={shortcutLabel("chat-send")}
       >
         <span className="chat-send-tip">{button}</span>
       </Tooltip>
-      {send === "steer" && (
+      {steers && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
@@ -99,32 +95,32 @@ export function SendButton({
                 return;
               // Radix otherwise treats modified Enter as selecting the focused item.
               event.preventDefault();
-              queueItem.current?.click();
+              steerItem.current?.click();
             }}
           >
             <DropdownMenuItem
+              ref={steerItem}
               disabled={busy || !enabled}
               onSelect={onSteer}
-              aria-keyshortcuts={ariaKeyShortcuts("chat-send")}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-steer")}
             >
               <CornerUpRight aria-hidden />
               <span className="chat-send-item">
                 Steer now
                 {effect && <small>{effect}</small>}
               </span>
-              <DropdownMenuShortcut>
-                {shortcutLabel("chat-send")}
-              </DropdownMenuShortcut>
+              <DropdownMenuShortcut>{chord}</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem
-              ref={queueItem}
               disabled={busy || !queues}
               onSelect={onQueue}
-              aria-keyshortcuts={ariaKeyShortcuts("chat-queue")}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-send")}
             >
               <ListPlus aria-hidden />
               <span className="chat-send-item">Queue</span>
-              <DropdownMenuShortcut>{chord}</DropdownMenuShortcut>
+              <DropdownMenuShortcut>
+                {shortcutLabel("chat-send")}
+              </DropdownMenuShortcut>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

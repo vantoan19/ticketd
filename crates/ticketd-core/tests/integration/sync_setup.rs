@@ -1139,7 +1139,7 @@ fn a_restore_point_from_before_sync_still_offers_the_folder_the_replaced_workspa
 fn a_backup_of_another_workspace_is_not_offered_the_folder_of_the_replaced_one() {
     let desks = desks();
     let (a, _, _) = desks.uploaded("Desk A");
-    let other = desks.desk("Desk C");
+    let mut other = desks.desk("Desk C");
     let backup = desks.directory.path().join("other.sqlite3");
     other.backup(&backup).unwrap();
     drop(other);
@@ -1159,7 +1159,7 @@ fn a_backup_of_another_workspace_is_not_offered_the_folder_of_the_replaced_one()
 #[test]
 fn restoring_over_a_workspace_of_an_older_format_has_nothing_to_keep_and_goes_ahead() {
     let desks = desks();
-    let other = desks.desk("Other Mac");
+    let mut other = desks.desk("Other Mac");
     let backup = desks.directory.path().join("other.sqlite3");
     other.backup(&backup).unwrap();
     drop(other);
@@ -1186,7 +1186,7 @@ fn a_sync_state_that_cannot_be_read_stops_a_restore_before_the_workspace_changes
     let mut a = desks.desk("Desk A");
     a.sync_connect("connection-1", "person@example.com")
         .unwrap();
-    let other = desks.desk("Other Mac");
+    let mut other = desks.desk("Other Mac");
     let backup = desks.directory.path().join("other.sqlite3");
     other.backup(&backup).unwrap();
     drop((a, other));
@@ -1540,7 +1540,7 @@ fn a_record_held_back_by_a_newer_format_file_is_not_a_pending_upload_and_is_put_
     let (version, synced) = desks.file(&key);
     let newer = String::from_utf8(synced)
         .unwrap()
-        .replacen("format: 1\n", "format: 11\n", 1);
+        .replacen("format: 1\n", "format: 12\n", 1);
     desks
         .remote
         .write(
@@ -2368,7 +2368,7 @@ fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one
         .unwrap();
     drop(fixture);
 
-    let desk = Workspace::open(&path).unwrap();
+    let mut desk = Workspace::open(&path).unwrap();
     let bound = desk.sync_binding().unwrap().unwrap().s3.unwrap();
     assert_eq!(bound.endpoint, None);
     assert_eq!(bound.bucket, "notes-bucket");

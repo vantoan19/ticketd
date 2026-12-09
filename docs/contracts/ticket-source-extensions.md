@@ -209,8 +209,9 @@ The desktop starts one process per connection on demand and stops it after five
 idle minutes or at quit. The CLI closes its processes before returning. Exit
 when stdin closes. The host manages the process tree and stops descendants on
 forced shutdown. A crash fails the call. The host restarts the process on the
-next call until the connection reaches five crashes within three minutes.
-**Retry** clears that crash limit.
+next call until the connection reaches five crashes within three minutes, or
+switches it off after three consecutive request or handshake timeouts.
+**Retry** clears those limits.
 
 The handshake, including the process's start, has 15 seconds. An ordinary
 request has a 30-second inactivity timeout and a five-minute hard deadline. To keep a long call active, send a

@@ -74,6 +74,18 @@ pub(crate) enum SubAgentApprovals {
     NotModelled,
 }
 
+/// Whether the harness takes input into a turn that is already running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Steering {
+    /// A steer that names the active turn is written and acknowledged without ending the
+    /// turn (Codex). The provider implements the `steer` hooks of [`Provider`].
+    Supported,
+    /// The adapter refuses every steer before writing it (`Refusal::Unsupported`). The
+    /// steering properties assert that refusal instead, and none of the hooks is called
+    /// (Claude Code and Antigravity until they gain steering).
+    Unsupported,
+}
+
 /// The request every provider opens its runtime with.
 pub(crate) fn open_request() -> OpenRequest {
     OpenRequest {
@@ -96,6 +108,16 @@ pub(crate) fn start_turn(id: &str) -> Submission {
         kind: SubmissionKind::StartTurn,
         text: "hello".to_owned(),
         attachments: Vec::new(),
+    }
+}
+
+/// A steer of `turn` carrying the submission `id`.
+pub(crate) fn steer(id: &str, turn: &NativeTurnId) -> Submission {
+    Submission {
+        kind: SubmissionKind::Steer {
+            expected_turn: turn.clone(),
+        },
+        ..start_turn(id)
     }
 }
 
@@ -191,6 +213,49 @@ pub(crate) trait Provider: Send {
 
     /// Answers a request, with the provider reading the answer from the wire.
     async fn respond(&mut self, response: InteractionResponse) -> RespondOutcome;
+
+    /// Whether the harness steers. Defaults to [`Steering::Unsupported`], so an adapter
+    /// opts in by overriding this and the hooks below.
+    fn steering(&self) -> Steering {
+        Steering::Unsupported
+    }
+
+    /// Submits a steer of `turn` carrying the submission `id`, and plays the harness
+    /// accepting it. Returns the adapter's outcome (`Acknowledged` for the steered turn). The
+    /// harness must go on running the turn. Only called for [`Steering::Supported`].
+    async fn submit_steer(&mut self, _id: &str, _turn: &NativeTurnId) -> DispatchOutcome {
+        unimplemented!("declared Steering::Supported without playing an accepted steer")
+    }
+
+    /// What the adapter reports for the steer `submit_steer` plays as accepted. Defaults to
+    /// acknowledging the steered turn. A harness whose reply to a steer is the end of its work
+    /// (Antigravity's concurrent Prompt) reports `Written` and settles through evidence.
+    fn accepted_steer(&self, turn: &NativeTurnId) -> DispatchOutcome {
+        DispatchOutcome::Acknowledged { turn: turn.clone() }
+    }
+
+    /// Submits a steer of `turn` that the harness never answers in time: the adapter
+    /// reports `Written`. Only called for [`Steering::Supported`].
+    async fn submit_steer_unanswered(
+        &mut self,
+        _id: &str,
+        _turn: &NativeTurnId,
+    ) -> DispatchOutcome {
+        unimplemented!("declared Steering::Supported without playing an unanswered steer")
+    }
+
+    /// The harness refuses the steer `id` whose reply the adapter stopped waiting for, even
+    /// if other commands were written since. The turn is not ended by it. Only called for
+    /// [`Steering::Supported`].
+    async fn refuse_steer_late(&mut self, _id: &str) {
+        unimplemented!("declared Steering::Supported without playing a late steer refusal")
+    }
+
+    /// Requests an interrupt of `turn` and plays the harness acknowledging it. Only called
+    /// for [`Steering::Supported`].
+    async fn interrupt_turn(&mut self, _turn: &NativeTurnId) -> InterruptOutcome {
+        unimplemented!("declared Steering::Supported without playing an interrupt")
+    }
 
     /// Proves the provider received nothing beyond what the property's steps wrote.
     async fn assert_nothing_else_written(&mut self);
@@ -521,6 +586,153 @@ async fn a_sub_agents_approval_goes_with_its_asker(p: &mut dyn Provider) {
     p.assert_nothing_else_written().await;
 }
 
+/// Starts a turn through the provider's usual path and returns the turn once it is known
+/// and running.
+async fn an_active_turn(p: &mut dyn Provider, id: &str) -> NativeTurnId {
+    let outcome = p.start_turn(id).await;
+    let turn = match (p.new_turn(), outcome) {
+        (NewTurn::Acknowledged, DispatchOutcome::Acknowledged { turn }) => turn,
+        (NewTurn::WrittenThenProcessing, DispatchOutcome::Written) => p.show_processing(id).await,
+        (declared, outcome) => panic!("declared {declared:?}, got {outcome:?}"),
+    };
+    drain(p.events()).await;
+    turn
+}
+
+/// The turn is still the one running: nothing ended it, and no second turn can start.
+async fn assert_turn_still_running(p: &mut dyn Provider, turn: &NativeTurnId) {
+    let shown = drain(p.events()).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "the turn ended: {shown:?}"
+    );
+    assert_eq!(
+        p.runtime().submit(start_turn("probe")).await,
+        DispatchOutcome::NotSent(Refusal::TurnMismatch {
+            active: Some(turn.clone())
+        }),
+        "the turn is still the active one"
+    );
+}
+
+/// A steer that names the active turn is accepted into it: the adapter acknowledges the
+/// turn it steered, and the turn neither ends nor changes.
+async fn a_steer_is_accepted_without_ending_the_turn(p: &mut dyn Provider) {
+    if p.steering() == Steering::Unsupported {
+        return;
+    }
+    let turn = an_active_turn(p, "s1").await;
+
+    let outcome = p.submit_steer("s2", &turn).await;
+
+    assert_eq!(outcome, p.accepted_steer(&turn));
+    assert_turn_still_running(p, &turn).await;
+    p.assert_nothing_else_written().await;
+}
+
+/// A steer is refused before anything is written unless the harness steers and the steer
+/// names the active turn, in the runtime's generation.
+async fn a_steer_the_adapter_cannot_honour_is_refused_before_any_write(p: &mut dyn Provider) {
+    let runtime = p.runtime();
+    let idle = runtime
+        .submit(steer("s0", &NativeTurnId::new("no-turn")))
+        .await;
+    let expected_idle = match p.steering() {
+        Steering::Supported => Refusal::TurnMismatch { active: None },
+        Steering::Unsupported => Refusal::Unsupported,
+    };
+    assert_eq!(idle, DispatchOutcome::NotSent(expected_idle));
+    p.assert_nothing_else_written().await;
+
+    let turn = an_active_turn(p, "s1").await;
+    let stale_turn = runtime
+        .submit(steer("s2", &NativeTurnId::new("an-older-turn")))
+        .await;
+    let old_generation = runtime
+        .submit(Submission {
+            generation: RuntimeGeneration(6),
+            ..steer("s3", &turn)
+        })
+        .await;
+    let mismatch = match p.steering() {
+        Steering::Supported => Refusal::TurnMismatch {
+            active: Some(turn.clone()),
+        },
+        Steering::Unsupported => Refusal::Unsupported,
+    };
+    assert_eq!(stale_turn, DispatchOutcome::NotSent(mismatch));
+    // The generation is checked first: a steer for an old runtime is stale whatever it names.
+    assert_eq!(
+        old_generation,
+        DispatchOutcome::NotSent(Refusal::StaleGeneration {
+            current: GENERATION
+        })
+    );
+    p.assert_nothing_else_written().await;
+}
+
+/// A steer whose reply never came and is refused later settles as `Rejected`, names the
+/// steer and nothing else, sends nothing again, and leaves the turn running.
+async fn a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on(p: &mut dyn Provider) {
+    if p.steering() == Steering::Unsupported {
+        return;
+    }
+    let turn = an_active_turn(p, "s1").await;
+    let outcome = p.submit_steer_unanswered("s2", &turn).await;
+    assert_eq!(outcome, DispatchOutcome::Written);
+    assert!(drain(p.events()).await.is_empty());
+
+    p.refuse_steer_late("s2").await;
+
+    let late = drain(p.events()).await;
+    assert!(
+        matches!(
+            late.as_slice(),
+            [EventKind::SubmissionEvidence {
+                submission,
+                evidence: DeliveryEvidence::Rejected { .. },
+            }] if *submission == SubmissionId::new("s2")
+        ),
+        "late evidence for the steer, got {late:?}"
+    );
+    assert_turn_still_running(p, &turn).await;
+    p.assert_nothing_else_written().await;
+}
+
+/// An interrupt asked while a steer's reply is outstanding is written once, and does not
+/// write the steer again; the steer can still be settled afterwards.
+async fn interrupting_with_a_steer_pending_never_resends_the_steer(p: &mut dyn Provider) {
+    if p.steering() == Steering::Unsupported {
+        return;
+    }
+    let turn = an_active_turn(p, "s1").await;
+    assert_eq!(
+        p.submit_steer_unanswered("s2", &turn).await,
+        DispatchOutcome::Written
+    );
+
+    let interrupted = p.interrupt_turn(&turn).await;
+
+    assert_eq!(interrupted, InterruptOutcome::Acknowledged);
+    p.assert_nothing_else_written().await;
+    drain(p.events()).await;
+    p.refuse_steer_late("s2").await;
+    let late = drain(p.events()).await;
+    assert!(
+        late.iter().any(|event| matches!(
+            event,
+            EventKind::SubmissionEvidence {
+                submission,
+                evidence: DeliveryEvidence::Rejected { .. },
+            } if *submission == SubmissionId::new("s2")
+        )),
+        "the steer still settles after the interrupt, got {late:?}"
+    );
+    p.assert_nothing_else_written().await;
+}
+
 // ---------------------------------------------------------------------------
 // Providers and the suite's cases
 // ---------------------------------------------------------------------------
@@ -531,17 +743,23 @@ struct FakeProvider {
     runtime: Arc<dyn HarnessRuntime>,
     events: EventStream,
     new_turn: NewTurn,
+    steering: Steering,
     /// Commands the properties' steps meant to write.
     written: usize,
 }
 
-async fn fake_provider(fake: FakeAdapter, new_turn: NewTurn) -> Box<dyn Provider> {
+async fn fake_provider(
+    fake: FakeAdapter,
+    new_turn: NewTurn,
+    steering: Steering,
+) -> Box<dyn Provider> {
     let opened = fake.open(open_request()).await.expect("the fake opens");
     Box::new(FakeProvider {
         fake,
         runtime: opened.runtime,
         events: opened.events,
         new_turn,
+        steering,
         written: 0,
     })
 }
@@ -554,6 +772,36 @@ impl Provider for FakeProvider {
 
     fn loss(&self) -> (Option<i32>, &'static str) {
         (None, "fake process lost")
+    }
+
+    fn steering(&self) -> Steering {
+        self.steering
+    }
+
+    async fn submit_steer(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        self.written += 1;
+        self.runtime.submit(steer(id, turn)).await
+    }
+
+    async fn submit_steer_unanswered(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        self.fake
+            .script_submit(crate::testing::SubmitReply::Timeout);
+        self.written += 1;
+        self.runtime.submit(steer(id, turn)).await
+    }
+
+    async fn refuse_steer_late(&mut self, id: &str) {
+        self.refuse_late(id).await;
+    }
+
+    async fn interrupt_turn(&mut self, turn: &NativeTurnId) -> InterruptOutcome {
+        self.written += 1;
+        self.runtime
+            .interrupt(InterruptRequest {
+                generation: GENERATION,
+                expected_turn: turn.clone(),
+            })
+            .await
     }
 
     fn runtime(&self) -> Arc<dyn HarnessRuntime> {
@@ -710,19 +958,48 @@ macro_rules! conformance {
                 let mut p = $provider.await;
                 super::a_new_turn_is_acknowledged_as_the_adapter_declares(&mut *p).await;
             }
+
+            #[tokio::test(start_paused = true)]
+            async fn a_steer_is_accepted_without_ending_the_turn() {
+                let mut p = $provider.await;
+                super::a_steer_is_accepted_without_ending_the_turn(&mut *p).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn a_steer_the_adapter_cannot_honour_is_refused_before_any_write() {
+                let mut p = $provider.await;
+                super::a_steer_the_adapter_cannot_honour_is_refused_before_any_write(&mut *p).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on() {
+                let mut p = $provider.await;
+                super::a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on(&mut *p).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn interrupting_with_a_steer_pending_never_resends_the_steer() {
+                let mut p = $provider.await;
+                super::interrupting_with_a_steer_pending_never_resends_the_steer(&mut *p).await;
+            }
         }
     };
 }
 
 conformance!(
     fake_codex,
-    super::fake_provider(super::FakeAdapter::codex(), super::NewTurn::Acknowledged)
+    super::fake_provider(
+        super::FakeAdapter::codex(),
+        super::NewTurn::Acknowledged,
+        super::Steering::Supported
+    )
 );
 conformance!(
     fake_claude,
     super::fake_provider(
         super::FakeAdapter::claude(),
-        super::NewTurn::WrittenThenProcessing
+        super::NewTurn::WrittenThenProcessing,
+        super::Steering::Unsupported
     )
 );
 conformance!(claude, crate::claude::tests::provider());

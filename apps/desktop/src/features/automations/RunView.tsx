@@ -43,6 +43,7 @@ import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import { useChatClient } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
+import { useSlowSave } from "@/features/chats/use-slow-save";
 import { client, type Project } from "@/lib/api/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
@@ -245,6 +246,7 @@ export function RunView({
   const { entries: sources } = useSources();
   const headingId = useId();
   const [run, setRun] = useState<AutomationRunDetail | null>(null);
+  const savingSlowly = useSlowSave(run?.chat_save?.kind === "waiting");
   /** The card whose panel is open; undefined until the run first loads. */
   const [selected, setSelected] = useState<string | null>();
   /** The Chat of an agent step, open in place of the run. */
@@ -471,7 +473,7 @@ export function RunView({
                 <RunMark run={run} />
                 {busy && active
                   ? "Stopping"
-                  : run.chat_save?.kind === "waiting"
+                  : savingSlowly
                     ? "Saving Chat history"
                     : runStatusText(run)}
               </span>

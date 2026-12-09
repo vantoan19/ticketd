@@ -61,7 +61,7 @@ impl Workspace {
     }
 
     /// Applies from the next run that starts; runs already going are left alone.
-    pub fn set_automation_runs_at_once(&self, runs: usize) -> Result<(), Error> {
+    pub fn set_automation_runs_at_once(&mut self, runs: usize) -> Result<(), Error> {
         if !(1..=MOST_AUTOMATION_RUNS_AT_ONCE).contains(&runs) {
             return Err(Error::AutomationRun(format!(
                 "runs at once must be between 1 and {MOST_AUTOMATION_RUNS_AT_ONCE}"

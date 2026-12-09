@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { cn } from "cn";
 import { SectionHeader } from "@/components/ui/section-header";
 
@@ -9,15 +9,19 @@ import { SectionHeader } from "@/components/ui/section-header";
  */
 export function SettingsSection({
   title,
+  level = 2,
   caption,
   headingDetails,
   actions,
   focusTarget,
+  headingRef,
   className,
   children,
   ...sectionProps
 }: {
   title: ReactNode;
+  /** A group nested inside another section uses a deeper heading level. */
+  level?: 2 | 3 | 4;
   /** A muted line under the title, at most 520px wide. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */
@@ -25,6 +29,7 @@ export function SettingsSection({
   headingDetails?: ReactNode;
   /** A step of a flow: when its button goes away, focus lands on this heading. */
   focusTarget?: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
   className?: string;
   children: ReactNode;
 } & Pick<
@@ -39,11 +44,12 @@ export function SettingsSection({
       aria-labelledby={titleId}
     >
       <SectionHeader
-        level={2}
+        level={level}
         titleId={titleId}
         title={title}
         caption={caption}
         actions={actions}
+        headingRef={headingRef}
         {...(focusTarget && { focusTarget })}
       >
         {headingDetails}

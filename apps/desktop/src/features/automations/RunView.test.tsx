@@ -378,7 +378,7 @@ test("a run in progress follows the Workspace as it goes, and Stop ends it needi
   expect(invoke).toHaveBeenCalledWith("automation_run_stop", { id: "run-1" });
 });
 
-test("a running Automation shows that its Chat history is waiting to save", async () => {
+test("a running Automation says its Chat history is saving only once the save is slow", async () => {
   runs = [
     run({
       status: "running",
@@ -387,7 +387,15 @@ test("a running Automation shows that its Chat history is waiting to save", asyn
     }),
   ];
   await openRun();
-  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  // A save that settles quickly is never said.
+  expect(screen.getByRole("status").textContent).toBe("Running");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Saving Chat history",
+      ),
+    { timeout: 3_000 },
+  );
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 
   runs = [run({ status: "running", steps: [reached("verify", "running")] })];
@@ -442,7 +450,13 @@ test("run reads pause while minimized and catch up once when shown", async () =>
   view.rerender(page(1));
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(reads()).toBe(before);
-  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Saving Chat history",
+      ),
+    { timeout: 3_000 },
+  );
 
   runs = [run({ steps: [reached("verify", "running")] })];
   visibility.mockReturnValue("visible");
@@ -450,7 +464,10 @@ test("run reads pause while minimized and catch up once when shown", async () =>
     async () => void document.dispatchEvent(new Event("visibilitychange")),
   );
   expect(reads()).toBe(before + 1);
-  expect(screen.getByRole("status").textContent).toBe("Running");
+  await waitFor(
+    () => expect(screen.getByRole("status").textContent).toBe("Running"),
+    { timeout: 2_000 },
+  );
 
   await act(async () => vi.advanceTimersByTimeAsync(1_000));
   expect(reads()).toBe(before + 2);

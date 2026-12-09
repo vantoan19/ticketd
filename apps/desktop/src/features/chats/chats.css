@@ -3315,3 +3315,11 @@ button.web-source-pill {
   top: 4px;
   right: 4px;
 }
+/* A slow Chat history save, beside the title. */
+.chat-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  white-space: nowrap;
+}

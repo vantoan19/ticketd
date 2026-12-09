@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { z } from "zod";
+import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
@@ -1060,6 +1061,8 @@ export const chatStateSchema = z.object({
     images_refused: z.boolean().optional(),
     /** What steering does to running work, as the harness defines it. */
     effect: z.string().nullish(),
+    /** A steer aborts the tool the agent is running (Claude), not just joins after it. */
+    interrupts_tools: z.boolean().optional(),
   }),
   /** Stop was asked for and the turn has not ended; Stop waits. Not set once unconfirmed. */
   stopping: z.boolean().default(false),
@@ -1086,9 +1089,12 @@ export const chatStateSchema = z.object({
       title: z.string(),
       changed: z.boolean(),
       available: z.boolean(),
+      project_id: z.string().optional(),
+      project_name: z.string().optional(),
     })
     .nullable()
     .default(null),
+  workflow_guide_source: guideSourceSchema.optional(),
   /** The live session's settings, for the composer's pickers (#368). */
   settings: z
     .object({

@@ -53,8 +53,7 @@ executable, which is enough.
 
 ## Use a disposable workspace
 
-Normal application commands can create or migrate your real workspace. Set an
-absolute development database path in each terminal that runs the app or CLI.
+Debug builds refuse to migrate an existing older-format default workspace unless you opt in with `TICKETD_ALLOW_DEV_MIGRATION=1` (release builds still migrate as usual). For branch development, set an absolute disposable database path in each terminal that runs the app or CLI so your real workspace stays untouched:
 
 PowerShell:
 
@@ -134,6 +133,7 @@ cover the commands and agent context shown in the explanatory design boards.
 npm exec -- playwright install chromium
 npm run test:visual
 npm run test:visual -- --width 480
+npm run test:visual -- --width 390
 ```
 
 Use `npm exec -- playwright install webkit` and
@@ -150,6 +150,17 @@ of [DESIGN.md](../../DESIGN.md) and the measurement or interaction in
 and review the before and after captures in both themes. The rendered geometry
 and console checks determine pass or fail. Keep the screenshots as review
 evidence.
+
+### Check Queue-first steering
+
+`npm run test:visual:steering` drives the same real frontend, with a mocked
+desktop bridge, through Queue-first steering: Enter queues, Cmd+Enter and the
+caret's Steer now steer, a queued card's Steer and an empty Cmd+Enter steer the
+top card, a refused steer reads as a note, Stop after a steer never re-sends,
+and a Chat that cannot steer stays Queue-only. Each scenario asserts the bridge
+call the mock received (`queue`, `send`, `sendQueuedNow`), not only pixels. Pass
+`--browser webkit` (the Tauri engine on macOS) or `--browser chromium`. It
+cannot show real harness behaviour; the `live_steer` Chat host tests cover that.
 
 ### Scrub a developer Harness recording
 

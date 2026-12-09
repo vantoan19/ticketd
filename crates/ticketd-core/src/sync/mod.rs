@@ -21,7 +21,9 @@ pub use engine::{
     SyncChoice, SyncConflict, SyncConflictField, SyncNotice, SyncNoticeKind, SyncResolution,
     SyncUploadProgress,
 };
-pub(crate) use engine::{migrate_source_state_conflicts, removed_by_sync};
+pub(crate) use engine::{
+    cancel_waiting_project_guide, migrate_source_state_conflicts, removed_by_sync,
+};
 pub use setup::{
     AttachmentDownload, ExistingWorkspace, FirstSync, MIN_POLL_INTERVAL_SECS, S3Binding,
     SetupOptions, SyncBinding, SyncConnection, SyncCounts, SyncDevice, SyncDirection, SyncFolder,

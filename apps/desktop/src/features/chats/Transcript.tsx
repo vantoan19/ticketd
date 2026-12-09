@@ -210,7 +210,13 @@ const UserMessageContext = createContext<{
   opening: boolean;
   waiting: ReadonlySet<string>;
   harness: string;
-}>({ opening: false, waiting: new Set(), harness: "" });
+  interruptsTools: boolean;
+}>({
+  opening: false,
+  waiting: new Set(),
+  harness: "",
+  interruptsTools: false,
+});
 
 /** A record a sent message mentions: a link, or its name and "(in Trash)". */
 function SentMention({
@@ -380,13 +386,14 @@ function UserMessage({
   item: ItemOf<"user">;
   exportAttachment: TranscriptActions["exportAttachment"];
 }) {
-  const { opening, waiting, harness } = useContext(UserMessageContext);
+  const { opening, waiting, harness, interruptsTools } =
+    useContext(UserMessageContext);
   const { chatId, preview } = useContext(ChatFilesContext);
   const caption =
     opening && item.delivery === "sending"
       ? ""
       : waiting.has(item.id)
-        ? steerCaption(harness)
+        ? steerCaption(harness, interruptsTools)
         : DELIVERY_CAPTION[item.delivery];
   const text = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -2361,8 +2368,13 @@ export function Transcript({
     [items, working],
   );
   const userMessages = useMemo(
-    () => ({ opening, waiting, harness }),
-    [opening, waiting, harness],
+    () => ({
+      opening,
+      waiting,
+      harness,
+      interruptsTools: chat.steering.interrupts_tools === true,
+    }),
+    [opening, waiting, harness, chat.steering.interrupts_tools],
   );
   const subAgentBranch = useMemo(
     () => agentBranches(chat.sub_agents, []).branchOf,

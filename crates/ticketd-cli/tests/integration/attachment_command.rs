@@ -523,7 +523,7 @@ fn cli_searches_usage_and_renames_without_changing_inline_labels_or_reuploading(
         ["attachment", "usage", "related", "missing"]
     );
     {
-        let workspace =
+        let mut workspace =
             ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let workspace_id = workspace.attachment_workspace_id().unwrap();
         workspace.record_attachment_open(&workspace_id, id).unwrap();
