@@ -332,6 +332,12 @@ button.ticket-more-tags:focus-visible {
 .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] li:hover {
   background: var(--hover);
 }
+@media (forced-colors: active) {
+  .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] {
+    outline: 1px solid CanvasText;
+    outline-offset: 0;
+  }
+}
 
 .ticket-tag-measure > .ui-badge-ticket-tag {
   max-width: none;
