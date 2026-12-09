@@ -1317,7 +1317,7 @@ test("the review names open blockers and opens the same list as the context line
   expect(select).toHaveBeenCalledWith("T-KQ2");
 });
 
-test("Move to Done promotes from outline to solid primary once all prerequisite blockers are resolved", async () => {
+test("Move to Done promotes from paper to solid primary once all prerequisite blockers are resolved", async () => {
   const signal = fakeChangeSignal();
   ticket = {
     ...review,
@@ -1340,7 +1340,7 @@ test("Move to Done promotes from outline to solid primary once all prerequisite 
     card
       .getByRole("button", { name: "Move to Done" })
       .getAttribute("data-variant"),
-  ).toBe("outline");
+  ).toBe("paper");
   expect(
     card.getByRole("button", { name: "1 blocker still open" }),
   ).toBeTruthy();

@@ -316,22 +316,24 @@ export function TicketHeader({
                 />
               </span>
             )}
-            <h2
-              id="detail-heading"
-              tabIndex={-1}
-              className={selected ? "detail-reference" : "sr-only"}
-            >
-              {selected ?? "Ticket details"}
-            </h2>
-            {selected && (
-              <span data-ticket-reference-copy="">
-                <CopyButton
-                  label="Copy reference"
-                  text={selected}
-                  shortcutId="ticket-copy-reference"
-                />
-              </span>
-            )}
+            <div className="ticket-header-reference">
+              <h2
+                id="detail-heading"
+                tabIndex={-1}
+                className={selected ? "detail-reference" : "sr-only"}
+              >
+                {selected ?? "Ticket details"}
+              </h2>
+              {selected && (
+                <span data-ticket-reference-copy="">
+                  <CopyButton
+                    label="Copy reference"
+                    text={selected}
+                    shortcutId="ticket-copy-reference"
+                  />
+                </span>
+              )}
+            </div>
             {scrolled && ticket && !compact && (
               <Tooltip content={ticket.title} overflowOnly>
                 <span className="ticket-header-title">{ticket.title}</span>

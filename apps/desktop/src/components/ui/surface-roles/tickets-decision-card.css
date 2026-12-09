@@ -14,14 +14,6 @@
   box-shadow: var(--shadow-sheet);
 }
 
-.ticket-decision-lip .ui-button-outline {
-  background: var(--segmented-thumb);
-  box-shadow: var(--shadow-paper-button);
-}
-.ticket-decision-lip .ui-button-outline:hover {
-  background: var(--hover);
-}
-
 .ticket-decision-lip,
 .ticket-decision-lip > .ui-card-footer {
   background: transparent;

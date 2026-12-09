@@ -108,13 +108,6 @@
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
-.inbox-triage-lip .ui-button-outline {
-  background: var(--segmented-thumb);
-  box-shadow: var(--shadow-paper-button);
-}
-.inbox-triage-lip .ui-button-outline:hover {
-  background: var(--hover);
-}
 .inbox-triage-summary {
   color: var(--foreground);
   font-size: var(--text-preview);

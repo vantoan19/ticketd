@@ -729,6 +729,8 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     within(bar).getByRole("button", { name: "Show all 4 tags" }),
   ).toBeTruthy();
   const parentLink = screen.getByRole("link", { name: "T-KQ2 Parent outcome" });
+  expect(within(parentLink).getByText("T-KQ2")).toBeTruthy();
+  expect(within(parentLink).getByText("Parent outcome")).toBeTruthy();
   const title = screen.getByRole("heading", { level: 1, name: ticket.title });
   expect(
     parentLink.compareDocumentPosition(title) &

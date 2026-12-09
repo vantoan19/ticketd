@@ -135,7 +135,6 @@
 }
 .source-description .source-readonly-bar .source-card-actions .ui-button {
   height: 24px;
-  min-height: 24px;
   padding-inline: 8px;
   gap: 4px;
 }

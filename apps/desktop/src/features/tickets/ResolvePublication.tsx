@@ -245,7 +245,7 @@ export function ReviewBody({
                 <div className="publication-inline-actions">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="paper"
                     disabled={busy || !attach?.available}
                     onClick={() =>
                       void resolve({ kind: "attach", issue: candidate.locator })
@@ -280,7 +280,7 @@ export function ReviewBody({
               was created for this attempt.{" "}
               <Button
                 size="compact"
-                variant={primary ? "default" : "outline"}
+                variant={primary ? "default" : "paper"}
                 disabled={busy || !attach?.available}
                 onClick={() => void resolve({ kind: "attach", issue: null })}
               >
@@ -307,7 +307,7 @@ export function ReviewBody({
             Link a different issue…
           </Button>
           <Button
-            variant="outline"
+            variant="paper"
             size="sm"
             disabled={busy || !notCreated?.available}
             title={notCreated?.detail}
@@ -341,7 +341,7 @@ export function ReviewBody({
             <Button
               type="submit"
               size="compact"
-              variant={primary ? "default" : "outline"}
+              variant={primary ? "default" : "paper"}
               disabled={busy || !issue.trim()}
             >
               Link issue
@@ -359,7 +359,7 @@ export function ReviewBody({
             </p>
             <Button
               size="compact"
-              variant={primary ? "default" : "outline"}
+              variant={primary ? "default" : "paper"}
               disabled={busy}
               onClick={() => void resolve(different.resolution, true)}
             >

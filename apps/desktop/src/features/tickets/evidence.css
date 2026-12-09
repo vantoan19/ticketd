@@ -198,7 +198,6 @@
   .evidence-item {
   grid-template-columns: 18px minmax(0, 1fr) auto;
   row-gap: 3px;
-  padding-block: 6px;
 }
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-item-value {
@@ -222,7 +221,6 @@
   .evidence-proof-tray
   .evidence-item-actions {
   grid-column: 3;
-  max-block-size: none;
 }
 @media (hover: none) {
   :where(

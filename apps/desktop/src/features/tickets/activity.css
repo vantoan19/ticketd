@@ -3,8 +3,11 @@
 .activity {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   margin-top: 48px;
+}
+.activity > .ui-timeline[data-variant="spine"] {
+  margin-block-start: 6px;
 }
 /* Keep the visible item stationary while the surrounding timeline glides. */
 .activity [data-activity-scroll-anchor] {

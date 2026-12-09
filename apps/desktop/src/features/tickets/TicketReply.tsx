@@ -170,7 +170,7 @@ export function TicketReply({
         <Button
           ref={trigger}
           type="button"
-          variant="outline"
+          variant="paper"
           size="sm"
           onClick={open}
           disabled={disabled}

@@ -1296,7 +1296,7 @@ function RecoveredActivity({
         actions={
           <SegmentedControl
             aria-label="Show activity"
-            compact
+            variant="section"
             value={view}
             onValueChange={chooseActivityView}
             options={[

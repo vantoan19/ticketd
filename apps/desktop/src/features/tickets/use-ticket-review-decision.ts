@@ -44,11 +44,11 @@ export function orderPrerequisiteBlockers(
   ];
 }
 
-/** Move to Done yields visual hierarchy to paper/outline when prerequisite blockers remain open. */
+/** Move to Done uses paper when prerequisite blockers remain open. */
 export function reviewDoneButtonVariant(
   openBlockerCount: number,
-): "outline" | "default" {
-  return openBlockerCount > 0 ? "outline" : "default";
+): "paper" | "default" {
+  return openBlockerCount > 0 ? "paper" : "default";
 }
 
 export function openBlockersLabel(openBlockerCount: number): string {

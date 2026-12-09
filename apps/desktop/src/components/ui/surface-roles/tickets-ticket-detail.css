@@ -245,9 +245,20 @@
     box-shadow: none;
   }
 }
-.detail-header.ui-pane-header .detail-title-group > .detail-reference {
+.detail-header.ui-pane-header .ticket-header-reference > .detail-reference {
   color: var(--foreground);
   font-weight: 500;
+}
+.ticket-header-reference [data-ticket-reference-copy] .ui-button {
+  color: var(--disabled-foreground);
+}
+.ticket-header-reference
+  [data-ticket-reference-copy]
+  .ui-button:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.ticket-header-reference [data-ticket-reference-copy] .ui-button[data-copied] {
+  color: var(--icon-positive);
 }
 .detail-header.ui-pane-header .list-position {
   border-radius: var(--radius-card);
@@ -268,13 +279,6 @@
 }
 .header-source-link {
   white-space: nowrap;
-}
-.ticket-parent-line > button {
-  font-size: var(--text-meta);
-  text-decoration: none;
-}
-.ticket-parent-line > button:hover {
-  text-decoration: underline;
 }
 .source-description.ui-card {
   background: transparent;

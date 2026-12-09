@@ -416,7 +416,7 @@ export function TicketPage({
             trailing={
               <Button
                 size="compact"
-                variant={primaryNoticeKey === "trash" ? "default" : "outline"}
+                variant={primaryNoticeKey === "trash" ? "default" : "paper"}
                 disabled={trash.pending}
                 onClick={() => void trash.setTrashed(ticket.reference, false)}
               >

@@ -271,13 +271,7 @@
 }
 .ticket-parent-line {
   min-width: 0;
-  margin-bottom: 8px;
-}
-.ticket-parent-line > button {
-  display: block;
-  max-width: 100%;
-  line-height: 20px;
-  text-align: start;
+  margin-bottom: 10px;
 }
 .ticket-context-line {
   --context-gap: 6px;

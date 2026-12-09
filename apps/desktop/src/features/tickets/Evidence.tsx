@@ -474,7 +474,12 @@ export function Evidence({
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">
-            <CopyButton label="Copy" subject={item.name} text={item.value} />
+            <CopyButton
+              label="Copy"
+              subject={item.name}
+              text={item.value}
+              size="icon-row-action"
+            />
           </span>
           {!trashed && (
             <span className="evidence-reveal">
@@ -487,6 +492,7 @@ export function Evidence({
                     }}
                     tooltipSide="top"
                     type="button"
+                    size="icon-row-action"
                     disabled={pending}
                     label={`Actions for ${item.name}`}
                   >
@@ -534,7 +540,7 @@ export function Evidence({
                   )}
                   <IconButton
                     label="Refresh pull requests"
-                    size="icon-compact"
+                    size="icon-quiet"
                     busy={pullRequestState.checking}
                     onClick={pullRequestState.refresh}
                     tooltipSide="top"
@@ -554,7 +560,7 @@ export function Evidence({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="compact"
+                  size="quiet"
                   aria-label="Add evidence"
                   onClick={(event) => startAdding(event.currentTarget)}
                 >

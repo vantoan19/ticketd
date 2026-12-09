@@ -125,6 +125,7 @@ export function TicketFiles({
                     onValueChange={setView}
                     iconOnly
                     aria-label="Files view"
+                    variant="section"
                     options={[
                       {
                         value: "grid",
@@ -141,7 +142,7 @@ export function TicketFiles({
                   {hasMore && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="quiet"
                       aria-expanded={showAll}
                       aria-controls={gridId}
                       onClick={() => setAll(!showAll)}
@@ -153,7 +154,7 @@ export function TicketFiles({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="compact"
+                      size="quiet"
                       aria-label="Add files"
                       onClick={() => setPicker(true)}
                     >

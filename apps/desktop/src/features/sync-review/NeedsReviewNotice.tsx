@@ -64,7 +64,7 @@ export function NeedsReviewNotice({
             trailing={
               <Button
                 size="compact"
-                variant={primary ? "default" : "outline"}
+                variant={primary ? "default" : "paper"}
                 onClick={() => setReviewing(conflict)}
               >
                 <GitCompare aria-hidden="true" />

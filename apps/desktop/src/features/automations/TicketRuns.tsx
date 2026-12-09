@@ -141,9 +141,7 @@ export function RunNotices({
                 <>
                   <Button
                     variant={
-                      run.automation_deleted && isPrimary
-                        ? "default"
-                        : "outline"
+                      run.automation_deleted && isPrimary ? "default" : "paper"
                     }
                     size="compact"
                     onClick={() => openRun?.(run.id)}
@@ -153,7 +151,7 @@ export function RunNotices({
                   </Button>
                   {!run.automation_deleted && (
                     <Button
-                      variant={isPrimary ? "default" : "outline"}
+                      variant={isPrimary ? "default" : "paper"}
                       size="compact"
                       disabled={busy || needsCheck}
                       onClick={() =>
@@ -196,7 +194,7 @@ export function RunNotices({
       {error && <FailureAlert failure={error} className="mb-6" />}
       {(needsCheck || error) && (
         <Button
-          variant="outline"
+          variant="paper"
           size="sm"
           disabled={busy || checking}
           onClick={() => void checkRuns()}

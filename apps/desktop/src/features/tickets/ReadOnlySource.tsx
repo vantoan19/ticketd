@@ -152,7 +152,7 @@ export function SourceDescription({
                     <span> on {source.provider_name}</span>
                   </Button>
                 </PopoverTrigger>
-                <Button asChild variant="outline" size="compact">
+                <Button asChild variant="paper" size="compact">
                   <SourceLink url={source.url}>
                     <span>
                       {label} on {source.provider_name}

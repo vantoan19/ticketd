@@ -24,6 +24,7 @@
     padding-inline-start: 8px;
   }
 }
+.ticket-header-reference,
 [data-ticket-reference-copy] {
   display: inline-flex;
   align-items: center;

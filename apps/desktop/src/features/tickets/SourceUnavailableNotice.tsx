@@ -73,15 +73,11 @@ export function SourceUnavailableNotice({
         }
         trailing={
           <>
-            <TakeOwnership
-              ticket={ticket}
-              refresh={refresh}
-              variant="outline"
-            />
+            <TakeOwnership ticket={ticket} refresh={refresh} variant="paper" />
             {notice.canRetry !== false && (
               <Button
                 size="compact"
-                variant="outline"
+                variant="paper"
                 disabled={retrying}
                 onClick={() => void retry(true)}
               >

@@ -420,7 +420,7 @@ export function TicketDecisionCard({
                   <Button
                     ref={sendButton}
                     type="button"
-                    variant={owner ? "outline" : "ghost"}
+                    variant={owner ? "paper" : "ghost"}
                     size="compact"
                     disabled={!canSend || pending}
                     onClick={openSendBack}
@@ -573,7 +573,7 @@ function NextReviewAction({
   return (
     <>
       <div className="ticket-decision-row">
-        <Button asChild variant="outline" size="compact" busy={busy}>
+        <Button asChild variant="paper" size="compact" busy={busy}>
           <a
             ref={anchor}
             className="ticket-review-focus"
@@ -672,7 +672,7 @@ function ReviewHandoffNote({
           {chatId && (
             <Button
               ref={openChat}
-              variant="outline"
+              variant="paper"
               size="compact"
               onClick={() => onOpen(chatId)}
             >
@@ -681,7 +681,7 @@ function ReviewHandoffNote({
           )}
           {canRetry && (
             <Button
-              variant="outline"
+              variant="paper"
               size="compact"
               onClick={(event) => {
                 restoreRetryFocus.current =

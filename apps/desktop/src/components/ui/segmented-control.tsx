@@ -84,6 +84,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   iconOnly = false,
+  variant,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
 }: {
@@ -94,6 +95,8 @@ export function SegmentedControl<T extends string>({
   "aria-labelledby"?: string;
   className?: string;
   iconOnly?: boolean;
+  /** Short, content-sized options beside a section heading. */
+  variant?: "section";
   /** Kept for callers; every segmented control uses the shared 28px density. */
   compact?: boolean;
 }) {
@@ -104,6 +107,8 @@ export function SegmentedControl<T extends string>({
       onValueChange={(next) => onValueChange(next as T)}
       orientation="horizontal"
       data-slot="segmented-control"
+      data-variant={variant}
+      data-icon-only={iconOnly || undefined}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledby}
       className={cn(frame, className)}

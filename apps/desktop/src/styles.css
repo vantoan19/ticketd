@@ -805,6 +805,19 @@
   line-height: var(--text-caption-line);
   font-weight: 400;
 }
+.ui-button-quiet,
+.ui-button-icon-quiet {
+  min-height: 26px;
+}
+.ui-button.ui-button-quiet {
+  gap: 5px;
+  font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
+  font-weight: 500;
+}
+.ui-button-icon-quiet {
+  min-width: 26px;
+}
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
@@ -818,11 +831,23 @@
   background: var(--surface);
   box-shadow: var(--shadow-small);
 }
+.ui-button-paper {
+  color: var(--foreground);
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-paper-button);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.ui-button-paper:hover {
+  background: color-mix(in srgb, var(--segmented-thumb), var(--foreground) 4%);
+}
 .ui-button-outline:hover,
 .ui-button-secondary:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
   background: var(--accent);
+}
+.ui-button-ghost:where(.ui-button-quiet, .ui-button-icon-quiet):hover {
+  background: var(--hover);
 }
 .ui-button-secondary {
   color: var(--foreground);
@@ -855,8 +880,11 @@
 /* Pressed toggles and open triggers use the accent fill. An outline trigger
    can retain its surface while open (DESIGN.md section 11). */
 .ui-button-outline[aria-pressed="true"],
+.ui-button-paper[aria-pressed="true"],
 .ui-button-ghost[aria-pressed="true"],
 .ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-paper[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-paper:active,
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
   background: var(--accent);
@@ -889,6 +917,21 @@
 .ui-button-link:disabled {
   background: transparent;
   box-shadow: none;
+}
+@media (forced-colors: active) {
+  .ui-button-paper {
+    border: 1px solid ButtonText;
+  }
+  .ui-button-paper:is(:disabled, [aria-disabled="true"]) {
+    border-color: GrayText;
+  }
+}
+@media (pointer: coarse) {
+  /* Paper actions may also be anchors via asChild. */
+  a.ui-button-paper {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .ui-button[data-readonly]:disabled,
 .ui-select[data-readonly]:disabled {
@@ -993,6 +1036,49 @@
 .ui-segmented .ui-glide {
   background: var(--segmented-thumb);
   box-shadow: var(--shadow-segmented-thumb);
+}
+.ui-segmented[data-variant="section"] {
+  display: inline-flex;
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+.ui-segmented[data-variant="section"] > [role="radio"] {
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+.ui-segmented[data-variant="section"]:not([data-icon-only]) > [role="radio"] {
+  padding-inline: 8px;
+}
+.ui-segmented[data-variant="section"][data-icon-only] > [role="radio"] {
+  width: 28px;
+}
+.ui-segmented[data-variant="section"] > [role="radio"] > svg {
+  width: 14px;
+  height: 14px;
+}
+.ui-segmented[data-variant="section"]
+  > [role="radio"]:enabled:is([data-state="checked"], :hover) {
+  color: var(--foreground);
+}
+.ui-segmented[data-variant="section"] > [role="radio"]:disabled {
+  color: var(--disabled-foreground);
+}
+.ui-segmented[data-variant="section"] .ui-glide {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+@media (pointer: fine) {
+  .ui-segmented[data-variant="section"] {
+    height: 26px;
+  }
+  .ui-segmented[data-variant="section"] > [role="radio"] {
+    height: 22px;
+  }
 }
 .ui-segmented[data-variant="plain"] {
   padding: 0;
@@ -3227,6 +3313,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) :not(pre) > code {
   background: var(--recessed);
   border-radius: var(--radius-segment);
+  box-shadow: var(--shadow-tray);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   padding: 1px 5px;
 }
 :is(.markdown-document, .rich-document) pre,

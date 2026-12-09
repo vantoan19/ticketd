@@ -307,7 +307,7 @@ test("an already-resolved review disables Move to Done while keeping Reply and M
   ).toBe(false);
 });
 
-test("T-UB731: In review entry with unresolved prerequisite blockers renders Move to Done as outline with a Blocker popover and promotes once resolved", async () => {
+test("T-UB731: In review entry uses paper for Move to Done while blockers remain and promotes once resolved", async () => {
   const signal = fakeChangeSignal();
   const openTicket = vi.fn();
   const blockedTicket = ticket(false, {
@@ -372,7 +372,7 @@ test("T-UB731: In review entry with unresolved prerequisite blockers renders Mov
   );
 
   const done = await screen.findByRole("button", { name: "Move to Done" });
-  expect(done.getAttribute("data-variant")).toBe("outline");
+  expect(done.getAttribute("data-variant")).toBe("paper");
   expect((done as HTMLButtonElement).disabled).toBe(false);
 
   const blockerBtn = screen.getByRole("button", {

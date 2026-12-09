@@ -779,7 +779,7 @@ function RelationshipGroup({
       )}
       <ul className="reference-rows">
         <Presence initial={false} mode="popLayout">
-          {openRows.slice(0, openLimit).map(renderRow)}
+          {openRows.slice(0, openLimit).map((row) => renderRow(row))}
         </Presence>
       </ul>
       <RelationshipFold
@@ -864,7 +864,7 @@ function RelationshipFold({
       >
         <ul className="reference-rows">
           <Presence initial={false} mode="popLayout">
-            {rows.map(renderRow)}
+            {rows.map((row) => renderRow(row))}
           </Presence>
         </ul>
       </Disclosure>

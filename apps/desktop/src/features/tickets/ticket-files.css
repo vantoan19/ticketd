@@ -3,7 +3,24 @@
 .ticket-files {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: 12px;
+}
+
+:where(.ticket-detail)
+  .detail-document
+  > :is(.evidence-section, .detail-connected:has(> .ticket-files), .activity) {
+  margin-block-start: calc(var(--spacing) * 10);
+}
+:where(.detail-document, .plan-record-column)
+  :is(.evidence-section, .ticket-files, .activity)
+  > [data-slot="section-header"] {
+  min-height: 26px;
+}
+:where(.detail-document, .plan-record-column)
+  :is(.evidence-section, .ticket-files, .activity)
+  > [data-slot="section-header"]
+  > [data-slot="section-header-actions"] {
+  gap: 5px;
 }
 .ticket-files-grid.file-grid {
   grid-template-columns: repeat(auto-fill, var(--ticket-file-width));

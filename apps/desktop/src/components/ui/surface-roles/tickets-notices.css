@@ -24,13 +24,6 @@
   background: transparent;
   box-shadow: none;
 }
-.ticket-notices .ui-button-outline {
-  background: var(--segmented-thumb);
-  box-shadow: var(--shadow-paper-button);
-}
-.ticket-notices .ui-button-outline:hover {
-  background: var(--hover);
-}
 .ticket-notices .ui-footer-trailing .ui-button {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);

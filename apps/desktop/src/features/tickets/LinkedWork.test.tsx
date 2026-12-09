@@ -494,8 +494,11 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
   fireEvent.click(
     linked.getByRole("button", { name: "3 done: T-D1, T-D2 +1" }),
   );
-  expect(linked.getByRole("button", { name: "Todo task 6" })).toBeTruthy();
-  expect(linked.getByRole("button", { name: "Done task 3" })).toBeTruthy();
+  for (const name of ["Review task", "Todo task 6", "Done task 3"]) {
+    expect(
+      linked.getByRole("button", { name }).closest("li")?.dataset.density,
+    ).toBe("list");
+  }
 });
 
 test("a partial list of finished subtickets does not count Canceled as open", async () => {
@@ -944,7 +947,10 @@ test("rail linked defaults Blocks open, keeps Related and Duplicates of this tic
   expect(
     linked.getByRole("button", { name: /^Blocks/, expanded: true }),
   ).toBeTruthy();
-  expect(linked.getByRole("button", { name: "Active blocker" })).toBeTruthy();
+  expect(
+    linked.getByRole("button", { name: "Active blocker" }).closest("li")
+      ?.dataset.density,
+  ).toBe("rail");
 
   const relatedBtn = linked.getByRole("button", {
     name: /^Related/,
