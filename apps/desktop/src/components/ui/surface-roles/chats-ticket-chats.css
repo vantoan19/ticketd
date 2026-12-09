@@ -22,9 +22,9 @@
 
 .chat-beside[data-beside="split"] .chat-beside-ticket {
   background: var(--background);
-  box-shadow:
-    -1px 0 0 var(--hairline),
-    -12px 0 28px -20px color-mix(in srgb, var(--foreground) 18%, transparent);
+  border-inline-start: 1px solid var(--hairline);
+  box-shadow: -12px 0 28px -20px
+    color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 
 .chat-beside[data-beside="stacked"] .chat-beside-ticket {

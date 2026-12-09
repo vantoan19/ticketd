@@ -56,7 +56,7 @@ function TicketAttachments({
       <TicketFiles
         addRequest={request}
         addTrigger={trigger}
-        expanded={expanded}
+        wide={expanded}
         hideEmpty={hideEmpty}
       />
     </>

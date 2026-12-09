@@ -89,7 +89,7 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
 
   render(
     <TestOpenTicket ticket={ticket}>
-      <TicketFiles expanded />
+      <TicketFiles wide />
     </TestOpenTicket>,
   );
 

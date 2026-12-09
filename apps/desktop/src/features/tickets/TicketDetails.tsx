@@ -225,6 +225,7 @@ export function TicketDetails({
                 narrow={narrowHeader}
                 compactCopy={compactCopy}
                 expanded={expanded}
+                peek={peek}
                 docked={docked}
                 onExpand={onExpand}
                 onReturn={onReturn}
@@ -291,7 +292,6 @@ export function TicketDetails({
                       reference={reference}
                       active={reference === selected}
                       reading={reference === selected && !hidden && !leaving}
-                      expanded={expanded}
                       openFromPeek={peek ? pageActions.expand : undefined}
                       rail={expanded && !narrow}
                       suppressDecisionCard={suppressDecisionCard}
@@ -339,7 +339,6 @@ const OpenedPage = memo(function OpenedPage({
   reference,
   active,
   reading,
-  expanded,
   openFromPeek,
   rail,
   suppressDecisionCard,
@@ -357,7 +356,6 @@ const OpenedPage = memo(function OpenedPage({
   reference: string;
   active: boolean;
   reading: boolean;
-  expanded: boolean;
   openFromPeek: (() => void) | undefined;
   rail: boolean;
   suppressDecisionCard: boolean;
@@ -379,7 +377,6 @@ const OpenedPage = memo(function OpenedPage({
       <TicketPage
         active={active}
         reading={reading}
-        expanded={expanded}
         openFromPeek={openFromPeek}
         rail={rail}
         suppressDecisionCard={suppressDecisionCard}

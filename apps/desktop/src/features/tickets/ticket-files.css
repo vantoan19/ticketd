@@ -30,7 +30,7 @@
    unclipped focus/hover margin. */
 .ticket-files-grid[data-ticket-files] {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: -3px;
   padding: 3px;
@@ -43,14 +43,8 @@
 .ticket-files-grid[data-ticket-files] > .file-card-item > .file-card {
   width: 100%;
 }
-:where(
-    .ticket-detail:not([data-expanded]),
-    .ticket-detail[data-width~="max-599"],
-    .ticket-detail[data-width~="max-480"],
-    .chat-pane[data-width~="max-460"]
-  )
-  .ticket-files-grid[data-ticket-files] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.ticket-files-grid[data-ticket-files][data-wide] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 /* Compact List view for high-volume file lists. */

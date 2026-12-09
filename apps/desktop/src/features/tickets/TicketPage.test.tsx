@@ -275,6 +275,56 @@ test("a checklist in Trash shows its state without editing the ticket", async ()
   );
 });
 
+test("Board Peek opens the linked subtickets from its context chip", async () => {
+  const child = {
+    reference: "T-KQ2",
+    title: { text: "Finish the related work" },
+    status: "Done" as const,
+    trashed: false,
+    unresolved: false,
+  };
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    const fallback = bridgeDefault(command, args as { reference?: string });
+    if (command !== "contextual_relationships") return fallback;
+    return {
+      relationships: {
+        parent: null,
+        children: { items: [child], next_offset: null },
+        children_progress: { total: 1, done: 1 },
+        prerequisites: { items: [], next_offset: null },
+        blocking: { items: [], next_offset: null },
+        related: { items: [], next_offset: null },
+        discovered_while: { items: [], next_offset: null },
+        discoveries: { items: [], next_offset: null },
+        duplicate_of: null,
+        duplicates: { items: [], next_offset: null },
+      },
+    };
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <TicketPage
+        active
+        openFromPeek={vi.fn()}
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>,
+  );
+
+  const linked = await screen.findByRole("region", { name: "Linked" });
+  const subtickets = within(linked).getByRole("button", {
+    name: /^Subtickets/,
+    expanded: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "1 of 1 subtickets" }));
+  expect(subtickets.getAttribute("aria-expanded")).toBe("true");
+});
+
 test("Evidence previews the newest records inside the proof tray and expands behind the fold", async () => {
   const items = [
     "Deploy check",

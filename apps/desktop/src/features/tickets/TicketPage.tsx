@@ -71,7 +71,6 @@ type NoteTarget = { id: string; key: number };
 /** The ticket document with its properties and linked work. */
 export function TicketPage({
   active,
-  expanded = false,
   openFromPeek,
   rail = false,
   suppressDecisionCard = false,
@@ -88,7 +87,6 @@ export function TicketPage({
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
-  expanded?: boolean;
   openFromPeek?: (() => void) | undefined;
   rail?: boolean;
   /** True while an active Inbox triage review card handles decision controls. */
@@ -263,7 +261,7 @@ export function TicketPage({
     <TicketFiles
       key={ticket.reference}
       onOpenUpdate={(id) => setUpdateTarget({ id, key: Date.now() })}
-      expanded={expanded}
+      wide={rail}
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
@@ -388,6 +386,121 @@ export function TicketPage({
       {decisionCard}
     </>
   );
+  const notices = (
+    <div className="ticket-notices">
+      {active && (
+        <NeedsReviewNotice
+          kind="ticket"
+          id={ticket.id}
+          primary={primaryNoticeKey === "conflict"}
+          hidden={conflictHidden}
+          onPresenceChange={(present) =>
+            setConflictState({ id: ticket.id, present })
+          }
+        />
+      )}
+      {active && (
+        <PublicationNotice
+          ticket={ticket}
+          refresh={changed}
+          primary={primaryNoticeKey === "publication"}
+          hidden={publicationHidden}
+        />
+      )}
+      {active && (
+        <SourceUnavailableNotice
+          ticket={ticket}
+          refresh={changed}
+          primary={primaryNoticeKey === "unavailable"}
+          hidden={unavailableHidden}
+        />
+      )}
+      {active && (
+        <RunNotices
+          {...ticketRuns}
+          primary={primaryNoticeKey?.startsWith("run:") ?? false}
+          visibleCount={visibleRunsCount}
+        />
+      )}
+      {trashVisible && (
+        <Alert role="status">
+          <AlertDescription>In Trash. Relationships are kept.</AlertDescription>
+          <AlertActions
+            trailing={
+              <Button
+                size="compact"
+                variant={primaryNoticeKey === "trash" ? "default" : "outline"}
+                disabled={trash.pending}
+                onClick={() => void trash.setTrashed(ticket.reference, false)}
+              >
+                <RotateCcw aria-hidden="true" />
+                Restore
+              </Button>
+            }
+          />
+        </Alert>
+      )}
+      {foldNotices && (
+        <button
+          type="button"
+          className="ticket-notices-fold"
+          aria-expanded={noticesExpanded}
+          onClick={() =>
+            setNoticesState({ id: ticket.id, open: !noticesExpanded })
+          }
+        >
+          <span className="ticket-notices-fold-lead">
+            {noticesExpanded ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {noticesExpanded
+                ? "Collapse extra notices"
+                : `+${hiddenNotices.length} more ${noun(hiddenNotices.length, "notice")} · ${hiddenPreview}`}
+            </span>
+          </span>{" "}
+          <span className="ticket-notices-fold-total">
+            {totalNotices} total
+          </span>
+        </button>
+      )}
+    </div>
+  );
+  const parentLine = parent && (
+    <TicketParentLine
+      parent={parent}
+      select={select}
+      {...(!rail &&
+        parentRow &&
+        !ticket.trashed &&
+        !work.pending && { onRemove: () => void work.remove(parentRow) })}
+    />
+  );
+  const linkedColumn = (
+    <RailPlacement value="column">
+      <div ref={watchLinkedColumn} className="detail-connected">
+        {active && (
+          <LinkedWork
+            ref={linkedWork}
+            work={work}
+            select={select}
+            onMention={onMention}
+          />
+        )}
+      </div>
+    </RailPlacement>
+  );
+  const evidence = active && (
+    <Evidence
+      trashed={ticket.trashed}
+      folded
+      addRequest={evidenceRequest}
+      showRequest={showEvidenceRequest}
+      addTrigger={addTrigger}
+    />
+  );
   if (openFromPeek) {
     return (
       <div
@@ -406,6 +519,19 @@ export function TicketPage({
           revision={revision}
           onOpen={openFromPeek}
           properties={properties(undefined, true)}
+          beforeTitle={
+            <>
+              {notices}
+              {parentLine}
+            </>
+          }
+          sections={
+            <>
+              {linkedColumn}
+              {evidence}
+              {files}
+            </>
+          }
         >
           {decisionCard}
         </TicketPeek>
@@ -429,102 +555,8 @@ export function TicketPage({
           the breakpoint never remounts an open review and drops its state. */}
       {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
       <div className="detail-document" ref={readingColumn}>
-        <div className="ticket-notices">
-          {active && (
-            <NeedsReviewNotice
-              kind="ticket"
-              id={ticket.id}
-              primary={primaryNoticeKey === "conflict"}
-              hidden={conflictHidden}
-              onPresenceChange={(present) =>
-                setConflictState({ id: ticket.id, present })
-              }
-            />
-          )}
-          {active && (
-            <PublicationNotice
-              ticket={ticket}
-              refresh={changed}
-              primary={primaryNoticeKey === "publication"}
-              hidden={publicationHidden}
-            />
-          )}
-          {active && (
-            <SourceUnavailableNotice
-              ticket={ticket}
-              refresh={changed}
-              primary={primaryNoticeKey === "unavailable"}
-              hidden={unavailableHidden}
-            />
-          )}
-          {active && (
-            <RunNotices
-              {...ticketRuns}
-              primary={primaryNoticeKey?.startsWith("run:") ?? false}
-              visibleCount={visibleRunsCount}
-            />
-          )}
-          {trashVisible && (
-            <Alert role="status">
-              <AlertDescription>
-                In Trash. Relationships are kept.
-              </AlertDescription>
-              <AlertActions
-                trailing={
-                  <Button
-                    size="compact"
-                    variant={
-                      primaryNoticeKey === "trash" ? "default" : "outline"
-                    }
-                    disabled={trash.pending}
-                    onClick={() =>
-                      void trash.setTrashed(ticket.reference, false)
-                    }
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    Restore
-                  </Button>
-                }
-              />
-            </Alert>
-          )}
-          {foldNotices && (
-            <button
-              type="button"
-              className="ticket-notices-fold"
-              aria-expanded={noticesExpanded}
-              onClick={() =>
-                setNoticesState({ id: ticket.id, open: !noticesExpanded })
-              }
-            >
-              <span className="ticket-notices-fold-lead">
-                {noticesExpanded ? (
-                  <ChevronUp aria-hidden="true" />
-                ) : (
-                  <ChevronDown aria-hidden="true" />
-                )}
-                <span className="truncate">
-                  {noticesExpanded
-                    ? "Collapse extra notices"
-                    : `+${hiddenNotices.length} more ${noun(hiddenNotices.length, "notice")} · ${hiddenPreview}`}
-                </span>
-              </span>{" "}
-              <span className="ticket-notices-fold-total">
-                {totalNotices} total
-              </span>
-            </button>
-          )}
-        </div>
-        {parent && (
-          <TicketParentLine
-            parent={parent}
-            select={select}
-            {...(!rail &&
-              parentRow &&
-              !ticket.trashed &&
-              !work.pending && { onRemove: () => void work.remove(parentRow) })}
-          />
-        )}
+        {notices}
+        {parentLine}
         {ticket.trashed || contentLocked ? (
           <>
             {source && contentLocked ? (
@@ -574,29 +606,8 @@ export function TicketPage({
             {context}
           </TicketEditor>
         )}
-        {!rail && (
-          <RailPlacement value="column">
-            <div ref={watchLinkedColumn} className="detail-connected">
-              {active && (
-                <LinkedWork
-                  ref={linkedWork}
-                  work={work}
-                  select={select}
-                  onMention={onMention}
-                />
-              )}
-            </div>
-          </RailPlacement>
-        )}
-        {active && (
-          <Evidence
-            trashed={ticket.trashed}
-            folded
-            addRequest={evidenceRequest}
-            showRequest={showEvidenceRequest}
-            addTrigger={addTrigger}
-          />
-        )}
+        {!rail && linkedColumn}
+        {evidence}
         {
           <RailPlacement value="column">
             <div className="detail-connected">

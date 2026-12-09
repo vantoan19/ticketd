@@ -30,14 +30,14 @@ export type FileAddRequest = { kind: "file" | "document"; key: number };
 /** A compact preview of a ticket's Documents and attachments. */
 export function TicketFiles({
   onOpenUpdate,
-  expanded = false,
+  wide = false,
   hideEmpty = false,
   addRequest,
   addTrigger,
 }: {
   /** Shows the update that mentions a Document. */
   onOpenUpdate?: (activityId: string) => void;
-  expanded?: boolean;
+  wide?: boolean;
   hideEmpty?: boolean;
   addRequest?: FileAddRequest | null;
   addTrigger?: HTMLElement | null;
@@ -73,7 +73,7 @@ export function TicketFiles({
     !docs.error &&
     !files.error &&
     (readOnly || hideEmpty);
-  const limit = view === "list" ? listPreviewLimit : expanded ? 3 : 2;
+  const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
   const openAttachment = (file: Attachment) => {
     files.setError(null);
     setSelected(file);
@@ -174,6 +174,7 @@ export function TicketFiles({
               }
               aria-label="Files"
               data-ticket-files=""
+              data-wide={wide || undefined}
               data-view={view}
               data-show-all={showAll || undefined}
               style={

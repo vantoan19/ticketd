@@ -90,6 +90,7 @@ export function TicketHeader({
   selected,
   ticket,
   expanded,
+  peek = false,
   docked = false,
   onExpand,
   onReturn,
@@ -126,6 +127,7 @@ export function TicketHeader({
   selected: string | null;
   ticket: Ticket | undefined;
   expanded: boolean;
+  peek?: boolean;
   docked?: boolean;
   onExpand: () => void;
   onReturn: () => void;
@@ -284,11 +286,14 @@ export function TicketHeader({
           <div className="detail-title-group">
             {selected && <ShellLeading navOnly />}
 
-            {selected && expanded && (
+            {selected && peek && (
+              <ReturnCrumb origin="Board" onReturn={onClose} />
+            )}
+            {selected && expanded && !peek && (
               // The place it came from, by name (P14), not a hard-coded "All tickets".
               <ReturnCrumb origin={backTo} onReturn={onReturn} />
             )}
-            {selected && !expanded && !docked && (
+            {selected && !expanded && !docked && !peek && (
               // Shown only where the ticket replaced a pane (styles.css): names
               // the list or origin the ticket belongs to ("← web-app / T-BI1").
               <span className="return-to-list">
