@@ -1632,7 +1632,7 @@ button.web-source-pill {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: clamp(32px, 16vh, 160px) 32px 96px;
+  padding: 64px 24px 96px;
   overflow-y: auto;
 }
 .chat-new > div {
@@ -1642,8 +1642,11 @@ button.web-source-pill {
   gap: 20px;
   width: 100%;
   min-width: 0;
-  max-width: 600px;
+  max-width: 580px;
   margin: 0 auto;
+}
+.chat-new .chat-composer textarea {
+  min-height: 84px;
 }
 .chat-new > div + div {
   padding-top: 20px;
@@ -2053,9 +2056,6 @@ button.web-source-pill {
    expanded rule, so a narrow expanded Chat has the narrow gutters too. */
 .chat-pane[data-width~="max-640"] {
   --chat-gutter: 16px;
-}
-.chat-pane[data-width~="max-640"] .chat-new {
-  padding-inline: 16px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
 .chat-suggestions {

@@ -31,6 +31,32 @@
   min-width: 100%;
 }
 
+.chat-file-stage[data-surface] {
+  flex: 0 1 auto;
+  margin: 12px 16px;
+  overflow: hidden;
+}
+
+.chat-file-stage[data-surface] .diff-review-body-wrap {
+  padding-inline: 0;
+}
+
+.chat-file-stage[data-surface]
+  :is(.diff-line-row, .diff-file-header, .diff-hunk-header, .diff-no-newline) {
+  padding-inline: 12px;
+}
+
+.chat-file-stage[data-surface] .diff-line-row {
+  min-height: 24px;
+  align-items: center;
+}
+
+.diff-line-number {
+  flex: 0 0 28px;
+  text-align: end;
+  user-select: none;
+}
+
 .diff-line-add {
   display: inline-flex;
   flex: none;

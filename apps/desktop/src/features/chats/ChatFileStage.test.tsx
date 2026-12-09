@@ -289,7 +289,7 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
   );
 });
 
-test("InlineDiffView omits review gutter buttons when chatId is absent, and enables per-line drafts and threads when chatId is passed", async () => {
+test("the inspector diff shows line numbers and keeps added and removed lines separately reviewable", async () => {
   const sampleDiff = {
     path: "src/storage.rs",
     binary: false,
@@ -315,6 +315,7 @@ test("InlineDiffView omits review gutter buttons when chatId is absent, and enab
   expect(
     screen.queryByRole("button", { name: /Add review comment/i }),
   ).toBeNull();
+  expect(screen.queryByText("41", { exact: true })).toBeNull();
   unmount();
 
   const fileDiff = vi
@@ -336,6 +337,13 @@ test("InlineDiffView omits review gutter buttons when chatId is absent, and enab
   const addRemovedLine42 = screen.getByRole("button", {
     name: "Add review comment on line 42 (removed)",
   });
+  expect(
+    addLine42.parentElement?.querySelector(".diff-line-number")?.textContent,
+  ).toBe("42");
+  expect(
+    addRemovedLine42.parentElement?.querySelector(".diff-line-number")
+      ?.textContent,
+  ).toBe("42");
   expect(
     screen.getByRole("button", { name: "Add review comment on line 41" }),
   ).toBeTruthy();

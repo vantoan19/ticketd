@@ -21,7 +21,7 @@
 }
 
 .git-inspect-bar {
-  background: var(--well);
+  background: var(--surface);
   border-bottom: 1px solid var(--group-hairline);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);

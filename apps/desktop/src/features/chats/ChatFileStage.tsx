@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { PathText } from "@/components/ui/path-text";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
@@ -82,14 +83,17 @@ function InsetStage({
   children,
   action,
   onKeyDown,
+  onSurface = false,
 }: {
   children: ReactNode;
   action?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  onSurface?: boolean;
 }) {
   return (
     <div
-      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed)"
+      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed) data-[surface]:bg-(--surface)"
+      data-surface={onSurface || undefined}
       onKeyDown={onKeyDown}
     >
       {action && (
@@ -397,13 +401,17 @@ function DiffStage({
   const { result, retry } = useStageRead(read, "show the diff");
   return (
     <InsetStage
+      onSurface
       action={
-        <FileAction
-          actionKey={`diff:${chatId}:${tab.key}`}
-          label="Open externally"
-          verb={`open “${tab.title}”`}
-          onClick={() => client.openFile(chatId, tab.path)}
-        />
+        <div className="flex w-full min-w-0 items-center justify-between gap-2">
+          <PathText path={tab.title} layout="inline" />
+          <FileAction
+            actionKey={`diff:${chatId}:${tab.key}`}
+            label="Open externally"
+            verb={`open “${tab.title}”`}
+            onClick={() => client.openFile(chatId, tab.path)}
+          />
+        </div>
       }
     >
       {!result ? (

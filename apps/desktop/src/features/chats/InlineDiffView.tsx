@@ -415,6 +415,7 @@ export function InlineDiffView({
                 <Fragment key={lineIndex}>
                   <div
                     className="diff-line-row"
+                    data-kind={line.kind}
                     data-comment-open={isDraftOpen ? "" : undefined}
                   >
                     {reviewEnabled && displayLine !== undefined && (
@@ -446,6 +447,11 @@ export function InlineDiffView({
                       >
                         <Plus size={12} aria-hidden />
                       </button>
+                    )}
+                    {chatId && displayLine !== undefined && (
+                      <span className="diff-line-number" aria-hidden="true">
+                        {displayLine}
+                      </span>
                     )}
                     <span
                       data-kind={line.kind}

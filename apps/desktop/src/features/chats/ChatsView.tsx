@@ -941,7 +941,12 @@ export function ChatsView({
           // library would still claim presses near it.
           disabled={single || rail}
         >
-          <ResizablePanel id="chat-list" minSize={248} defaultSize={248}>
+          <ResizablePanel
+            id="chat-list"
+            minSize={248}
+            defaultSize={248}
+            groupResizeBehavior="preserve-pixel-size"
+          >
             {listPane}
           </ResizablePanel>
           <ResizableHandle aria-label="Resize Chat list" />

@@ -1,5 +1,23 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
+.chat-file-stage[data-surface] {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+
+.chat-file-stage[data-surface] .diff-line-row[data-kind="add"] {
+  background: var(--tag-green-tint);
+}
+
+.chat-file-stage[data-surface] .diff-line-row[data-kind="remove"] {
+  background: var(--error-surface);
+}
+
+.diff-line-number {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
 .diff-line-add {
   border: 0;
   border-radius: var(--radius-segment);
