@@ -39,6 +39,13 @@
 
 .chat-file-stage[data-surface] .diff-review-body-wrap {
   padding-inline: 0;
+  padding-top: 0;
+}
+
+.chat-file-stage[data-surface] .diff-hunk-header {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
 }
 
 .chat-file-stage[data-surface]

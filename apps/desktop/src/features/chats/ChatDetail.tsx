@@ -250,12 +250,14 @@ export function ProblemNotice({
   harness,
   onAction,
   folderPicker,
+  alternativeAction,
   flat = false,
 }: {
   problem: Problem;
   harness: string;
   onAction: (action: Exclude<ButtonAction, "copy-command">) => void;
   folderPicker?: ReactNode;
+  alternativeAction?: ReactNode;
   flat?: boolean;
 }) {
   const notice = problemNotice(
@@ -281,7 +283,9 @@ export function ProblemNotice({
     > => action !== "help" && action !== "copy-command" && action !== "discard",
   );
   const hasFooter =
-    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
+    leadingActions.length > 0 ||
+    trailingActions.length > 0 ||
+    Boolean(alternativeAction || error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -308,8 +312,9 @@ export function ProblemNotice({
       {hasFooter && (
         <AlertActions
           leading={
-            leadingActions.length > 0 || error ? (
+            leadingActions.length > 0 || alternativeAction || error ? (
               <>
+                {alternativeAction}
                 {leadingActions.map((action) =>
                   action === "help" ? (
                     <Button

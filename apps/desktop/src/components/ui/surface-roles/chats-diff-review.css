@@ -5,6 +5,12 @@
   box-shadow: var(--shadow-border-base);
 }
 
+.chat-file-stage[data-surface] .diff-hunk-header {
+  background: var(--surface);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 -1px var(--group-hairline);
+}
+
 .chat-file-stage[data-surface] .diff-line-row[data-kind="add"] {
   background: var(--tag-green-tint);
 }

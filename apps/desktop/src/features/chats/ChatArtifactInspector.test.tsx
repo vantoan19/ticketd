@@ -854,7 +854,7 @@ test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and 
     /\[data-chat-rail\] \.rail-tab-quiet \{\s*min-width: 44px;\s*justify-content: center;/,
   );
   expect(css).toMatch(
-    /\[data-chat-rail\] \.rail-sublist\[data-flat\] \.rail-row \{\s*padding-inline: 8px 16px;/,
+    /\[data-chat-rail\] \.rail-sublist \.rail-row \{[^}]*padding-inline: 3px 8px;/,
   );
   expect(css).toMatch(
     /\.inspect-floating-dock \{\s*display: flex;\s*flex: none;\s*justify-content: center;/,

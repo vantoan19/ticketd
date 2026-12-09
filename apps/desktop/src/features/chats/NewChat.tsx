@@ -67,7 +67,10 @@ import { BesideTicket } from "@/features/tickets/navigation";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
 import { Suggestions } from "@/features/chats/Suggestions";
 import { NewChatGuide } from "@/features/chats/NewChatGuide";
-import { WorktreeControls } from "@/features/chats/WorktreeControls";
+import {
+  WorktreeOptions,
+  WorktreeToggle,
+} from "@/features/chats/WorktreeControls";
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
@@ -674,14 +677,27 @@ export function NewChat({
                     options={offered}
                     pick={pick}
                     onPick={choosePick}
-                    notice={(id) => {
+                    notice={(id, useHarness) => {
                       const other = found.find((item) => item.id === id);
+                      const fallback = found.find((item) => item.usable);
                       return (
                         other?.problem && (
                           <ProblemNotice
                             flat
                             problem={other.problem}
                             harness={other.name}
+                            alternativeAction={
+                              fallback && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="compact"
+                                  onClick={() => useHarness(fallback.id)}
+                                >
+                                  Use {fallback.name}
+                                </Button>
+                              )
+                            }
                             onAction={() => setProbe((count) => count + 1)}
                           />
                         )
@@ -691,6 +707,25 @@ export function NewChat({
                     inputRef={input}
                     openers={openers}
                   />
+                }
+                beforeStop={
+                  !preparedWorktree &&
+                  folder &&
+                  (branchChoices || worktreeEnabled) &&
+                  worktreeOptions && (
+                    <WorktreeToggle
+                      options={worktreeOptions}
+                      enabled={worktreeEnabled}
+                      disabled={saving}
+                      onToggle={(enabled) =>
+                        setWorktreeDraft({
+                          folder,
+                          enabled,
+                          options: worktreeOptions,
+                        })
+                      }
+                    />
+                  )
                 }
                 onSend={async (typed, mentioned, attachments) => {
                   if (!harness) return;
@@ -859,20 +894,12 @@ export function NewChat({
                 </DropdownMenu>
                 {!preparedWorktree &&
                   folder &&
-                  (branchChoices || worktreeEnabled) &&
+                  worktreeEnabled &&
                   worktreeOptions && (
-                    <WorktreeControls
+                    <WorktreeOptions
                       choices={branchChoices}
                       options={worktreeOptions}
-                      enabled={worktreeEnabled}
                       disabled={saving}
-                      onToggle={(enabled) =>
-                        setWorktreeDraft({
-                          folder,
-                          enabled,
-                          options: worktreeOptions,
-                        })
-                      }
                       onOptions={(options) =>
                         setWorktreeDraft({ folder, enabled: true, options })
                       }

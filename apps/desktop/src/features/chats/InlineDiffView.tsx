@@ -204,12 +204,14 @@ export function InlineDiffView({
   diff,
   chatId,
   canReview = true,
+  showFileHeaders = true,
   targetLine,
   jumpId,
 }: {
   diff: ChatFileDiff;
   chatId?: string | undefined;
   canReview?: boolean | undefined;
+  showFileHeaders?: boolean;
   targetLine?: number | undefined;
   jumpId?: number | undefined;
 }) {
@@ -385,8 +387,14 @@ export function InlineDiffView({
       tabIndex={0}
     >
       <div className="chat-unified-diff diff-review-body-wrap min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
-        <div className="diff-file-header block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</div>
-        <div className="diff-file-header block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</div>
+        {(showFileHeaders ||
+          diff.change === "added" ||
+          diff.change === "deleted") && (
+          <>
+            <div className="diff-file-header block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</div>
+            <div className="diff-file-header block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</div>
+          </>
+        )}
         {diff.hunks.map((hunk, index) => (
           <Fragment key={index}>
             <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>

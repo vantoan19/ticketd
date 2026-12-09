@@ -404,7 +404,7 @@ function DiffStage({
       onSurface
       action={
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
-          <PathText path={tab.title} layout="inline" />
+          <PathText path={tab.path} layout="inline" />
           <FileAction
             actionKey={`diff:${chatId}:${tab.key}`}
             label="Open externally"
@@ -421,6 +421,7 @@ function DiffStage({
       ) : (
         <InlineDiffView
           diff={result.value}
+          showFileHeaders={false}
           chatId={chatId}
           canReview={canReview}
           targetLine={tab.line}

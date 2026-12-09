@@ -30,10 +30,8 @@
      gutters, about 87 characters a line at 15/24. The transcript, the linked
      records, the tray and the composer all take these two. */
   --chat-column: 640px;
-  --chat-gutter: 40px;
-  /* The styled scrollbar (styles.css, 10px) takes layout width in WebKit and
-     Chromium alike. The transcript always keeps its track, and the strip, the
-     tray and the jump strip give up the same width, so every edge is shared. */
+  --chat-gutter: 24px;
+  /* Leave room for the transcript scrollbar in the Find and jump strips. */
   --chat-track: 10px;
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
      restyles a container's whole subtree each time it resizes. */
@@ -98,12 +96,12 @@
 .chat-row[data-slot="item"] {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
-  column-gap: 10px;
+  column-gap: 8px;
   grid-template-rows: 20px 16px;
-  row-gap: 0;
+  row-gap: 4px;
   align-items: center;
   width: calc(100% - 16px);
-  height: 52px;
+  height: 56px;
   margin: 0 8px;
   padding: 8px;
   /* The row's visually hidden words are absolutely placed; clip them to it so
@@ -443,8 +441,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px calc(var(--chat-gutter) + var(--chat-track)) 16px
-    var(--chat-gutter);
+  padding: 8px var(--chat-gutter) 16px;
+}
+@media (min-width: 780px) and (min-height: 720px) {
+  .chat-dock {
+    padding-bottom: 58px;
+  }
 }
 .chat-dock > * {
   width: 100%;
@@ -1029,9 +1031,9 @@ button.web-source-pill {
 /* Inside the tray the tray draws the ring and the focus edge. */
 .chat-composer textarea {
   min-width: 0;
-  min-height: 52px;
+  min-height: 64px;
   max-height: 200px;
-  padding: 12px 14px 4px;
+  padding: 12px 16px 4px;
   resize: none;
   field-sizing: content;
 }
@@ -1177,10 +1179,10 @@ button.web-source-pill {
   gap: 4px;
   padding-inline: 4px;
 }
-/* In a Chat (one harness) the body is as tall as its content. In New Chat,
-   where tabs switch, it keeps one height for every tab and while models
-   load, so the tabs never move under the pointer (STATIC-7, LIVE-10); it
-   gives way only when the pane leaves less room. */
+/* Keep the model list stable while probing. Sign-in notices use their content height. */
+.chat-harness-picker {
+  width: min(356px, var(--radix-popover-content-available-width));
+}
 .chat-picker-body {
   display: flex;
   flex: 0 1 auto;
@@ -1188,17 +1190,8 @@ button.web-source-pill {
   gap: 0;
   min-height: 0;
 }
-.chat-picker[data-switch] .chat-picker-body {
+.chat-picker[data-switch] .chat-picker-body:not(:has(> [data-slot="alert"])) {
   height: 272px;
-}
-.chat-picker[data-switch] .chat-picker-body > [data-slot="alert"] {
-  flex: 1;
-}
-.chat-picker[data-switch]
-  .chat-picker-body
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"] {
-  margin-top: auto;
 }
 .chat-picker-models {
   display: flex;
@@ -2052,9 +2045,8 @@ button.web-source-pill {
 .chat-pane[data-expanded] .chat-you-box {
   max-width: min(82%, 560px);
 }
-/* Below a 640px pane (not window) the column takes the pane. This follows the
-   expanded rule, so a narrow expanded Chat has the narrow gutters too. */
-.chat-pane[data-width~="max-640"] {
+/* Keep the compact reading gutter when the pane itself is narrow. */
+.chat-pane[data-width~="max-460"] {
   --chat-gutter: 16px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
@@ -2108,7 +2100,7 @@ button.web-source-pill {
   gap: 0 6px;
   /* 16px inset matches row icons and 16px-inset group dividers. */
   margin: 0 16px;
-  padding: 8px 0 6px;
+  padding: 10px 0 6px;
 }
 .chat-list-group:not(:first-child) {
   padding-top: 12px;
@@ -2117,7 +2109,7 @@ button.web-source-pill {
   content: "";
   flex: 0 0 100%;
   height: 1px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 /* Touch has a permanent trailing lane, so More never covers the time or subline. */
@@ -2632,7 +2624,7 @@ button.web-source-pill {
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
+  padding: 6px 16px;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -2743,7 +2735,9 @@ button.web-source-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 16px 6px;
+  min-height: 24px;
+  margin-bottom: 4px;
+  padding-inline: 16px;
 }
 
 [data-chat-rail] .rail-section-toggle {
@@ -2780,27 +2774,30 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-sublist:not([data-flat]) {
   margin-inline-start: 24px;
-  padding-inline-start: 8px;
+  padding-inline-start: 12px;
+}
+
+[data-chat-rail] :is(.rail-list, .rail-sublist) > li + li {
+  margin-block-start: 1px;
 }
 
 [data-chat-rail] .rail-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  width: calc(100% - 16px);
   height: 30px;
   min-height: 30px;
   min-width: 0;
-  padding-inline: 16px;
+  margin-inline: 8px;
+  padding-inline: 8px;
   text-align: start;
 }
 
-[data-chat-rail] .rail-sublist:not([data-flat]) .rail-row {
-  padding-inline: 8px 16px;
-}
-
-[data-chat-rail] .rail-sublist[data-flat] .rail-row {
-  padding-inline: 8px 16px;
+[data-chat-rail] .rail-sublist .rail-row {
+  width: calc(100% - 8px);
+  margin-inline: 0 8px;
+  padding-inline: 3px 8px;
 }
 
 [data-chat-rail] .rail-row-icon {
@@ -3031,14 +3028,13 @@ button.web-source-pill {
   flex: 0 1 auto;
 }
 
-/* S2 (T-UB716): Quiet New Chat worktree-chip layout. */
 .worktree-chip {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 14rem;
+  max-width: 128px;
   height: 28px;
   padding: 0 10px;
   white-space: nowrap;
@@ -3048,6 +3044,9 @@ button.web-source-pill {
   flex: none;
   width: 14px;
   height: 14px;
+}
+:where(.chat-pane[data-width~="max-400"]) .worktree-chip {
+  max-width: 88px;
 }
 :where(.chat-pane[data-width~="max-400"]) .worktree-chip-prefix {
   display: none;

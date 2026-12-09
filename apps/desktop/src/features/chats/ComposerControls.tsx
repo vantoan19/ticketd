@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -255,7 +254,8 @@ export function HarnessPicker({
   pending?: boolean;
   note?: string | null | undefined;
   /** What to do about a harness that is not ready, shown when it is chosen. */
-  notice?: ((id: string) => ReactNode) | undefined;
+  notice?:
+    ((id: string, useHarness: (id: string) => void) => ReactNode) | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   openFromComposer?: PickerOpeners["model"] | undefined;
   /** Where focus returns after the popover closes: the message box. */
@@ -263,11 +263,9 @@ export function HarnessPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
-  const composerAnchor = useRef<HTMLFormElement>(null);
-  // Use the whole composer as the anchor so a flipped picker still clears it.
-  useLayoutEffect(() => {
-    composerAnchor.current = inputRef.current?.form ?? null;
-  }, [inputRef]);
+  const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
+    null,
+  );
   // New Chat hides its own copy of a harness's notice while the popover shows it.
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   const [viewed, setViewed] = useState(harnessId);
@@ -275,11 +273,13 @@ export function HarnessPicker({
     (next: boolean) => {
       setOpen(next);
       if (next) {
+        // An existing Chat opens above the composer, clear of its text field.
+        setComposerForm(locked ? (inputRef.current?.form ?? null) : null);
         setViewed(harnessId);
         setAll(false);
       }
     },
-    [harnessId],
+    [harnessId, inputRef, locked],
   );
   useImperativeHandle(openFromComposer, () => () => changeOpen(true), [
     changeOpen,
@@ -322,8 +322,11 @@ export function HarnessPicker({
   // nothing, so it is left out; the popover says it (LOOK-10).
   const modelLabel = shown ? modelNameOf(shown) : "";
   const effortLabel = efforts.find((option) => option.id === effortId)?.label;
+  const availability =
+    !locked && harness && !harness.ready ? harness.word : null;
   const name = [
     harness?.name,
+    availability,
     modelLabel && `model ${modelLabel}`,
     effortLabel && `effort ${effortLabel}`,
   ]
@@ -372,7 +375,9 @@ export function HarnessPicker({
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      <PopoverAnchor virtualRef={composerAnchor} />
+      {open && composerForm && (
+        <PopoverAnchor virtualRef={{ current: composerForm }} />
+      )}
       <Tooltip
         shortcut={shortcutLabel("chat-model")}
         content={
@@ -385,6 +390,7 @@ export function HarnessPicker({
             variant="ghost"
             size="compact-caption"
             data-control="model"
+            data-harness-unavailable={availability ? "" : undefined}
             aria-label={held ? `${name}, from your next message` : name}
             aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
           >
@@ -395,7 +401,11 @@ export function HarnessPicker({
               dim={harness ? !harness.ready : false}
               decorative
             />
-            {modelLabel ? (
+            {availability ? (
+              <span className="chat-control-label">
+                {harness?.name} · {availability}
+              </span>
+            ) : modelLabel ? (
               <span className="chat-control-label">{modelLabel}</span>
             ) : (
               loading && (
@@ -423,10 +433,11 @@ export function HarnessPicker({
       </Tooltip>
       <PopoverContent
         align="start"
-        side="top"
-        sideOffset={8}
+        alignOffset={locked ? 0 : 4}
+        side={locked ? "top" : "bottom"}
+        sideOffset={locked ? 8 : 12}
         variant="form-footer"
-        className="w-80"
+        className={locked ? "w-80" : "chat-harness-picker"}
         aria-label="Harness and model"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -473,7 +484,10 @@ export function HarnessPicker({
           </div>
           <div ref={body} className="chat-picker-body" role="tabpanel">
             {tab && !tab.ready && notice ? (
-              notice(tab.id)
+              notice(tab.id, (id) => {
+                choose(id);
+                changeOpen(false);
+              })
             ) : (
               <>
                 {(loading || efforts.length > 0) && (
@@ -909,7 +923,7 @@ export function NewChatControls({
   options: HarnessOptions | undefined;
   pick: Pick;
   onPick: (pick: Pick) => void;
-  notice: (id: string) => ReactNode;
+  notice: (id: string, useHarness: (id: string) => void) => ReactNode;
   onOpenChange?: (open: boolean) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
