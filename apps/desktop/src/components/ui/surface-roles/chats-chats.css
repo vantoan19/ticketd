@@ -1682,6 +1682,13 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
+[data-chat-harness-picker] [role="tab"][aria-selected="true"] > .harness-mark,
+[data-chat-harness-picker]
+  [role="tab"][aria-selected="true"]
+  .chat-picker-harness-name {
+  color: var(--foreground);
+}
 [data-chat-harness-picker] .harness-cmd-box {
   border-radius: var(--radius);
+  box-shadow: none;
 }

@@ -1584,6 +1584,34 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
   });
 });
 
+test("closing the compact linked-ticket inspector returns focus to Chat context", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation", 480);
+
+  const strip = screen.getByRole("group", { name: "Linked records" });
+  const context = within(strip).getByRole("button", { name: /^Chat context/ });
+  context.focus();
+  await user.keyboard("{Enter}");
+
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  const chip = within(popover).getByRole("button", { name: /Open T-KQ29/ });
+  chip.focus();
+  await user.keyboard("{Enter}");
+
+  const inspector = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await within(inspector).findByRole("heading", { name: "T-KQ29" });
+  await user.keyboard("{Escape}");
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+  });
+  expect(document.activeElement).toBe(context);
+});
+
 test("useBackLayer steps back while linked ticket is open in inspector and Escape closes Find before inspector", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());

@@ -883,7 +883,10 @@ export function RightChatSidebar({
       open={open}
       onOpenChange={(next) => {
         if (!next) {
-          closedFromInspecting.current = inspecting;
+          // ChatsView restores focus for tickets. Only file and task views use
+          // the drawer's file opener.
+          closedFromInspecting.current =
+            inspecting && selectedMode !== "ticket";
           if (inspecting) onCloseInspector();
           else close();
         }

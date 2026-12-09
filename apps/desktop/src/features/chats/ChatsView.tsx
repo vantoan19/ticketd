@@ -594,7 +594,7 @@ export function ChatsView({
       opener.current = document.activeElement;
     setBeside(reference);
   };
-  // Opening takes focus to the ticket; closing gives it back to the chip.
+  // Restore the chip or its Context trigger if the popover closed on navigation.
   const closingBeside = useRef(false);
   const showsBeside = beside !== null;
   useLayoutEffect(() => {
@@ -607,7 +607,7 @@ export function ChatsView({
       const chip = opener.current?.isConnected
         ? opener.current
         : workspaceRef.current?.querySelector<HTMLElement>(
-            "[data-header-context]",
+            "[data-header-context], .chat-linked [data-context]",
           );
       (chip ?? document.getElementById("chat-heading"))?.focus();
     }

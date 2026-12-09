@@ -140,7 +140,7 @@
   grid-column: 2 / 4;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
   height: 16px;
 }
@@ -163,7 +163,7 @@
 .chat-row-sub > .chat-row-context {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   max-width: 48%;
   margin-left: auto;
 }
@@ -1318,8 +1318,31 @@ button.web-source-pill {
   margin-top: 0;
   padding-block: 8px;
 }
-[data-chat-harness-picker] .harness-cmd-box {
-  padding-block: 4px;
+[data-chat-harness-picker] .chat-picker-head [role="tab"] > .harness-mark,
+[data-chat-harness-picker]
+  .chat-picker-head
+  [role="tab"]
+  > .harness-mark
+  > svg {
+  width: 13px;
+  height: 13px;
+}
+[data-chat-harness-picker]
+  [data-slot="alert-title"]
+  > [data-slot="status-dot"] {
+  max-width: 7px;
+  max-height: 7px;
+}
+@media (pointer: fine) {
+  [data-chat-harness-picker] .harness-cmd-box > [data-slot="button"] {
+    height: 24px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  [data-chat-harness-picker] .harness-cmd-box > [data-slot="button"] > svg {
+    width: 12px;
+    height: 12px;
+  }
 }
 [data-compact-harness-picker] {
   max-width: var(--radix-popover-content-available-width);

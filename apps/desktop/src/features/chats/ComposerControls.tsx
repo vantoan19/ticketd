@@ -742,9 +742,9 @@ function PermissionPicker({
       <DropdownMenuContent
         align="start"
         side="top"
-        // A sentence for each mode and a note: as tall as its content, within the
-        // window, not the 320px menus stop at.
-        className="w-80 max-h-(--radix-dropdown-menu-content-available-height)!"
+        collisionBoundary={[]}
+        collisionPadding={8}
+        className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width) max-h-(--radix-dropdown-menu-content-available-height)!"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();
@@ -759,7 +759,7 @@ function PermissionPicker({
                 key={option.id}
                 value={option.id}
                 disabled={!option.allowed}
-                className="items-start"
+                className="items-start wrap-anywhere whitespace-normal"
               >
                 {option.permission === "full_access" ? (
                   <ShieldOff
