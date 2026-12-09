@@ -57,6 +57,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  ArrowUpRight,
   Bot,
   ChevronDown,
   ChevronUp,
@@ -1019,9 +1020,16 @@ function RecoveredActivity({
       return true;
     },
   };
-  const detailsFor = (id: string | null | undefined) =>
+  const detailsFor = (
+    id: string | null | undefined,
+    presentation: "chip" | "strip" = "chip",
+  ) =>
     id && (
-      <DetailsChip info={detailDocuments[id]} open={() => openDocument?.(id)} />
+      <DetailsChip
+        info={detailDocuments[id]}
+        open={() => openDocument?.(id)}
+        presentation={presentation}
+      />
     );
   const earlier = view === "updates" && earlierCount > 0 && (
     <SpineRow key="earlier" icon={History} data-earlier="">
@@ -1058,8 +1066,11 @@ function RecoveredActivity({
     if (item.type === "note") {
       if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
+      const edited = wasEdited(item.note);
+      const displayAuthor =
+        author ?? (edited || item.note.origin ? "Update" : "You");
       const origin = originContext(item.note.origin);
-      const editedLabel = wasEdited(item.note)
+      const editedLabel = edited
         ? item.note.editing_agent
           ? `edited by ${item.note.editing_agent}`
           : "edited"
@@ -1092,7 +1103,7 @@ function RecoveredActivity({
             label={
               author
                 ? `Update by ${author}`
-                : wasEdited(item.note) || item.note.origin
+                : edited || item.note.origin
                   ? "Update"
                   : "Update by you"
             }
@@ -1110,12 +1121,9 @@ function RecoveredActivity({
             data-open={confirmDelete === item.note.id || undefined}
             header={
               <span className="activity-author">
-                <strong>
-                  {author ??
-                    (wasEdited(item.note) || item.note.origin
-                      ? "Update"
-                      : "You")}
-                </strong>
+                <Tooltip content={displayAuthor} overflowOnly>
+                  <strong>{displayAuthor}</strong>
+                </Tooltip>
                 <SubAgentCredit
                   credit={item.note.credited_to}
                   reference={reference}
@@ -1133,7 +1141,9 @@ function RecoveredActivity({
                         .filter(Boolean)
                         .join(" ")}
                     >
-                      <span tabIndex={0}>{editedLabel}</span>
+                      <span className="activity-editor" tabIndex={0}>
+                        {editedLabel}
+                      </span>
                     </Tooltip>
                   </>
                 )}
@@ -1187,7 +1197,7 @@ function RecoveredActivity({
                 </div>
               </div>
             )}
-            {detailsFor(item.note.supporting_document_id)}
+            {detailsFor(item.note.supporting_document_id, "strip")}
           </CommentRow>
         </Fragment>
       );
@@ -1563,6 +1573,7 @@ function UpdateClamp({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const focusAfterExpand = useRef<HTMLElement | null>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
@@ -1575,6 +1586,19 @@ function UpdateClamp({
     observer.observe(element);
     return () => observer.disconnect();
   }, [expanded, children, lines]);
+  useLayoutEffect(() => {
+    const target = focusAfterExpand.current;
+    if (!expanded || !target) return;
+    focusAfterExpand.current = null;
+    if (target !== document.activeElement) return;
+
+    const scroller = target.closest<HTMLElement>(".detail-scroll");
+    if (!scroller) return;
+    const item = target.getBoundingClientRect();
+    const bounds = scroller.getBoundingClientRect();
+    if (item.top < bounds.top || item.bottom > bounds.bottom)
+      revealInDetail(target, item);
+  }, [expanded]);
   const id = useId();
   return (
     <div data-slot="clamp">
@@ -1585,6 +1609,18 @@ function UpdateClamp({
         data-clamped={expanded ? undefined : ""}
         data-overflows={overflows && !expanded ? "" : undefined}
         style={{ "--clamp-lines": lines } as React.CSSProperties}
+        onFocus={({ currentTarget, target }) => {
+          if (expanded || !overflows || !currentTarget.contains(target)) return;
+          // The browser may scroll the clamped body to reveal focused content.
+          if (
+            currentTarget.scrollTop > 0 ||
+            target.getBoundingClientRect().bottom >
+              currentTarget.getBoundingClientRect().bottom
+          ) {
+            focusAfterExpand.current = target;
+            setExpanded(true);
+          }
+        }}
       >
         {children}
       </div>
@@ -1710,6 +1746,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
               <IconButton
                 ref={trigger}
                 type="button"
+                size="icon-row-action"
                 tooltipSide="top"
                 disabled={disabled}
                 label={`Actions for update from ${formatDateTime(note.reported_at)}`}
@@ -1779,29 +1816,55 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   );
 }
 
-/** An update's details: a Document chip named by what it holds (DB-14). */
+/** An update's details link names the Document it opens (DB-14). */
 export function DetailsChip({
   info,
   open,
   headingOnly,
+  presentation = "chip",
 }: {
   info: { heading: string; trashed: boolean; attached: boolean } | undefined;
   open: () => void;
   /** Name the chip by the Document's heading alone, without the "Attached ·" lead-in. */
   headingOnly?: boolean;
+  presentation?: "chip" | "strip";
 }) {
+  const trashBadgeId = useId();
+  const label = info
+    ? `${info.attached ? "Attached" : "Details"}: ${info.heading}`
+    : "Open details";
+  const trashBadge = info?.trashed && (
+    <Badge id={trashBadgeId} size="sm">
+      In Trash
+    </Badge>
+  );
+  if (presentation === "strip") {
+    return (
+      <span className="activity-details-strip">
+        <Button
+          variant="ghost"
+          size="card"
+          type="button"
+          onClick={open}
+          aria-label={label}
+          aria-describedby={info?.trashed ? trashBadgeId : undefined}
+        >
+          <FileText aria-hidden="true" />
+          <strong className="truncate">{info?.heading ?? "Details"}</strong>
+          <span className="activity-details-kind">· Document</span>
+          <span className="activity-details-open" aria-hidden="true">
+            Open <ArrowUpRight aria-hidden="true" />
+          </span>
+        </Button>
+        {trashBadge}
+      </span>
+    );
+  }
+
   return (
     <span className="activity-details-chip">
       <Badge variant="record" asChild>
-        <button
-          type="button"
-          onClick={open}
-          aria-label={
-            info
-              ? `${info.attached ? "Attached" : "Details"}: ${info.heading}`
-              : "Open details"
-          }
-        >
+        <button type="button" onClick={open} aria-label={label}>
           <FileText aria-hidden="true" />
           <span className="truncate">
             {info && headingOnly
@@ -1812,7 +1875,7 @@ export function DetailsChip({
           </span>
         </button>
       </Badge>
-      {info?.trashed && <Badge size="sm">In Trash</Badge>}
+      {trashBadge}
     </span>
   );
 }

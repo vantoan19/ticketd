@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityFeedEntry, Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -202,6 +203,82 @@ test("uses a spine-aligned node only while the card shows the update and jumps b
   expect(await activity().findByText("Previous report")).toBeTruthy();
   expect(activity().queryByText(stub)).toBeNull();
 });
+
+test.each([0, 40])(
+  "reveals a clipped update link on tab with a scroll offset of %i",
+  async (scrollTop) => {
+    record = { ...ticket, status: "Todo" };
+    updates = [
+      update(
+        "long",
+        "[First link](https://example.test/first)\n\nAdditional update text.\n\n[Clipped link](https://example.test/last)",
+        21,
+        "codex",
+      ),
+    ];
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("ui-clamp-body") ? 100 : 0;
+      },
+    );
+    const computedStyle = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element, pseudo) => {
+        const style = computedStyle(element, pseudo);
+        if (element.classList.contains("ui-clamp-body"))
+          style.lineHeight = "20px";
+        return style;
+      },
+    );
+    const user = userEvent.setup();
+    render(<Detail />);
+
+    const panel = within(
+      await screen.findByRole("region", { name: "Activity" }),
+    );
+    const more = await panel.findByRole("button", {
+      name: "Show full update",
+      expanded: false,
+    });
+    const brief = document.getElementById(more.getAttribute("aria-controls")!)!;
+    const firstLink = within(brief).getByRole("link", { name: "First link" });
+    const clippedLink = within(brief).getByRole("link", {
+      name: "Clipped link",
+    });
+    const scroller = brief.closest<HTMLElement>(".detail-scroll")!;
+    vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(100);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 240, 100),
+    );
+    vi.spyOn(brief, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 240, 80),
+    );
+    vi.spyOn(firstLink, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 60, 20),
+    );
+    vi.spyOn(clippedLink, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          180 - (brief.hasAttribute("data-clamped") ? brief.scrollTop : 0),
+          60,
+          20,
+        ),
+    );
+
+    act(() => firstLink.focus());
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    brief.scrollTop = scrollTop;
+    await user.tab();
+    expect(document.activeElement).toBe(clippedLink);
+    expect(
+      panel.getByRole("button", { name: "Show less", expanded: true }),
+    ).toBe(more);
+    expect(scroller.scrollTop).toBe(60);
+  },
+);
 
 function fillFirstPageWithChanges() {
   automatic = Array.from({ length: 50 }, (_, id) => ({

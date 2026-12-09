@@ -14,6 +14,7 @@ import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import type { Document } from "@/features/documents/api";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { Activity as ActivitySection } from "./Activity";
 import { changeSummary } from "./history-sentence";
 import type { Entry } from "@/lib/api/history";
@@ -335,8 +336,20 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
     },
   );
   const signal = fakeChangeSignal();
-  render(<Activity {...props} reference="T-KQ20" signal={signal} />);
-  await screen.findByRole("button", { name: "Attached: current" });
+  const openDocument = vi.fn();
+  render(
+    <DocumentNavigation.Provider value={openDocument}>
+      <Activity {...props} reference="T-KQ20" signal={signal} />
+    </DocumentNavigation.Provider>,
+  );
+  const current = await screen.findByRole("button", {
+    name: "Attached: current",
+  });
+  expect(within(current).getByText("current")).toBeTruthy();
+  expect(within(current).getByText("· Document")).toBeTruthy();
+  expect(within(current).getByText("Open")).toBeTruthy();
+  fireEvent.click(current);
+  expect(openDocument).toHaveBeenCalledExactlyOnceWith("current");
   expect(reads).toEqual(["current", "pending"]);
 
   fireEvent.click(
@@ -347,7 +360,10 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
 
   revised = true;
   await act(async () => signal.change());
-  await screen.findByRole("button", { name: "Attached: Renamed" });
+  await screen.findByRole("button", {
+    name: "Attached: Renamed",
+    description: "In Trash",
+  });
   expect(screen.getByText("In Trash")).toBeTruthy();
   expect(reads).toEqual([
     "current",

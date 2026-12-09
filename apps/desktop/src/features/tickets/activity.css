@@ -34,17 +34,25 @@
   min-width: 0;
   max-width: 100%;
 }
-/* Every part keeps its width except the sub-agent chip and origin context,
-   which truncate cleanly so time, New dot and Latest never clip. */
+/* Truncate names and context individually so badges and focus rings stay visible. */
+.activity .ui-comment-row-header > .ui-comment-row-meta {
+  overflow: visible;
+}
 .activity-author > * {
   flex: none;
 }
-.activity-author > .activity-origin {
+.activity-author > :is(strong, .activity-editor, .activity-origin) {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 1em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Keep short author names whole while sharing space with longer context. */
+.activity-author
+  > strong:has(~ :is(.activity-subagent, .activity-editor, .activity-origin)) {
+  flex-shrink: 0;
+  max-inline-size: 50%;
 }
 /* Who did a recorded change, after its sentence. */
 .activity-agent::before {
@@ -205,11 +213,25 @@
   pointer-events: auto;
 }
 @media (hover: hover) and (pointer: fine) {
+  .activity .ui-comment-row-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* Reserve the wider of the time and action so neither covers metadata. */
+  .activity
+    .ui-comment-row-header
+    > :is(.ui-comment-row-time, .ui-comment-row-actions) {
+    grid-area: 1 / 2;
+    justify-self: end;
+    margin-inline-start: 0;
+  }
   .activity .ui-comment-row-header > .ui-comment-row-actions {
-    position: absolute;
-    inset-inline-end: 0;
-    top: 50%;
-    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .activity
+    .ui-comment-row:has(.ui-comment-row-time:focus-within)
+    .activity-row-actions {
+    pointer-events: none;
   }
 }
 @media (hover: none) {
@@ -420,5 +442,57 @@
   .ui-timeline[data-variant="spine"] .ui-spine-action,
   .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
     min-height: 40px;
+  }
+}
+
+.activity-details-strip {
+  container: activity-document / inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-block-start: 5px;
+}
+.activity-details-strip > .ui-button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  min-width: 0;
+  padding: 8px 11px;
+  text-align: start;
+}
+.activity-details-strip strong {
+  min-width: 0;
+}
+.activity-details-strip > .ui-button > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.activity-details-kind {
+  flex: none;
+}
+.activity-details-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: auto;
+  padding-inline-start: 2px;
+}
+.activity-details-open svg {
+  width: 12px;
+  height: 12px;
+}
+/* At high zoom, reserve the reading width for the title and action. */
+@container activity-document (max-width: 220px) {
+  .activity-details-kind {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .activity-details-strip > .ui-button {
+    min-height: 44px;
   }
 }

@@ -15,9 +15,13 @@
   background: color-mix(in srgb, var(--status-unread) 28%, transparent);
 }
 .activity-author {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
   white-space: nowrap;
 }
-.activity-origin {
+.activity-editor,
+.activity-origin,
+.activity .ui-comment-row-time {
   color: var(--disabled-foreground);
   font-size: var(--text-caption);
 }
@@ -129,6 +133,9 @@
 .activity-note .ui-clamp-body[data-overflows] {
   mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
 }
+.ticket-detail .activity-note .ui-clamp-body[data-overflows]:focus-within {
+  mask-image: none;
+}
 .activity-note .ui-clamp-toggle .ui-button {
   color: var(--muted-foreground);
   font-size: var(--text-meta);
@@ -156,15 +163,20 @@
   .activity .ui-comment-row-time {
     transition: opacity var(--dur-2) var(--ease-out);
   }
-  .activity .ui-comment-row:hover .ui-comment-row-time,
-  .activity .ui-comment-row:focus-within .ui-comment-row-time,
-  .activity .ui-comment-row[data-open] .ui-comment-row-time,
   .activity
-    .ui-comment-row:has(
-      .activity-row-actions :is([data-state="open"]),
-      .activity-row-actions[data-retained]
+    .ui-comment-row:has(.activity-row-actions):is(
+      :hover,
+      :focus-within,
+      [data-open],
+      :has(.activity-row-actions [data-state="open"]),
+      :has(.activity-row-actions[data-retained])
     )
-    .ui-comment-row-time {
+    .ui-comment-row-time:not(:focus-within) {
+    opacity: 0;
+  }
+  .activity
+    .ui-comment-row:has(.ui-comment-row-time:focus-within)
+    .activity-row-actions {
     opacity: 0;
   }
 }
@@ -266,4 +278,35 @@
 .ui-timeline[data-variant="spine"] .ui-event-group-chevron {
   color: var(--disabled-foreground);
   transition: transform var(--dur-2) var(--ease-out);
+}
+
+.activity-details-strip > .ui-button {
+  border-radius: var(--radius-sheet);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.activity-details-strip > .ui-button:hover {
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.activity-details-strip strong {
+  font-weight: 500;
+}
+.activity-details-strip > .ui-button > svg,
+.activity-details-open {
+  color: var(--muted-foreground);
+}
+.activity-details-kind {
+  color: var(--disabled-foreground);
+}
+@media (forced-colors: active) {
+  .activity-details-strip > .ui-button {
+    border: 1px solid ButtonText;
+  }
 }
