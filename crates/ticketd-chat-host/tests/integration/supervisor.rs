@@ -9095,6 +9095,7 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
     })
     .await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI without notify_changed, then the Chat stops.
     {
