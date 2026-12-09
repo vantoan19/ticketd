@@ -1588,16 +1588,19 @@ function UpdateClamp({
   }, [expanded, children, lines]);
   useLayoutEffect(() => {
     const target = focusAfterExpand.current;
-    if (!expanded || !target) return;
+    const body = box.current;
+    if (!expanded || !target || !body) return;
     focusAfterExpand.current = null;
     if (target !== document.activeElement) return;
 
-    const scroller = target.closest<HTMLElement>(".detail-scroll");
+    const scroller = body.closest<HTMLElement>(".detail-scroll");
     if (!scroller) return;
     const item = target.getBoundingClientRect();
     const bounds = scroller.getBoundingClientRect();
-    if (item.top < bounds.top || item.bottom > bounds.bottom)
-      revealInDetail(target, item);
+    if (item.top < bounds.top || item.bottom > bounds.bottom) {
+      // The focused link may be inside a horizontally scrolling table.
+      revealInDetail(body, item);
+    }
   }, [expanded]);
   const id = useId();
   return (

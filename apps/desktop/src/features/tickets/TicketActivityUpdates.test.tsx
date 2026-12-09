@@ -211,7 +211,15 @@ test.each([0, 40])(
     updates = [
       update(
         "long",
-        "[First link](https://example.test/first)\n\nAdditional update text.\n\n[Clipped link](https://example.test/last)",
+        [
+          "[First link](https://example.test/first)",
+          "",
+          "Additional update text.",
+          "",
+          "| Evidence |",
+          "| --- |",
+          "| [Clipped link](https://example.test/last) |",
+        ].join("\n"),
         21,
         "codex",
       ),
@@ -227,6 +235,8 @@ test.each([0, 40])(
         const style = computedStyle(element, pseudo);
         if (element.classList.contains("ui-clamp-body"))
           style.lineHeight = "20px";
+        if (element.classList.contains("markdown-table-scroll"))
+          style.overflowY = "auto";
         return style;
       },
     );
@@ -245,6 +255,7 @@ test.each([0, 40])(
     const clippedLink = within(brief).getByRole("link", {
       name: "Clipped link",
     });
+    const table = clippedLink.closest<HTMLElement>(".markdown-table-scroll")!;
     const scroller = brief.closest<HTMLElement>(".detail-scroll")!;
     vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(100);
     vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
@@ -270,12 +281,14 @@ test.each([0, 40])(
     expect(more.getAttribute("aria-expanded")).toBe("false");
     expect(scroller.scrollTop).toBe(0);
 
+    act(() => more.focus());
     brief.scrollTop = scrollTop;
-    await user.tab();
+    await user.tab({ shift: true });
     expect(document.activeElement).toBe(clippedLink);
     expect(
       panel.getByRole("button", { name: "Show less", expanded: true }),
     ).toBe(more);
+    expect(table.scrollTop).toBe(0);
     expect(scroller.scrollTop).toBe(60);
   },
 );
