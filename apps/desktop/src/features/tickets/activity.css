@@ -121,6 +121,16 @@
   gap: 6px 8px;
   padding: 8px 12px;
 }
+.activity-composer-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: inherit;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}
 .activity-caption {
   flex: 1 1 auto;
   min-width: 0;

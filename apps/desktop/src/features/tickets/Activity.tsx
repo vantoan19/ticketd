@@ -1459,29 +1459,31 @@ function RecoveredActivity({
                   </span>
                   <span ref={setControlsHost} className="activity-controls" />
                   {plus}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="compact"
-                    disabled={pending}
-                    onClick={() => {
-                      setError(null);
-                      if (hasDraft(saved)) clearDraft();
-                      setPicking(false);
-                      setComposing(false);
-                    }}
-                  >
-                    {hasDraft(saved) ? "Discard draft" : "Cancel"}
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="compact"
-                    disabled={pending || !hasText}
-                    aria-describedby={!hasText ? postHintId : undefined}
-                  >
-                    {pending ? "Saving…" : "Post update"}
-                    {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
-                  </Button>
+                  <div className="activity-composer-actions">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      disabled={pending}
+                      onClick={() => {
+                        setError(null);
+                        if (hasDraft(saved)) clearDraft();
+                        setPicking(false);
+                        setComposing(false);
+                      }}
+                    >
+                      {hasDraft(saved) ? "Discard draft" : "Cancel"}
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="compact"
+                      disabled={pending || !hasText}
+                      aria-describedby={!hasText ? postHintId : undefined}
+                    >
+                      {pending ? "Saving…" : "Post update"}
+                      {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+                    </Button>
+                  </div>
                   <span id={postHintId} className="sr-only">
                     Write an update to post.
                   </span>

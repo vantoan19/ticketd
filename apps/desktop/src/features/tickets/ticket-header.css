@@ -64,6 +64,22 @@
 :where(.ticket-detail[data-width~="max-400"]) .ticket-position-count {
   display: none;
 }
+/* Leave the full action row reachable when high zoom constrains the pane. */
+:where(.ticket-detail[data-width~="max-300"])
+  .detail-header.ui-pane-header[data-slot="pane-header"] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 46px;
+  padding-block: 6px;
+
+  & > .detail-title-group {
+    height: auto;
+  }
+  & > .ui-pane-header-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}
 @media (pointer: coarse) {
   .detail-header.ui-pane-header .list-position {
     height: 44px;
