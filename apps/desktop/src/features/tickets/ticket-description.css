@@ -104,6 +104,7 @@
 }
 .ticket-description :is(.markdown-table-scroll, .doc-table-wrap) td {
   max-width: 260px;
+  box-shadow: none;
   overflow-wrap: break-word;
 }
 
