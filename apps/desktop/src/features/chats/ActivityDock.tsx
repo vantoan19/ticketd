@@ -405,7 +405,7 @@ function Request({
         )}
       </h3>
       {!question && (
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <span className="chat-request-age shrink-0 text-xs text-muted-foreground">
           Asked{" "}
           <Time
             value={request.at}

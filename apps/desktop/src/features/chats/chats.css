@@ -1497,6 +1497,20 @@ button.web-source-pill {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+@media (max-width: 360px) {
+  .chat-request-head:not(.chat-subagent-foot) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .chat-request-head:not(.chat-subagent-foot) .chat-request-title {
+    flex-basis: calc(100% - 24px);
+  }
+
+  .chat-request-age {
+    margin-inline-start: 14px;
+  }
+}
 .chat-request-pager {
   display: inline-flex;
   align-items: center;

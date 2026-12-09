@@ -874,6 +874,10 @@ export function ChatsView({
           },
         }
       : undefined;
+  const closeOpenChat = () => {
+    if (open?.kind === "chat") closed.current = open.id;
+    show(null);
+  };
   const paneProps = {
     expanded: expanded && !externalBeside,
     single,
@@ -881,9 +885,9 @@ export function ChatsView({
     onReturn: () => {
       // Expanded returns to the split; a narrow window returns to the list.
       if (expanded) setExpanded(false);
-      else show(null);
+      else closeOpenChat();
     },
-    onClose: () => show(null),
+    onClose: closeOpenChat,
   };
   const detailPane =
     open?.kind === "chat" ? (
@@ -896,10 +900,6 @@ export function ChatsView({
         besideTicket={besideTicket}
         onInspectingChange={setInspecting}
         {...paneProps}
-        onClose={() => {
-          closed.current = open.id;
-          show(null);
-        }}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
         })}
