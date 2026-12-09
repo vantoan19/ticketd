@@ -109,16 +109,20 @@
   grid-column: 4;
   grid-row: 1;
 }
+.evidence-proof-tray .evidence-item-meta {
+  justify-self: end;
+}
 .evidence-item-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
 .evidence-proof-tray .evidence-item-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  /* Reserve width without increasing the compact row's height. */
+  max-block-size: 0;
 }
 .plan-record-column .evidence-item-actions {
   grid-column: 5;
@@ -162,19 +166,11 @@
     grid-template-columns: 18px minmax(0, 1fr) auto auto auto;
   }
   .evidence-proof-tray .evidence-item-actions {
-    position: static;
-    transform: none;
     grid-column: 5;
-    grid-row: 1;
+    max-block-size: none;
   }
   .evidence-proof-tray .pull-request-heading {
     grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content) auto;
-  }
-  .evidence-proof-tray .pull-request-actions {
-    position: static;
-    transform: none;
-    grid-column: 4;
-    grid-row: 1;
   }
   .evidence-proof-tray .evidence-hide-on-hover {
     opacity: 1;
@@ -223,11 +219,8 @@
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-proof-tray
   .evidence-item-actions {
-  position: static;
   grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-  transform: none;
+  max-block-size: none;
 }
 @media (hover: none) {
   :where(
@@ -309,11 +302,20 @@
 .pull-request-actions {
   justify-self: end;
 }
+.evidence-proof-tray .pull-request-identity,
 .evidence-proof-tray .pull-request-actions {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  grid-column: 3;
+  grid-row: 1;
+}
+.evidence-proof-tray .pull-request-actions {
+  align-items: center;
+  max-block-size: 0;
+}
+@media (hover: none) {
+  .evidence-proof-tray .pull-request-actions {
+    grid-column: 4;
+    max-block-size: none;
+  }
 }
 
 .pull-request-meta {

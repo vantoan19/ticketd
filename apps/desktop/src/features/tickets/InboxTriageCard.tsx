@@ -367,7 +367,12 @@ export function InboxTriageCard() {
       ) : (
         evidenceState.items.map((item) => (
           <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
-            <span className="inbox-triage-evidence-item">
+            <span
+              className="inbox-triage-evidence-item"
+              tabIndex={
+                proofInHeader && item.kind !== "pull_request" ? 0 : undefined
+              }
+            >
               {item.kind === "pull_request" ? (
                 <>
                   <GitPullRequest

@@ -208,7 +208,14 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     expect(within(proof).getByRole("button", { name: "PR #42" })).toBe(
       prButton,
     );
-    expect(within(proof).getByText("Vitest: 42 passed")).toBeTruthy();
+    const verification = within(proof).getByText("Vitest: 42 passed");
+    const verificationTrigger = verification.parentElement!;
+    expect(verificationTrigger.tabIndex).toBe(0);
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    verificationTrigger.focus();
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Vitest: 42 passed",
+    );
     fireEvent.click(prButton);
     await vi.waitFor(() =>
       expect(opener.openUrl).toHaveBeenCalledWith(
