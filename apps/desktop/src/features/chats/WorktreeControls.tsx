@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -179,8 +179,8 @@ export function WorktreeOptions({
         align="start"
         side={compact ? "top" : "bottom"}
         {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
-        variant={choosingRef ? "list" : "form"}
-        className={compact && !choosingRef ? "w-72 p-2" : "w-72"}
+        variant={choosingRef ? "list" : compact ? "form-footer" : "form"}
+        className="w-72"
         aria-label={choosingRef ? "Branch from" : "Worktree options"}
         onEscapeKeyDown={(event) => {
           if (event.isComposing || event.keyCode === 229) {
@@ -213,8 +213,17 @@ export function WorktreeOptions({
             />
           </>
         ) : (
-          <FieldGroup className={compact ? "gap-3" : undefined}>
-            <Field className={compact ? "gap-1" : undefined}>
+          <div
+            className={
+              compact ? "flex flex-col gap-3 p-2" : "flex flex-col gap-4"
+            }
+          >
+            <div
+              role="group"
+              className={
+                compact ? "flex flex-col gap-1" : "flex flex-col gap-2"
+              }
+            >
               <span className="text-sm font-medium">Branch from</span>
               <Button
                 ref={branchFrom}
@@ -232,8 +241,13 @@ export function WorktreeOptions({
                 </span>
                 <ChevronDown data-icon="inline-end" aria-hidden />
               </Button>
-            </Field>
-            <Field className={compact ? "gap-1" : undefined}>
+            </div>
+            <div
+              role="group"
+              className={
+                compact ? "flex flex-col gap-1" : "flex flex-col gap-2"
+              }
+            >
               <FieldLabel htmlFor={branchName}>Branch name</FieldLabel>
               <Input
                 id={branchName}
@@ -246,8 +260,8 @@ export function WorktreeOptions({
                   })
                 }
               />
-            </Field>
-          </FieldGroup>
+            </div>
+          </div>
         )}
       </PopoverContent>
     </Popover>
