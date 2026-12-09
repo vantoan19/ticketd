@@ -2434,6 +2434,7 @@ export function ChatDetail({
                 <PanelRight aria-hidden />
                 {Boolean(toggleSignal || agents?.length) && !panelOpen && (
                   <span
+                    data-details-count=""
                     className={cn(
                       "text-xs tabular-nums",
                       toggleSignal && "font-mono",
@@ -2459,7 +2460,7 @@ export function ChatDetail({
               )
             ))}
           {!beside && (
-            <IconButton label="Close Chat" onClick={onClose}>
+            <IconButton data-chat-close="" label="Close Chat" onClick={onClose}>
               <X aria-hidden />
             </IconButton>
           )}

@@ -398,7 +398,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
 test.each([
   { action: "Retry", edited: false },
   { action: "Retry", edited: true },
-  { action: "Send", edited: true },
+  { action: "Start Chat", edited: true },
 ])(
   "New Chat $action uses the intended creation request (edited: $edited)",
   async ({ action, edited }) => {
@@ -435,7 +435,7 @@ test.each([
     }
     fireEvent.click(screen.getByRole("button", { name: action }));
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-    if (action === "Send") {
+    if (action === "Start Chat") {
       expect(create.mock.calls[1]?.[0].command_id).not.toBe(
         create.mock.calls[0]?.[0].command_id,
       );

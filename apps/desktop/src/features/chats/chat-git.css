@@ -32,6 +32,16 @@
   flex: 1 1 auto;
 }
 
+@media (max-width: 360px) {
+  .git-inspect-row {
+    flex-wrap: wrap;
+  }
+
+  .git-inspect-info {
+    flex-basis: 100%;
+  }
+}
+
 .git-inspect-branch {
   min-width: 0;
   overflow: hidden;

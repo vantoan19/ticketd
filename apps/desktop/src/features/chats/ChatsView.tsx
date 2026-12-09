@@ -4,12 +4,14 @@ import { emptyCopy } from "@/lib/empty-copy";
 import {
   Fragment,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { m } from "motion/react";
+import { usePanelRef } from "react-resizable-panels";
 import { glide } from "@/components/ui/row-motion";
 import {
   Activity,
@@ -513,6 +515,33 @@ export function ChatsView({
   const single = narrow || expanded;
   const externalBeside = Boolean(beside && open?.kind !== "chat");
   const rail = !single && !externalBeside && effectiveCollapsed;
+  const split = !single && !rail && !externalBeside;
+  const listPanel = usePanelRef();
+  const splitGroup = useRef<HTMLDivElement>(null);
+  const listWidth = useRef(248);
+  useEffect(() => {
+    const group = splitGroup.current;
+    if (!split || !group) return;
+    let frame = 0;
+    const restoreWidth = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const panel = listPanel.current;
+        if (panel && Math.abs(panel.getSize().inPixels - listWidth.current) > 1)
+          panel.resize(listWidth.current);
+      });
+    };
+    restoreWidth();
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(restoreWidth)
+        : null;
+    observer?.observe(group);
+    return () => {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [split, listPanel]);
   const restoreToggleFocus = useRef(false);
   useLayoutEffect(() => {
     if (!restoreToggleFocus.current) return;
@@ -939,13 +968,21 @@ export function ChatsView({
           orientation="horizontal"
           // The handle is hidden in single mode; left enabled, the panel
           // library would still claim presses near it.
-          disabled={single || rail}
+          disabled={!split}
+          elementRef={splitGroup}
+          onLayoutChanged={(layout, meta) => {
+            if (!meta.isUserInteraction || !split) return;
+            const share = layout["chat-list"];
+            const width = splitGroup.current?.clientWidth;
+            if (share && width) listWidth.current = (share / 100) * width;
+          }}
         >
           <ResizablePanel
             id="chat-list"
             minSize={248}
             defaultSize={248}
             groupResizeBehavior="preserve-pixel-size"
+            panelRef={listPanel}
           >
             {listPane}
           </ResizablePanel>

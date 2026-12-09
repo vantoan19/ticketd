@@ -119,7 +119,12 @@ function ReviewBatchBar({
       aria-label="Pending review comments"
     >
       <span className="review-batch-count">
-        {count} review {count === 1 ? "comment" : "comments"}
+        <span className="review-batch-count-full">
+          {count} review {count === 1 ? "comment" : "comments"}
+        </span>
+        <span className="review-batch-count-compact">
+          {count} {count === 1 ? "comment" : "comments"}
+        </span>
       </span>
       <div className="review-batch-actions">
         <Button type="button" variant="ghost" size="sm" onClick={onClear}>

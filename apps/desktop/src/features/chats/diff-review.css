@@ -217,6 +217,31 @@
   white-space: nowrap;
 }
 
+.review-batch-count-compact {
+  display: none;
+}
+
+@media (max-width: 360px) {
+  .review-batch-bar {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 8px;
+  }
+
+  .review-batch-count {
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .review-batch-count-full {
+    display: none;
+  }
+
+  .review-batch-count-compact {
+    display: inline;
+  }
+}
+
 .review-batch-actions {
   display: inline-flex;
   align-items: center;
