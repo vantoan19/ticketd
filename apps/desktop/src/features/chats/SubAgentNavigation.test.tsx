@@ -548,6 +548,36 @@ test("Chat details opens as a drawer at 460 px, and Escape closes it before leav
   ).toBeTruthy();
 });
 
+test("can close the Chat from a compact sub-agent's details", async () => {
+  const user = userEvent.setup();
+  const chat = deepApprovalChat();
+  show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: "review-5",
+  });
+  resize(document.querySelector(".plan-workspace")!, 240);
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check edge-case clock skew",
+  });
+  resize(heading.closest(".chat-layout")!, 240);
+  expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: /^Sub-agent details/ }));
+  const details = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  await user.click(within(details).getByRole("button", { name: "Close Chat" }));
+
+  await waitFor(() => expect(heading.isConnected).toBe(false));
+  const row = screen.getByRole("button", {
+    name: new RegExp(`^${chat.chat.title}`),
+  });
+  expect(document.activeElement).toBe(row);
+});
+
 test("opening a text preview from the Chat details drawer puts keyboard focus in the preview", async () => {
   const user = userEvent.setup();
   const chat = chatState({ id: "release", title: "Release notes" });

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   GitBranch,
   LoaderCircle,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,11 +59,13 @@ export function SubAgentHeaderContext({
   view,
   onSelectParent,
   onStop,
+  onCloseChat,
 }: {
   chat: ChatState;
   view: SubAgentViewData;
   onSelectParent: (agentId: string | null) => void;
   onStop?: () => void;
+  onCloseChat?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const navigating = useRef(false);
@@ -204,6 +207,23 @@ export function SubAgentHeaderContext({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+          {onCloseChat && (
+            <div className="chat-subagent-pop-group">
+              <Button
+                type="button"
+                variant="ghost"
+                size="popover-row"
+                onClick={() => {
+                  navigating.current = true;
+                  setOpen(false);
+                  onCloseChat();
+                }}
+              >
+                <X aria-hidden />
+                Close Chat
+              </Button>
             </div>
           )}
         </div>

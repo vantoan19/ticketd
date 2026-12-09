@@ -2294,7 +2294,7 @@ export function ChatDetail({
                           className="chat-spin"
                           aria-hidden
                         />
-                        Saving history
+                        <span className="chat-save-label">Saving history</span>
                       </span>
                     </Tooltip>
                   </Appear>
@@ -2312,6 +2312,7 @@ export function ChatDetail({
               chat={chat}
               view={view}
               onSelectParent={goToAncestor}
+              {...(!beside && compactHeader && { onCloseChat: onClose })}
               onStop={() =>
                 retain(`stop ${view.agent.title}`, () =>
                   client.stopSubAgent(id, view.agent.id),
@@ -2482,7 +2483,7 @@ export function ChatDetail({
                 </IconButton>
               )
             ))}
-          {!beside && (
+          {!beside && (!view || !compactHeader) && (
             <IconButton data-chat-close="" label="Close Chat" onClick={onClose}>
               <X aria-hidden />
             </IconButton>

@@ -48,6 +48,7 @@ import {
 } from "@/features/chats/chat-file-tabs";
 import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import "./diff-review.css";
@@ -335,6 +336,9 @@ export function ChatArtifactInspector({
 
   const tabMode = modeOfTab(activeTab);
   const ticketRef = besideTicket?.reference ?? null;
+  const linkedTicket = chat.links.find(
+    (link) => link.kind === "ticket" && link.reference === ticketRef,
+  );
   const [trackedTabKey, setTrackedTabKey] = useState<string | null>(
     activeTab?.key ?? null,
   );
@@ -592,6 +596,12 @@ export function ChatArtifactInspector({
               >
                 {monitoring ? (
                   <StatusDot tone="monitoring" size={6} />
+                ) : mode.id === "ticket" && linkedTicket?.kind === "ticket" ? (
+                  <StatusIcon
+                    status={linkedTicket.status}
+                    size={14}
+                    decorative
+                  />
                 ) : (
                   <Icon aria-hidden />
                 )}

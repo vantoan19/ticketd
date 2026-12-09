@@ -1138,9 +1138,8 @@ button.web-source-pill {
   resize: none;
   field-sizing: content;
 }
-/* The harness's controls (#368) on the left; Stop and the send button stay
-   pinned at the end and never collapse. One line at every width: the leading
-   controls truncate instead of the end group wrapping (STATIC-6). */
+/* The harness controls are on the left. Stop and send stay together at the
+   end. At the smallest sizes the leading controls can use their own line. */
 .chat-composer-row {
   min-height: 44px;
   padding: 0 8px 0 6px;
@@ -1181,6 +1180,23 @@ button.web-source-pill {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@container (max-width: 280px) {
+  .chat-tray .chat-composer-row {
+    flex-wrap: wrap;
+    padding: 8px 4px;
+  }
+
+  .chat-tray .chat-composer-end {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .chat-tray .chat-controls > [data-control="model"] {
+    min-width: 28px;
+  }
 }
 /* The effort's word beside its bars ("Medium"). */
 .chat-control-effort {
@@ -3416,4 +3432,19 @@ button.web-source-pill {
   gap: 6px;
   margin-left: 8px;
   white-space: nowrap;
+}
+
+@media (max-width: 360px) {
+  .chat-save-status {
+    gap: 0;
+    margin-left: 0;
+  }
+
+  .chat-save-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }

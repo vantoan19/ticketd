@@ -296,9 +296,7 @@ test("queued items embed transparently inside form.chat-composer above the field
   expect(
     queueWrap.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  expect(
-    within(queueWrap).getByRole("button", { name: "Steer" }),
-  ).toBeTruthy();
+  expect(within(queueWrap).getByRole("button", { name: "Steer" })).toBeTruthy();
   expect(
     within(queueWrap).getByRole("button", { name: "Edit in the message box" }),
   ).toBeTruthy();
