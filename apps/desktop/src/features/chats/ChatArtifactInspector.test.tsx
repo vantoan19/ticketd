@@ -523,6 +523,46 @@ test("maximized Escape does not cancel a running turn until inspector is restore
   ).toBe(false);
 });
 
+test("modified Enter in the empty floating composer steers the first eligible queued message", async () => {
+  const user = userEvent.setup();
+  const mock = inspectorChat();
+  mock.chat = {
+    ...mock.chat,
+    activity: "working",
+    turn_running: true,
+    steering: { available: true, images_refused: false },
+    queue: [
+      { id: "command", text: "/compact" },
+      { id: "follow-up", text: "Also review the migration" },
+    ],
+  };
+  const { client } = setup(mock);
+  const steer = vi.spyOn(client, "sendQueuedNow");
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const composer = within(inspector).getByRole("textbox");
+  fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true });
+
+  expect(steer).toHaveBeenCalledExactlyOnceWith("chat-insp", "follow-up");
+  await waitFor(async () =>
+    expect((await client.openChat("chat-insp")).chat.queue).toEqual([
+      { id: "command", text: "/compact" },
+    ]),
+  );
+});
+
 test("preserves maximized state, selected mode tab, and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());

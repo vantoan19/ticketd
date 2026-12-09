@@ -4,7 +4,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from "react";
-import { Bot, LoaderCircle } from "lucide-react";
+import { Bot, Check, LoaderCircle } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
@@ -145,6 +145,7 @@ function Branch({
       ? "Approval needed in this branch"
       : outcome[agent.status];
   const clock = agentDuration(agent, controls.now);
+  const review = approval || needsApproval;
   return (
     <li>
       <button
@@ -158,18 +159,19 @@ function Branch({
         onClick={() => controls.select(agent.id)}
       >
         <span className="rail-row-icon" aria-hidden="true">
-          {!approval && agent.status === "running" ? (
+          {review ? (
+            <StatusDot tone="attention" size={6} />
+          ) : agent.status === "running" ? (
             <LoaderCircle className="chat-spin" aria-hidden />
+          ) : agent.status === "completed" ? (
+            <Check aria-hidden />
           ) : (
             <Bot aria-hidden />
           )}
         </span>
         <span className="rail-row-label truncate">{agent.title}</span>
-        {approval ? (
-          <span className="rail-row-review">
-            <StatusDot tone="attention" size={6} />
-            <span>Review</span>
-          </span>
+        {review ? (
+          <span className="rail-row-review">Review</span>
         ) : agent.status === "failed" ||
           agent.status === "stopped" ||
           agent.status === "lost" ? (

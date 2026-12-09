@@ -741,8 +741,21 @@
   font-weight: 400;
   line-height: 14px;
 }
-.ui-button[data-size="compact-wrap"] {
+.ui-button:is(
+  [data-size="compact"],
+  [data-size="compact-wrap"],
+  [data-size="compact-responsive"]
+) {
+  font-size: var(--text-meta);
   line-height: var(--text-ui-line);
+}
+.ui-button:where(
+  .ui-button-primary,
+  .ui-button-outline,
+  .ui-button-secondary,
+  .ui-button-ghost-destructive
+) {
+  font-weight: 500;
 }
 .ui-button:focus-visible {
   outline: 2px solid var(--ring);
@@ -761,7 +774,6 @@
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
-  box-shadow: var(--shadow-small);
 }
 .ui-button-primary:hover {
   background: var(--primary-hover);
@@ -769,19 +781,21 @@
 .ui-button-outline {
   color: var(--foreground);
   background: var(--surface);
-  box-shadow: var(--shadow-small);
+  box-shadow: var(--shadow-border-base);
 }
 .ui-button-outline:hover,
-.ui-button-secondary:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
-  background: var(--accent);
+  background: var(--hover);
 }
 .ui-button-secondary {
   color: var(--foreground);
-  background: var(--recessed);
+  background: var(--secondary);
   /* Recessed matches a dark card surface, so the edge keeps it visible. */
   box-shadow: var(--shadow-border-base);
+}
+.ui-button-secondary:hover {
+  background: var(--accent);
 }
 .ui-button-ghost {
   color: var(--muted-foreground);
@@ -1036,7 +1050,12 @@
   overflow: clip;
   padding: 8px;
 }
-.ui-menu {
+.ui-menu,
+.ui-popover:is(
+  [data-variant="list"],
+  [data-variant="constrained-list"],
+  [data-variant="compact-list"]
+) {
   box-shadow: var(--shadow-menu);
 }
 /* Dark: the menu's ring falls on the black under-ring and vanishes against a
@@ -1253,7 +1272,8 @@ body:has([data-slot="dialog-overlay"])
 [data-slot="command-list"] {
   isolation: isolate;
 }
-:is(.ui-menu, .ui-popover, [data-slot="command-list"]) [data-slot="glide"] {
+:is(.ui-menu, .ui-popover, [data-slot="command-list"])
+  [data-slot="glide"]:not(:where([data-slot="segmented-control"] *)) {
   background: var(--accent);
 }
 /* Paper & Dot menu container, full-bleed 1px hairlines, and destructive hover. */

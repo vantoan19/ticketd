@@ -443,7 +443,7 @@ test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds bot
   fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("also cover the admin login")).toBeTruthy();
-  expect(queueHead("Queued 1 · After this turn")).toBeTruthy();
+  expect(queueHead("Queued")).toBeTruthy();
 
   type("use Redis", "Queue for Codex");
   fireEvent.keyDown(composer("Queue for Codex"), {
@@ -6992,7 +6992,8 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
   });
   more.focus();
   await user.keyboard("{Enter}");
-  const records = await screen.findByRole("dialog", { name: "Linked records" });
+  const records = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(within(records).getByRole("region", { name: "Folder" })).toBeTruthy();
   expect(
     within(records).getByRole("button", {
       name: /Open the Document Login hardening spec/,

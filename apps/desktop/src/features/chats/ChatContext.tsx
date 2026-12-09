@@ -546,6 +546,7 @@ function ContextPopover({
   children,
   returnTo,
   focusContext = false,
+  align = "end",
 }: {
   chat: ChatState;
   asOf?: string | undefined;
@@ -553,6 +554,7 @@ function ContextPopover({
   children: ReactNode;
   returnTo: RefObject<HTMLElement | null>;
   focusContext?: boolean;
+  align?: "start" | "end";
 }) {
   const group = useRef<HTMLElement | null>(null);
   const navigating = useRef(false);
@@ -578,7 +580,7 @@ function ContextPopover({
       >
         {children}
         <PopoverContent
-          align="end"
+          align={align}
           aria-label="Chat context"
           variant="form-footer"
           className="w-75"
@@ -671,14 +673,17 @@ export function ChatContext({
   asOf,
   onFailure,
   compact = false,
+  inStrip = false,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
   onFailure?: (failure: ChatFailureNotice | null) => void;
   compact?: boolean | undefined;
+  inStrip?: boolean;
 }) {
   const { folder, links } = chat;
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const additionalCount = links.length - 1;
   const primary = compact ? undefined : links[0];
   const extra = compact ? 0 : links.length - 1;
   const primaryText = primary
@@ -691,9 +696,13 @@ export function ChatContext({
       ? `${primary.reference} ${primary.title}`
       : primary.title
     : null;
-  const label = primaryWords
-    ? `${primaryWords}${extra > 0 ? `, +${extra} more` : ""}, ${contextLabel(chat)}`
-    : contextLabel(chat);
+  const label = inStrip
+    ? additionalCount > 0
+      ? `${additionalCount} more linked ${additionalCount === 1 ? "record" : "records"}`
+      : `Chat context · ${contextLabel(chat)}`
+    : primaryWords
+      ? `${primaryWords}${extra > 0 ? `, +${extra} more` : ""}, ${contextLabel(chat)}`
+      : contextLabel(chat);
   const tip = primaryText ? `${primaryText} · ${folder.path}` : folder.path;
 
   return (
@@ -702,6 +711,7 @@ export function ChatContext({
       asOf={asOf}
       onFailure={onFailure}
       returnTo={trigger}
+      align={inStrip ? "start" : "end"}
     >
       <Tooltip content={tip}>
         <PopoverTrigger asChild>
@@ -709,12 +719,18 @@ export function ChatContext({
             ref={trigger}
             variant="ghost"
             size="compact-caption"
-            data-header-context=""
+            data-header-context={inStrip ? undefined : ""}
             data-context=""
             data-missing={folder.missing ? "" : undefined}
             aria-label={label}
           >
-            {primary ? (
+            {inStrip ? (
+              additionalCount > 0 ? (
+                `+${additionalCount}`
+              ) : (
+                "Context"
+              )
+            ) : primary ? (
               <>
                 {primary.kind === "ticket" ? (
                   <StatusIcon status={primary.status} decorative />
@@ -748,7 +764,7 @@ export function ChatContext({
                 <span className="chat-context-name">{folderLabel(folder)}</span>
               </>
             )}
-            <ChevronDown aria-hidden />
+            {!inStrip && <ChevronDown aria-hidden />}
           </Button>
         </PopoverTrigger>
       </Tooltip>

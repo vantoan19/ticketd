@@ -447,9 +447,9 @@ export function HarnessPicker({
       </Tooltip>
       <PopoverContent
         align={compact ? "center" : "start"}
-        alignOffset={compact || locked ? 0 : 4}
+        alignOffset={compact || locked ? 0 : 5}
         side={locked && !compact ? "top" : "bottom"}
-        sideOffset={compact || locked ? 8 : 12}
+        sideOffset={compact || locked ? 8 : 14}
         {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant="form-footer"
         className={locked ? "w-80" : "w-89"}

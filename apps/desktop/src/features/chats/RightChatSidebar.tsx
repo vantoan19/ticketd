@@ -43,7 +43,8 @@ import {
   type ChatSnapshot,
   type LinkedRecord,
 } from "@/features/chats/client";
-import { folderLabel } from "@/features/chats/model";
+import { HarnessMark } from "@/features/chats/HarnessMark";
+import { duration, folderLabel } from "@/features/chats/model";
 import {
   fileCounts,
   fileKind,
@@ -56,6 +57,7 @@ import {
   type AgentTreeState,
 } from "@/features/chats/SubAgentTree";
 import { PlanSteps } from "@/features/chats/TurnReports";
+import { useNow } from "@/features/chats/use-now";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import type { Document } from "@/features/documents/api";
 import {
@@ -76,6 +78,53 @@ import {
   type OpenChatFile,
 } from "./chat-file-tabs";
 import { conversationFiles, filterLinkedFiles } from "./files";
+
+function selectedBranch(
+  branches: readonly AgentBranch[],
+  id: string,
+): AgentBranch | undefined {
+  for (const branch of branches) {
+    if (branch.agent.id === id) return branch;
+    const child = selectedBranch(branch.children, id);
+    if (child) return child;
+  }
+}
+
+function WorkerContext({
+  branch,
+  harness,
+}: {
+  branch: AgentBranch;
+  harness: ChatSnapshot["chat"]["harness"];
+}) {
+  const { agent, depth } = branch;
+  const now = useNow(agent.status === "running");
+  const started = Date.parse(agent.started_at);
+  const ended =
+    agent.status === "running" ? now : Date.parse(agent.ended_at ?? "");
+  const elapsed = Number.isFinite(ended - started)
+    ? duration(Math.max(0, ended - started))
+    : undefined;
+  return (
+    <div
+      className="rail-row"
+      data-static=""
+      role="group"
+      aria-label="Sub-agent context"
+    >
+      <span className="rail-row-icon" aria-hidden="true">
+        <HarnessMark harness={harness.id} name={harness.name} decorative />
+      </span>
+      <span className="rail-row-label truncate">
+        {agent.capabilities.model && agent.model ? agent.model : harness.name}
+      </span>
+      <span className="rail-row-meta">
+        L{depth}
+        {elapsed && ` · ${elapsed}`}
+      </span>
+    </div>
+  );
+}
 
 function RailRecordRow({
   record,
@@ -324,7 +373,9 @@ export function RightChatSidebar({
   const hasActivity = !!(branches.length || chat.background_tasks.length);
   const plan = runningPlan(items);
   const hasPlan = !!plan?.steps.length;
+  const worker = selected ? selectedBranch(branches, selected) : undefined;
   const hasContext = !!(
+    worker ||
     chat.folder.path ||
     chat.links.length ||
     chat.context ||
@@ -658,6 +709,9 @@ export function RightChatSidebar({
             </div>
             {contextOpen && (
               <div id={contextBodyId} className="rail-list">
+                {worker && (
+                  <WorkerContext branch={worker} harness={chat.harness} />
+                )}
                 {(chat.folder.path || chat.folder.name) && (
                   <Tooltip content={chat.folder.path}>
                     <button
