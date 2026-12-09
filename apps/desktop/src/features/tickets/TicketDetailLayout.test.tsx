@@ -51,6 +51,7 @@ const page = (items: object[] = []) => ({ items, next_offset: null });
 let following = false;
 let reminder: string | null = null;
 let children: object[] = [];
+let childPageSize = 0;
 let prerequisites: object[] = [];
 let parent: object | null = null;
 let blocking: object[] = [];
@@ -64,6 +65,7 @@ beforeEach(() => {
   following = false;
   reminder = null;
   children = [];
+  childPageSize = 0;
   prerequisites = [];
   parent = null;
   blocking = [];
@@ -95,13 +97,20 @@ beforeEach(() => {
       const base = bridgeDefault(command) as {
         relationships: Record<string, unknown>;
       };
+      const offset = (args as { offset?: number })?.offset ?? 0;
+      const childEnd = offset + childPageSize;
       return {
         relationships: {
           ...base.relationships,
           parent,
           blocking: page(blocking),
           related: page(related),
-          children: page(children),
+          children: childPageSize
+            ? {
+                items: children.slice(offset, childEnd),
+                next_offset: childEnd < children.length ? childEnd : null,
+              }
+            : page(children),
           prerequisites: page(prerequisites),
           children_progress: {
             total: children.length,
@@ -244,11 +253,15 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   const properties = rail.getByRole("group", { name: "Ticket properties" });
   const subtickets = await within(properties).findByRole("button", {
     name: "Subtickets 0 of 1",
-    expanded: false,
   });
   fireEvent.click(subtickets);
+  const subticketSection = screen.getByRole("region", { name: "Subtickets" });
+  expect(properties.contains(subticketSection)).toBe(false);
+  expect(document.activeElement).toBe(
+    within(subticketSection).getByRole("heading", { name: /Subtickets/ }),
+  );
   expect(
-    within(properties).getByRole("button", { name: /Child ticket/ }),
+    within(subticketSection).getByRole("button", { name: /Child ticket/ }),
   ).toBeTruthy();
   fireEvent.click(rail.getByRole("button", { name: "Blocked by T-KQ3" }));
   const blockers = screen.getByRole("dialog", { name: "Blockers" });
@@ -323,6 +336,36 @@ test("Linked work keeps the focused row and action as it moves between panes", a
   title.focus();
   resizePane(1100);
   expect(document.activeElement).toBe(title);
+});
+
+test("wide Subtickets loads subsequent pages and preserves a focused finished row when resized", async () => {
+  children = Array.from({ length: 6 }, (_, index) => ({
+    reference: `T-KQ${index + 3}`,
+    title: { text: `Part ${index + 1}` },
+    status: index === 0 ? "In progress" : "Done",
+    trashed: false,
+    unresolved: index === 0,
+  }));
+  childPageSize = 3;
+  renderDetails({ ...ticket, id: "subticket-resize" }, true);
+  resizePane(1100);
+
+  const section = await screen.findByRole("region", { name: "Subtickets" });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("contextual_relationships", {
+      reference: ticket.reference,
+      offset: 3,
+    }),
+  );
+  fireEvent.click(within(section).getByRole("button", { name: "All 6" }));
+  fireEvent.click(within(section).getByRole("button", { name: /^5 done/ }));
+  const finished = { name: /Part 6/ };
+  (await within(section).findByRole("button", finished)).focus();
+
+  resizePane(900);
+  expect(document.activeElement).toBe(screen.getByRole("button", finished));
+  resizePane(1100);
+  expect(document.activeElement).toBe(screen.getByRole("button", finished));
 });
 
 test("the full-width outline starts at three headings and can jump into a folded section", async () => {
@@ -660,7 +703,7 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     "Blocked by T-KQ4 +1",
     "1 of 2 subtickets",
     "Tags: release, frontend, urgent, review",
-    "+1",
+    "Show all 4 tags",
     expect.stringMatching(/^Manage reminder, scheduled/),
     "Add ticket property",
   ]);
@@ -668,8 +711,8 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
   expect(within(bar).getByText("frontend")).toBeTruthy();
   expect(within(bar).getByText("urgent")).toBeTruthy();
   expect(within(bar).queryByText("review")).toBeNull();
-  const plusOne = within(bar).getByRole("button", { name: "+1" });
-  fireEvent.click(plusOne);
+  const moreTags = within(bar).getByRole("button", { name: "Show all 4 tags" });
+  fireEvent.click(moreTags);
   const tagPopover = await screen.findByRole("dialog", { name: "All tags" });
   expect(tagPopover.getAttribute("data-tag-columns")).toBe("2");
   expect(within(tagPopover).getByText("review")).toBeTruthy();
@@ -679,7 +722,9 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
   expect(within(bar).getByText("release")).toBeTruthy();
   expect(within(bar).getByText("frontend")).toBeTruthy();
   expect(within(bar).queryByText("urgent")).toBeNull();
-  expect(within(bar).getByRole("button", { name: "+2" })).toBeTruthy();
+  expect(
+    within(bar).getByRole("button", { name: "Show all 4 tags" }),
+  ).toBeTruthy();
   const parentLink = screen.getByRole("link", { name: "T-KQ2 Parent outcome" });
   const title = screen.getByRole("heading", { level: 1, name: ticket.title });
   expect(

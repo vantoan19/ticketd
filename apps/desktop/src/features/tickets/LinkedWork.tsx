@@ -8,8 +8,9 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, Unlink, X } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -50,6 +51,7 @@ import { RailPlacement } from "@/features/tickets/rail-placement";
 import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
+import { scrollDetailToElement } from "./detail-scroll";
 import "./linked-work.css";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
@@ -157,12 +159,14 @@ export function LinkedWork({
   select,
   onMention,
   railLead,
+  subticketSection,
   ref,
 }: {
   work: LinkedWorkState;
   select: (reference: string) => void;
   onMention: (target: MentionTarget) => void;
   railLead?: (subtickets: ReactNode) => ReactNode;
+  subticketSection?: HTMLElement | null;
   ref?: Ref<LinkedWorkHandle>;
 }) {
   const { ticket, reference, current, pending } = work;
@@ -246,6 +250,11 @@ export function LinkedWork({
     "subticket",
     !rail && subtickets.some(isOpen),
   );
+  const subticketFilter = useLinkedGroup(
+    ticket.id,
+    "show-all-subtickets",
+    false,
+  );
   const [parentOpen, setParentOpen] = useLinkedGroup(
     ticket.id,
     "parent",
@@ -307,19 +316,23 @@ export function LinkedWork({
       row?.querySelector<HTMLElement>(
         ".reference-row-action button:not(:disabled)",
       );
-    const target =
-      action || row?.querySelector<HTMLElement>(".reference-row-title");
-    if (target && !target.closest("[hidden], [inert]")) target.focus();
-    else if (focus.kind === "parent")
+    const target = row?.querySelector<HTMLElement>(".reference-row-title");
+    if (target && !target.closest("[hidden], [inert]")) {
+      target.focus();
+      if (action) action.focus();
+    } else if (focus.kind === "parent")
       page
         .querySelector<HTMLElement>(".ticket-parent-line [role=link]")
         ?.focus();
     else if (focus.kind === "blocked_by")
       page.querySelector<HTMLElement>("[data-linked-work-blockers]")?.focus();
-  }, [focusRestore]);
+  }, [focusRestore, subticketSection]);
 
   const { loadingMore, moreFailure, showMore } = work;
+  const pagingInlineSubtickets =
+    rail && subticketSection != null && subticketPartial;
   const needsPage =
+    pagingInlineSubtickets ||
     groups.some(
       (group, index) =>
         (!rail || group.kind !== "blocked_by") &&
@@ -328,7 +341,8 @@ export function LinkedWork({
           (group.kind !== "blocked_by" &&
             (group.kind !== "subticket" || group.total !== group.doneTotal) &&
             !group.rows.some(isOpen))),
-    ) || links?.duplicates.next_offset != null;
+    ) ||
+    links?.duplicates.next_offset != null;
   useEffect(() => {
     if (needsPage && !loadingMore && !moreFailure) showMore();
   }, [needsPage, loadingMore, moreFailure, showMore, links]);
@@ -336,7 +350,7 @@ export function LinkedWork({
   const external = externalDuplicateTarget(ticket);
   const isGitHubOwned = externalSource(ticket)?.provider === "github";
   const order = work.rows.map((row) => `${row.kind}-${row.reference}`).join();
-  function renderRow(row: LinkRow) {
+  function renderRow(row: LinkRow, rowDensity: "list" | "rail" = density) {
     const blocker =
       row.kind === "subticket"
         ? blockersByReference.get(row.reference)
@@ -350,7 +364,7 @@ export function LinkedWork({
         kind={row.kind}
         animated
         layoutDependency={order}
-        density={density}
+        density={rowDensity}
         reference={row.reference}
         title={row.title}
         status={row.status}
@@ -402,48 +416,51 @@ export function LinkedWork({
           (group.kind !== "blocked_by" && group.kind !== "subticket")) &&
         (group.total > 0 || group.partial),
     );
+  const hasSubtickets = total > 0 || subticketPartial;
+  const subticketNote = isGitHubOwned
+    ? "Subtickets stay local; publishing never includes them."
+    : undefined;
   const railBeforeLinked = railLead?.(
-    total > 0 || subticketPartial ? (
-      <RelationshipGroup
-        {...groups[1]}
-        triggerLabel={
-          <span className="ticket-rail-subtickets-trigger">
-            <svg
-              className="ticket-subtickets-ring"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-            >
-              <circle
-                cx="8"
-                cy="8"
-                r="6"
-                stroke="currentColor"
-                strokeOpacity="0.2"
-              />
-              <circle
-                cx="8"
-                cy="8"
-                r="6"
-                stroke="currentColor"
-                pathLength="1"
-                strokeDasharray={`${total > 0 ? done / total : 0} 1`}
-                transform="rotate(-90 8 8)"
-              />
-            </svg>
-            <span className="sr-only">Subtickets {ofTotal(done, total)}</span>
-            <span aria-hidden="true">{ofTotal(done, total)}</span>
-          </span>
-        }
-        open={subticketsOpen}
-        onOpenChange={setSubticketsOpen}
-        renderRow={renderRow}
-        focusRestore={focusRestore?.focus}
-        note={
-          isGitHubOwned
-            ? "Subtickets stay local; publishing never includes them."
-            : undefined
-        }
-      />
+    hasSubtickets ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        className="ticket-rail-subtickets-trigger"
+        aria-label={`Subtickets ${ofTotal(done, total)}`}
+        onClick={() => {
+          setSubticketsOpen(true);
+          const heading = subticketSection?.querySelector<HTMLElement>("h2");
+          const scroller = heading?.closest<HTMLElement>(".detail-scroll");
+          heading?.focus({ preventScroll: true });
+          if (scroller && heading) scrollDetailToElement(scroller, heading, 24);
+        }}
+      >
+        <svg
+          className="ticket-subtickets-ring"
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            stroke="currentColor"
+            strokeOpacity="0.2"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            stroke="currentColor"
+            pathLength="1"
+            strokeDasharray={`${total > 0 ? done / total : 0} 1`}
+            transform="rotate(-90 8 8)"
+          />
+        </svg>
+        <span aria-hidden="true">{ofTotal(done, total)}</span>
+        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+      </Button>
     ) : null,
   );
   const railLinkedTotal = rail
@@ -454,6 +471,22 @@ export function LinkedWork({
       (mentions.value?.total ?? 0) +
       (documentLinks.value?.total ?? 0)
     : 0;
+  const pagingStatus = (
+    <>
+      {loadingMore && (
+        <span className="linked-work-note" role="status">
+          Loading more relationships…
+        </span>
+      )}
+      {moreFailure && (
+        <FailureState
+          size="inline"
+          failure={moreFailure}
+          onRetry={work.retry}
+        />
+      )}
+    </>
+  );
   const linkedSection = (
     <section
       className="linked-work"
@@ -536,11 +569,8 @@ export function LinkedWork({
             onOpenChange={setOpen}
             renderRow={renderRow}
             focusRestore={focusRestore?.focus}
-            note={
-              group.kind === "subticket" && isGitHubOwned
-                ? "Subtickets stay local; publishing never includes them."
-                : undefined
-            }
+            note={group.kind === "subticket" ? subticketNote : undefined}
+            filter={group.kind === "subticket" ? subticketFilter : undefined}
           />
         );
       })}
@@ -570,7 +600,7 @@ export function LinkedWork({
             >
               <ul className="reference-rows">
                 <Presence initial={false} mode="popLayout">
-                  {rows.map(renderRow)}
+                  {rows.map((row) => renderRow(row))}
                 </Presence>
               </ul>
             </Disclosure>
@@ -591,18 +621,7 @@ export function LinkedWork({
           </Button>
         </p>
       )}
-      {loadingMore && (
-        <span className="linked-work-note" role="status">
-          Loading more relationships…
-        </span>
-      )}
-      {moreFailure && (
-        <FailureState
-          size="inline"
-          failure={moreFailure}
-          onRetry={work.retry}
-        />
-      )}
+      {!pagingInlineSubtickets && pagingStatus}
       {work.error && <FailureAlert size="compact" failure={work.error} />}
     </section>
   );
@@ -616,6 +635,31 @@ export function LinkedWork({
     <>
       {railBeforeLinked}
       {showLinked ? linkedSection : null}
+      {rail &&
+        hasSubtickets &&
+        subticketSection &&
+        createPortal(
+          <section className="subtickets" aria-label="Subtickets">
+            <SectionHeader
+              title="Subtickets"
+              level={2}
+              count={total}
+              focusTarget
+            />
+            <RelationshipGroup
+              {...groups[1]}
+              inline
+              open={subticketsOpen}
+              onOpenChange={setSubticketsOpen}
+              renderRow={(row) => renderRow(row, "list")}
+              focusRestore={focusRestore?.focus}
+              note={subticketNote}
+              filter={subticketFilter}
+            />
+            {pagingInlineSubtickets && pagingStatus}
+          </section>,
+          subticketSection,
+        )}
     </>
   );
 }
@@ -640,6 +684,8 @@ function RelationshipGroup({
   renderRow,
   note,
   focusRestore,
+  inline = false,
+  filter,
 }: {
   kind: string;
   label: string;
@@ -654,6 +700,8 @@ function RelationshipGroup({
   renderRow: (row: LinkRow) => ReactNode;
   note?: string | undefined;
   focusRestore?: LinkedWorkRowFocus | undefined;
+  inline?: boolean;
+  filter?: ReturnType<typeof useLinkedGroup> | undefined;
 }) {
   const active = (row: LinkRow) => kind === "parent" || isOpen(row);
   const openRows = rows.filter(active).sort((a, b) => {
@@ -683,98 +731,104 @@ function RelationshipGroup({
   }
   const unknownTotal = partial && kind !== "subticket" && kind !== "blocked_by";
   if (unknownTotal && !openCount) summary = "loading links";
-  const [subticketFilter, setSubticketFilter] = useState<"open" | "all">(
-    "open",
-  );
   const showSubticketControls = kind === "subticket" && total > 5;
   const hasSubticketFilter = showSubticketControls && openRows.length > 0;
-  const effectiveFilter = hasSubticketFilter ? subticketFilter : "all";
+  const showAll = !hasSubticketFilter || filter?.[0];
   const openFilterCount =
     kind === "subticket"
       ? Math.max(openRows.length, total - doneCount)
       : openCount;
+  const content = (
+    <>
+      {note && <p className="linked-work-note">{note}</p>}
+      {showSubticketControls && (
+        <div className="linked-work-subtickets-controls">
+          <div className="linked-work-subtickets-progress">
+            <Progress
+              aria-label="Subticket completion"
+              value={doneCount}
+              max={total}
+            />
+            <span className="linked-work-note">
+              {doneCount} / {total}
+            </span>
+          </div>
+          {hasSubticketFilter && filter && (
+            <div
+              className="linked-work-subtickets-filter"
+              role="group"
+              aria-label="Filter subtickets"
+            >
+              <button
+                type="button"
+                aria-pressed={!showAll}
+                onClick={() => filter[1](false)}
+              >
+                Open {openFilterCount}
+              </button>
+              <button
+                type="button"
+                aria-pressed={showAll}
+                onClick={() => filter[1](true)}
+              >
+                All {total}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      <ul className="reference-rows">
+        <Presence initial={false} mode="popLayout">
+          {openRows.slice(0, openLimit).map(renderRow)}
+        </Presence>
+      </ul>
+      <RelationshipFold
+        label="more open"
+        count={Math.max(0, openCount - openLimit)}
+        rows={openRows.slice(openLimit)}
+        renderRow={renderRow}
+        focusRestore={focusRestore}
+      />
+      {showAll && (
+        <>
+          <RelationshipFold
+            label="done"
+            count={doneCount}
+            rows={doneRows}
+            renderRow={renderRow}
+            focusRestore={focusRestore}
+          />
+          <RelationshipFold
+            label="finished"
+            count={otherFinished.length}
+            rows={otherFinished}
+            renderRow={renderRow}
+            focusRestore={focusRestore}
+          />
+        </>
+      )}
+    </>
+  );
   return (
     <div className="linked-work-disclosure">
-      <Disclosure
-        label={
-          triggerLabel ?? (
-            <>
-              {label} <span className="linked-work-note">{summary}</span>
-            </>
-          )
-        }
-        {...(!triggerLabel && { count: unknownTotal ? `${total}+` : total })}
-        open={open}
-        onOpenChange={onOpenChange}
-      >
-        {note && <p className="linked-work-note">{note}</p>}
-        {showSubticketControls && (
-          <div className="linked-work-subtickets-controls">
-            <div className="linked-work-subtickets-progress">
-              <Progress
-                aria-label="Subticket completion"
-                value={doneCount}
-                max={total}
-              />
-              <span className="linked-work-note">
-                {doneCount} / {total}
-              </span>
-            </div>
-            {hasSubticketFilter && (
-              <div
-                className="linked-work-subtickets-filter"
-                role="group"
-                aria-label="Filter subtickets"
-              >
-                <button
-                  type="button"
-                  aria-pressed={subticketFilter === "open"}
-                  onClick={() => setSubticketFilter("open")}
-                >
-                  Open {openFilterCount}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={subticketFilter === "all"}
-                  onClick={() => setSubticketFilter("all")}
-                >
-                  All {total}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        <ul className="reference-rows">
-          <Presence initial={false} mode="popLayout">
-            {openRows.slice(0, openLimit).map(renderRow)}
-          </Presence>
-        </ul>
-        <RelationshipFold
-          label="more open"
-          count={Math.max(0, openCount - openLimit)}
-          rows={openRows.slice(openLimit)}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
-        {effectiveFilter === "all" && (
-          <>
-            <RelationshipFold
-              label="done"
-              count={doneCount}
-              rows={doneRows}
-              renderRow={renderRow}
-              focusRestore={focusRestore}
-            />
-            <RelationshipFold
-              label="finished"
-              count={otherFinished.length}
-              rows={otherFinished}
-              renderRow={renderRow}
-              focusRestore={focusRestore}
-            />
-          </>
-        )}
-      </Disclosure>
+      {inline ? (
+        content
+      ) : (
+        <Disclosure
+          label={
+            triggerLabel ?? (
+              <>
+                {label} <span className="linked-work-note">{summary}</span>
+              </>
+            )
+          }
+          {...(!triggerLabel && { count: unknownTotal ? `${total}+` : total })}
+          open={open}
+          onOpenChange={onOpenChange}
+        >
+          {content}
+        </Disclosure>
+      )}
     </div>
   );
 }

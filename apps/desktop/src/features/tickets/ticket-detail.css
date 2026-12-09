@@ -175,37 +175,17 @@
   padding-inline: 7px;
   gap: 5px;
 }
-.ticket-rail-property:has(> .linked-work-disclosure) > * {
-  grid-row: 1;
-}
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
 }
-.ticket-rail-property > .linked-work-disclosure {
-  grid-column: 1 / -1;
-}
-.ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: calc(100% - 74px);
-  min-height: 28px;
-  margin-inline-start: 74px;
-  padding: 0 7px;
-}
-.ticket-rail-property
-  > .linked-work-disclosure
-  .ui-disclosure-trigger
-  > svg:first-child {
-  order: 99;
-  margin-inline-start: auto;
-  width: 14px;
-  height: 14px;
-}
 .ticket-rail-subtickets-trigger {
-  display: inline-flex;
-  align-items: center;
+  justify-content: flex-start;
   gap: 6px;
+  min-width: 0;
+  padding-inline: 7px;
+}
+.ticket-rail-subtickets-trigger > [data-icon="inline-end"] {
+  margin-inline-start: auto;
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;

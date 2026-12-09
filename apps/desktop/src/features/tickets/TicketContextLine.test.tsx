@@ -232,7 +232,7 @@ test("rail properties cap visible tags at 4 and open a portal 2-column tags popo
   ).not.toBeNull();
 
   // Interactive +2 button opens a portal 2-column popover with all 6 tags.
-  const more = within(rail).getByRole("button", { name: "+2" });
+  const more = within(rail).getByRole("button", { name: "Show all 6 tags" });
   fireEvent.click(more);
   const popover = await screen.findByRole("dialog", { name: "All tags" });
   expect(popover.closest(".ticket-rail-properties")).toBeNull();

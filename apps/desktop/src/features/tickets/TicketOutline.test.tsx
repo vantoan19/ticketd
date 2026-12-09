@@ -284,12 +284,13 @@ test("omits On this page when fewer than 3 headings exist", () => {
   expect(screen.queryByRole("navigation", { name: "On this page" })).toBeNull();
 });
 
-test("tracks visible lower sections (Evidence, Files, Activity) in Scroll-Spy while excluding hidden sections", async () => {
+test("tracks lower sections from Subtickets through Activity while excluding hidden sections", async () => {
   const tops = {
     current: {
       0: 40,
       40: 200,
       80: 360,
+      [-104]: 525,
       [-101]: 600,
       [-102]: 900,
       [-103]: 1200,
@@ -301,6 +302,7 @@ test("tracks visible lower sections (Evidence, Files, Activity) in Scroll-Spy wh
     { offset: 80, level: 2, text: "Notes" },
   ];
   const sections = [
+    { className: "subtickets", key: -104, label: "Subtickets", count: 8 },
     { className: "evidence-section", key: -101, label: "Evidence", count: 5 },
     {
       className: "ticket-files",
@@ -318,7 +320,15 @@ test("tracks visible lower sections (Evidence, Files, Activity) in Scroll-Spy wh
   const outline = within(
     screen.getByRole("navigation", { name: "On this page" }),
   );
-  expect(outline.getByRole("button", { name: "Evidence" })).toBeTruthy();
+  const subtickets = outline.getByRole("button", { name: "Subtickets" });
+  const evidence = outline.getByRole("button", { name: "Evidence" });
+  expect(subtickets.compareDocumentPosition(evidence)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  fireEvent.click(subtickets);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: /Subtickets/ }),
+  );
   expect(outline.queryByRole("button", { name: "Files" })).toBeNull();
   expect(outline.getByRole("button", { name: "Activity" })).toBeTruthy();
 
@@ -327,10 +337,12 @@ test("tracks visible lower sections (Evidence, Files, Activity) in Scroll-Spy wh
     0: -500,
     40: -320,
     80: -180,
+    [-104]: -80,
     [-101]: 40,
     [-102]: 900,
     [-103]: 480,
   };
+  fireEvent.wheel(scroller, { deltaY: 600 });
   fireEvent.scroll(scroller);
   await act(async () => {
     await new Promise<void>((resolve) =>

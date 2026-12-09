@@ -172,9 +172,6 @@
   margin: -4px 0 8px;
 }
 
-.ticket-detail[data-expanded] .subtickets {
-  margin-top: 44px;
-}
 /* An empty description: one quiet line that becomes the editor in place. */
 .description-add {
   display: flex;

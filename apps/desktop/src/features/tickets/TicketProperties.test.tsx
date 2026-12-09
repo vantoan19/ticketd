@@ -611,7 +611,7 @@ test("rail properties cap .rail-tags at 4 and open a portal 2-column popover on 
 
   expect(container.querySelectorAll(".rail-tags > *")).toHaveLength(4);
   expect(screen.queryByText("five")).toBeNull();
-  const more = screen.getByRole("button", { name: "+2" });
+  const more = screen.getByRole("button", { name: "Show all 6 tags" });
   expect(more.closest(".rail-tags")).toBeNull();
 
   fireEvent.click(more);

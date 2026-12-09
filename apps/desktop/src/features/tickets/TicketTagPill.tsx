@@ -125,7 +125,7 @@ export function TicketTagPill({
   return <Tooltip content={detail}>{pill}</Tooltip>;
 }
 
-/** Interactive +N button that reveals all tags in a portal 2-column zero-scroll popover. */
+/** Show all tags in a two-column popover with room for large sets. */
 export function TicketTagsOverflowPopover({
   tags,
   hiddenCount,
@@ -137,11 +137,16 @@ export function TicketTagsOverflowPopover({
   const { tagsFor: display } = useTicketTagDisplay(open);
   if (hiddenCount <= 0) return null;
   const items = display(tags);
+  const label = `Show all ${tags.length} tags`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip content={`Show all ${tags.length} tags`}>
+      <Tooltip content={label}>
         <PopoverTrigger asChild>
-          <button type="button" className="ticket-tags-overflow-btn">
+          <button
+            type="button"
+            className="ticket-tags-overflow-btn"
+            aria-label={label}
+          >
             +{hiddenCount}
           </button>
         </PopoverTrigger>
@@ -158,7 +163,7 @@ export function TicketTagsOverflowPopover({
           {items.map((tag) => (
             <li key={tag.name}>
               <TagChoiceIcon color={tag.color} icon={tag.icon} size="small" />
-              <span className="truncate">{tag.name}</span>
+              <span>{tag.name}</span>
             </li>
           ))}
         </ul>

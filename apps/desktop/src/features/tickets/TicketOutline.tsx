@@ -11,6 +11,10 @@ const READING_BAND_OFFSET = 120;
 const JUMP_SETTLE_MS = 700;
 const SECTION_LANDMARKS = [
   {
+    offset: -104,
+    selector: 'section.subtickets [data-slot="section-header"] h2',
+  },
+  {
     offset: -101,
     selector: 'section.evidence-section [data-slot="section-header"] h2',
   },

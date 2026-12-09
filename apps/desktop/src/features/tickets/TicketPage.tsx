@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import "./notices.css";
 import {
   useContext,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -221,39 +220,24 @@ export function TicketPage({
     ticket.trashed &&
     (!foldNotices || noticesExpanded || primaryNoticeKey === "trash");
   const linked = useRef<HTMLDivElement>(null);
+  const [subticketSection, setSubticketSection] =
+    useState<HTMLDivElement | null>(null);
   const linkedWork = useRef<LinkedWorkHandle>(null);
-  const linkedFocus = useRef<LinkedWorkRowFocus | null>(null);
-  const watchLinkedLayout = useCallback((node: HTMLElement | null) => {
-    if (!node) return;
-    return () => {
-      const focused = document.activeElement;
-      const row = focused?.closest<HTMLElement>(".reference-row");
-      const { kind, reference } = row?.dataset ?? {};
-      if (node.contains(focused) && kind && reference) {
-        linkedFocus.current = {
-          kind,
-          reference,
-          action: Boolean(focused?.closest(".reference-row-action")),
-        };
-      }
-    };
-  }, []);
-  const watchLinkedColumn = useCallback(
-    (node: HTMLDivElement | null) => {
-      linked.current = node;
-      const capture = watchLinkedLayout(node);
-      return () => {
-        capture?.();
-        linked.current = null;
-      };
-    },
-    [watchLinkedLayout],
-  );
+  const linkedFocus = useRef<
+    (LinkedWorkRowFocus & { element: HTMLElement }) | null
+  >(null);
   useLayoutEffect(() => {
     const focus = linkedFocus.current;
-    linkedFocus.current = null;
-    if (focus && active && !leaving && page.current)
+    if (
+      focus &&
+      !focus.element.isConnected &&
+      active &&
+      !leaving &&
+      page.current
+    ) {
+      linkedFocus.current = null;
       linkedWork.current?.restoreRowFocus(focus, page.current);
+    }
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
@@ -483,7 +467,7 @@ export function TicketPage({
   );
   const linkedColumn = (
     <RailPlacement value="column">
-      <div ref={watchLinkedColumn} className="detail-connected">
+      <div ref={linked} className="detail-connected">
         {active && (
           <LinkedWork
             ref={linkedWork}
@@ -553,6 +537,27 @@ export function TicketPage({
       data-leaving={leaving || undefined}
       data-trashed={ticket.trashed || undefined}
       data-rail={rail || undefined}
+      onFocusCapture={(event) => {
+        const element = event.target;
+        const row = element.closest<HTMLElement>(".reference-row");
+        const { kind, reference } = row?.dataset ?? {};
+        linkedFocus.current =
+          kind && reference
+            ? {
+                element,
+                kind,
+                reference,
+                action: Boolean(element.closest(".reference-row-action")),
+              }
+            : null;
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          linkedFocus.current = null;
+      }}
     >
       {/* Mounted here, not inside the rail or the narrow layout, so crossing
           the breakpoint never remounts an open review and drops its state. */}
@@ -609,7 +614,11 @@ export function TicketPage({
             {context}
           </TicketEditor>
         )}
-        {!rail && linkedColumn}
+        {rail ? (
+          <div ref={setSubticketSection} className="detail-connected" />
+        ) : (
+          linkedColumn
+        )}
         {evidence}
         {
           <RailPlacement value="column">
@@ -649,17 +658,14 @@ export function TicketPage({
         />
       </div>
       {rail && (
-        <aside
-          ref={watchLinkedLayout}
-          className="ticket-detail-rail"
-          aria-label="Ticket details"
-        >
+        <aside className="ticket-detail-rail" aria-label="Ticket details">
           {active ? (
             <LinkedWork
               ref={linkedWork}
               work={work}
               select={select}
               onMention={onMention}
+              subticketSection={subticketSection}
               railLead={(subtickets) => (
                 <>
                   {properties(subtickets)}
