@@ -24,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
-import { PathText } from "@/components/ui/path-text";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
@@ -512,7 +511,7 @@ export function RightChatSidebar({
                             <FileDiff aria-hidden />
                           </span>
                           <span className="rail-row-label truncate">
-                            <PathText path={file.path} />
+                            {file.path.split(/[/\\]/).at(-1) || file.path}
                           </span>
                           {!file.confirmed ? (
                             <span className="rail-row-meta">Not confirmed</span>

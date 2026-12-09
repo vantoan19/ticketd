@@ -1180,7 +1180,7 @@ test("the first Chat message asks the system for notifications once, and not whe
     fireEvent.click(button("New Chat"));
     type(text, description);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
     fireEvent.keyDown(composer(description), { key: "Enter" });
   };
@@ -1222,7 +1222,9 @@ test("New Chat keeps a pending first message and its retry identity across navig
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [new File(["one"], "first.txt", { type: "text/plain" })] },
   });
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
   fireEvent.keyDown(box(), { key: "Enter" });
   expect(create).toHaveBeenCalledTimes(1);
   expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
@@ -1239,7 +1241,9 @@ test("New Chat keeps a pending first message and its retry identity across navig
   expect(create).toHaveBeenCalledTimes(1);
   await act(async () => rejectCreate(new Error("The first reply was lost")));
 
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
   fireEvent.keyDown(box(), { key: "Enter" });
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
   await screen.findByRole("heading", { name: "First caption" });
@@ -1312,9 +1316,9 @@ test.each([
     const description = "Describe a task or ask a question";
     type("First prompt stays", description);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(
       screen.getByText(
@@ -1347,7 +1351,7 @@ test.each([
     if (action === "send an edit") type("An edited prompt", description);
     const exactRetry =
       action === "retry" || action === "retry after a lost reply";
-    fireEvent.click(exactRetry ? retry : button("Send"));
+    fireEvent.click(exactRetry ? retry : button("Start Chat"));
     if (action !== "choose another folder") {
       expect(screen.getByText("Starting the Chat…")).toBeTruthy();
     }
@@ -1411,7 +1415,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
   });
   fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
   type("Review the checkout", "Describe a task or ask a question");
-  expect(button("Send")).toHaveProperty("disabled", true);
+  expect(button("Start Chat")).toHaveProperty("disabled", true);
 
   choices.mockRejectedValue(new Error("Could not read local refs"));
   await act(async () => signal.change());
@@ -1421,7 +1425,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
   expect(screen.getByLabelText("Branch name")).toHaveProperty("value", "");
   fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
   fireEvent.click(checkbox);
-  expect(button("Send")).toHaveProperty("disabled", false);
+  expect(button("Start Chat")).toHaveProperty("disabled", false);
 });
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
@@ -1452,7 +1456,7 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
     name: new RegExp(harness.name + ", model"),
   });
   type("First attempt", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   await screen.findByRole("button", { name: "Retry" });
   expect(create.mock.calls[0]?.[0].model).toBe(firstModel.id);
 
@@ -1463,7 +1467,7 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
   await waitFor(() => expect(freshOptionsRead).toBe(true));
   await act(async () => {});
   type("Edited attempt", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[1]?.[0].model).toBe("updated");
   expect(create.mock.calls[1]?.[0].command_id).not.toBe(
     create.mock.calls[0]?.[0].command_id,
@@ -1501,9 +1505,9 @@ test.each(["unchanged", "model changed", "harness changed"])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     await screen.findByRole("button", { name: "Retry" });
     const first = create.mock.calls[0]?.[0];
     expect(first?.model).toBeUndefined();
@@ -1531,7 +1535,7 @@ test.each(["unchanged", "model changed", "harness changed"])(
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("tab", { name: "Claude Code" }));
     }
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
 
     await screen.findByRole("heading", { name: "first.txt" });
     const second = create.mock.calls[1]?.[0];
@@ -1572,9 +1576,9 @@ test.each(["another Chat", "narrow list"])(
     fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
     type("Create later", "Describe a task or ask a question");
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     if (target === "narrow list") fireEvent.click(button("Back to Chats"));
     else {
       fireEvent.click(button(/^Limiter/));
@@ -1622,9 +1626,9 @@ test.each([false, true])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     await screen.findByRole("button", { name: "Retry" });
     expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
     const nextCaption = revisedCaption ? "New work after the failed reply" : "";
@@ -1635,7 +1639,7 @@ test.each([false, true])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
 
     fireEvent.click(button(/^Limiter/));
@@ -1656,9 +1660,9 @@ test.each([false, true])(
     expect(button("Remove next.txt")).toBeTruthy();
     noButton("Remove first.txt");
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(create.mock.calls[2]?.[0].message).toBe(nextCaption);
     expect(create.mock.calls[2]?.[0].attachments).toEqual([
       { name: "next.txt", dataUrl: "data:text/plain;base64,dHdv" },
@@ -4736,14 +4740,14 @@ test.each([
     );
     expect(button("Install guide")).toBeTruthy();
     expect(button("Copy command")).toBeTruthy();
-    expect(button("Send")).toHaveProperty("disabled", true);
+    expect(button("Start Chat")).toHaveProperty("disabled", true);
     const create = vi.spyOn(client, "createChat");
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(create).not.toHaveBeenCalled();
 
     fireEvent.click(button("Check again"));
     expect(await screen.findByText(`${name} isn't installed`)).toBeTruthy();
-    expect(button("Send")).toHaveProperty("disabled", true);
+    expect(button("Start Chat")).toHaveProperty("disabled", true);
     expect(composer("Describe a task or ask a question")).toHaveProperty(
       "value",
       "Draft the reset email",
@@ -4752,13 +4756,13 @@ test.each([
     client.setHarnesses([{ id, name, status: "ready" }]);
     fireEvent.click(button("Check again"));
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
     expect(composer("Describe a task or ask a question")).toHaveProperty(
       "value",
       "Draft the reset email",
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(
       await screen.findByRole("heading", { name: "Draft the reset email" }),
     ).toBeTruthy();
@@ -4800,15 +4804,15 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   );
   const newChat = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
-    await waitFor(() => expect(button("Send")).toBeTruthy());
+    await waitFor(() => expect(button("Start Chat")).toBeTruthy());
   };
   const describe = "Describe a task or ask a question";
   const send = async (text: string) => {
     type(text, describe);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
   };
 
   await newChat();
@@ -4826,7 +4830,7 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   expect(asked[1]?.command_id).not.toBe(asked[0]?.command_id);
   // Sending the very same request again repeats its id, so it finds what it made.
   expect(composer(describe)).toHaveProperty("value", "something else");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   await waitFor(() => expect(asked).toHaveLength(3));
   expect(asked[2]?.command_id).toBe(asked[1]?.command_id);
   // Changing what is asked for makes it a new request.
@@ -4878,9 +4882,9 @@ test.each([false, true])(
     );
     fireEvent.click(button("Remove wrong.png"));
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     const captured = [
       { name: "details.txt", dataUrl: "data:text/plain;base64,b2xkIGJ5dGVz" },
       { name: "Screen.png", dataUrl: `data:image/png;base64,${png}` },
@@ -4897,7 +4901,7 @@ test.each([false, true])(
         },
       });
       await waitFor(() =>
-        expect(button("Send")).toHaveProperty("disabled", false),
+        expect(button("Start Chat")).toHaveProperty("disabled", false),
       );
       fireEvent.click(button("Retry"));
       expect(createChat.mock.calls[1]).toEqual(createChat.mock.calls[0]);
@@ -4953,7 +4957,7 @@ test("New Chat says how the harness is signed in before the first message is sen
   ).toBeTruthy();
   expect(screen.getByText(/Codex bills usage there\./)).toBeTruthy();
   // It is told, not blocked.
-  expect(button("Send")).toHaveProperty("disabled", false);
+  expect(button("Start Chat")).toHaveProperty("disabled", false);
 
   client.setHarnesses([
     { id: "codex", name: "Codex", status: "sign_in_unknown" },
@@ -5187,7 +5191,7 @@ test("New Chat picks harness, model and effort in one composer picker and starts
   // Permissions names the mode it starts in.
   expect(button("Permissions: Ask before edits")).toBeTruthy();
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({
@@ -5239,7 +5243,7 @@ test("New Chat starts with the model and effort its picker shows, even when they
   fireEvent.click(await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "Medium" }));
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({
@@ -5285,7 +5289,7 @@ test("a Chat started in New Chat keeps its picks on the triggers until the sessi
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "High" }));
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   // The mock's Chat has no session settings yet: the triggers show the start.
   await screen.findByRole("heading", { name: "Add a limiter" });
@@ -5401,8 +5405,10 @@ test("New Chat starts in the Project checkout chosen from the folder menu", asyn
   expect(button(String.raw`Folder: C:\Worktrees\storefront`)).toBeTruthy();
 
   type("Review the checkout", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   await screen.findByRole("heading", { name: "Review the checkout" });
   const { chat } = await client.openChat("chat-1");
   expect(chat.folder.path).toBe(checkout);
@@ -5490,8 +5496,10 @@ test("New Chat drops a picked worktree when the remembered folder check fails", 
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
   await screen.findByRole("button", { name: "Folder: /work/storefront" });
   type("Review Storefront", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
   expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
   await screen.findByRole("heading", { name: "Review Storefront" });
@@ -5525,8 +5533,10 @@ test("New Chat keeps the displayed folder when a picker refresh reports a differ
   expect(button("Folder: /work/checkout")).toBeTruthy();
 
   type("Review my checkout", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[0]?.[0]).toMatchObject({
     folder: worktree.path,
     worktree_id: worktree.id,
@@ -5566,8 +5576,10 @@ test("New Chat keeps the prompt until a browsed checkout is selected from Worktr
   );
   await screen.findByRole("button", { name: `Folder: ${worktree.path}` });
   type(prompt, description);
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
 
   const alert = await screen.findByRole("alert");
   expect(within(alert).getByText(instruction)).toBeTruthy();
@@ -5586,7 +5598,7 @@ test("New Chat keeps the prompt until a browsed checkout is selected from Worktr
   );
   expect(screen.queryByRole("alert")).toBeNull();
   expect(composer(description)).toHaveProperty("value", prompt);
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await screen.findByRole("heading", { name: prompt });
   expect(create.mock.calls[1]?.[0]).toMatchObject({
@@ -5668,7 +5680,7 @@ test("New Chat on Claude Code sends the shown default model and permission mode,
   // The permission trigger names the mode, not "Default".
   expect(button("Permissions: Ask before edits")).toBeTruthy();
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({

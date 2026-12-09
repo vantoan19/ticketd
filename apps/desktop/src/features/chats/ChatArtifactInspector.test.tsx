@@ -238,10 +238,12 @@ test("unified 440px Artifact inspector keeps center stream live, switches mode t
       .getAttribute("aria-checked"),
   ).toBe("true");
 
-  // Open changed file diff from Chat details rail.
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  // The row shows just the file name, and the accessible name keeps its path.
+  const file = within(rail).getByRole("button", {
+    name: /Open src\/storage\.rs/i,
+  });
+  expect(file.textContent).toBe("storage.rs+12 −4");
+  await user.click(file);
   const inspector = await screen.findByRole("complementary", {
     name: "Artifact inspector",
   });

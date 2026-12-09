@@ -1349,13 +1349,12 @@ export function asStarting(
 }
 
 /**
- * The composer's send button. Its word is set by the turn, never by what is
- * typed or by a request: `send` with no turn running (or to answer an open
- * question from the message box), `steer` while a turn runs that the harness
- * can steer, `queue` while one runs that it cannot.
+ * New Chat uses `start`. In an open Chat the turn sets the action: `send`
+ * when idle or answering a question, `steer` when the harness can take a
+ * message into the running turn, and `queue` when it cannot.
  */
 export type ComposerControls = {
-  send: "send" | "steer" | "queue";
+  send: "start" | "send" | "steer" | "queue";
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
   /** Cmd/Ctrl+Enter queues instead. Only while a turn runs. */

@@ -88,7 +88,7 @@ test.each([false, true])(
 
     await waitFor(() =>
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: /Send/ })
+        screen.getByRole<HTMLButtonElement>("button", { name: "Start Chat" })
           .disabled,
       ).toBe(false),
     );
@@ -215,7 +215,7 @@ test("New Chat offers the ticket's worktree first and sends its stable identity"
   ).toContain("search-index");
   expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
   const send = await screen.findByRole<HTMLButtonElement>("button", {
-    name: "Send",
+    name: "Start Chat",
   });
   await waitFor(() => expect(send.disabled).toBe(false));
   fireEvent.click(send);
