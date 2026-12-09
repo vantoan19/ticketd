@@ -11,7 +11,8 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
-import { PathText } from "@/components/ui/path-text";
+import { Tooltip } from "@/components/ui/tooltip";
+import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
@@ -400,6 +401,7 @@ function DiffStage({
   }, [client, chatId, tab.path, tab.toolId, commitVersion]);
   const { result, retry } = useStageRead(read, "show the diff");
   const diff = result && "value" in result ? result.value : null;
+  const path = withoutVerbatim(diff?.path ?? tab.path);
   let added = 0;
   let removed = 0;
   for (const hunk of diff?.hunks ?? []) {
@@ -413,7 +415,11 @@ function DiffStage({
       onSurface
       action={
         <div className="diff-stage-header">
-          <PathText path={tab.path} layout="inline" focusable />
+          <Tooltip content={path}>
+            <bdo className="diff-stage-path" dir="ltr" tabIndex={0}>
+              {path}
+            </bdo>
+          </Tooltip>
           {(added > 0 || removed > 0) && (
             <span className="diff-stage-stats">
               <span aria-hidden className="text-icon-positive">

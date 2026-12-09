@@ -5,6 +5,7 @@
   box-shadow: var(--shadow-border-base);
 }
 
+.diff-stage-path,
 .diff-stage-stats {
   font-family: var(--font-mono);
   font-size: var(--text-caption);

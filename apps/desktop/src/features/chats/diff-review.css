@@ -46,8 +46,17 @@
   gap: 4px 8px;
 }
 
-.diff-stage-header [data-slot="path-text"] {
+.diff-stage-path {
   flex: 1 1 12ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-stage-path:focus-visible {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .diff-stage-stats {
