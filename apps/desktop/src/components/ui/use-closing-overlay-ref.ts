@@ -19,11 +19,11 @@ export function useClosingOverlayRef<T extends HTMLElement>(
   const releaseFocus = useEffectEvent((overlay: T) => {
     const focused = overlay.ownerDocument.activeElement;
     if (
-      returnFocus &&
       focused instanceof HTMLElement &&
       overlay.contains(focused) &&
-      !returnFocus(overlay)
+      !returnFocus?.(overlay)
     ) {
+      // A mounted exit must not keep sending keys to its old focused field.
       focused.blur();
     }
   });

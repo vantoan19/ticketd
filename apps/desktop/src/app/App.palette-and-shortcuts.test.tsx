@@ -2196,14 +2196,18 @@ test("T-UB732: rapid overlay Escape -> P opens Project palette even while a clos
     const statusChoices = await screen.findByText("Status of T-FV1");
     const popover = statusChoices.closest('[data-slot="popover-content"]')!;
     expect(popover.getAttribute("data-state")).toBe("open");
+    await waitFor(() =>
+      expect(popover.contains(document.activeElement)).toBe(true),
+    );
+    expect(document.activeElement).toBeInstanceOf(HTMLInputElement);
 
-    fireEvent.keyDown(popover, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() =>
       expect(popover.getAttribute("data-state")).toBe("closed"),
     );
     expect(popover.isConnected).toBe(true);
 
-    fireEvent.keyDown(document.body, { key: "p" });
+    fireEvent.keyDown(document.activeElement!, { key: "p" });
     expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
 
     finishExit(popover);
