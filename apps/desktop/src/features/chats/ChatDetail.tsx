@@ -1773,7 +1773,7 @@ export function ChatDetail({
   returnLabel = "Chats",
   visible = true,
   besideTicket,
-  ticketToggle,
+  onToggleTicket,
   onInspectingChange,
 }: {
   id: string;
@@ -1802,11 +1802,7 @@ export function ChatDetail({
   visible?: boolean;
   /** Ticket opened from this Chat to render in the right Artifact Inspector. */
   besideTicket?: BesideTicketProps | undefined;
-  ticketToggle?: {
-    reference: string;
-    pressed: boolean;
-    onToggle: () => void;
-  };
+  onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
 }) {
   const client = useChatClient();
@@ -2034,10 +2030,33 @@ export function ChatDetail({
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
   const compactHeader = showLinkedStrip;
-  const headerTicketToggle =
-    !view && !compactHeader && chat && chat.retention !== "trashed"
-      ? ticketToggle
+  const headerTicket =
+    !view && !compactHeader && onToggleTicket && chat?.retention !== "trashed"
+      ? (besideTicket?.reference ??
+        chat?.links.find((link) => link.kind === "ticket")?.reference)
       : undefined;
+  const setTicketToggleRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement !== button) return;
+      // The wide action unmounts when its compact linked-record control takes over.
+      queueMicrotask(() => {
+        if (button.isConnected || document.activeElement !== document.body)
+          return;
+        const chatLayout = layout.current;
+        const fallback =
+          chatLayout?.querySelector<HTMLElement>(
+            ".chat-linked [data-chat-ticket-link]",
+          ) ??
+          chatLayout?.querySelector<HTMLElement>(
+            ".chat-linked [data-context], [data-header-context]",
+          );
+        if (!fallback?.closest("[hidden], [inert]")) {
+          fallback?.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, []);
   const findInActions =
     compactHeader && !view && chat && chat.retention !== "trashed";
   const contextInStrip =
@@ -2331,18 +2350,19 @@ export function ChatDetail({
               }
             />
           )}
-          {headerTicketToggle && (
+          {headerTicket && onToggleTicket && (
             <button
+              ref={setTicketToggleRef}
               type="button"
               className="chat-beside-ticket-toggle"
-              data-chat-ticket-toggle=""
-              data-beside-open={headerTicketToggle.pressed ? "" : undefined}
-              aria-label={"Open " + headerTicketToggle.reference}
-              aria-pressed={headerTicketToggle.pressed}
-              onClick={headerTicketToggle.onToggle}
+              data-chat-ticket-toggle={headerTicket}
+              data-beside-open={besideTicket ? "" : undefined}
+              aria-label={"Open " + headerTicket}
+              aria-pressed={besideTicket?.reference !== undefined}
+              onClick={() => onToggleTicket(headerTicket)}
             >
-              {headerTicketToggle.reference}
-              {!headerTicketToggle.pressed && <ArrowRight aria-hidden />}
+              {headerTicket}
+              {!besideTicket && <ArrowRight aria-hidden />}
             </button>
           )}
           {!view && chat && !contextInStrip && (
@@ -2351,7 +2371,7 @@ export function ChatDetail({
               asOf={lastAsk(snapshot?.items ?? [])}
               onFailure={setFailure}
               compact={showLinkedStrip}
-              ticketShown={headerTicketToggle?.reference}
+              ticketShown={headerTicket}
             />
           )}
           {snapshot && !findInActions && (

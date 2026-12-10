@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -319,5 +320,23 @@ test("the Chat header toggle opens one embedded Ticket and preserves the compose
   expect(document.querySelector(".chat-beside-ticket")).toBeNull();
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   expect(document.activeElement).toBe(toggle);
+  expect(composer).toHaveProperty("value", "Keep this draft");
+
+  resizeWorkspace(480);
+  const linkedRecords = await screen.findByRole("group", {
+    name: "Linked records",
+  });
+  const compactTicket = within(linkedRecords).getByRole("button", {
+    name: "Open T-14 Guard lease",
+  });
+  expect(toggle.isConnected).toBe(false);
+  await waitFor(() => expect(document.activeElement).toBe(compactTicket));
+
+  resizeWorkspace(1220);
+  const wideToggle = await within(header).findByRole("button", {
+    name: "Open T-14",
+  });
+  await act(() => client.removeLink("c-1", { kind: "ticket", id: "t14" }));
+  await waitFor(() => expect(wideToggle.isConnected).toBe(false));
   expect(composer).toHaveProperty("value", "Keep this draft");
 });

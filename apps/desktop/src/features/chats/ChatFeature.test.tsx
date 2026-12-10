@@ -306,10 +306,18 @@ test("S2: desktop Chat moves LinkedRecords into right-anchored .header-context-g
   // Desktop (> 560px) omits the pinned LinkedRecords bar above transcript.
   expect(pane.querySelector(".chat-linked")).toBeNull();
 
-  // [data-header-context] sits inside right-side .detail-actions before Find.
-  const trigger = within(actions).getByRole("button", { name: /T-UB692/ });
+  const ticketToggle = within(actions).getByRole("button", {
+    name: "Open T-UB692",
+  });
+  expect(ticketToggle.textContent).toContain("T-UB692");
+  expect(ticketToggle.getAttribute("aria-pressed")).toBe("false");
+
+  // The separate context trigger carries the extra-link count before Find.
+  const trigger = within(actions).getByRole("button", {
+    name: /Folder ticketd/,
+  });
   expect(trigger.hasAttribute("data-header-context")).toBe(true);
-  expect(trigger.textContent).toContain("T-UB692");
+  expect(trigger.textContent).not.toContain("T-UB692");
   expect(trigger.textContent).toContain("+1");
   const findBtn = within(actions).getByRole("button", { name: "Find in Chat" });
   expect(
@@ -402,8 +410,11 @@ test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px
   resize(layout, 720);
   expect(pane.querySelector(".chat-linked")).toBeNull();
   expect(
-    (pane.querySelector("[data-header-context]") as HTMLElement).textContent,
+    within(pane).getByRole("button", { name: "Open T-UB692" }).textContent,
   ).toContain("T-UB692");
+  expect(
+    (pane.querySelector("[data-header-context]") as HTMLElement).textContent,
+  ).toContain("+1");
 });
 
 test("ChatContext uses Layers icon for a linked Plan", async () => {

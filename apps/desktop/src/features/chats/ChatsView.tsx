@@ -397,10 +397,6 @@ export function ChatsView({
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
   const [ownBeside, setOwnBeside] = useState<string | null>(null);
-  const [lastBesideByChat, setLastBesideByChat] = useState<{
-    chatId: string;
-    reference: string;
-  } | null>(null);
   const beside = onBeside
     ? besideRecord && (!besideChat || openChatId === besideChat)
       ? besideRecord
@@ -410,16 +406,16 @@ export function ChatsView({
     reference: string | null,
     how: "open" | "close" = "open",
   ) => {
-    if (reference && openChatId) {
-      setLastBesideByChat({ chatId: openChatId, reference });
-    }
     if (onBeside) {
       onBeside(reference, how, how === "open" ? openChatId : null);
     } else {
       setOwnBeside(reference);
     }
   };
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<{
+    element: HTMLElement;
+    directReference: string | undefined;
+  } | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
@@ -599,22 +595,19 @@ export function ChatsView({
       onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
-  const openChatSummary =
-    open?.kind === "chat"
-      ? list?.chats.find((item) => item.id === open.id)
-      : undefined;
-  const toggleReference =
-    open?.kind === "chat"
-      ? (beside ??
-        (lastBesideByChat?.chatId === open.id
-          ? lastBesideByChat.reference
-          : undefined) ??
-        openChatSummary?.tickets[0]?.reference)
-      : undefined;
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const openBeside = (reference: string) => {
-    if (!beside && document.activeElement instanceof HTMLElement)
-      opener.current = document.activeElement;
+    if (!beside && document.activeElement instanceof HTMLElement) {
+      const element = document.activeElement;
+      opener.current = {
+        element,
+        directReference: element.matches(
+          "[data-chat-ticket-toggle], .chat-linked [data-chat-ticket-link]",
+        )
+          ? reference
+          : undefined,
+      };
+    }
     setBeside(reference);
   };
   // Restore the chip or its Context trigger if the popover closed on navigation.
@@ -627,12 +620,33 @@ export function ChatsView({
         ?.focus({ preventScroll: true });
     } else if (closingBeside.current) {
       closingBeside.current = false;
-      const chip = opener.current?.isConnected
-        ? opener.current
-        : workspaceRef.current?.querySelector<HTMLElement>(
-            "[data-header-context], .chat-linked [data-context]",
-          );
-      (chip ?? document.getElementById("chat-heading"))?.focus();
+      const source = opener.current?.element;
+      const workspace = workspaceRef.current;
+      const reference = opener.current?.directReference;
+      // Inspection can replace the linked-record strip with the wide header.
+      const equivalent =
+        reference && workspace
+          ? [
+              ...workspace.querySelectorAll<HTMLElement>(
+                "[data-chat-ticket-toggle], .chat-linked [data-chat-ticket-link]",
+              ),
+            ].find(
+              (control) =>
+                (control.dataset.chatTicketLink ??
+                  control.dataset.chatTicketToggle) === reference &&
+                !control.closest("[hidden], [inert]"),
+            )
+          : undefined;
+      const chip =
+        source?.isConnected && !source.closest("[hidden], [inert]")
+          ? source
+          : (equivalent ??
+            workspace?.querySelector<HTMLElement>(
+              "[data-header-context], .chat-linked [data-context]",
+            ));
+      (chip ?? document.getElementById("chat-heading"))?.focus({
+        preventScroll: true,
+      });
     }
   }, [showsBeside]);
   // A resize can hide the focused Chat without opening a new Ticket.
@@ -934,17 +948,12 @@ export function ChatsView({
         notice={takenOver}
         visible={active}
         besideTicket={besideTicket}
-        {...(active &&
-          toggleReference && {
-            ticketToggle: {
-              reference: toggleReference,
-              pressed: Boolean(besideTicket),
-              onToggle: () => {
-                if (besideTicket) besideTicket.onClose();
-                else openBeside(toggleReference);
-              },
-            },
-          })}
+        {...(active && {
+          onToggleTicket: (reference: string) => {
+            if (besideTicket) besideTicket.onClose();
+            else openBeside(reference);
+          },
+        })}
         onInspectingChange={setInspecting}
         {...paneProps}
         {...(open.from && {

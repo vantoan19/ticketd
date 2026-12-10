@@ -1787,7 +1787,7 @@ test("narrow windows: a ticket opened from a Plan's Flow replaces it and names t
   ).toBe("true");
 });
 
-test("narrow windows: a Chat names Chats, and a ticket opened from it names the Chat", async () => {
+test("narrow windows: a linked ticket opens in the Chat inspector and closing it restores the draft and opener", async () => {
   viewportState.narrowViewport = true;
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -1834,17 +1834,41 @@ test("narrow windows: a Chat names Chats, and a ticket opened from it names the 
   );
   const toChats = await screen.findByRole("button", { name: "Back to Chats" });
   expect(toChats.textContent).toBe("Chats");
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
-  await screen.findByRole("heading", { name: "T-KQ1" });
-  const back = screen.getByRole("button", {
-    name: "Back to Alert on-call when logins spike",
+  const composer = screen.getByRole("textbox", { name: /^Message/ });
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  const linked = await screen.findByRole("group", { name: "Linked records" });
+  const opener = within(linked).getByRole("button", {
+    name: "Open T-KQ1 First",
   });
-  expect(back.textContent).toBe("Alert on-call when logins spike");
-  fireEvent.click(back);
+  act(() => opener.focus());
+  fireEvent.click(opener);
+
+  const tabs = await screen.findByRole("tablist", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(tabs).getByRole("tab", { name: "T-KQ1", selected: true }),
+  ).toBeTruthy();
+  const panel = await screen.findByRole("tabpanel");
+  expect(
+    await within(panel).findByRole("heading", { name: "T-KQ1" }),
+  ).toBeTruthy();
+  const close = screen.getByRole("button", {
+    name: "Close Artifact inspector",
+  });
+  act(() => close.focus());
+  fireEvent.click(close);
+
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("tablist", { name: "Artifact inspector" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Back to Chats" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Back to Chats" })).toBe(toChats);
+  expect(screen.getByRole("textbox", { name: /^Message/ })).toBe(composer);
+  expect(composer).toHaveProperty("value", "Keep this draft");
 });
 
 test("narrow windows: a Chat opened from the Inbox names the Inbox, and the navigation button counts what needs you there", async () => {
